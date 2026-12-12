@@ -862,7 +862,8 @@ class CParallelProcessor
 public:
 	CParallelProcessor( const char *pszDescription )
 	{
-		m_pItems = m_pLimit= 0;
+		m_pItems = NULL;
+		m_nItems = 0;
 		m_szDescription = pszDescription;
 	}
 
@@ -883,7 +884,8 @@ public:
 		}
 
 		m_pItems = pItems;
-		m_pLimit = pItems + nItems;
+		m_nItems = nItems;
+		m_nNextItem = 0;
 
 		int nJobs = nItems - 1;
 
@@ -936,21 +938,19 @@ private:
 	{
 		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "DoExecute %s", m_szDescription );
 
-		if ( m_pItems < m_pLimit )
+		if ( m_nNextItem < m_nItems )
 		{
 #if defined(_X360)
 			volatile int ignored = ID_TO_PREVENT_COMDATS_IN_PROFILES;
 #endif
 			m_ItemProcessor.Begin();
 
-			ITEM_TYPE *pLimit = m_pLimit;
-
 			for (;;)
 			{
-				ITEM_TYPE *pCurrent = m_pItems++;
-				if ( pCurrent < pLimit )
+				unsigned nCurrent = m_nNextItem++;
+				if ( nCurrent < m_nItems )
 				{
-					m_ItemProcessor.Process( *pCurrent );
+					m_ItemProcessor.Process( m_pItems[nCurrent] );
 				}
 				else
 				{
@@ -961,8 +961,9 @@ private:
 			m_ItemProcessor.End();
 		}
 	}
-	CInterlockedPtr<ITEM_TYPE>	m_pItems;
-	ITEM_TYPE *					m_pLimit;
+	ITEM_TYPE *					m_pItems;
+	unsigned					m_nItems;
+	CInterlockedUInt			m_nNextItem;
 	const char *				m_szDescription;
 };
 

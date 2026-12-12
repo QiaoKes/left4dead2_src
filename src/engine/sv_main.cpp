@@ -79,6 +79,9 @@
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+#ifdef CreateEvent
+#undef CreateEvent
+#endif
 #ifdef _LINUX
 #include <syscall.h>
 #endif

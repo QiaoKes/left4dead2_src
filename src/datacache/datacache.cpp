@@ -4,6 +4,7 @@
 //
 //=============================================================================
 
+#include <unordered_map>
 #include "datacache/idatacache.h"
 
 #ifdef POSIX
@@ -238,7 +239,7 @@ bool CDataCacheSection::AddEx( DataCacheClientID_t clientId, const void *pItemDa
 
 	g_iDontForceFlush--;
 
-	m_LRU.UnlockResource( hMem );
+	(m_LRU.UnlockResource)( hMem );
 
 	return true;
 }
@@ -425,7 +426,7 @@ int CDataCacheSection::Unlock( DataCacheHandle_t handle )
 		AssertMsg( AccessItem( (memhandle_t)handle ) != NULL, "Attempted to unlock nonexistent cache entry" );
 		unsigned nBytesUnlocked = 0;
 		m_mutex.Lock();
-		iNewLockCount = m_LRU.UnlockResource( (memhandle_t)handle );
+		iNewLockCount = (m_LRU.UnlockResource)( (memhandle_t)handle );
 		if ( iNewLockCount == 0 )
 		{
 			nBytesUnlocked = AccessItem( (memhandle_t)handle )->size;
@@ -565,10 +566,15 @@ void *CDataCacheSection::FrameLock( DataCacheHandle_t handle )
 	FrameLock_t *pFrameLock = m_FrameLocks[g_nThreadID];
 	if ( pFrameLock )
 	{
-		DataCacheItem_t *pItem = m_LRU.LockResource( (memhandle_t)handle );
+		int nLockCount;
+		DataCacheItem_t *pItem = m_LRU.LockResourceReturnCount( &nLockCount, (memhandle_t)handle );
 
 		if ( pItem )
 		{
+			if ( nLockCount == 1 )
+			{
+				NoteLock( pItem->size );
+			}
 			int iThread = pFrameLock->m_iThread;
 			if ( pItem->pNextFrameLocked[iThread] == DC_NO_NEXT_LOCKED )	
 			{
@@ -578,7 +584,7 @@ void *CDataCacheSection::FrameLock( DataCacheHandle_t handle )
 			}
 
 			pResult = const_cast<void *>(pItem->pItemData);
-			m_LRU.UnlockResource( (memhandle_t)handle );
+			(m_LRU.UnlockResource)( (memhandle_t)handle );
 		}
 	}
 
@@ -824,7 +830,7 @@ void CDataCacheSection::UpdateSize( DataCacheHandle_t handle, unsigned int nNewS
 		NoteSizeChanged( oldSize, nNewSize );
 	}
 
-	m_LRU.UnlockResource( (memhandle_t)handle );
+	(m_LRU.UnlockResource)( (memhandle_t)handle );
 }
 
 //-----------------------------------------------------------------------------
@@ -943,7 +949,7 @@ bool CDataCacheSection::DiscardItemData( DataCacheItem_t *pItem, DataCacheNotifi
 	{
 		if ( type != DC_NONE )
 		{
-			Assert( type == DC_AGE_DISCARD || type == DC_FLUSH_DISCARD || DC_REMOVED );
+			Assert( type == DC_AGE_DISCARD || type == DC_FLUSH_DISCARD || type == DC_REMOVED );
 
 			if ( type == DC_AGE_DISCARD && m_pSharedCache->IsInFlush() )
 				type = DC_FLUSH_DISCARD;
@@ -962,6 +968,8 @@ bool CDataCacheSection::DiscardItemData( DataCacheItem_t *pItem, DataCacheNotifi
 
 			if ( bResult )
 			{
+				// Notified evictions must invalidate the fast lookup just like silent removals.
+				OnRemove( pItem->clientId );
 				NoteRemove( pItem->size );
 			}
 
@@ -971,7 +979,7 @@ bool CDataCacheSection::DiscardItemData( DataCacheItem_t *pItem, DataCacheNotifi
 		OnRemove( pItem->clientId );
 
 		pItem->pSection = NULL;
-		pItem->pItemData = NULL,
+		pItem->pItemData = NULL;
 		pItem->clientId = 0;
 
 		NoteRemove( pItem->size );
@@ -1020,28 +1028,24 @@ void CDataCacheSection::ForceFlushDebug( bool bFlush )
 DataCacheHandle_t CDataCacheSectionFastFind::DoFind( DataCacheClientID_t clientId ) 
 { 
 	AUTO_LOCK( m_mutex );
-	UtlHashFastHandle_t hHash = m_Handles.Find( Hash4( &clientId ) );
-	if( hHash != m_Handles.InvalidHandle() )
-		return m_Handles[hHash];
-	return DC_INVALID_HANDLE; 
+	const auto it = m_Handles.find( clientId );
+	return it != m_Handles.end() ? it->second : DC_INVALID_HANDLE;
 }
 
 
 void CDataCacheSectionFastFind::OnAdd( DataCacheClientID_t clientId, DataCacheHandle_t hCacheItem ) 
 {
 	AUTO_LOCK( m_mutex );
-	Assert( m_Handles.Find( Hash4( &clientId ) ) == m_Handles.InvalidHandle());
-	m_Handles.FastInsert( Hash4( &clientId ), hCacheItem );
+	Assert( !m_Handles.contains( clientId ) );
+	m_Handles.emplace( clientId, hCacheItem );
 }
 
 
 void CDataCacheSectionFastFind::OnRemove( DataCacheClientID_t clientId ) 
 {
 	AUTO_LOCK( m_mutex );
-	UtlHashFastHandle_t hHash = m_Handles.Find( Hash4( &clientId ) );
-	Assert( hHash != m_Handles.InvalidHandle());
-	if( hHash != m_Handles.InvalidHandle() )
-		return m_Handles.Remove( hHash );
+	Assert( m_Handles.contains( clientId ) );
+	m_Handles.erase( clientId );
 }
 
 
@@ -1471,7 +1475,7 @@ void CDataCache::OutputItemReport( memhandle_t hItem, void *pXboxData )
 	}
 #endif
 
-	Msg( "\t%16.16s : %12s : 0x%08x, 0x%08x, 0x%08x : %s : %s\n", 
+	Msg( "\t%16.16s : %12s : 0x%zx, %p, %p : %s : %s\n",
 		Q_pretifymem( pItem->size, 2, true ), 
 		pSection->GetName(), 
 		pItem->clientId, pItem->pItemData, hItem,

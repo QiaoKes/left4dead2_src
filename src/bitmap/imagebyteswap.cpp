@@ -5,9 +5,6 @@
 //
 //=============================================================================//
 
-#if defined( _WIN32 ) && !defined( _X360 ) && !defined( DX_TO_GL_ABSTRACTION )
-#include <windows.h>
-#endif
 #include "tier0/platform.h"
 #include "tier0/dbg.h"
 #include "bitmap/imageformat.h"
@@ -15,14 +12,28 @@
 // Should be last include
 #include "tier0/memdbgon.h"
 
-#if defined( _WIN32 ) && !defined( _X360 ) && !defined( NO_X360_XDK ) && !defined( DX_TO_GL_ABSTRACTION )
-// the x86 version of the 360 (used by win32 tools)
-// It would have been nice to use the 360 D3DFORMAT bit encodings, but the codes
-// are different for WIN32, and this routine is used by a WIN32 library to
-// manipulate 360 data, so there can be no reliance on WIN32 D3DFORMAT bits
-#include "..\x360xdk\include\win32\vs2005\d3d9.h"
-#include "..\x360xdk\include\win32\vs2005\xgraphics.h"
-#endif
+namespace
+{
+	// Swap byte order without assuming that texture data is naturally aligned.
+	void SwapImageElements( unsigned char *data, int size, int width, int stride, int elementSize )
+	{
+		const int rows = stride ? size / stride : 1;
+		const int elementsPerRow = stride ? width : size / elementSize;
+		for ( int row = 0; row < rows; ++row, data += stride )
+		{
+			for ( int element = 0; element < elementsPerRow; ++element )
+			{
+				unsigned char *bytes = data + element * elementSize;
+				for ( int left = 0, right = elementSize - 1; left < right; ++left, --right )
+				{
+					const unsigned char value = bytes[left];
+					bytes[left] = bytes[right];
+					bytes[right] = value;
+				}
+			}
+		}
+	}
+}
 
 namespace ImageLoader
 {
@@ -95,7 +106,7 @@ namespace ImageLoader
 
 		// running on 360 and converting, input data must be x86 order
 		// swap to ensure conversion code gets valid data
-		XGENDIANTYPE xEndian;
+		int elementSize;
 		switch ( imageFormat )
 		{
 			default:
@@ -103,26 +114,11 @@ namespace ImageLoader
 
 			case IMAGE_FORMAT_RGBA16161616F:
 			case IMAGE_FORMAT_RGBA16161616:
-				xEndian = XGENDIAN_8IN16;
+				elementSize = 2;
 				break;
 		}
 
-		int count;
-		if ( !stride )
-		{
-			stride = XGENDIANTYPE_GET_DATA_SIZE( xEndian );
-			count = nImageSize / stride;
-			XGEndianSwapMemory( pImageData, pImageData, xEndian, stride, count );
-		}
-		else
-		{
-			int nRows = nImageSize/stride;
-			for ( int i=0; i<nRows; i++ )
-			{
-				XGEndianSwapMemory( pImageData, pImageData, xEndian, XGENDIANTYPE_GET_DATA_SIZE( xEndian ), width );
-				pImageData += stride;
-			}
-		}
+		SwapImageElements( pImageData, nImageSize, width, stride, elementSize );
 #endif
 	}
 
@@ -138,7 +134,7 @@ namespace ImageLoader
 		// It would have been nice to use the 360 D3DFORMAT bit encodings, but the codes
 		// are different for win32, and this routine is used by a win32 library to
 		// manipulate 360 data, so there can be no reliance on D3DFORMAT bits
-		XGENDIANTYPE xEndian;
+		int elementSize;
 		switch ( imageFormat )
 		{
 			default:
@@ -151,7 +147,7 @@ namespace ImageLoader
 					return;
 				}
 				// running on the pc, the output needs to be in 360 order
-				xEndian = XGENDIAN_8IN16;
+				elementSize = 2;
 				break;
 
 			case IMAGE_FORMAT_DXT1:
@@ -161,33 +157,18 @@ namespace ImageLoader
 			case IMAGE_FORMAT_UV88:
 			case IMAGE_FORMAT_ATI1N:
 			case IMAGE_FORMAT_ATI2N:
-				xEndian = XGENDIAN_8IN16;
+				elementSize = 2;
 				break;
 
 			case IMAGE_FORMAT_BGRA8888:
 			case IMAGE_FORMAT_BGRX8888:
 			case IMAGE_FORMAT_UVWQ8888:
 			case IMAGE_FORMAT_UVLX8888:
-				xEndian = XGENDIAN_8IN32;
+				elementSize = 4;
 				break;
 		}
 
-		int count;
-		if ( !stride )
-		{
-			stride = XGENDIANTYPE_GET_DATA_SIZE( xEndian );
-			count = nImageSize / stride;
-			XGEndianSwapMemory( pImageData, pImageData, xEndian, stride, count );
-		}
-		else
-		{
-			int nRows = nImageSize/stride;
-			for ( int i=0; i<nRows; i++ )
-			{
-				XGEndianSwapMemory( pImageData, pImageData, xEndian, XGENDIANTYPE_GET_DATA_SIZE( xEndian ), width );
-				pImageData += stride;
-			}
-		}
+		SwapImageElements( pImageData, nImageSize, width, stride, elementSize );
 #endif
 	}
 
@@ -199,7 +180,7 @@ namespace ImageLoader
 		Assert( IsFormatValidForConversion( imageFormat ) );
 
 #ifndef DX_TO_GL_ABSTRACTION
-		XGENDIANTYPE xEndian;
+		int elementSize;
 		switch ( imageFormat )
 		{
 			case IMAGE_FORMAT_BGR888:
@@ -214,7 +195,7 @@ namespace ImageLoader
 			case IMAGE_FORMAT_UVLX8888:
 			case IMAGE_FORMAT_R32F:
 			case IMAGE_FORMAT_RGBA32323232F:
-				xEndian = XGENDIAN_8IN32;
+				elementSize = 4;
 				break;
 
 			case IMAGE_FORMAT_BGR565:
@@ -231,26 +212,11 @@ namespace ImageLoader
 			case IMAGE_FORMAT_UV88:
 			case IMAGE_FORMAT_RGBA16161616F:
 			case IMAGE_FORMAT_RGBA16161616:
-				xEndian = XGENDIAN_8IN16;
+				elementSize = 2;
 				break;
 		}
 
-		int count;
-		if ( !stride )
-		{
-			stride = XGENDIANTYPE_GET_DATA_SIZE( xEndian );
-			count = nImageSize / stride;
-			XGEndianSwapMemory( pImageData, pImageData, xEndian, stride, count );
-		}
-		else
-		{
-			int nRows = nImageSize/stride;
-			for ( int i=0; i<nRows; i++ )
-			{
-				XGEndianSwapMemory( pImageData, pImageData, xEndian, XGENDIANTYPE_GET_DATA_SIZE( xEndian ), width );
-				pImageData += stride;
-			}
-		}
+		SwapImageElements( pImageData, nImageSize, width, stride, elementSize );
 #endif
 	}
 	

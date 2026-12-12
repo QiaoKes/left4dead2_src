@@ -12,6 +12,7 @@
 
 #include "../mm_framework.h"
 #include "matchmaking/left4dead/imatchext_l4d.h"
+#include "steam/isteamremotestorage.h"
 
 class CMatchExtL4D : public IMatchExtL4D
 {

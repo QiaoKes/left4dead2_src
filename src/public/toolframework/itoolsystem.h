@@ -14,15 +14,11 @@
 #include "interface.h"
 #include "materialsystem/imaterialproxy.h"
 #include "inputsystem/iinputsystem.h"
+#include "vgui/vpanelhandle.h"
 
 class KeyValues;
 struct SpatializationInfo_t;
 struct AudioState_t;
-
-namespace vgui
-{
-	typedef unsigned int VPANEL;
-}
 
 class CServerDemo;
 

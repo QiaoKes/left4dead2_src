@@ -1929,7 +1929,7 @@ void *Hunk_AllocNameAlignedClear_( int size, int alignment, const char *pHunkNam
 	Assert(IsPowerOfTwo(alignment));
 	void *pMem = Hunk_AllocName( alignment + size, pHunkName );
 	memset( pMem, 0, size + alignment );
-	pMem = (void *)( ( ( ( unsigned long )pMem ) + (alignment-1) ) & ~(alignment-1) );
+	pMem = AlignValue( pMem, alignment );
 
 	return pMem;
 }
@@ -4369,7 +4369,7 @@ public:
 		m_pShared = pBrush->brush.pShared;
 		m_count = 0;
 	}
-	bool EnumerateLeaf( int leaf, int )
+	bool EnumerateLeaf( int leaf, intp )
 	{
 		// garymcthack - need to test identity brush models
 		int flags = ( m_pShared->leafs[leaf].leafWaterDataID == -1 ) ? SURFDRAW_ABOVEWATER : SURFDRAW_UNDERWATER;
@@ -4416,7 +4416,7 @@ static void MarkBrushModelWaterSurfaces( model_t* world,
 	model_t* pTemp = host_state.worldmodel;
 	CBrushBSPIterator brushIterator( world, brush );
 	host_state.SetWorldModel( world );
-	g_pToolBSPTree->EnumerateLeavesInBox( mins, maxs, &brushIterator, (int)brush );
+	g_pToolBSPTree->EnumerateLeavesInBox( mins, maxs, &brushIterator, reinterpret_cast<intp>( brush ) );
 	brushIterator.CheckSurfaces();
 	host_state.SetWorldModel( pTemp );
 }
@@ -4819,7 +4819,7 @@ static void GetSpriteInfo( const char *pName, bool bIsAVI, bool bIsBIK, int &nWi
 #if !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 )
 	BIKMaterial_t hBIKMaterial = BIKMATERIAL_INVALID; 
 #endif
-	if ( IsPC() && bIsAVI )
+	if ( IsPC() && bIsAVI && g_pAVI )
 	{
 		hAVIMaterial = g_pAVI->CreateAVIMaterial( pName, pName, "GAME" );
 		g_pAVI->GetFrameSize( hAVIMaterial, &nWidth, &nHeight );
@@ -4830,7 +4830,7 @@ static void GetSpriteInfo( const char *pName, bool bIsAVI, bool bIsBIK, int &nWi
 		}
 	}
 #if !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 )
-	else if ( bIsBIK )
+	else if ( bIsBIK && g_pBIK )
 	{
 		hBIKMaterial = g_pBIK->CreateMaterial( pName, pName, "GAME" );
 		if (hBIKMaterial != BIKMATERIAL_INVALID )

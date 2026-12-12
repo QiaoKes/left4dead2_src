@@ -139,7 +139,7 @@ void ColorCorrectionLookup_t::AllocTexture()
 {
 	char szFilename[MAX_PATH];
 	char szShortName[MAX_PATH];
-	g_pFullFileSystem->String( (FileNameHandle_t)m_Handle, szFilename, sizeof( szFilename ) );
+	g_pFullFileSystem->String( reinterpret_cast<FileNameHandle_t>( static_cast<uintp>( m_Handle ) ), szFilename, sizeof( szFilename ) );
 	V_FileBase( szFilename, szShortName, sizeof( szShortName ) );
 
 	char szName[128];
@@ -471,9 +471,10 @@ ColorCorrectionHandle_t CColorCorrectionSystem::GetLookupHandle( const char *pNa
 {	
 	// case and slash insensitive
 	FileNameHandle_t hName = g_pFullFileSystem->FindOrAddFileName( pName );
-	COMPILE_TIME_ASSERT( sizeof( FileNameHandle_t ) == sizeof( ColorCorrectionHandle_t ) );
-
-	return (ColorCorrectionHandle_t)hName;
+	// CUtlFilenameSymbolTable packs two 16-bit indices into a pointer-sized handle.
+	const uintp value = reinterpret_cast<uintp>( hName );
+	Assert( value == static_cast<ColorCorrectionHandle_t>( value ) );
+	return static_cast<ColorCorrectionHandle_t>( value );
 }
 
 //-----------------------------------------------------------------------------

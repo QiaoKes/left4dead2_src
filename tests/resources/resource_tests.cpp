@@ -1,0 +1,258 @@
+#include <gtest/gtest.h>
+#include <array>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <vector>
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include "datacache/idatacache.h"
+#include "filesystem.h"
+#include "materialsystem/shader_vcs_version.h"
+#include "studio.h"
+#include "tier0/icommandline.h"
+#include "vpklib/packedstore.h"
+
+namespace fs = std::filesystem;
+
+static_assert(sizeof(studiohdr_t) == 408);
+static_assert(offsetof(studiohdr_t, szanimblocknameindex) == 348);
+static_assert(offsetof(studiohdr_t, numanimblocks) == 352);
+static_assert(offsetof(studiohdr_t, animblockindex) == 356);
+static_assert(offsetof(studiohdr_t, studiohdr2index) == 400);
+static_assert(sizeof(studiohdr2_t) == 256);
+static_assert(sizeof(mstudiotexture_t) == 64);
+static_assert(sizeof(mstudiomodel_t) == 148);
+static_assert(sizeof(mstudiomesh_t) == 116);
+
+TEST(StudioLayout, RuntimePointersDoNotOverwriteDiskOffsets)
+{
+    struct Model {
+        studiohdr_t header;
+        studiohdr2_t extra;
+        mstudioanimblock_t blocks[2];
+    } model{};
+    model.header.studiohdr2index = offsetof(Model, extra);
+    model.header.animblockindex = offsetof(Model, blocks);
+    model.header.numanimblocks = 2;
+    model.blocks[1].datastart = 1024;
+    model.blocks[1].dataend = 2048;
+    const auto pointer = reinterpret_cast<void*>(0x123456789abcULL);
+    model.header.SetVirtualModel(pointer);
+    model.header.SetAnimBlockModel(pointer);
+    model.header.SetVertexBase(pointer);
+    model.header.SetIndexBase(pointer);
+    EXPECT_EQ(model.header.VirtualModel(), pointer);
+    EXPECT_EQ(model.header.AnimBlockModel(), pointer);
+    EXPECT_EQ(model.header.VertexBase(), pointer);
+    EXPECT_EQ(model.header.IndexBase(), pointer);
+    ASSERT_EQ(model.header.numanimblocks, 2);
+    EXPECT_EQ(model.header.pAnimBlock(1)->datastart, 1024);
+    EXPECT_EQ(model.header.pAnimBlock(1)->dataend, 2048);
+}
+
+namespace {
+void* NoOtherSystems(const char*, int* result)
+{
+    if (result) *result = IFACE_FAILED;
+    return nullptr;
+}
+
+template<typename T>
+class AppSystemTest : public testing::Test
+{
+protected:
+    T* system = nullptr;
+    HMODULE module = nullptr;
+    bool connected = false;
+    bool initialized = false;
+
+    void Load(const wchar_t* name, const char* version)
+    {
+        CommandLine()->CreateCmdLine("resource_tests");
+        module = LoadLibraryW(name);
+        ASSERT_NE(module, nullptr) << GetLastError();
+        auto factory = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(module, "CreateInterface"));
+        ASSERT_NE(factory, nullptr);
+        system = static_cast<T*>(factory(version, nullptr));
+        ASSERT_NE(system, nullptr);
+        connected = system->Connect(NoOtherSystems);
+        ASSERT_TRUE(connected);
+        initialized = system->Init() == INIT_OK;
+        ASSERT_TRUE(initialized);
+    }
+
+    void TearDown() override
+    {
+        if (initialized) system->Shutdown();
+        if (connected) system->Disconnect();
+        if (module) FreeLibrary(module);
+    }
+};
+
+class GameFiles : public AppSystemTest<IFileSystem>
+{
+protected:
+    fs::path temporary;
+    std::vector<std::string> mounts;
+    std::string searchPath;
+
+    void SetUp() override
+    {
+        ASSERT_NO_FATAL_FAILURE(Load(L"filesystem_stdio.dll", FILESYSTEM_INTERFACE_VERSION));
+        g_pFullFileSystem = system;
+        auto temp = fs::temp_directory_path() /
+            ("source-vpk-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
+        ASSERT_TRUE(fs::create_directory(temp));
+        temporary = temp;
+    }
+
+    void TearDown() override
+    {
+        for (const auto& path : mounts) system->RemoveVPKFile(path.c_str());
+        if (!searchPath.empty()) system->RemoveSearchPath(searchPath.c_str(), "GAME");
+        g_pFullFileSystem = nullptr;
+        AppSystemTest::TearDown();
+        if (!temporary.empty()) {
+            for (const auto* name : {"base_dir.vpk", "addon_dir.vpk"}) fs::remove(temporary / name);
+            EXPECT_TRUE(fs::remove(temporary));
+        }
+    }
+
+    void Mount(const fs::path& path, SearchPathAdd_t order = PATH_ADD_TO_TAIL)
+    {
+        mounts.push_back(path.string());
+        system->AddVPKFile(mounts.back().c_str(), order);
+    }
+
+    void MakePack(const char* name, std::string payload)
+    {
+        const auto path = (temporary / name).string();
+        CPackedStore store(path.c_str(), system);
+        ASSERT_EQ(store.AddFile("scripts/override.txt", 1, 4, payload.data(),
+                                static_cast<uint32>(payload.size()), false), EPADD_NEWFILE);
+        store.Write();
+    }
+
+    std::string Read(const char* name, int size, int offset = 0)
+    {
+        auto file = system->Open(name, "rb", "GAME");
+        if (!file) return {};
+        if (offset) system->Seek(file, offset, FILESYSTEM_SEEK_HEAD);
+        std::string result(size, '\0');
+        const int count = system->Read(result.data(), size, file);
+        system->Close(file);
+        if (count < 0) return {};
+        result.resize(count);
+        return result;
+    }
+};
+
+TEST_F(GameFiles, VpkPrioritySeekAndUnmount)
+{
+    ASSERT_NO_FATAL_FAILURE(MakePack("base", "base content"));
+    ASSERT_NO_FATAL_FAILURE(MakePack("addon", "addon content"));
+    Mount(temporary / "base");
+    Mount(temporary / "addon");
+    EXPECT_EQ(Read("scripts/override.txt", 64), "base content");
+    system->MoveOrAddVPKFile(mounts[1].c_str(), PATH_ADD_TO_HEAD);
+    EXPECT_EQ(Read("scripts/override.txt", 64), "addon content");
+    EXPECT_EQ(Read("scripts/override.txt", 6, 2), "don co");
+    system->RemoveVPKFile(mounts[1].c_str());
+    EXPECT_EQ(Read("scripts/override.txt", 64), "base content");
+    system->RemoveVPKFile(mounts[0].c_str());
+    EXPECT_FALSE(system->FileExists("scripts/override.txt", "GAME"));
+}
+
+TEST_F(GameFiles, InstalledHotelMapAndPackedModel)
+{
+    const char* content = std::getenv("L4D2_CONTENT");
+    if (!content || !*content) GTEST_SKIP() << "Set L4D2_CONTENT to the original left4dead2 content folder";
+    searchPath = content;
+    system->AddSearchPath(content, "GAME");
+    EXPECT_EQ(Read("maps/c1m1_hotel.bsp", 4), "VBSP");
+    Mount(fs::path(content) / "pak01");
+    EXPECT_EQ(Read("models/props_foliage/mall_big_plant01_dirt.mdl", 4), "IDST");
+    EXPECT_EQ(Read("materials/cs_italy/ironmetal01.vtf", 4), std::string("VTF\0", 4));
+}
+
+TEST_F(GameFiles, InstalledDx9ShaderHeaders)
+{
+    const char* content = std::getenv("L4D2_CONTENT");
+    if (!content || !*content) GTEST_SKIP() << "Set L4D2_CONTENT to check the installed DX9 shader cache";
+    searchPath = (fs::path(content) / ".." / "hl2").lexically_normal().string();
+    system->AddSearchPath(searchPath.c_str(), "GAME");
+    for (const auto* file : {"shaders/fxc/infected_ps30.vcs", "shaders/fxc/lightmappedgeneric_vs30.vcs",
+                             "shaders/fxc/engine_post_ps20b.vcs"}) {
+        SCOPED_TRACE(file);
+        ShaderHeader_t header{};
+        const auto bytes = Read(file, sizeof(header));
+        ASSERT_EQ(bytes.size(), sizeof(header));
+        std::memcpy(&header, bytes.data(), sizeof(header));
+        EXPECT_GE(header.m_nVersion, 4);
+        EXPECT_LE(header.m_nVersion, SHADER_VCS_VERSION_NUMBER);
+        EXPECT_GT(header.m_nDynamicCombos, 0);
+        EXPECT_GE(header.m_nTotalCombos, header.m_nDynamicCombos);
+    }
+}
+
+class DataCache : public AppSystemTest<IDataCache>, public CDefaultDataCacheClient
+{
+protected:
+    IDataCacheSection* section = nullptr;
+    std::vector<DataCacheClientID_t> discarded;
+    std::array<int, 2> values{42, 57};
+
+    bool HandleCacheNotification(const DataCacheNotification_t& notice) override
+    {
+        discarded.push_back(notice.clientId);
+        return true;
+    }
+
+    void SetUp() override
+    {
+        ASSERT_NO_FATAL_FAILURE(Load(L"datacache.dll", DATACACHE_INTERFACE_VERSION));
+        section = system->AddSection(this, "FullWidth", DataCacheLimits_t(), true);
+        ASSERT_NE(section, nullptr);
+    }
+
+    void TearDown() override
+    {
+        if (section) {
+            if (section->IsFrameLocking()) section->EndFrameLocking();
+            system->RemoveSection(section);
+        }
+        AppSystemTest::TearDown();
+    }
+};
+
+TEST_F(DataCache, DistinctHighWordsAndFrameLocks)
+{
+    const DataCacheClientID_t ids[] = {0x100000001ULL, 0x200000001ULL};
+    DataCacheHandle_t handles[2]{};
+    for (int i = 0; i < 2; ++i) {
+        ASSERT_TRUE(section->Add(ids[i], &values[i], sizeof(int), &handles[i]));
+        ASSERT_NE(handles[i], DC_INVALID_HANDLE);
+    }
+    ASSERT_NE(handles[0], handles[1]);
+    EXPECT_EQ(section->Find(ids[0]), handles[0]);
+    EXPECT_EQ(section->Find(ids[1]), handles[1]);
+    ASSERT_EQ(section->BeginFrameLocking(), 1);
+    EXPECT_EQ(section->FrameLock(handles[0]), &values[0]);
+    EXPECT_EQ(section->FrameLock(handles[0]), &values[0]);
+    EXPECT_EQ(section->GetLockCount(handles[0]), 1);
+    DataCacheStatus_t status{};
+    section->GetStatus(&status);
+    EXPECT_EQ(status.nItemsLocked, 1u);
+    EXPECT_EQ(status.nBytesLocked, sizeof(int));
+    section->Flush();
+    ASSERT_EQ(discarded.size(), 1u);
+    EXPECT_EQ(discarded.front(), ids[1]);
+    EXPECT_EQ(section->Find(ids[0]), handles[0]);
+    EXPECT_EQ(section->Find(ids[1]), DC_INVALID_HANDLE);
+    section->EndFrameLocking();
+    section->Flush();
+    ASSERT_EQ(discarded.size(), 2u);
+    EXPECT_EQ(discarded.back(), ids[0]);
+}
+} // namespace

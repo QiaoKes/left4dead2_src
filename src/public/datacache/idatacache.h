@@ -35,7 +35,8 @@ class IDataCache;
 //---------------------------------------------------------
 // Unique (per section) identifier for a cache item defined by client
 //---------------------------------------------------------
-typedef uint32 DataCacheClientID_t;
+// Runtime-only keys may be native pointers. MDL and network IDs retain their own widths.
+typedef uintp DataCacheClientID_t;
 
 
 //---------------------------------------------------------
@@ -539,8 +540,9 @@ public:
 		case DC_FLUSH_DISCARD:
 		case DC_REMOVED:
 		{
-		  STORAGE_TYPE *p = (STORAGE_TYPE *)notification.clientId;
-		  p->DestroyResource();
+		  // The resource is stored independently of the client's lookup key.
+		  const STORAGE_TYPE *p = static_cast<const STORAGE_TYPE *>( notification.pItemData );
+		  const_cast<STORAGE_TYPE *>( p )->DestroyResource();
 		  return true;
 		}
 		default:

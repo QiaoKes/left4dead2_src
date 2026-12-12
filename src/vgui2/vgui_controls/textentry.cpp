@@ -1395,8 +1395,8 @@ void TextEntry::CreateEditMenu()
 
 			for ( int i = 0; i < count; ++i )
 			{
-				int id = subMenu->AddCheckableMenuItem( "SentenceMode", UnlocalizeUnicode( sentencemodes[ i ].menuname ), new KeyValues( "DoConversionModeChanged", "handle", modes[ i ].handleValue ), this );
-				if ( modes[ i ].active )
+				int id = subMenu->AddCheckableMenuItem( "SentenceMode", UnlocalizeUnicode( sentencemodes[ i ].menuname ), new KeyValues( "DoSentenceModeChanged", "handle", sentencemodes[ i ].handleValue ), this );
+				if ( sentencemodes[ i ].active )
 				{
 					subMenu->SetMenuItemChecked( id, true );
 				}

@@ -7,6 +7,8 @@
 #ifndef _SERVERMANAGER_H_
 #define _SERVERMANAGER_H_
 
+#include "steam/steamclientpublic.h"
+#include "steam/matchmakingtypes.h"
 #include "utlvector.h"
 #include "utlmap.h"
 

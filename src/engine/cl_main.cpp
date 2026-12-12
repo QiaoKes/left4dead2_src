@@ -2015,7 +2015,7 @@ void CL_StartMovie( const char *filename, int flags, int nWidth, int nHeight, fl
 	cl_movieinfo.type = flags;
 	cl_movieinfo.jpeg_quality = jpeg_quality;
 
-	if ( cl_movieinfo.DoAVI() || cl_movieinfo.DoAVISound() )
+	if ( g_pAVI && ( cl_movieinfo.DoAVI() || cl_movieinfo.DoAVISound() ) )
 	{
 // HACK:  THIS MUST MATCH snd_device.h.  Should be exposed more cleanly!!!
 #define SOUND_DMA_SPEED		44100		// hardware playback rate
@@ -2065,7 +2065,7 @@ void CL_EndMovie()
 
 	SND_MovieEnd();
 	
-	if ( cl_movieinfo.DoAVI() || cl_movieinfo.DoAVISound() )
+	if ( g_pAVI && ( cl_movieinfo.DoAVI() || cl_movieinfo.DoAVISound() ) )
 	{
 		g_pAVI->FinishAVI( g_hCurrentAVI );
 		g_hCurrentAVI = AVIHANDLE_INVALID;

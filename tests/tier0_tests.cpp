@@ -8,6 +8,15 @@
 static_assert(sizeof(void*) == 8);
 static_assert(_MSVC_LANG >= 202302L);
 
+TEST(Tier0, Amd64ReportsRequiredSimdFeatures)
+{
+    const CPUInformation* cpu = GetCPUInformation();
+    ASSERT_NE(cpu, nullptr);
+    EXPECT_TRUE(cpu->m_bSSE);
+    EXPECT_TRUE(cpu->m_bSSE2);
+    EXPECT_STRNE(cpu->m_szProcessorID, "Generic_x86");
+}
+
 TEST(Tier0, AlignmentPreservesHighBits)
 {
     constexpr uintptr_t address = 0x100000001ULL;

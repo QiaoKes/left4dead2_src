@@ -61,7 +61,7 @@ WHANDLE Sys_FindWindow(const char *className, const char *windowName)
 	return (WHANDLE)::FindWindow(className, windowName);
 }
 
-void Sys_EnumWindows(void *callbackFunction, int lparam)
+void Sys_EnumWindows(void *callbackFunction, intptr_t lparam)
 {
 	::EnumWindows((WNDENUMPROC)callbackFunction, lparam);
 }
@@ -161,7 +161,7 @@ unsigned int Sys_WaitForSingleObject(WHANDLE mutexHandle, int milliseconds)
 	return SYS_WAIT_ABANDONED;
 }
 
-void Sys_EnumWindows(void *callbackFunction, int lparam)
+void Sys_EnumWindows(void *callbackFunction, intptr_t lparam)
 {
 	Assert( !"Implement me" );
 }

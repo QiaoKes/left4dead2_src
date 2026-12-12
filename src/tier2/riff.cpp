@@ -24,31 +24,31 @@
 class StdIOReadBinary : public IFileReadBinary
 {
 public:
-	int open( const char *pFileName )
+	RiffFileHandle_t open( const char *pFileName )
 	{
-		return (int)fopen( pFileName, "rb" );
+		return reinterpret_cast<RiffFileHandle_t>( fopen( pFileName, "rb" ) );
 	}
 
-	int read( void *pOutput, int size, int file )
+	int read( void *pOutput, int size, RiffFileHandle_t file )
 	{
-		FILE *fp = (FILE *)file;
+		FILE *fp = reinterpret_cast<FILE *>( file );
 
 		return fread( pOutput, size, 1, fp );
 	}
 
-	void seek( int file, int pos )
+	void seek( RiffFileHandle_t file, int pos )
 	{
-		fseek( (FILE *)file, pos, SEEK_SET );
+		fseek( reinterpret_cast<FILE *>( file ), pos, SEEK_SET );
 	}
 
-	unsigned int tell( int file )
+	unsigned int tell( RiffFileHandle_t file )
 	{
-		return ftell( (FILE *)file );
+		return ftell( reinterpret_cast<FILE *>( file ) );
 	}
 
-	unsigned int size( int file )
+	unsigned int size( RiffFileHandle_t file )
 	{
-		FILE *fp = (FILE *)file;
+		FILE *fp = reinterpret_cast<FILE *>( file );
 		if ( !fp )
 			return 0;
 
@@ -60,9 +60,9 @@ public:
 		return size;
 	}
 
-	void close( int file )
+	void close( RiffFileHandle_t file )
 	{
-		FILE *fp = (FILE *)file;
+		FILE *fp = reinterpret_cast<FILE *>( file );
 
 		fclose( fp );
 	}

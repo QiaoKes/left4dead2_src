@@ -11,6 +11,9 @@
 #define WINDOWS_LEAN_AND_MEAN
 #include <windows.h>
 #include "cputopology.h"
+#if defined(_M_X64)
+#include <intrin.h>
+#endif
 #elif defined( OSX )
 #include <sys/sysctl.h>
 #endif
@@ -34,6 +37,14 @@ static bool cpuid(unsigned long function, unsigned long& out_eax, unsigned long&
 		  "=d" (out_edx)
 		: "a" (function) 
 	);
+	return true;
+#elif defined(_M_X64)
+	int regs[4];
+	__cpuidex( regs, static_cast<int>( function ), 0 );
+	out_eax = regs[0];
+	out_ebx = regs[1];
+	out_ecx = regs[2];
+	out_edx = regs[3];
 	return true;
 #elif defined(_WIN64) || defined(_X360)
 	return false;

@@ -1020,11 +1020,19 @@ int CLocalizedStringTable::ConvertUnicodeToANSI(const wchar_t *unicode, char *an
 #endif
 }
 
-#ifdef GNUC
-#define _INTSIZEOF(n)   ((sizeof(n) + sizeof(int) - 1) & ~(sizeof(int) - 1)) 
-#endif
-
-#define va_argByIndex(ap,t,i)    ( *(t *)(ap + i * _INTSIZEOF(t)) )
+// Positional format tokens may repeat or occur out of order. Preserve the original va_list.
+static const wchar_t *StringArgByIndex( va_list argList, int index )
+{
+	va_list copy;
+	va_copy( copy, argList );
+	const wchar_t *pArg = NULL;
+	for ( int i = 0; i <= index; ++i )
+	{
+		pArg = va_arg( copy, const wchar_t * );
+	}
+	va_end( copy );
+	return pArg;
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: builds a localized formatted string
@@ -1077,10 +1085,10 @@ void CLocalizedStringTable::ConstructString(wchar_t *unicodeOutput, int unicodeB
 
 			if ( argindex < numFormatParameters )
 			{
-				wchar_t *param = NULL;
+				const wchar_t *param = NULL;
 				if ( IsPC() )
 				{
-					param = va_argByIndex( argList, wchar_t *, argindex );
+					param = StringArgByIndex( argList, argindex );
 				}
 				else
 				{
@@ -1093,13 +1101,14 @@ void CLocalizedStringTable::ConstructString(wchar_t *unicodeOutput, int unicodeB
 				{
 					Assert( !("CLocalizedStringTable::ConstructString - Found a %s# escape sequence who's index was more than the number of args.") );
 					*outputPos = '\0';
+					return;
 				}
 				
 
 				int paramSize = wcslen(param);
-				if (paramSize > unicodeBufferSize)
+				if (paramSize >= unicodeBufferSize)
 				{
-					paramSize = unicodeBufferSize;
+					paramSize = unicodeBufferSize - 1;
 				}
 
 				wcsncpy(outputPos, param, paramSize);

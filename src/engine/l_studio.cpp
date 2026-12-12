@@ -40,7 +40,7 @@
 #include "datacache/idatacache.h"
 #include "materialsystem/materialsystem_config.h"
 #include "ihammer.h"
-#if defined( _WIN32 ) && !defined( _X360 )
+#if defined( _M_IX86 ) || defined( _M_X64 )
 #include <xmmintrin.h>
 #endif
 #include "staticpropmgr.h"
@@ -900,7 +900,7 @@ public:
 
 	inline vertexFileHeader_t *CacheVertexData() 
 	{
-		return g_pMDLCache->GetVertexData( VoidPtrToMDLHandle( m_pStudioHdr->virtualModel ) );
+		return g_pMDLCache->GetVertexData( VoidPtrToMDLHandle( m_pStudioHdr->VirtualModel() ) );
 	}
 
 	bool Init();
@@ -4404,7 +4404,7 @@ bool CModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanc
 	if ( !bDebugColor )
 	{
 		// vertexes must be available for lighting calculation
-		vertexFileHeader_t *pVertexHdr = g_pMDLCache->GetVertexData( (MDLHandle_t)(int)pStudioHdr->virtualModel&0xffff );
+		vertexFileHeader_t *pVertexHdr = g_pMDLCache->GetVertexData( VoidPtrToMDLHandle( pStudioHdr->VirtualModel() ) );
 		if ( !pVertexHdr )
 		{
 			// data not available yet

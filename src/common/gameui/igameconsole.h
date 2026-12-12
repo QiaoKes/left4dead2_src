@@ -6,6 +6,8 @@
 
 #ifndef IGAMECONSOLE_H
 #define IGAMECONSOLE_H
+
+#include "vgui/vpanelhandle.h"
 #ifdef _WIN32
 #pragma once
 #endif
@@ -33,7 +35,7 @@ public:
 	// return true if the console has focus
 	virtual bool IsConsoleVisible() = 0;
 
-	virtual void SetParent( int parent ) = 0;
+	virtual void SetParent( vgui::VPANEL parent ) = 0;
 };
 
 #define GAMECONSOLE_INTERFACE_VERSION "GameConsole004"

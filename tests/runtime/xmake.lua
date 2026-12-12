@@ -1,0 +1,8 @@
+target("runtime_tests")
+    set_kind("binary")
+    add_packages("gtest")
+    add_deps("game_runtime", {inherit = false})
+    add_files("runtime_tests.cpp")
+    add_ldflags("/SUBSYSTEM:CONSOLE", {force = true})
+    add_tests("default")
+target_end()

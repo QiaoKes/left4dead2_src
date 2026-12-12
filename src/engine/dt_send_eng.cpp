@@ -21,6 +21,10 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
 
+#ifdef GetProp
+#undef GetProp
+#endif
+
 extern int host_framecount;
 CRC32_t SendTable_ComputeCRC();
 

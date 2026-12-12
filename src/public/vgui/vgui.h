@@ -12,6 +12,8 @@
 #pragma once
 #endif
 
+#include "vgui/vpanelhandle.h"
+
 #define null 0L
 
 #ifndef NULL
@@ -47,10 +49,6 @@ typedef unsigned short wchar_t;
 
 namespace vgui
 {
-// handle to an internal vgui panel
-// this is the only handle to a panel that is valid across dll boundaries
-typedef unsigned int VPANEL;
-
 // handles to vgui objects
 // NULL values signify an invalid value
 typedef unsigned long HScheme;

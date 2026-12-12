@@ -33,22 +33,22 @@ class CFSIOReadBinary : public IFileReadBinary
 {
 public:
 	// inherited from IFileReadBinary
-	virtual int open( const char *pFileName );
-	virtual int read( void *pOutput, int size, int file );
-	virtual void seek( int file, int pos );
-	virtual unsigned int tell( int file );
-	virtual unsigned int size( int file );
-	virtual void close( int file );
+	virtual RiffFileHandle_t open( const char *pFileName );
+	virtual int read( void *pOutput, int size, RiffFileHandle_t file );
+	virtual void seek( RiffFileHandle_t file, int pos );
+	virtual unsigned int tell( RiffFileHandle_t file );
+	virtual unsigned int size( RiffFileHandle_t file );
+	virtual void close( RiffFileHandle_t file );
 };
 
 class CFSIOWriteBinary : public IFileWriteBinary
 {
 public:
-	virtual int create( const char *pFileName );
-	virtual int write( void *pData, int size, int file );
-	virtual void close( int file );
-	virtual void seek( int file, int pos );
-	virtual unsigned int tell( int file );
+	virtual RiffFileHandle_t create( const char *pFileName );
+	virtual int write( void *pData, int size, RiffFileHandle_t file );
+	virtual void close( RiffFileHandle_t file );
+	virtual void seek( RiffFileHandle_t file, int pos );
+	virtual unsigned int tell( RiffFileHandle_t file );
 };
 
 
@@ -65,79 +65,79 @@ IFileWriteBinary *g_pFSIOWriteBinary = &s_FSIoOut;
 //-----------------------------------------------------------------------------
 // RIFF reader that use the file system
 //-----------------------------------------------------------------------------
-int CFSIOReadBinary::open( const char *pFileName )
+RiffFileHandle_t CFSIOReadBinary::open( const char *pFileName )
 {
-	return (int)g_pFullFileSystem->Open( pFileName, "rb" );
+	return reinterpret_cast<RiffFileHandle_t>( g_pFullFileSystem->Open( pFileName, "rb" ) );
 }
 
-int CFSIOReadBinary::read( void *pOutput, int size, int file )
+int CFSIOReadBinary::read( void *pOutput, int size, RiffFileHandle_t file )
 {
 	if ( !file )
 		return 0;
 
-	return g_pFullFileSystem->Read( pOutput, size, (FileHandle_t)file );
+	return g_pFullFileSystem->Read( pOutput, size, reinterpret_cast<FileHandle_t>( file ) );
 }
 
-void CFSIOReadBinary::seek( int file, int pos )
+void CFSIOReadBinary::seek( RiffFileHandle_t file, int pos )
 {
 	if ( !file )
 		return;
 
-	g_pFullFileSystem->Seek( (FileHandle_t)file, pos, FILESYSTEM_SEEK_HEAD );
+	g_pFullFileSystem->Seek( reinterpret_cast<FileHandle_t>( file ), pos, FILESYSTEM_SEEK_HEAD );
 }
 
-unsigned int CFSIOReadBinary::tell( int file )
+unsigned int CFSIOReadBinary::tell( RiffFileHandle_t file )
 {
 	if ( !file )
 		return 0;
 
-	return g_pFullFileSystem->Tell( (FileHandle_t)file );
+	return g_pFullFileSystem->Tell( reinterpret_cast<FileHandle_t>( file ) );
 }
 
-unsigned int CFSIOReadBinary::size( int file )
+unsigned int CFSIOReadBinary::size( RiffFileHandle_t file )
 {
 	if ( !file )
 		return 0;
 
-	return g_pFullFileSystem->Size( (FileHandle_t)file );
+	return g_pFullFileSystem->Size( reinterpret_cast<FileHandle_t>( file ) );
 }
 
-void CFSIOReadBinary::close( int file )
+void CFSIOReadBinary::close( RiffFileHandle_t file )
 {
 	if ( !file )
 		return;
 
-	g_pFullFileSystem->Close( (FileHandle_t)file );
+	g_pFullFileSystem->Close( reinterpret_cast<FileHandle_t>( file ) );
 }
 
 
 //-----------------------------------------------------------------------------
 // RIFF writer that use the file system
 //-----------------------------------------------------------------------------
-int CFSIOWriteBinary::create( const char *pFileName )
+RiffFileHandle_t CFSIOWriteBinary::create( const char *pFileName )
 {
 	g_pFullFileSystem->SetFileWritable( pFileName, true );
-	return (int)g_pFullFileSystem->Open( pFileName, "wb" );
+	return reinterpret_cast<RiffFileHandle_t>( g_pFullFileSystem->Open( pFileName, "wb" ) );
 }
 
-int CFSIOWriteBinary::write( void *pData, int size, int file )
+int CFSIOWriteBinary::write( void *pData, int size, RiffFileHandle_t file )
 {
-	return g_pFullFileSystem->Write( pData, size, (FileHandle_t)file );
+	return g_pFullFileSystem->Write( pData, size, reinterpret_cast<FileHandle_t>( file ) );
 }
 
-void CFSIOWriteBinary::close( int file )
+void CFSIOWriteBinary::close( RiffFileHandle_t file )
 {
-	g_pFullFileSystem->Close( (FileHandle_t)file );
+	g_pFullFileSystem->Close( reinterpret_cast<FileHandle_t>( file ) );
 }
 
-void CFSIOWriteBinary::seek( int file, int pos )
+void CFSIOWriteBinary::seek( RiffFileHandle_t file, int pos )
 {
-	g_pFullFileSystem->Seek( (FileHandle_t)file, pos, FILESYSTEM_SEEK_HEAD );
+	g_pFullFileSystem->Seek( reinterpret_cast<FileHandle_t>( file ), pos, FILESYSTEM_SEEK_HEAD );
 }
 
-unsigned int CFSIOWriteBinary::tell( int file )
+unsigned int CFSIOWriteBinary::tell( RiffFileHandle_t file )
 {
-	return g_pFullFileSystem->Tell( (FileHandle_t)file );
+	return g_pFullFileSystem->Tell( reinterpret_cast<FileHandle_t>( file ) );
 }
 
 

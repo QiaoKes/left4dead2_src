@@ -20,6 +20,15 @@
 #undef GetClassName
 #endif
 
+// dmxelement.h pulls in windows.h after ipanel.h dropped the alias, so VPanel's
+// own SendMessage/PostMessage declarations would otherwise be renamed to the A/W forms.
+#ifdef SendMessage
+#undef SendMessage
+#endif
+#ifdef PostMessage
+#undef PostMessage
+#endif
+
 //-----------------------------------------------------------------------------
 // Forward declarations
 //-----------------------------------------------------------------------------

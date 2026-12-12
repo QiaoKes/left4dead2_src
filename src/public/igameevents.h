@@ -22,6 +22,10 @@
 #define INTERFACEVERSION_GAMEEVENTSMANAGER2	"GAMEEVENTSMANAGER002"	// new game event manager,
 
 #include "tier1/bitbuf.h"
+
+#ifdef CreateEvent
+#undef CreateEvent
+#endif
 //-----------------------------------------------------------------------------
 // Purpose: Engine interface into global game event management
 //-----------------------------------------------------------------------------

@@ -444,9 +444,9 @@ class DispatchResponseToSurvivors
 {
 	CTerrorPlayer *m_ignoredPlayer;
 public:
-	DispatchResponseToSurvivors( const char *concept, const char *modifiers = NULL, CTerrorPlayer *playerToIgnore = NULL )
+	DispatchResponseToSurvivors( const char *speechConcept, const char *modifiers = NULL, CTerrorPlayer *playerToIgnore = NULL )
 	{
-		m_concept = concept;
+		m_concept = speechConcept;
 		m_modifiers = modifiers;
 		m_ignoredPlayer = playerToIgnore;
 	}
@@ -464,9 +464,9 @@ class DispatchResponseToSurvivorsWithVisibility
 {
 	CTerrorPlayer *m_ignoredPlayer;
 public:
-	DispatchResponseToSurvivorsWithVisibility( const char *concept, const char *modifiers = NULL, CTerrorPlayer *playerToIgnore = NULL )
+	DispatchResponseToSurvivorsWithVisibility( const char *speechConcept, const char *modifiers = NULL, CTerrorPlayer *playerToIgnore = NULL )
 	{
-		m_concept = concept;
+		m_concept = speechConcept;
 		m_modifiers = modifiers;
 		m_ignoredPlayer = playerToIgnore;
 	}

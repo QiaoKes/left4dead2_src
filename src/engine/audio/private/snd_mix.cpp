@@ -1899,7 +1899,7 @@ public:
 	{
 		int m_channelNum;
 		int m_vol; // max volume of sound. -1 means "do not cull, ever, do not even do the math"
-		unsigned int m_nameHash; // a unique id for a sound file
+		const CSfxTable *m_pSound;
 	};
 protected:
 	sChannelVolData m_channelInfo[MAX_CHANNELS];
@@ -1931,12 +1931,12 @@ void CChannelCullList::Initialize( CChannelList &list )
 		{
 			m_channelInfo[i].m_vol = ChannelLoudestCurVolume(ch);
 			AssertMsg(m_channelInfo[i].m_vol >= 0, "Sound channel has a negative volume?");
-			m_channelInfo[i].m_nameHash = (unsigned int) ch->sfx;
+			m_channelInfo[i].m_pSound = ch->sfx;
 		}
 		else
 		{
 			m_channelInfo[i].m_vol = -1;
-			m_channelInfo[i].m_nameHash = NULL; // doesn't matter
+			m_channelInfo[i].m_pSound = NULL; // doesn't matter
 		}
 	}
 
@@ -1962,11 +1962,11 @@ void CChannelCullList::Initialize( CChannelList &list )
 		// for each sound, determine where it ranks in loudness
 		int howManyLouder = 0;
 		for ( int j = 0 ;
-			 m_channelInfo[j].m_channelNum != i && m_channelInfo[j].m_vol >= 0 && j < MAX_CHANNELS ;
+			 j < MAX_CHANNELS && m_channelInfo[j].m_channelNum != i && m_channelInfo[j].m_vol >= 0 ;
 			 ++j )
 		{
 			// j steps through the sorted list until we find ourselves:
-			if (m_channelInfo[j].m_nameHash == (unsigned int)(ch->sfx))
+			if (m_channelInfo[j].m_pSound == ch->sfx)
 			{
 				// that's another channel playing this sound but louder than me
 				++howManyLouder;
@@ -4229,7 +4229,7 @@ void SND_RecordBuffer( void )
 		WaveAppendTmpFile( cl_movieinfo.moviename, tmp, 16, snd_linear_count );
 	}
 
-	if ( cl_movieinfo.DoAVISound() )
+	if ( g_pAVI && cl_movieinfo.DoAVISound() )
 	{
 		g_pAVI->AppendMovieSound( g_hCurrentAVI, tmp, bufferSize );
 	}

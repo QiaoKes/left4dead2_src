@@ -1194,7 +1194,7 @@ public:
 #ifdef GNUC
 		COMPILE_TIME_ASSERT( sizeof(func) == 8 );
 #else
-		COMPILE_TIME_ASSERT( sizeof(func) == 4 );
+		COMPILE_TIME_ASSERT( sizeof(func) == sizeof(void*) );
 #endif
 		m_pfnTouch = func; 
 		FunctionCheck( *(reinterpret_cast<void **>(&m_pfnTouch)), name ); 
@@ -1205,7 +1205,7 @@ public:
 #ifdef GNUC
 		COMPILE_TIME_ASSERT( sizeof(func) == 8 );
 #else
-		COMPILE_TIME_ASSERT( sizeof(func) == 4 );
+		COMPILE_TIME_ASSERT( sizeof(func) == sizeof(void*) );
 #endif
 		m_pfnUse = func; 
 		FunctionCheck( *(reinterpret_cast<void **>(&m_pfnUse)), name ); 
@@ -1216,7 +1216,7 @@ public:
 #ifdef GNUC
 		COMPILE_TIME_ASSERT( sizeof(func) == 8 );
 #else
-		COMPILE_TIME_ASSERT( sizeof(func) == 4 );
+		COMPILE_TIME_ASSERT( sizeof(func) == sizeof(void*) );
 #endif
 		m_pfnBlocked = func; 
 		FunctionCheck( *(reinterpret_cast<void **>(&m_pfnBlocked)), name ); 

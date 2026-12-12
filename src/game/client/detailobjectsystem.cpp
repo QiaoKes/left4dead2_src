@@ -2170,8 +2170,8 @@ int CDetailObjectSystem::SortSpritesBackToFront( int nLeaf, const Vector &viewOr
 #define MANTISSA_LSB_OFFSET 0
 #endif
 
-static fltx4 Four_MagicNumbers={ MAGIC_NUMBER, MAGIC_NUMBER, MAGIC_NUMBER, MAGIC_NUMBER };
-static fltx4 Four_255s={ 255.0, 255.0, 255.0, 255.0 };
+static fltx4 Four_MagicNumbers = ReplicateX4( MAGIC_NUMBER );
+static fltx4 Four_255s = ReplicateX4( 255.0f );
 
 static ALIGN16 int32 And255Mask[4]= {0xff,0xff,0xff,0xff};
 #define PIXMASK ( * ( reinterpret_cast< fltx4 *>( &And255Mask ) ) )
@@ -2247,11 +2247,8 @@ int CDetailObjectSystem::BuildOutSortedSprites( CFastDetailLeafSpriteList *pData
 			vecPos0 += vecDy;
 			pQuadBufferOut->m_Coords[3] = vecPos0;
 
-			fltx4 fetch4 = *( ( fltx4 *) ( &pSprites->m_pSpriteDefs[0] ) );
-			*( (fltx4 *) ( & ( pQuadBufferOut->m_pSpriteDefs[0] ) ) ) = fetch4;
-
-			fetch4 = *( ( fltx4 *) ( &pSprites->m_RGBColor[0][0] ) );
-			*( (fltx4 *) ( & ( pQuadBufferOut->m_RGBColor[0][0] ) ) ) = fetch4;
+			Q_memcpy( pQuadBufferOut->m_pSpriteDefs, pSprites->m_pSpriteDefs, sizeof( pQuadBufferOut->m_pSpriteDefs ) );
+			Q_memcpy( pQuadBufferOut->m_RGBColor, pSprites->m_RGBColor, sizeof( pQuadBufferOut->m_RGBColor ) );
 
 			//!! bug!! store distance
 			// !! speed!! simd?
@@ -2383,37 +2380,35 @@ void CDetailObjectSystem::RenderFastSprites( const DistanceFadeInfo_t &info, con
 					FastSpriteQuadBuildoutBufferNonSIMDView_t const *pquad = pQuadBuffer+nSIMDIdx;
 					const Vector4D &vNormal = pquad->m_Normal;
 
-					// voodoo - since everything is in 4s, offset structure pointer by a couple of floats to handle sub-index
-					pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (int) ( pquad ) )+ ( nSubIdx << 2 ) );
-					uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( pquad->m_Alpha );
+					uint8 const *pColorsCasted = reinterpret_cast<uint8 const *>( &pquad->m_Alpha[nSubIdx] );
 
 					uint8 color[4];
-					color[0] = pquad->m_RGBColor[0][0];
-					color[1] = pquad->m_RGBColor[0][1];
-					color[2] = pquad->m_RGBColor[0][2];
+					color[0] = pquad->m_RGBColor[nSubIdx][0];
+					color[1] = pquad->m_RGBColor[nSubIdx][1];
+					color[2] = pquad->m_RGBColor[nSubIdx][2];
 					color[3] = pColorsCasted[MANTISSA_LSB_OFFSET];
 
-					DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[0];
+					DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[nSubIdx];
 
-					meshBuilder.Position3f( pquad->m_flX0[0], pquad->m_flY0[0], pquad->m_flZ0[0] );
+					meshBuilder.Position3f( pquad->m_flX0[nSubIdx], pquad->m_flY0[nSubIdx], pquad->m_flZ0[nSubIdx] );
 					meshBuilder.Color4ubv( color );
 					meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexLR.y );
 					meshBuilder.Normal3fv( vNormal.Base() );
 					meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
 
-					meshBuilder.Position3f( pquad->m_flX1[0], pquad->m_flY1[0], pquad->m_flZ1[0] );
+					meshBuilder.Position3f( pquad->m_flX1[nSubIdx], pquad->m_flY1[nSubIdx], pquad->m_flZ1[nSubIdx] );
 					meshBuilder.Color4ubv( color );
 					meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexUL.y );
 					meshBuilder.Normal3fv( vNormal.Base() );
 					meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
 
-					meshBuilder.Position3f( pquad->m_flX2[0], pquad->m_flY2[0], pquad->m_flZ2[0] );
+					meshBuilder.Position3f( pquad->m_flX2[nSubIdx], pquad->m_flY2[nSubIdx], pquad->m_flZ2[nSubIdx] );
 					meshBuilder.Color4ubv( color );
 					meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexUL.y );
 					meshBuilder.Normal3fv( vNormal.Base() );
 					meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
 
-					meshBuilder.Position3f( pquad->m_flX3[0], pquad->m_flY3[0], pquad->m_flZ3[0] );
+					meshBuilder.Position3f( pquad->m_flX3[nSubIdx], pquad->m_flY3[nSubIdx], pquad->m_flZ3[nSubIdx] );
 					meshBuilder.Color4ubv( color );
 					meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexLR.y );
 					meshBuilder.Normal3fv( vNormal.Base() );
@@ -2645,37 +2640,35 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 
 			const Vector4D &vNormal = pquad->m_Normal;
 
-			// voodoo - since everything is in 4s, offset structure pointer by a couple of floats to handle sub-index
-			pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (int) ( pquad ) )+ ( nSubIdx << 2 ) );
-			uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( pquad->m_Alpha );
+			uint8 const *pColorsCasted = reinterpret_cast<uint8 const *>( &pquad->m_Alpha[nSubIdx] );
 
 			uint8 color[4];
-			color[0] = pquad->m_RGBColor[0][0];
-			color[1] = pquad->m_RGBColor[0][1];
-			color[2] = pquad->m_RGBColor[0][2];
+			color[0] = pquad->m_RGBColor[nSubIdx][0];
+			color[1] = pquad->m_RGBColor[nSubIdx][1];
+			color[2] = pquad->m_RGBColor[nSubIdx][2];
 			color[3] = pColorsCasted[MANTISSA_LSB_OFFSET];
 
-			DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[0];
+			DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[nSubIdx];
 
-			meshBuilder.Position3f( pquad->m_flX0[0], pquad->m_flY0[0], pquad->m_flZ0[0] );
+			meshBuilder.Position3f( pquad->m_flX0[nSubIdx], pquad->m_flY0[nSubIdx], pquad->m_flZ0[nSubIdx] );
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexLR.y );
 			meshBuilder.Normal3fv( vNormal.Base() );
 			meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
 
-			meshBuilder.Position3f( pquad->m_flX1[0], pquad->m_flY1[0], pquad->m_flZ1[0] );
+			meshBuilder.Position3f( pquad->m_flX1[nSubIdx], pquad->m_flY1[nSubIdx], pquad->m_flZ1[nSubIdx] );
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexUL.y );
 			meshBuilder.Normal3fv( vNormal.Base() );
 			meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
 
-			meshBuilder.Position3f( pquad->m_flX2[0], pquad->m_flY2[0], pquad->m_flZ2[0] );
+			meshBuilder.Position3f( pquad->m_flX2[nSubIdx], pquad->m_flY2[nSubIdx], pquad->m_flZ2[nSubIdx] );
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexUL.y );
 			meshBuilder.Normal3fv( vNormal.Base() );
 			meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
 
-			meshBuilder.Position3f( pquad->m_flX3[0], pquad->m_flY3[0], pquad->m_flZ3[0] );
+			meshBuilder.Position3f( pquad->m_flX3[nSubIdx], pquad->m_flY3[nSubIdx], pquad->m_flZ3[nSubIdx] );
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexLR.y );
 			meshBuilder.Normal3fv( vNormal.Base() );

@@ -192,13 +192,13 @@ bool Vocalizer::TryToWarnAboutSpecial( CBaseCombatCharacter *threat )
 			SpecialSpottedScan scan( threatClass, threat->GetSpawnID() );
 			ForEachTerrorPlayer( scan );
 
-			const char *concept = scan.IsAlreadySpotted() ? "PlayerAlsoWarnSpecial" : "PlayerWarnSpecial";
+			const char *speechConcept = scan.IsAlreadySpotted() ? "PlayerAlsoWarnSpecial" : "PlayerWarnSpecial";
 
 			char context[256];
 			V_snprintf( context, 256, "SpecialType:%s", UncommonGenderToString( infected->GetGender() ) );
 
 			// if we're teaching the player about this special, don't announce it
-			if ( Say( concept, SPEECH_PRIORITY_NORMAL, context ) )
+			if ( Say( speechConcept, SPEECH_PRIORITY_NORMAL, context ) )
 			{
 				m_specialSpottedTimer[ threatClass ].Start();
 				m_specialSpottedSpawnID[ threatClass ] = threat->GetSpawnID();
@@ -219,13 +219,13 @@ bool Vocalizer::TryToWarnAboutSpecial( CBaseCombatCharacter *threat )
 		SpecialSpottedScan scan( threatClass, threat->GetSpawnID() );
 		ForEachTerrorPlayer( scan );
 
-		const char *concept = scan.IsAlreadySpotted() ? "PlayerAlsoWarnSpecial" : "PlayerWarnSpecial";
+		const char *speechConcept = scan.IsAlreadySpotted() ? "PlayerAlsoWarnSpecial" : "PlayerWarnSpecial";
 
 		char context[256];
 		V_snprintf( context, 256, "SpecialType:%s", ZombieClassName( threatClass ) );
 
 		// if we're teaching the player about this special, don't announce it
-		if ( TheTutor().GiveBossInfectedLesson( threatClass, threat ) || Say( concept, SPEECH_PRIORITY_NORMAL, context ) )
+		if ( TheTutor().GiveBossInfectedLesson( threatClass, threat ) || Say( speechConcept, SPEECH_PRIORITY_NORMAL, context ) )
 		{
 			m_specialSpottedTimer[ threatClass ].Start();
 			m_specialSpottedSpawnID[ threatClass ] = threat->GetSpawnID();
@@ -500,14 +500,14 @@ void Vocalizer::Update( void ) RESTRICT
 	if ( !m_hasSaidScenarioJoin )
 	{
 		// To say lines like "Man, we'll never make it to the hospital." and "Okay, let's go die."
-		const char *concept = "ScenarioJoin";
+		const char *speechConcept = "ScenarioJoin";
 		if ( GetGlobalTeam( TEAM_SURVIVOR ) && GetGlobalTeam( TEAM_SURVIVOR )->GetNumPlayers() == NUM_SURVIVOR_CHARACTERS )
-			concept = "ScenarioJoinLast";// I am the last survivor in
+			speechConcept = "ScenarioJoinLast";// I am the last survivor in
 
 		const char *originalMapName = TheDirector->GetOriginalMapName();
 		CFmtStrN<64> tmpStr( "ScenarioName:%s", originalMapName );
 
-		Say( concept, SPEECH_PRIORITY_NORMAL, tmpStr.Access() );
+		Say( speechConcept, SPEECH_PRIORITY_NORMAL, tmpStr.Access() );
 		m_hasSaidScenarioJoin = true; // don't keep retrying if there is no response
 	}
 

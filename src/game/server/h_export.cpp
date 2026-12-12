@@ -27,12 +27,7 @@ HMODULE win32DLLHandle;
 // Required DLL entry point
 BOOL WINAPI DllMain( HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved )
 {
-	// ensure data sizes are stable
-	if ( sizeof(inputfunc_t) != sizeof(int) )
-	{
-		Assert( sizeof(inputfunc_t) == sizeof(int) );
-		return FALSE;
-	}
+	static_assert( sizeof( inputfunc_t ) == sizeof( void * ), "Unexpected input handler ABI" );
 
 	if ( fdwReason == DLL_PROCESS_ATTACH )
     {

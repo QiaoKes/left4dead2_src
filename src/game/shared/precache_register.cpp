@@ -37,6 +37,7 @@ class CPrecacheHandler : public IPrecacheHandler
 {
 public:
 	void CacheResource( PrecacheResourceType_t nType, const char *pName, bool bPrecache, ResourceList_t hResourceList, int *pIndex = NULL );
+	CParticleSubTexture *CacheParticleMaterial( const char *pName, bool bPrecache );
 
 private:
 	void CacheResourceFile( const char *pFilename, bool bPrecache, ResourceList_t hResourceList );
@@ -191,6 +192,18 @@ void CPrecacheHandler::PrecachePhysicsSounds( const char *pName, bool bPrecache,
 
 
 //-----------------------------------------------------------------------------
+// Caches a legacy particle material or clears its handle on uncache.
+//-----------------------------------------------------------------------------
+CParticleSubTexture *CPrecacheHandler::CacheParticleMaterial( const char *pName, bool bPrecache )
+{
+#ifdef CLIENT_DLL
+	return bPrecache ? ParticleMgr()->GetPMaterial( pName ) : NULL;
+#else
+	return NULL;
+#endif
+}
+
+//-----------------------------------------------------------------------------
 // Caches/uncaches resources
 //-----------------------------------------------------------------------------
 void CPrecacheHandler::CacheResource( PrecacheResourceType_t nType, const char *pName, 
@@ -222,17 +235,13 @@ void CPrecacheHandler::CacheResource( PrecacheResourceType_t nType, const char *
 
 		case PARTICLE_MATERIAL:
 			{
-#ifdef CLIENT_DLL
-				// FIXME: NOTE! This is not 64-bit safe.
-				// Hopefully we can remove PARTICLE_MATERIAL soon though.
-				// It can go away once we retire the old-style particle system
-				int nIndex = (int)( ParticleMgr()->GetPMaterial( pName ) );
-#else
-				int nIndex = 0;
-#endif
+				CParticleSubTexture *pMaterial = CacheParticleMaterial( pName, bPrecache );
 				if ( pIndex )
 				{
-					*pIndex = nIndex;
+					// The legacy integer output can only represent handles on 32-bit builds.
+					Assert( sizeof( pMaterial ) == sizeof( *pIndex ) );
+					if ( sizeof( pMaterial ) == sizeof( *pIndex ) )
+						*pIndex = static_cast<int>( reinterpret_cast<intp>( pMaterial ) );
 				}
 			}
 			break;

@@ -102,14 +102,16 @@ uint32 TerrorNavArea::s_nCurrVisTestCounter = 0;
 
 int AreaSortFunc(const TerrorNavArea::AreaBindInfo *pLeft, const TerrorNavArea::AreaBindInfo *pRight)
 {
-	return ( pLeft->GetArea() - pRight->GetArea() );
+	const uintptr_t left = reinterpret_cast<uintptr_t>( pLeft->GetArea() );
+	const uintptr_t right = reinterpret_cast<uintptr_t>( pRight->GetArea() );
+	return ( left > right ) - ( left < right );
 }
 
 struct TerrorNavVisPair_t
 {
 	void SetPair( TerrorNavArea *pArea1, TerrorNavArea *pArea2 )
 	{
-		int iArea1 = (int)( pArea1 > pArea2 );
+		int iArea1 = reinterpret_cast<uintptr_t>( pArea1 ) > reinterpret_cast<uintptr_t>( pArea2 );
 		int iArea2 = ( iArea1 + 1 ) % 2;
 		pAreas[iArea1] = pArea1;
 		pAreas[iArea2] = pArea2;
@@ -130,9 +132,7 @@ public:
 
 	unsigned int operator()( const TerrorNavVisPair_t &item ) const
 	{
-		COMPILE_TIME_ASSERT( sizeof(TerrorNavArea *) == 4 );
-		int key[2] = { (int)item.pAreas[0] + item.pAreas[1]->GetID(), (int)item.pAreas[1] + item.pAreas[0]->GetID() };
-		return Hash8( key );	
+		return HashItem( item.pAreas );
 	}
 };
 
@@ -2766,35 +2766,28 @@ TerrorNavMesh::TerrorNavMesh( void )
 /**
  * CNavArea factory
  */
-static TerrorNavArea *s_pPreallocatedAreaBase;
-static TerrorNavArea *s_pNextPreallocatedArea;
-static TerrorNavArea *s_pNextPreallocatedLimit;
+// Preserve cache alignment even when pointer-sized fields grow on x64.
+static constexpr size_t kNavAreaAlignment = 128;
+static constexpr size_t kNavAreaStride = ( sizeof( TerrorNavArea ) + kNavAreaAlignment - 1 ) & ~( kNavAreaAlignment - 1 );
+static byte *s_pPreallocatedAreaBase;
+static byte *s_pNextPreallocatedArea;
+static byte *s_pNextPreallocatedLimit;
 
 void TerrorNavMesh::PreLoadAreas( int nAreas )
 {
-#ifndef _LINUX																			  // need to fix this sizeof. for now, let it compile because i need a working server.
-//	switch (0) { case 0: case (IsDebug() || ( ( sizeof(TerrorNavArea) % 128 ) == 0 )):; } // Compile time assert (even in release)
-	switch (0) { case 0: case (IsDebug() || ( sizeof(CNavAreaCriticalData) - sizeof( CFuncElevator * ) - sizeof(NavConnectVector) == 128 ) ):; } // Compile time assert (even in release)
-//	switch (0) { case 0: case (IsDebug() || ( offsetof( TerrorNavArea, m_elevator ) == 128 ) ):; } // Compile time assert (even in release)
+#if !defined( _LINUX ) && !defined( PLATFORM_64BITS )
+	static_assert( IsDebug() || sizeof( CNavAreaCriticalData ) - sizeof( CFuncElevator * ) - sizeof( NavConnectVector ) == 128 );
 #endif
-
-	if ( !IsDebug() )
+	s_pPreallocatedAreaBase = s_pNextPreallocatedArea = s_pNextPreallocatedLimit = nullptr;
+	if ( !IsDebug() && nAreas > 0 )
 	{
-		if ( sizeof(TerrorNavArea) % 128 != 0 )
+		const size_t bytes = static_cast<size_t>( nAreas ) * kNavAreaStride;
+		byte *storage = static_cast<byte *>( engine->AllocLevelStaticDataName( bytes + kNavAreaAlignment - 1, "navareas" ) );
+		if ( storage )
 		{
-#ifndef _LINUX
-			Warning( "******** Alignment of TerrorNavArea bad! ( sizeof(TerrorNavArea) %% 128 != 0 ) ******** \n" );
-			Warning( "******** If you get this message, double check the placement of all the members of CNavAreaCriticalData ******** \n" );
-			Warning( "******** Also doublecheck TerrorNavArea::m_padToCacheLine. Remove stuff from there if necessary.\n" );
-			Warning( "******** Size = %d\n", sizeof( TerrorNavArea ) );
-			DebuggerBreakIfDebugging();
-#endif
+			s_pPreallocatedAreaBase = s_pNextPreallocatedArea = AlignValue( storage, kNavAreaAlignment );
+			s_pNextPreallocatedLimit = s_pPreallocatedAreaBase + bytes;
 		}
-
-		// Before loading areas, need to get contiguous hunk allocation on a 128 byte boundary
-		byte *p = (unsigned char*)engine->AllocLevelStaticDataName( nAreas * sizeof(TerrorNavArea) + 128, "navareas" );
-		s_pPreallocatedAreaBase = s_pNextPreallocatedArea = AlignValue( (TerrorNavArea *)p, 128 );
-		s_pNextPreallocatedLimit = s_pNextPreallocatedArea + nAreas;
 	}
 	m_requiresReanalyze = false;
 }
@@ -2804,7 +2797,8 @@ CNavArea *TerrorNavMesh::CreateArea( void ) const
 {
 	if ( !IsDebug() && s_pNextPreallocatedArea < s_pNextPreallocatedLimit )
 	{
-		TerrorNavArea *pArea = s_pNextPreallocatedArea++;
+		TerrorNavArea *pArea = reinterpret_cast<TerrorNavArea *>( s_pNextPreallocatedArea );
+		s_pNextPreallocatedArea += kNavAreaStride;
 		Construct( pArea );
 		return pArea;
 	}
@@ -2824,7 +2818,9 @@ void TerrorNavMesh::DestroyArea( CNavArea *pArea ) const
 		TheNavAreas[index]->SetIndex( index );
 	}
 
-	if ( !IsDebug() && pArea >= s_pPreallocatedAreaBase && s_pPreallocatedAreaBase < s_pNextPreallocatedLimit )
+	const uintptr_t address = reinterpret_cast<uintptr_t>( static_cast<TerrorNavArea *>( pArea ) );
+	if ( !IsDebug() && address >= reinterpret_cast<uintptr_t>( s_pPreallocatedAreaBase ) &&
+		 address < reinterpret_cast<uintptr_t>( s_pNextPreallocatedLimit ) )
 	{
 		Destruct( pArea );
 	}

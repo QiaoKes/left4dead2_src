@@ -33,7 +33,7 @@
 #include <tier0/memdbgon.h>
 
 
-static char * s_LastFileLoadingFrom = "unknown"; // just needed for error messages
+static const char *s_LastFileLoadingFrom = "unknown"; // just needed for error messages
 
 // Statics for the growable string table
 int (*KeyValues::s_pfGetSymbolForString)( const char *name, bool bCreate ) = &KeyValues::GetSymbolForStringClassic;
@@ -638,7 +638,7 @@ bool KeyValues::LoadFromFile( IBaseFileSystem *filesystem, const char *resourceN
 	if ( !f )
 		return false;
 
-	s_LastFileLoadingFrom = (char*)resourceName;
+	s_LastFileLoadingFrom = resourceName;
 
 	// load file into a null-terminated buffer
 	int fileSize = filesystem->Size( f );
@@ -2389,7 +2389,10 @@ bool KeyValues::WriteAsBinary( CUtlBuffer &buffer )
 		{
 		case TYPE_NONE:
 			{
-				dat->m_pSub->WriteAsBinary( buffer );
+				if ( !dat->m_pSub )
+					buffer.PutUnsignedChar( TYPE_NUMTYPES );
+				else if ( !dat->m_pSub->WriteAsBinary( buffer ) )
+					return false;
 				break;
 			}
 		case TYPE_STRING:
@@ -2442,7 +2445,11 @@ bool KeyValues::WriteAsBinary( CUtlBuffer &buffer )
 			}
 		case TYPE_PTR:
 			{
-				buffer.PutUnsignedInt( (int)dat->m_pValue );
+				// The legacy binary format reserves exactly four bytes for this token.
+				const uintp token = reinterpret_cast<uintp>( dat->m_pValue );
+				if ( token > 0xffffffffu )
+					return false;
+				buffer.PutUnsignedInt( static_cast<unsigned int>( token ) );
 				break;
 			}
 
@@ -2547,7 +2554,7 @@ bool KeyValues::ReadAsBinary( CUtlBuffer &buffer )
 			}
 		case TYPE_PTR:
 			{
-				dat->m_pValue = (void*)buffer.GetUnsignedInt();
+				dat->m_pValue = reinterpret_cast<void *>( uintp( buffer.GetUnsignedInt() ) );
 				break;
 			}
 
@@ -2670,7 +2677,7 @@ bool KeyValues::ReadAsBinaryPooledFormat( CUtlBuffer &buffer, IBaseFileSystem *p
 
 		case TYPE_PTR:
 			{
-				dat->m_pValue = (void*)buffer.GetUnsignedInt();
+				dat->m_pValue = reinterpret_cast<void *>( uintp( buffer.GetUnsignedInt() ) );
 				break;
 			}
 

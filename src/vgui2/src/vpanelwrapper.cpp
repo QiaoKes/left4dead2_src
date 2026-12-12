@@ -17,6 +17,12 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+// windows.h maps SendMessage to SendMessageA/W. ipanel.h undefines it for itself, but a
+// later include can redefine it, which would rename the IPanel override below.
+#ifdef SendMessage
+#undef SendMessage
+#endif
+
 struct DmxElementUnpackStructure_t;
 
 using namespace vgui;

@@ -80,11 +80,14 @@ enum PrecacheResourceType_t
 //-----------------------------------------------------------------------------
 // Callback interface for handler who knows how to precache particular kinds of resources
 //-----------------------------------------------------------------------------
+class CParticleSubTexture;
+
 abstract_class IPrecacheHandler
 {
 public:
 	virtual void CacheResource( PrecacheResourceType_t nType, const char *pName, 
 		bool bPrecache, ResourceList_t hResourceList, int *pIndex = NULL ) = 0;
+	virtual CParticleSubTexture *CacheParticleMaterial( const char *pName, bool bPrecache ) = 0;
 };
 
 //-----------------------------------------------------------------------------
@@ -158,19 +161,28 @@ public:													\
 // Resource precache definitions
 // NOTE: PRECACHE_INDEX_CONDITIONAL doesn't initialize the index to 0
 // on the assumption that some other conditional will
-#ifdef _WIN64
-#error "PRECACHE_INDEX and PRECACHE_INDEX_CONDITIONAL won't work in 64 bit because the old-school particle mgr is sending ptr data types into here. Hopefully the old-school particle mgr will die before this is an issue."
-#endif
+inline void CacheResourceIndex( IPrecacheHandler *pHandler, PrecacheResourceType_t nType,
+	const char *pName, bool bPrecache, ResourceList_t hResourceList, int &nIndex )
+{
+	pHandler->CacheResource( nType, pName, bPrecache, hResourceList, &nIndex );
+}
+
+inline void CacheResourceIndex( IPrecacheHandler *pHandler, PrecacheResourceType_t nType,
+	const char *pName, bool bPrecache, ResourceList_t, CParticleSubTexture *&pMaterial )
+{
+	Assert( nType == PARTICLE_MATERIAL );
+	pMaterial = pHandler->CacheParticleMaterial( pName, bPrecache );
+}
 
 #define	PRECACHE( _type, _name )				pPrecacheHandler->CacheResource( _type, _name, bPrecache, hResourceList, NULL ); 
-#define	PRECACHE_INDEX( _type, _name, _index )	pPrecacheHandler->CacheResource( _type, _name, bPrecache, hResourceList, (int*)( &(_index) ) ); 
+#define	PRECACHE_INDEX( _type, _name, _index )	CacheResourceIndex( pPrecacheHandler, _type, _name, bPrecache, hResourceList, _index );
 #define	PRECACHE_CONDITIONAL( _type, _name, _condition )			\
 	if ( !bIgnoreConditionals && ( _condition ) )					\
 	pPrecacheHandler->CacheResource( _type, _name, bPrecache, hResourceList, NULL ); 
-#define	PRECACHE_INDEX_CONDITIONAL( _type, _name, _index, _func )	\
+#define	PRECACHE_INDEX_CONDITIONAL( _type, _name, _index, _condition )	\
 	if ( bIgnoreConditionals || ( _condition ) )				\
 {															\
-	pPrecacheHandler->CacheResource( _type, _name, bPrecache, hResourceList, (int*)( &(_index) ) );	\
+	PRECACHE_INDEX( _type, _name, _index )	\
 }
 
 //End

@@ -72,13 +72,13 @@ void CBaseMultiplayerPlayer::ModifyOrAppendCriteria( AI_CriteriaSet& criteriaSet
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseMultiplayerPlayer::SpeakIfAllowed( AIConcept_t concept, SpeechPriorityType priority, const char *modifiers, char *pszOutResponseChosen, size_t bufsize, IRecipientFilter *filter ) 
+bool CBaseMultiplayerPlayer::SpeakIfAllowed( AIConcept_t speechConcept, SpeechPriorityType priority, const char *modifiers, char *pszOutResponseChosen, size_t bufsize, IRecipientFilter *filter )
 { 
 	if ( !IsAlive() )
 		return false;
 
 	//if ( IsAllowedToSpeak( concept, bRespondingToPlayer ) )
-	return Speak( concept, modifiers, pszOutResponseChosen, bufsize, filter );
+	return Speak( speechConcept, modifiers, pszOutResponseChosen, bufsize, filter );
 }
 
 //-----------------------------------------------------------------------------
@@ -97,8 +97,8 @@ IResponseSystem *CBaseMultiplayerPlayer::GetResponseSystem()
 void CBaseMultiplayerPlayer::SpeakConcept( AI_Response &outResponse, int iConcept )
 {
 	m_iCurrentConcept = iConcept;
-	AIConcept_t concept( g_pszMPConcepts[iConcept] );
-	FindResponse( outResponse, concept );
+	AIConcept_t speechConcept( g_pszMPConcepts[iConcept] );
+	FindResponse( outResponse, speechConcept );
 }
 
 

@@ -30,6 +30,15 @@
 #include "tier3/tier3.h"
 #include "html/ichromehtmlwrapper.h"
 
+// ISurface.h drops these aliases, but the includes above can pull windows.h back in and
+// rename CMatSystemSurface's own CreateFont/PlaySound overrides.
+#ifdef CreateFont
+#undef CreateFont
+#endif
+
+#ifdef PlaySound
+#undef PlaySound
+#endif
 
 using namespace vgui;
 

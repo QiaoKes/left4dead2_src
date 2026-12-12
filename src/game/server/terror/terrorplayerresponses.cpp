@@ -583,19 +583,19 @@ void CTerrorPlayer::OnSpeak( CBasePlayer *actor, const char *sound, float durati
 
 
 //--------------------------------------------------------------------------------------------------------
-void CTerrorPlayer::OnSpokeConcept( AIConcept_t concept, AI_Response *response )
+void CTerrorPlayer::OnSpokeConcept( AIConcept_t speechConcept, AI_Response *response )
 {
 	if ( developer.GetInt() > 1 )
 	{
 		Color clr = GetClientColor( this );
-		ConColorMsg( clr, "%3.1f: %s Say( %s, %d )\n", gpGlobals->curtime, GetPlayerName(), concept.GetStringConcept(), m_attemptedSpeechPriority );
+		ConColorMsg( clr, "%3.1f: %s Say( %s, %d )\n", gpGlobals->curtime, GetPlayerName(), speechConcept.GetStringConcept(), m_attemptedSpeechPriority );
 	}
 
 	char fname[128];
 	response->GetResponse( fname, sizeof( fname ) );
 	//UTIL_LogPrintf( "SCENE: %s\n", fname );
 
-	TheNextBots().OnSpokeConcept( this, concept, response );
+	TheNextBots().OnSpokeConcept( this, speechConcept, response );
 
 	m_speechPriority = m_attemptedSpeechPriority;
 }
@@ -622,7 +622,7 @@ void CTerrorPlayer::InputCancelCurrentScene( inputdata_t &inputdata )
 extern ConVar chet_debug_idle;
 
 //--------------------------------------------------------------------------------------------------------
-bool CTerrorPlayer::SpeakIfAllowed( AIConcept_t concept, SpeechPriorityType priority, const char *modifiers, char *pszOutResponseChosen, size_t bufsize, IRecipientFilter *filter ) 
+bool CTerrorPlayer::SpeakIfAllowed( AIConcept_t speechConcept, SpeechPriorityType priority, const char *modifiers, char *pszOutResponseChosen, size_t bufsize, IRecipientFilter *filter )
 { 
 	if ( !IsAlive() )
 		return false;
@@ -630,18 +630,18 @@ bool CTerrorPlayer::SpeakIfAllowed( AIConcept_t concept, SpeechPriorityType prio
 	if ( priority < m_speechPriority && !m_vocalizeTimer.IsElapsed() )
 	{
 		if (chet_debug_idle.GetBool())
-			DevMsg( "%s not speaking %s - priority %d is too low to interrupt\n", GetPlayerName(), concept.GetStringConcept(), priority );
+			DevMsg( "%s not speaking %s - priority %d is too low to interrupt\n", GetPlayerName(), speechConcept.GetStringConcept(), priority );
 		return false;
 	}
 
 	if ( rr_debugplayer.GetInt() == entindex() || rr_debugplayer.GetInt() == 0 )
 	{
 		Color clr = GetClientColor( this );
-		ConColorMsg( clr, "%3.1f: %s SpeakIfAllowed( %s, %d )\n", gpGlobals->curtime, GetPlayerName(), concept.GetStringConcept(), priority );
+		ConColorMsg( clr, "%3.1f: %s SpeakIfAllowed( %s, %d )\n", gpGlobals->curtime, GetPlayerName(), speechConcept.GetStringConcept(), priority );
 	}
 
 	m_attemptedSpeechPriority = priority;
-	return Speak( concept, modifiers, pszOutResponseChosen, bufsize, filter );
+	return Speak( speechConcept, modifiers, pszOutResponseChosen, bufsize, filter );
 }
 
 

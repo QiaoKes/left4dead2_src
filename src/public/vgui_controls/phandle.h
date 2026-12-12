@@ -36,7 +36,6 @@ public:
 	Panel * operator = (Panel *pPanel)		{ return Set(pPanel); }
 
 	bool operator == (Panel *pPanel)		{ return (Get() == pPanel); }
-	operator bool ()						{ return Get() != 0; }
 
 	friend inline bool operator == ( const PHandle &p1, const PHandle &p2 )
 	{ 
@@ -61,9 +60,6 @@ public:
 	operator VPANEL ()						{ return Get(); }
 	VPANEL operator = (VPANEL pPanel)		{ return Set(pPanel); }
 
-	bool operator == (VPANEL pPanel)		{ return (Get() == pPanel); }
-	operator bool ()						{ return Get() != 0; }
-
 private:
 	HPanel m_iPanelID;
 };
@@ -82,8 +78,8 @@ public:
 	operator PanelType *()						{ return (PanelType *)PHandle::Get(); }
 	PanelType * operator ->()					{ return (PanelType *)PHandle::Get(); }
 	PanelType * operator = (PanelType *pPanel)	{ return (PanelType *)PHandle::Set(pPanel); }
-	bool operator == (Panel *pPanel)			{ return (PHandle::Get() == pPanel); }
-	operator bool ()							{ return PHandle::Get() != NULL; }
+	bool operator == (PanelType *pPanel)			{ return Get() == pPanel; }
+	explicit operator bool ()					{ return PHandle::Get() != NULL; }
 };
 
 };

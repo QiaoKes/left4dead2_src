@@ -21,8 +21,8 @@ CAudioSourceMP3::CAudioSourceMP3( CSfxTable *pSfx )
 	m_dataStart = 0;
 
 	char nameBuf[MAX_PATH];
-	int file = g_pSndIO->open( pSfx->GetFileName( nameBuf, sizeof(nameBuf) ) );
-	if ( file != -1 )
+	RiffFileHandle_t file = g_pSndIO->open( pSfx->GetFileName( nameBuf, sizeof(nameBuf) ) );
+	if ( file )
 	{
 		m_dataSize = g_pSndIO->size( file );
 		g_pSndIO->close( file );
@@ -97,7 +97,7 @@ bool CAudioSourceMP3::CanDelete( void )
 bool CAudioSourceMP3::GetStartupData()
 {
 	char nameBuf[MAX_PATH];
-	int file = g_pSndIO->open( m_pSfx->GetFileName( nameBuf, sizeof(nameBuf) ) );
+	RiffFileHandle_t file = g_pSndIO->open( m_pSfx->GetFileName( nameBuf, sizeof(nameBuf) ) );
 	if ( !file )
 	{
 		return false;

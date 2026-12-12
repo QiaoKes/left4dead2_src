@@ -213,8 +213,8 @@ void SpeakResponseConceptFromEntityIO( CBaseEntity *pSpeaker, CAI_Expresser *pEx
 	// null terminate just in case
 	outputmodifiers[outWritten] = 0;
 
-	AIConcept_t concept(buf);
-	pExpresser->Speak( concept, outWritten > 0 ? outputmodifiers : NULL );
+	AIConcept_t speechConcept(buf);
+	pExpresser->Speak( speechConcept, outWritten > 0 ? outputmodifiers : NULL );
 
 }
 

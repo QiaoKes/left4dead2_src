@@ -14909,7 +14909,7 @@ void CShaderAPIDx8::ActiveShaderStats( int nNumVerts, int nNumIndexes, int nNumP
 
 static int ShaderStatVizCommandsAutocomplete( char const *partial, char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ] )
 {
-	char *commandName = "shaderstat_viz";
+	const char *commandName = "shaderstat_viz";
 	int numMatches = 0;
 
 	partial += Q_strlen( commandName ) + 1;

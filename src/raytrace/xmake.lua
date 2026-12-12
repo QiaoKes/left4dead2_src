@@ -1,0 +1,7 @@
+target("raytrace")
+    set_kind("static")
+    add_defines("LIBNAME=raytrace", "_LIB")
+    add_deps("tier0", "tier1", "mathlib")
+    add_includedirs("../utils/common")
+    add_files("raytrace.cpp", "trace2.cpp", "trace3.cpp", "../common/debug_lib_check.cpp")
+target_end()

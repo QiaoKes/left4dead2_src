@@ -149,7 +149,7 @@ class SurvivorBot : public NextBotPlayer< CTerrorPlayer >
 		SAY_IMPORTANT,
 		SAY_CRITICAL
 	};
-	void Say( const char *concept, SayPriorityType priority = SAY_BORING, float delay = 0.0f, CBaseCombatCharacter *subject = NULL );		// vocalize something in the future, possibly talking to "subject"
+	void Say( const char *speechConcept, SayPriorityType priority = SAY_BORING, float delay = 0.0f, CBaseCombatCharacter *subject = NULL );		// vocalize something in the future, possibly talking to "subject"
 
 	float GetAvoidRange( CBaseEntity *threat ) const;							// return threat-dependent range we want to keep away
 

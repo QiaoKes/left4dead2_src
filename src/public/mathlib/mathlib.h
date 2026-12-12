@@ -8,6 +8,10 @@
 #define MATH_LIB_H
 
 #include <math.h>
+#if defined(_MSC_VER) && _MSVC_LANG >= 201703L
+// Parse std::clamp before the legacy three-argument clamp macro below.
+#include <algorithm>
+#endif
 #include "tier0/basetypes.h"
 #include "mathlib/vector.h"
 #include "mathlib/vector2d.h"

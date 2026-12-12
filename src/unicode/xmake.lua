@@ -1,0 +1,7 @@
+target("unicode")
+    set_kind("shared")
+    add_defines("DLLNAME=unicode", "MEMOVERRIDE_MODULE=unicode", "_USRDLL")
+    add_deps("tier0", "tier1")
+    add_syslinks("shell32", "user32", "advapi32", "gdi32", "comdlg32", "ole32", "rpcrt4")
+    add_files("unicode.cpp")
+target_end()

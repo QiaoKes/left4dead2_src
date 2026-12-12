@@ -389,23 +389,17 @@ FileNameHandle_t CUtlFilenameSymbolTable::FindOrAddFileName( const char *pFileNa
 	Q_strncpy( filename, fn + Q_strlen( basepath ), sizeof( filename ) );
 
 	// not found, lock and look again
-	FileNameHandleInternal_t handle;
 	m_lock.LockForWrite();
-	handle.path = m_StringPool.FindStringHandle( basepath );
-	handle.file = m_StringPool.FindStringHandle( filename );
-	if ( handle.path && handle.file )
+	unsigned short path = m_StringPool.FindStringHandle( basepath );
+	unsigned short file = m_StringPool.FindStringHandle( filename );
+	if ( !path || !file )
 	{
-		// found
-		m_lock.UnlockWrite();
-		return *( FileNameHandle_t * )( &handle );
+		path = m_StringPool.ReferenceStringHandle( basepath );
+		file = m_StringPool.ReferenceStringHandle( filename );
 	}
-
-	// safely add it
-	handle.path = m_StringPool.ReferenceStringHandle( basepath );
-	handle.file = m_StringPool.ReferenceStringHandle( filename );
 	m_lock.UnlockWrite();
 
-	return *( FileNameHandle_t * )( &handle );
+	return MakeHandle( path, file );
 }
 
 FileNameHandle_t CUtlFilenameSymbolTable::FindFileName( const char *pFileName )
@@ -429,18 +423,15 @@ FileNameHandle_t CUtlFilenameSymbolTable::FindFileName( const char *pFileName )
 	char filename[ MAX_PATH ];
 	Q_strncpy( filename, fn + Q_strlen( basepath ), sizeof( filename ) );
 
-	FileNameHandleInternal_t handle;
-
 	m_lock.LockForRead();
-	handle.path = m_StringPool.FindStringHandle(basepath);
-	handle.file = m_StringPool.FindStringHandle(filename);
+	const unsigned short path = m_StringPool.FindStringHandle( basepath );
+	const unsigned short file = m_StringPool.FindStringHandle( filename );
 	m_lock.UnlockRead();
 
-
-	if ( ( handle.path == 0 )  || ( handle.file == 0 ) )
+	if ( !path || !file )
 		return NULL;
 
-	return *( FileNameHandle_t * )( &handle );
+	return MakeHandle( path, file );
 }
 
 //-----------------------------------------------------------------------------
@@ -452,15 +443,14 @@ bool CUtlFilenameSymbolTable::String( const FileNameHandle_t& handle, char *buf,
 {
 	buf[ 0 ] = 0;
 
-	FileNameHandleInternal_t *internal = ( FileNameHandleInternal_t * )&handle;
-	if ( !internal )
+	if ( !handle )
 	{
 		return false;
 	}
 
 	m_lock.LockForRead();
-	const char *path = m_StringPool.HandleToString(internal->path);
-	const char *fn = m_StringPool.HandleToString(internal->file);
+	const char *path = m_StringPool.HandleToString( static_cast<unsigned short>( PathIndex( handle ) ) );
+	const char *fn = m_StringPool.HandleToString( static_cast<unsigned short>( reinterpret_cast<uintp>( handle ) >> 16 ) );
 	m_lock.UnlockRead();
 
 	if ( !path || !fn )

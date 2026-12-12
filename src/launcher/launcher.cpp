@@ -611,7 +611,12 @@ void TryToLoadSteamOverlayDLL()
 {
 #if defined( WIN32 ) && !defined( _X360 )
 	// First, check if the module is already loaded, perhaps because we were run from Steam directly
-	HMODULE hMod = GetModuleHandle( "GameOverlayRenderer" DLL_EXT_STRING );
+#if defined( _WIN64 )
+	const char *overlayName = "GameOverlayRenderer64" DLL_EXT_STRING;
+#else
+	const char *overlayName = "GameOverlayRenderer" DLL_EXT_STRING;
+#endif
+	HMODULE hMod = GetModuleHandle( overlayName );
 	if ( hMod )
 	{
 		return;
@@ -621,7 +626,7 @@ void TryToLoadSteamOverlayDLL()
 	if ( pchSteamInstallPath )
 	{
 		char rgchSteamPath[MAX_PATH];
-		V_ComposeFileName( pchSteamInstallPath, "GameOverlayRenderer" DLL_EXT_STRING, rgchSteamPath, Q_ARRAYSIZE(rgchSteamPath) );
+		V_ComposeFileName( pchSteamInstallPath, overlayName, rgchSteamPath, Q_ARRAYSIZE(rgchSteamPath) );
 		// This could fail, but we can't fix it if it does so just ignore failures
 		LoadLibrary( rgchSteamPath );
 	}

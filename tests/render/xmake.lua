@@ -1,0 +1,16 @@
+if not has_config("game") then
+    return
+end
+
+target("render_tests")
+    set_kind("binary")
+    add_packages("gtest")
+    add_ldflags("/SUBSYSTEM:CONSOLE", {force = true})
+    add_deps("bitmap", "vtf", "tier0", "tier1", "tier2", "mathlib", "vstdlib")
+    -- Exercise the same runtime interface discovery used by the engine.
+    add_deps("materialsystem", "shaderapidx9", "stdshader_dx9", "stdshader_dbg",
+             "studiorender", "vgui2", "vguimatsurface", "gameui", {inherit = false})
+    add_files("render_tests.cpp")
+    add_runenvs("PATH", path.join(os.projectdir(), "src/lib/win64/bin"))
+    add_tests("default")
+target_end()

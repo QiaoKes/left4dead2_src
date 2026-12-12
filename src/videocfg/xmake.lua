@@ -1,0 +1,7 @@
+target("videocfg")
+    set_kind("static")
+    add_defines("_LIB", "LIBNAME=videocfg")
+    add_deps("tier0", "tier1", "tier2", "mathlib")
+    add_includedirs("../public/videocfg")
+    add_files("../common/debug_lib_check.cpp", "videocfg.cpp")
+target_end()

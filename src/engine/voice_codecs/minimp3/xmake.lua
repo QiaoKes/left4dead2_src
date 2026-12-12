@@ -1,0 +1,6 @@
+target("vaudio_minimp3")
+    set_kind("shared")
+    add_defines("_USRDLL", "DLLNAME=vaudio_minimp3", "MEMOVERRIDE_MODULE=vaudio_minimp3")
+    add_deps("tier0", "tier1")
+    add_files("mp3_stream.cpp")
+target_end()

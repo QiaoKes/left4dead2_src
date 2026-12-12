@@ -44,7 +44,9 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-#if defined(WIN32) && !defined( _X360 )
+// The bundled npsclient SDK only provides a 32-bit Windows library.
+#if defined(WIN32) && !defined( _X360 ) && !defined( _WIN64 )
+#define L4D2_HAS_TRACKIR 1
 #include "npsclient.h"
 
 #define TIR_MAX_VALUE   	    16383
@@ -107,7 +109,7 @@ HWND CreateHiddenWindow()
 //-----------------------------------------------------------------------------
 void CInput::Init_TrackIR( void ) 
 { 
-#if defined(WIN32) && !defined( _X360 )
+#if defined( L4D2_HAS_TRACKIR )
 	if ( !IsHeadTrackingEnabled() )
 		return;
 
@@ -129,7 +131,7 @@ void CInput::Init_TrackIR( void )
 //-----------------------------------------------------------------------------
 void CInput::Shutdown_TrackIR( void ) 
 {
-#if defined(WIN32) && !defined( _X360 )
+#if defined( L4D2_HAS_TRACKIR )
 	if ( !IsHeadTrackingEnabled() )
 		return;
 
@@ -146,7 +148,7 @@ void CInput::Shutdown_TrackIR( void )
 //-----------------------------------------------------------------------------
 void CInput::TrackIRMove( float frametime, CUserCmd *cmd )
 {
-#if defined(WIN32) && !defined( _X360 )
+#if defined( L4D2_HAS_TRACKIR )
 	if ( !IsHeadTrackingEnabled() )
 		return;
 

@@ -372,23 +372,23 @@ public:
 
 
 //----------------------------------------------------------------------------------------------
-SurvivorEventDesiredResult SurvivorBehavior::OnSpokeConcept( SurvivorBot *me, CBaseCombatCharacter *who, AIConcept_t concept, AI_Response *response )
+SurvivorEventDesiredResult SurvivorBehavior::OnSpokeConcept( SurvivorBot *me, CBaseCombatCharacter *who, AIConcept_t speechConcept, AI_Response *response )
 {
 	CTerrorPlayer *them = static_cast< CTerrorPlayer * >( who );
 
-	if ( FStrEq( concept, "PlayerAskReady" ) )
+	if ( FStrEq( speechConcept, "PlayerAskReady" ) )
 	{
 		// bots are always ready, and agree with whatever the player wants to do
 		CFmtStr modifiers( "Subject:%s", DescribeSubject( them ) );
 		me->SpeakIfAllowed( "SurvivorBotYesReady", SPEECH_PRIORITY_NORMAL, modifiers );
 	}
-	else if ( FStrEq( concept, "PlayerHurrah" ) )
+	else if ( FStrEq( speechConcept, "PlayerHurrah" ) )
 	{
 		// agree with celebrating player
 		CFmtStr modifiers( "Subject:%s", DescribeSubject( them ) );
 		me->SpeakIfAllowed( "SurvivorBotHurrahAlso", SPEECH_PRIORITY_NORMAL, modifiers );
 	}
-	else if ( FStrEq( concept, "PlayerWarnWitch" ) )
+	else if ( FStrEq( speechConcept, "PlayerWarnWitch" ) )
 	{
 		// someone warned us about the Witch - attend to her
 		ZombieBossFilter witchFilter( ZOMBIE_WITCH );
@@ -402,7 +402,7 @@ SurvivorEventDesiredResult SurvivorBehavior::OnSpokeConcept( SurvivorBot *me, CB
 			DevMsg( "%3.2f: %s: Someone called out 'witch', but there is no Witch!\n", gpGlobals->curtime, me->GetDebugIdentifier() );
 		}
 	}
-	else if ( FStrEq( concept, "PlayerWarnTank" ) )
+	else if ( FStrEq( speechConcept, "PlayerWarnTank" ) )
 	{
 		// someone warned us about the Tank - attend to him
 		ZombieBossFilter tankFilter( ZOMBIE_TANK );
@@ -418,8 +418,8 @@ SurvivorEventDesiredResult SurvivorBehavior::OnSpokeConcept( SurvivorBot *me, CB
 	}
 
 
-	if ( FStrEq( concept, "PlayerMoveOn" ) || FStrEq( concept, "PlayerHurryUp" ) ||
-		 FStrEq( concept, "PlayerStayTogether" ) || FStrEq( concept, "PlayerFollowMe" ) )
+	if ( FStrEq( speechConcept, "PlayerMoveOn" ) || FStrEq( speechConcept, "PlayerHurryUp" ) ||
+		 FStrEq( speechConcept, "PlayerStayTogether" ) || FStrEq( speechConcept, "PlayerFollowMe" ) )
 	{
 		CFmtStr modifiers( "Subject:%s", DescribeSubject( them ) );
 
@@ -438,13 +438,13 @@ SurvivorEventDesiredResult SurvivorBehavior::OnSpokeConcept( SurvivorBot *me, CB
 	}
 
 	// if someone says "thank you" and we recently did them a favor, reply "you're welcome"
-	if ( FStrEq( concept, "PlayerThanks" ) && me->IsFriendInMyDebt( them ) )
+	if ( FStrEq( speechConcept, "PlayerThanks" ) && me->IsFriendInMyDebt( them ) )
 	{
 		CFmtStr modifiers( "Subject:%s", DescribeSubject( them ) );
 		me->SpeakIfAllowed( "SurvivorBotYouAreWelcome", SPEECH_PRIORITY_NORMAL, modifiers );
 	}
 
-	if ( FStrEq( concept, "PlayerKillThatLight" ) )
+	if ( FStrEq( speechConcept, "PlayerKillThatLight" ) )
 	{
 		// shut off our flashlight
 		me->InhibitFlashlight( RandomFloat( 30.0f, 45.0f ) );

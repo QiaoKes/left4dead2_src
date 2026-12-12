@@ -902,7 +902,7 @@ void CBitWrite::Flush( void )
 }
 void CBitWrite::WriteOneBitNoCheck( int nValue )
 {
-	m_nOutBufWord |= ( nValue & 1 ) << ( 32 - m_nOutBitsAvail );
+	m_nOutBufWord |= static_cast<uint32>( nValue != 0 ) << ( 32 - m_nOutBitsAvail );
 	if ( --m_nOutBitsAvail == 0 )
 	{
 		FlushNoCheck();
@@ -911,7 +911,7 @@ void CBitWrite::WriteOneBitNoCheck( int nValue )
 
 void CBitWrite::WriteOneBit( int nValue )
 {
-	m_nOutBufWord |= ( nValue & 1 ) << ( 32 - m_nOutBitsAvail );
+	m_nOutBufWord |= static_cast<uint32>( nValue != 0 ) << ( 32 - m_nOutBitsAvail );
 	if ( --m_nOutBitsAvail == 0 )
 	{
 		Flush();
@@ -1125,7 +1125,7 @@ FORCEINLINE void CBitRead::GrabNextDWord( bool bOverFlowImmediately )
 		}
 		else
 		{
-			Assert( reinterpret_cast<int>(m_pDataIn) + 3 < reinterpret_cast<int>(m_pBufferEnd));
+			Assert( m_pDataIn < m_pBufferEnd );
 			m_nInBufWord = LittleDWord( *( m_pDataIn++ ) );
 		}
 }

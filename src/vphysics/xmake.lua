@@ -1,0 +1,10 @@
+target("vphysics")
+    set_kind("shared")
+    add_defines("_USRDLL", "DLLNAME=vphysics", "MEMOVERRIDE_MODULE=vphysics", "VPHYSICS_EXPORTS")
+    add_deps("ivp_physics", "tier0", "tier1", "vstdlib", "mathlib", "tier2")
+    add_includedirs("../ivp/vendor/vphysics", "../ivp/vendor/ivp/ivp_compact_builder", "../ivp/vendor/ivp/havana")
+    add_files("../ivp/vendor/vphysics/*.cpp|trace.cpp", "../public/filesystem_helpers.cpp")
+    -- WoA's FLTX4_SET_PS takes lanes in memory order. Use the x64 SSE equivalent.
+    add_files("../ivp/vendor/vphysics/trace.cpp", {defines = "FLTX4_SET_PS=_mm_setr_ps"})
+    add_syslinks("shell32", "user32", "advapi32", "gdi32", "comdlg32", "ole32")
+target_end()

@@ -6,7 +6,15 @@
 // $NoKeywords: $
 //=============================================================================//
 
-#if defined( POSIX )
+#if defined( _M_X64 )
+#include "tier0/platform.h"
+
+bool CheckMMXTechnology(void) { return GetCPUInformation()->m_bMMX; }
+bool CheckSSETechnology(void) { return GetCPUInformation()->m_bSSE; }
+bool CheckSSE2Technology(void) { return GetCPUInformation()->m_bSSE2; }
+bool Check3DNowTechnology(void) { return GetCPUInformation()->m_b3DNow; }
+
+#elif defined( POSIX )
 #else // POSIX
 
 // NOTE: This has to be the last file included!

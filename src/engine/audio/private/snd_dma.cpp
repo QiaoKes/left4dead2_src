@@ -708,19 +708,26 @@ void VAudioInit()
 {
 	if ( IsPC() && !g_pVAudioModule )
 	{
-		if ( !IsPosix() )
+#if defined( _WIN64 )
+		g_pVAudioModule = FileSystem_LoadModule( "vaudio_minimp3" );
+#else
+		if ( !IsPosix() && g_pFileSystem )
 			g_pFileSystem->GetLocalCopy( "mss32.dll" ); // vaudio_miles.dll will load this...
-		{
-			// vaudio_miles.dll will load this...
-			g_pFileSystem->GetLocalCopy( "mss32.dll" );
-		}
-
 		g_pVAudioModule = FileSystem_LoadModule( "vaudio_miles" );
+#endif
 		if ( g_pVAudioModule )
 		{
 			CreateInterfaceFn vaudioFactory = Sys_GetFactory( g_pVAudioModule );
-			vaudio = (IVAudio *)vaudioFactory( VAUDIO_INTERFACE_VERSION, NULL );
+			if ( vaudioFactory )
+				vaudio = static_cast<IVAudio *>( vaudioFactory( VAUDIO_INTERFACE_VERSION, NULL ) );
+			if ( !vaudio )
+			{
+				FileSystem_UnloadModule( g_pVAudioModule );
+				g_pVAudioModule = NULL;
+			}
 		}
+		if ( !vaudio )
+			DevWarning( "Unable to load the MP3 audio decoder.\n" );
 	}
 }
 /*

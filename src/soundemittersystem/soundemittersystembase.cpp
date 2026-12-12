@@ -30,7 +30,7 @@
 
 //-----------------------------------------------------------------------------
 
-CFixedBudgetMemoryPool<SIZEOF_CSOUNDENTRY, MAX_MEASURED_SOUNDENTRIES> g_SoundEntryPool;
+SoundEntryPool g_SoundEntryPool;
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -43,10 +43,6 @@ CSoundEmitterSystemBase::CSoundEmitterSystemBase() :
 	m_SoundNames( 0, SOUND_BASE_RESERVE, true ) // @TODO: Set reasonable initial size [10/1/2009 tom]
 {
 	m_Sounds.EnsureCapacity( SOUND_BASE_RESERVE );
-	if ( sizeof(CSoundEntry) != SIZEOF_CSOUNDENTRY )
-	{
-		Error( "( sizeof(CSoundEntry) != SIZEOF_CSOUNDENTRY )\n" );
-	}
 }
 
 //-----------------------------------------------------------------------------

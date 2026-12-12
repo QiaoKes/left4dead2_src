@@ -23,8 +23,9 @@
 #undef USE_MEM_DEBUG
 #endif
 
-// If debug build or ndebug and not already included MS custom alloc files, or already included this file
-#if (defined(_DEBUG) || !defined(_INC_CRTDBG)) || defined(MEMDBGON_H)
+// The modern MSVC CRT can include crtdbg.h through standard C++ headers in release builds.
+// Keep the allocator consistent across translation units regardless of include order.
+#if defined(_DEBUG) || !defined(_INC_CRTDBG) || defined(MEMDBGON_H) || (defined(_MSC_VER) && _MSC_VER >= 1900)
 
 #include "tier0/basetypes.h"
 

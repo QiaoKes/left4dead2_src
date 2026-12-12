@@ -115,17 +115,10 @@ public:
 	}
 
 
-	FORCEINLINE bool operator==( T const *pOther ) const
-	{
-		return ( pOther == m_pObject );
-	}	
-
-	FORCEINLINE bool operator==( T *pOther ) const
-	{
-		return ( pOther == m_pObject );
-	}	
-
-	FORCEINLINE bool operator==( const CUtlReference& o ) const
+	// Pointer and NULL comparisons use the native pointer conversions above.
+	// Deduce U so C++20's reversed equality candidates cannot construct a temporary reference.
+	template<class U>
+	FORCEINLINE bool operator==( const CUtlReference<U>& o ) const
 	{
 		return ( o.m_pObject == m_pObject );
 	}	

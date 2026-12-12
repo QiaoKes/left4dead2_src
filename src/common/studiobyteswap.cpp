@@ -2035,14 +2035,14 @@ BEGIN_BYTESWAP_DATADESC( studiohdr_t )
 	DEFINE_FIELD( contents, FIELD_INTEGER ),
 	DEFINE_FIELD( numincludemodels, FIELD_INTEGER ),
 	DEFINE_INDEX( includemodelindex, FIELD_INTEGER ),
-	DEFINE_FIELD( virtualModel, FIELD_INTEGER ),				// void*
+	DEFINE_FIELD( unused_virtualModel, FIELD_INTEGER ),				// void*
 	DEFINE_INDEX( szanimblocknameindex, FIELD_INTEGER ),	
 	DEFINE_FIELD( numanimblocks, FIELD_INTEGER ),
 	DEFINE_INDEX( animblockindex, FIELD_INTEGER ),
-	DEFINE_FIELD( animblockModel, FIELD_INTEGER ),				// void*
+	DEFINE_FIELD( unused_animblockModel, FIELD_INTEGER ),				// void*
 	DEFINE_INDEX( bonetablebynameindex, FIELD_INTEGER ),
-	DEFINE_FIELD( pVertexBase, FIELD_INTEGER ),					// void*
-	DEFINE_FIELD( pIndexBase, FIELD_INTEGER ),					// void*
+	DEFINE_FIELD( unused_pVertexBase, FIELD_INTEGER ),					// void*
+	DEFINE_FIELD( unused_pIndexBase, FIELD_INTEGER ),					// void*
 	DEFINE_FIELD( constdirectionallightdot, FIELD_CHARACTER ),	// byte
 	DEFINE_FIELD( rootLOD, FIELD_CHARACTER ),					// byte
 	DEFINE_FIELD( numAllowedRootLODs, FIELD_CHARACTER ),		// byte
@@ -2064,7 +2064,11 @@ BEGIN_BYTESWAP_DATADESC( studiohdr2_t )
 	DEFINE_FIELD( illumpositionattachmentindex, FIELD_INTEGER ),
 	DEFINE_FIELD( flMaxEyeDeflection, FIELD_FLOAT ),
 	DEFINE_INDEX( linearboneindex, FIELD_INTEGER ),
-	DEFINE_ARRAY( reserved, FIELD_INTEGER, 59 ),
+	DEFINE_ARRAY( virtualModel, FIELD_INTEGER, 2 ),
+	DEFINE_ARRAY( animblockModel, FIELD_INTEGER, 2 ),
+	DEFINE_ARRAY( pVertexBase, FIELD_INTEGER, 2 ),
+	DEFINE_ARRAY( pIndexBase, FIELD_INTEGER, 2 ),
+	DEFINE_ARRAY( reserved, FIELD_INTEGER, 51 ),
 END_BYTESWAP_DATADESC()
 
 BEGIN_BYTESWAP_DATADESC( mstudiobone_t )
@@ -2400,12 +2404,12 @@ BEGIN_BYTESWAP_DATADESC( mstudiomodel_t )
 	DEFINE_FIELD( numeyeballs, FIELD_INTEGER ),
 	DEFINE_INDEX( eyeballindex, FIELD_INTEGER ),
 	DEFINE_EMBEDDED( vertexdata ),
-	DEFINE_ARRAY( unused, FIELD_INTEGER, 8 ),
+	DEFINE_ARRAY( unused, FIELD_INTEGER, 6 ),
 END_BYTESWAP_DATADESC()
 
 BEGIN_BYTESWAP_DATADESC( mstudio_modelvertexdata_t )
-	DEFINE_FIELD( pVertexData, FIELD_INTEGER ),		// void*
-	DEFINE_FIELD( pTangentData, FIELD_INTEGER ),	// void*
+	DEFINE_ARRAY( pVertexData, FIELD_INTEGER, 2 ),		// void*
+	DEFINE_ARRAY( pTangentData, FIELD_INTEGER, 2 ),	// void*
 END_BYTESWAP_DATADESC()
 
 BEGIN_BYTESWAP_DATADESC( mstudioflexdesc_t )
@@ -2480,11 +2484,20 @@ BEGIN_BYTESWAP_DATADESC( mstudiomesh_t )
 	DEFINE_FIELD( meshid, FIELD_INTEGER ),
 	DEFINE_FIELD( center, FIELD_VECTOR ),
 	DEFINE_EMBEDDED( vertexdata ),
+#ifdef PLATFORM_64BITS
+	DEFINE_ARRAY( unused, FIELD_INTEGER, 6 ),
+	DEFINE_ARRAY( real_modelvertexdata, FIELD_INTEGER, 2 ),
+#else
 	DEFINE_ARRAY( unused, FIELD_INTEGER, 8 ),
+#endif
 END_BYTESWAP_DATADESC()
 
 BEGIN_BYTESWAP_DATADESC( mstudio_meshvertexdata_t )
-	DEFINE_FIELD( modelvertexdata, FIELD_INTEGER ),	// mstudio_modelvertexdata_t*
+#ifdef PLATFORM_64BITS
+	DEFINE_FIELD( index_ptr_modelvertexdata, FIELD_INTEGER ),
+#else
+	DEFINE_FIELD( modelvertexdata, FIELD_INTEGER ),
+#endif	// mstudio_modelvertexdata_t*
 	DEFINE_ARRAY( numLODVertexes, FIELD_INTEGER, MAX_NUM_LODS ),
 END_BYTESWAP_DATADESC()
 
@@ -2558,9 +2571,13 @@ BEGIN_BYTESWAP_DATADESC( mstudiotexture_t )
 	DEFINE_FIELD( flags, FIELD_INTEGER ),
 	DEFINE_FIELD( used, FIELD_INTEGER ),
 	DEFINE_FIELD( unused1, FIELD_INTEGER ),
-	DEFINE_FIELD( material, FIELD_INTEGER ),		// IMaterial*
-	DEFINE_FIELD( clientmaterial, FIELD_INTEGER ),	// void*
+	DEFINE_ARRAY( material, FIELD_INTEGER, sizeof( void * ) / sizeof( int ) ),
+	DEFINE_ARRAY( clientmaterial, FIELD_INTEGER, sizeof( void * ) / sizeof( int ) ),
+#ifdef PLATFORM_64BITS
+	DEFINE_ARRAY( unused, FIELD_INTEGER, 8 ),
+#else
 	DEFINE_ARRAY( unused, FIELD_INTEGER, 10 ),
+#endif
 END_BYTESWAP_DATADESC()
 
 BEGIN_BYTESWAP_DATADESC( vertexFileHeader_t )

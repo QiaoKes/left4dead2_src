@@ -1163,36 +1163,41 @@ void CollisionBSPData_LoadEntityString( CCollisionBSPData *pBSPData )
 void CollisionBSPData_LoadPhysics( CCollisionBSPData *pBSPData )
 {
 	CMapLoadHelper lh( LUMP_PHYSCOLLIDE );
-
-
-	if ( !lh.LumpSize() )
+	if ( lh.LumpSize() <= 0 )
 		return;
 
-	byte *ptr = lh.LumpBase();
-	byte *basePtr = ptr;
-
+	const byte *pRecord = lh.LumpBase();
+	size_t nRemaining = static_cast<size_t>( lh.LumpSize() );
 	dphysmodel_t physModel;
 
-	// physics data is variable length.  The last physmodel is a NULL pointer
-	// with modelIndex -1, dataSize -1
-	do
+	// The variable-length list ends with a header whose dataSize is negative.
+	while ( nRemaining >= sizeof( physModel ) )
 	{
-		memcpy( &physModel, ptr, sizeof(physModel) );
-		ptr += sizeof(physModel);
+		memcpy( &physModel, pRecord, sizeof( physModel ) );
+		pRecord += sizeof( physModel );
+		nRemaining -= sizeof( physModel );
 
-		if ( physModel.dataSize > 0 )
+		if ( physModel.dataSize <= 0 )
+			return;
+
+		const size_t nSolidBytes = static_cast<size_t>( physModel.dataSize );
+		if ( nSolidBytes > nRemaining || physModel.keydataSize < 0 ||
+			static_cast<size_t>( physModel.keydataSize ) > nRemaining - nSolidBytes ||
+			physModel.modelIndex < 0 || physModel.modelIndex >= pBSPData->numcmodels )
 		{
-			cmodel_t *pModel = &pBSPData->map_cmodels[ physModel.modelIndex ];
-			physcollision->VCollideLoad( &pModel->vcollisionData, physModel.solidCount, (const char *)ptr, physModel.dataSize + physModel.keydataSize );
-			ptr += physModel.dataSize;
-			ptr += physModel.keydataSize;
+			Warning( "Invalid physics collision record in %s\n", lh.GetDiskName() );
+			return;
 		}
-		
-		// avoid infinite loop on badly formed file
-		if ( (int)(ptr - basePtr) > lh.LumpSize() )
-			break;
 
-	} while ( physModel.dataSize > 0 );
+		const size_t nRecordBytes = nSolidBytes + static_cast<size_t>( physModel.keydataSize );
+		cmodel_t *pModel = &pBSPData->map_cmodels[physModel.modelIndex];
+		physcollision->VCollideLoad( &pModel->vcollisionData, physModel.solidCount,
+			reinterpret_cast<const char *>( pRecord ), static_cast<int>( nRecordBytes ) );
+		pRecord += nRecordBytes;
+		nRemaining -= nRecordBytes;
+	}
+
+	Warning( "Truncated physics collision records in %s\n", lh.GetDiskName() );
 }
 
 

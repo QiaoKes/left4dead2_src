@@ -270,9 +270,12 @@ private:
 
 inline unsigned short CDataManagerBase::FromHandle( memhandle_t handle )
 {
-	unsigned int fullWord = (unsigned int)handle;
-	unsigned short serial = fullWord>>16;
-	unsigned short index = fullWord & 0xFFFF;
+	// Handles contain two 16-bit fields, never a storage address.
+	const uintp fullWord = reinterpret_cast<uintp>( handle );
+	if ( fullWord > 0xffffffffu )
+		return m_memoryLists.InvalidIndex();
+	const unsigned short serial = static_cast<unsigned short>( fullWord >> 16 );
+	unsigned short index = static_cast<unsigned short>( fullWord );
 	index--;
 	if ( m_memoryLists.IsValidIndex(index) && m_memoryLists[index].serial == serial )
 		return index;

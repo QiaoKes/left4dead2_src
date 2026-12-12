@@ -153,7 +153,7 @@ public:
 	virtual unsigned short InvalidShadowIndex( );
 
 	// Methods of ISpatialLeafEnumerator
-	virtual bool EnumerateLeaf( int leaf, int context );
+	virtual bool EnumerateLeaf( int leaf, intp context );
 
 	// Sets the texture coordinate range for a shadow...
 	virtual void SetShadowTexCoord( ShadowHandle_t handle, float x, float y, float w, float h );
@@ -312,7 +312,7 @@ private:
 	// Structures used to assign sort order handles
 	struct SortOrderInfo_t
 	{
-		int	m_MaterialEnum;
+		IMaterial *m_pMaterial;
 		int	m_RefCount;
 	};
 
@@ -622,12 +622,11 @@ void CShadowMgr::SetMaterial( Shadow_t& shadow, IMaterial* pMaterial, IMaterial*
 		pModelMaterial->IncrementReferenceCount();
 	}
 
-	// Search the sort order handles for an enumeration id match
-	int materialEnum = (int)pMaterial;
+	// Search the sort order handles for this material.
 	for (int i = m_SortOrderIds.Head(); i != m_SortOrderIds.InvalidIndex(); i = m_SortOrderIds.Next(i) )
 	{
 		// Found a match, lets increment the refcount of this sort order id
-		if (m_SortOrderIds[i].m_MaterialEnum == materialEnum)
+		if (m_SortOrderIds[i].m_pMaterial == pMaterial)
 		{
 			++m_SortOrderIds[i].m_RefCount;
 			shadow.m_SortOrder = i;
@@ -638,7 +637,7 @@ void CShadowMgr::SetMaterial( Shadow_t& shadow, IMaterial* pMaterial, IMaterial*
 	// Didn't find it, lets assign a new sort order ID, with a refcount of 1
 	GrowSpew( m_SortOrderIds.Count(), m_SortOrderIdsMax, "m_SortOrderIds" );
 	shadow.m_SortOrder = m_SortOrderIds.AddToTail();
-	m_SortOrderIds[shadow.m_SortOrder].m_MaterialEnum  = materialEnum;
+	m_SortOrderIds[shadow.m_SortOrder].m_pMaterial = pMaterial;
 	m_SortOrderIds[shadow.m_SortOrder].m_RefCount = 1;
 
 
@@ -1642,7 +1641,7 @@ void CShadowMgr::ProjectShadow( ShadowHandle_t handle, const Vector &origin,
 	for ( int i  = 0; i < nLeafCount; ++i )
 	{
 		// NOTE: Scope specifier eliminates virtual function call
-		CShadowMgr::EnumerateLeaf( pLeafList[i], (int)&build );
+		CShadowMgr::EnumerateLeaf( pLeafList[i], reinterpret_cast<intp>( &build ) );
 	}
 }
 
@@ -1760,7 +1759,7 @@ void CShadowMgr::ProjectFlashlight( ShadowHandle_t handle, const VMatrix& worldT
 	for ( int i = 0; i < nLeafCount; ++i )
 	{
 		// NOTE: Scope specifier eliminates virtual function call
-		CShadowMgr::EnumerateLeaf( pLeafList[i], (int)&build );
+		CShadowMgr::EnumerateLeaf( pLeafList[i], reinterpret_cast<intp>( &build ) );
 	}
 }
 
@@ -1919,10 +1918,10 @@ void CShadowMgr::ApplyShadowToLeaf( const Shadow_t &shadow, mleaf_t* RESTRICT pL
 //-----------------------------------------------------------------------------
 // Applies a projected texture to all surfaces in the leaf
 //-----------------------------------------------------------------------------
-bool CShadowMgr::EnumerateLeaf( int leaf, int context )
+bool CShadowMgr::EnumerateLeaf( int leaf, intp context )
 {
 	VPROF( "CShadowMgr::EnumerateLeaf" );
-	ShadowBuildInfo_t* pBuild = (ShadowBuildInfo_t*)context;
+	ShadowBuildInfo_t* pBuild = reinterpret_cast<ShadowBuildInfo_t *>( context );
 
 	// Skip this leaf if it's not visible from the shadow caster
 	if ( pBuild->m_pVis )

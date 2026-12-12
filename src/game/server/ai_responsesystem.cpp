@@ -3489,8 +3489,8 @@ static void CC_RR_Debug_ResponseConcept_Exclude( const CCommand &args )
 			{
 				Msg( "\t'%s' is not a known concept (adding it anyway)\n", args[i] );
 			}
-			AIConcept_t concept( args[i] );
-			CResponseSystem::m_DebugExcludeList.AddToTail( concept );
+			AIConcept_t speechConcept( args[i] );
+			CResponseSystem::m_DebugExcludeList.AddToTail( speechConcept );
 		}
 	}
 }

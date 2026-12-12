@@ -5180,7 +5180,7 @@ void CTerrorPlayer::OnWeaponPickedUp( CBaseCombatWeapon *pWeapon )
 	}
 
 	CTerrorPlayer *donor = ToTerrorPlayer( pWeapon->GetDroppingPlayer() );
-	const char *concept = "PlayerPickup";
+	const char *speechConcept = "PlayerPickup";
 	char modifiers[256] = "";
 
 	if ( donor )
@@ -5215,7 +5215,7 @@ void CTerrorPlayer::OnWeaponPickedUp( CBaseCombatWeapon *pWeapon )
 		}
 	}
 
-	SpeakIfAllowed( concept, SPEECH_PRIORITY_UNINTERRUPTABLE, modifiers );
+	SpeakIfAllowed( speechConcept, SPEECH_PRIORITY_UNINTERRUPTABLE, modifiers );
 
 	TheDirector->GetItemManager()->RemoveItemFromScavengeCache( pWeapon );
 

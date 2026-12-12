@@ -1,0 +1,7 @@
+target("socketlib")
+    set_kind("static")
+    add_defines("LIBNAME=socketlib", "_LIB")
+    add_deps("tier0", "tier1")
+    add_syslinks("ws2_32", {public = true})
+    add_files("socketlib.cpp", "../common/debug_lib_check.cpp")
+target_end()

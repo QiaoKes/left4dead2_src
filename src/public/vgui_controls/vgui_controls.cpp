@@ -22,6 +22,12 @@ USING_BUILD_FACTORY( Button );
 USING_BUILD_FACTORY( EditablePanel );
 USING_BUILD_FACTORY( ImagePanel );
 USING_BUILD_FACTORY( Label );
+// windows.h maps MessageBox to MessageBoxA/W; the build factory below registers the
+// vgui::MessageBox class, so the alias has to go first.
+#ifdef MessageBox
+#undef MessageBox
+#endif
+
 USING_BUILD_FACTORY( Panel );
 USING_BUILD_FACTORY( ToggleButton );
 USING_BUILD_FACTORY( AnimatingImagePanel );

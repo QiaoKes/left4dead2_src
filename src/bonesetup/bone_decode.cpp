@@ -644,6 +644,41 @@ static void CalcZeroframeData( const CStudioHdr *pStudioHdr, const studiohdr_t *
 }
 
 //-----------------------------------------------------------------------------
+// Unpack L4D2 48-bit smallest-three quaternion (Quaternion48S) used by
+// STUDIO_FRAME_ANIM_ROT2 (0x80) and STUDIO_FRAME_CONST_ROT2 (0x40).
+//-----------------------------------------------------------------------------
+inline Quaternion UnpackQuaternion48S( const byte *pData )
+{
+	uint16 w0, w1, w2;
+	memcpy( &w0, pData + 0, 2 );
+	memcpy( &w1, pData + 2, 2 );
+	memcpy( &w2, pData + 4, 2 );
+
+	const float flScale = 0.000043162983f; // 1 / 23168.0 (matches shipped L4D2)
+	int idx = ( ( w0 >> 15 ) << 1 ) | ( w1 >> 15 );
+	int i0 = idx;
+	int i1 = ( idx + 1 ) & 3;
+	int i2 = ( idx + 2 ) & 3;
+	int i3 = ( idx + 3 ) & 3;
+
+	float c0 = ( (int)( w0 & 0x7FFF ) - 16384 ) * flScale;
+	float c1 = ( (int)( w1 & 0x7FFF ) - 16384 ) * flScale;
+	float c2 = ( (int)( w2 & 0x7FFF ) - 16384 ) * flScale;
+
+	float rem = 1.0f - ( c0 * c0 + c1 * c1 + c2 * c2 );
+	float c3 = ( rem > 0.0f ) ? sqrtf( rem ) : 0.0f;
+	if ( w2 & 0x8000 )
+		c3 = -c3;
+
+	float comps[4];
+	comps[i0] = c0;
+	comps[i1] = c1;
+	comps[i2] = c2;
+	comps[i3] = c3;
+	return Quaternion( comps[0], comps[1], comps[2], comps[3] );
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Extract and blend two frames from a mstudio_frame_anim_t block of data
 //-----------------------------------------------------------------------------
 
@@ -740,11 +775,25 @@ inline byte *ExtractTwoFrames( byte flags, float s, byte *RESTRICT pFrameData, b
 		Assert( q.IsValid() );
 		pFrameData += sizeof( Quaternion48 );
 	}
+	else if (flags & STUDIO_FRAME_ANIM_ROT2)
+	{
+		q1 = UnpackQuaternion48S( pFrameData );
+		q2 = UnpackQuaternion48S( pFrameData + framelength );
+		QuaternionBlend( q1, q2, s, q );
+		Assert( q.IsValid() );
+		pFrameData += 6;
+	}
 	else if (flags & STUDIO_FRAME_RAWROT)
 	{
 		q = *((Quaternion48 *)(pConstantData));
 		Assert( q.IsValid() );
 		pConstantData += sizeof( Quaternion48 );
+	}
+	else if (flags & STUDIO_FRAME_CONST_ROT2)
+	{
+		q = UnpackQuaternion48S( pConstantData );
+		Assert( q.IsValid() );
+		pConstantData += 6;
 	}
 	// the non-virtual version needs initializers for no-animation
 	else if (pLinearBones)
@@ -774,11 +823,17 @@ inline byte *ExtractTwoFrames( byte flags, float s, byte *RESTRICT pFrameData, b
 	}
 	else if (flags & STUDIO_FRAME_FULLANIMPOS)
 	{
-		p1 = *((Vector *)(pFrameData));
-		p2 = *((Vector *)(pFrameData + framelength));
+		memcpy( &p1, pFrameData, sizeof( Vector ) );
+		memcpy( &p2, pFrameData + framelength, sizeof( Vector ) );
 		pos = p1 * (1.0 - s) + p2 * s;
 		Assert( pos.IsValid() );
 		pFrameData += sizeof( Vector );
+	}
+	else if (flags & STUDIO_FRAME_CONST_POS2)
+	{
+		memcpy( &pos, pConstantData, sizeof( Vector ) );
+		Assert( pos.IsValid() );
+		pConstantData += sizeof( Vector );
 	}
 	// the non-virtual version needs initializers for no-animation
 	else if (pLinearBones)
@@ -874,11 +929,23 @@ inline byte *ExtractSingleFrame( byte flags, byte *pFrameData, byte *&pConstantD
 		Assert( q.IsValid() );
 		pFrameData += sizeof( Quaternion48 );
 	}
+	else if (flags & STUDIO_FRAME_ANIM_ROT2)
+	{
+		q = UnpackQuaternion48S( pFrameData );
+		Assert( q.IsValid() );
+		pFrameData += 6;
+	}
 	else if (flags & STUDIO_FRAME_RAWROT)
 	{
 		q = *((Quaternion48 *)(pConstantData));
 		Assert( q.IsValid() );
 		pConstantData += sizeof( Quaternion48 );
+	}
+	else if (flags & STUDIO_FRAME_CONST_ROT2)
+	{
+		q = UnpackQuaternion48S( pConstantData );
+		Assert( q.IsValid() );
+		pConstantData += 6;
 	}
 	// the non-virtual version needs initializers for no-animation
 	else if (pLinearBones)
@@ -906,9 +973,15 @@ inline byte *ExtractSingleFrame( byte flags, byte *pFrameData, byte *&pConstantD
 	}
 	else if (flags & STUDIO_FRAME_FULLANIMPOS)
 	{
-		pos = *((Vector *)(pFrameData));
+		memcpy( &pos, pFrameData, sizeof( Vector ) );
 		Assert( pos.IsValid() );
 		pFrameData += sizeof( Vector );
+	}
+	else if (flags & STUDIO_FRAME_CONST_POS2)
+	{
+		memcpy( &pos, pConstantData, sizeof( Vector ) );
+		Assert( pos.IsValid() );
+		pConstantData += sizeof( Vector );
 	}
 	// the non-virtual version needs initializers for no-animation
 	else if (pLinearBones)
@@ -940,9 +1013,17 @@ inline byte *SkipBoneFrame( byte flags, byte * RESTRICT pFrameData, byte *&pCons
 	{
 		pFrameData += sizeof( Quaternion48 );
 	}
+	else if (flags & STUDIO_FRAME_ANIM_ROT2)
+	{
+		pFrameData += 6;
+	}
 	else if (flags & STUDIO_FRAME_RAWROT)
 	{
 		pConstantData += sizeof( Quaternion48 );
+	}
+	else if (flags & STUDIO_FRAME_CONST_ROT2)
+	{
+		pConstantData += 6;
 	}
 	if (flags & STUDIO_FRAME_ANIMPOS)
 	{
@@ -955,6 +1036,10 @@ inline byte *SkipBoneFrame( byte flags, byte * RESTRICT pFrameData, byte *&pCons
 	else if (flags & STUDIO_FRAME_FULLANIMPOS)
 	{
 		pFrameData += sizeof( Vector );
+	}
+	else if (flags & STUDIO_FRAME_CONST_POS2)
+	{
+		pConstantData += sizeof( Vector );
 	}
 	return pFrameData;
 }

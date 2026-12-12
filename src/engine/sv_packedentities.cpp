@@ -38,6 +38,10 @@ IClientEntityList *entitylist = NULL;
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+#ifdef GetClassName
+#undef GetClassName
+#endif
+
 ConVar sv_debugmanualmode( "sv_debugmanualmode", "0", 0, "Make sure entities correctly report whether or not their network data has changed." );
 
 // Returns false and calls Host_Error if the edict's pvPrivateData is NULL.

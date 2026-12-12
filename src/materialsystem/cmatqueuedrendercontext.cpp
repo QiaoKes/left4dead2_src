@@ -32,7 +32,7 @@ void FastCopy( byte *pDest, const byte *pSrc, size_t nBytes )
 		return;
 	}
 
-#if !defined( _X360 )
+#if defined( _MSC_VER ) && defined( _M_IX86 ) && !defined( _X360 )
 	if ( (size_t)pDest % 16 == 0 && (size_t)pSrc % 16 == 0 )
 	{
 		const int BYTES_PER_FULL = 128;
@@ -71,7 +71,7 @@ void FastCopy( byte *pDest, const byte *pSrc, size_t nBytes )
 	{
 		memcpy( pDest, pSrc, nBytes );
 	}
-#else
+#elif defined( _X360 )
 	if ( (size_t)pDest % 4 == 0 && nBytes % 4 == 0 )
 	{
 		XMemCpyStreaming_WriteCombined( pDest, pSrc, nBytes );
@@ -89,6 +89,8 @@ void FastCopy( byte *pDest, const byte *pSrc, size_t nBytes )
 			memcpy( pDest, pSrc, nBytes );
 		}
 	}
+#else
+	memcpy( pDest, pSrc, nBytes );
 #endif
 }
 #else

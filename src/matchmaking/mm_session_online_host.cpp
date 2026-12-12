@@ -8,6 +8,11 @@
 
 #include "fmtstr.h"
 
+// The Win32 macro aliases the game event interface method to CreateEventA.
+#ifdef CreateEvent
+#undef CreateEvent
+#endif
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 

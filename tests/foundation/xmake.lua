@@ -1,0 +1,20 @@
+target("foundation_tests")
+    set_kind("binary")
+    add_deps("tier0", "tier1", "vstdlib", "mathlib", "tier2", "tier3")
+    add_packages("gtest")
+    add_ldflags("/SUBSYSTEM:CONSOLE", {force = true})
+    add_files("foundation_tests.cpp")
+    add_tests("default")
+target_end()
+
+if has_config("game") then
+    target("voice_codec_tests")
+        set_kind("binary")
+        add_deps("vaudio_speex", {inherit = false})
+        add_packages("gtest")
+        add_includedirs("../../src/engine/audio/public")
+        add_ldflags("/SUBSYSTEM:CONSOLE", {force = true})
+        add_files("voice_codec_tests.cpp")
+        add_tests("default")
+    target_end()
+end

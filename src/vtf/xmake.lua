@@ -1,0 +1,7 @@
+target("vtf")
+    set_kind("static")
+    add_defines("_LIB", "LIBNAME=vtf")
+    add_deps("tier0", "tier1", "tier2", "mathlib", "bitmap")
+    add_includedirs(path.join(os.projectdir(), "src/lib/win64/include"))
+    add_files("../common/debug_lib_check.cpp", "convert_x360.cpp", "vtf.cpp", "s3tc_decode.cpp")
+target_end()

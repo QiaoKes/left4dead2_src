@@ -24,6 +24,10 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+#ifdef GetClassName
+#undef GetClassName
+#endif
+
 extern ConVar g_CV_DTWatchEnt;
 
 //-----------------------------------------------------------------------------

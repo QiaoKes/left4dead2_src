@@ -1,4 +1,4 @@
-//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright ï¿½ 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: 
 //
@@ -18,6 +18,20 @@
 #include "appframework/iappsystem.h"
 
 class KeyValues;
+
+// windows.h maps these to the A/W forms, which would rename the IVGui methods below.
+// The alias is dropped for the declarations and restored at the end of the header, so
+// includers can still call the Win32 entry points.
+#ifdef PostMessage
+#define VGUI_RESTORE_POSTMESSAGE 1
+#pragma push_macro("PostMessage")
+#undef PostMessage
+#endif
+#ifdef SendMessage
+#define VGUI_RESTORE_SENDMESSAGE 1
+#pragma push_macro("SendMessage")
+#undef SendMessage
+#endif
 
 namespace vgui
 {
@@ -111,5 +125,14 @@ public:
 
 };
 
+
+#ifdef VGUI_RESTORE_POSTMESSAGE
+#pragma pop_macro("PostMessage")
+#undef VGUI_RESTORE_POSTMESSAGE
+#endif
+#ifdef VGUI_RESTORE_SENDMESSAGE
+#pragma pop_macro("SendMessage")
+#undef VGUI_RESTORE_SENDMESSAGE
+#endif
 
 #endif // IVGUI_H

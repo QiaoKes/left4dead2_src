@@ -21,6 +21,7 @@
 #include "modes.h"
 #include "string_t.h"
 #include "toolframework/itoolentity.h"
+#include "vgui/vpanelhandle.h"
 
 #if !defined( _X360 )
 #include "xbox/xboxstubs.h"
@@ -67,13 +68,6 @@ class IReplayFactory;
 struct WriteReplayScreenshotParams_t;
 class IMaterialProxy;
 struct InputEvent_t;
-
-namespace vgui
-{
-	// handle to an internal vgui panel
-	// this is the only handle to a panel that is valid across dll boundaries
-	typedef unsigned int VPANEL;
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: This data structure is filled in by the engine when the client .dll requests information about

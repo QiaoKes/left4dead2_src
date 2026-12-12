@@ -367,7 +367,7 @@ void TextMessageParse( byte *pMemFile, int fileSize )
 
 	client_textmessage_t	textMessages[ MAX_MESSAGES ];
 	
-	int			i, nameHeapSize, textHeapSize, messageSize, nameOffset;
+	int			i, nameHeapSize, textHeapSize, messageSize;
 
 	lastNamePos = 0;
 	lineNumber = 0;
@@ -509,17 +509,16 @@ void TextMessageParse( byte *pMemFile, int fileSize )
 	// Copy Name heap
 	pNameHeap = ((char *)gMessageTable) + messageSize;
 	memcpy( pNameHeap, nameHeap, nameHeapSize );
-	nameOffset = pNameHeap - gMessageTable[0].pName;
 
 	// Copy text & fixup pointers
 	pCurrentText = pNameHeap + nameHeapSize;
 
 	for ( i = 0; i < messageCount; i++ )
 	{
-		gMessageTable[i].pName += nameOffset;		// Adjust name pointer (parallel buffer)
+		gMessageTable[i].pName = pNameHeap + ( textMessages[i].pName - nameHeap );
 		if ( gMessageTable[ i ].pClearMessage )
 		{
-			gMessageTable[ i ].pClearMessage += nameOffset;
+			gMessageTable[i].pClearMessage = pNameHeap + ( textMessages[i].pClearMessage - nameHeap );
 		}
 		Q_strcpy( pCurrentText, gMessageTable[i].pMessage );	// Copy text over
 		gMessageTable[i].pMessage = pCurrentText;

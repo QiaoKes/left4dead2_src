@@ -13,11 +13,11 @@
 #include "tier0/annotations.h"
 
 #include <ctype.h>
+#include <math.h>
 #ifdef _WIN32
 #pragma once
 #elif POSIX
 #include <wchar.h>
-#include <math.h>
 #include <wctype.h>
 #endif
 

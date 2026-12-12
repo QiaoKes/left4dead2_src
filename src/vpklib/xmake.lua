@@ -1,0 +1,6 @@
+target("vpklib")
+    set_kind("static")
+    add_defines("LIBNAME=vpklib", "_LIB")
+    add_deps("tier0", "tier1", "tier2", "mathlib")
+    add_files("packedstore.cpp", "../common/debug_lib_check.cpp")
+target_end()

@@ -258,11 +258,11 @@ public:
 	const char *		GetSmartLookConcept( CBaseEntity *pointingAtEntity = NULL, char *pszModifiersOut = NULL, int iModifiersSize = 0 ); // can specify a default if you have already done the FindUse
 	const char *		GetHurrahConcept( void );
 	void				FindResponseSubject( AI_CriteriaSet *set );
-	virtual void		OnSpokeConcept( AIConcept_t concept, AI_Response *response );
+	virtual void		OnSpokeConcept( AIConcept_t speechConcept, AI_Response *response );
 	void				PrecacheResponseSystem( void );
 	IResponseSystem		*GetResponseSystem( void );
 	virtual float		PlayScene( const char *pszScene, float flDelay = 0.0f, AI_Response *response = NULL, IRecipientFilter *filter = NULL );
-	virtual bool		SpeakIfAllowed( AIConcept_t concept, SpeechPriorityType priority, const char *modifiers = NULL, char *pszOutResponseChosen = NULL, size_t bufsize = 0, IRecipientFilter *filter = NULL );
+	virtual bool		SpeakIfAllowed( AIConcept_t speechConcept, SpeechPriorityType priority, const char *modifiers = NULL, char *pszOutResponseChosen = NULL, size_t bufsize = 0, IRecipientFilter *filter = NULL );
 	void				Vocalize( const char *soundName, float vocalizeDuration = 0.0f, float scarySoundDuration = 0.0f );	// Emit a sound, restart the vocalize timer, and optionally place a scary sound in the environment
 	// designer driven input
 	void InputSpeakResponseConcept( inputdata_t &inputdata );

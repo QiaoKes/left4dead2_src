@@ -26,6 +26,10 @@
 #include "tier0/vprof.h"
 #include "tier1/tier1_logging.h"
 
+#if defined( _WIN32 ) && !defined( _X360 )
+#include <windows.h>
+#endif
+
 // NOTE: This must be the last file included!
 #include "tier0/memdbgon.h"
 
@@ -403,39 +407,31 @@ bool CShaderSystem::LoadShaderDLL( const char *pFullPath )
 	return LoadShaderDLL( pFullPath, NULL, false );
 }
 
-// HACKHACK: remove me when VAC2 is online.
-#if defined( _WIN32 ) && !defined( _X360 )
-// Instead of including windows.h
-extern "C"
-{
-	extern void * __stdcall GetProcAddress( void *hModule, const char *pszProcName );
-};
-#endif
-
 void CShaderSystem::VerifyBaseShaderDLL( CSysModule *pModule )
 {
 #if defined( _WIN32 ) && !defined( _X360 )
 	const char *pErrorStr = "Corrupt save data settings.";
 
-	unsigned char *testData1 = new unsigned char[SHADER_DLL_VERIFY_DATA_LEN1];
+	unsigned char testData[SHADER_DLL_VERIFY_DATA_PTR_OFFSET + SHADER_DLL_VERIFY_DATA_LEN1] = {};
+	unsigned char *testData1 = testData + SHADER_DLL_VERIFY_DATA_PTR_OFFSET;
 
-	ShaderDLLVerifyFn fn = (ShaderDLLVerifyFn)GetProcAddress( (void *)pModule, SHADER_DLL_FNNAME_1 );
+	ShaderDLLVerifyFn fn = reinterpret_cast<ShaderDLLVerifyFn>( GetProcAddress( reinterpret_cast<HMODULE>( pModule ), SHADER_DLL_FNNAME_1 ) );
 	if ( !fn )
 		Error( pErrorStr );
 
+	char interfaceData[SHADER_DLL_VERIFY_DATA_PTR_OFFSET + sizeof(IShaderDLLVerification *)];
+	fn( interfaceData );
 	IShaderDLLVerification *pVerify;
-	char *pPtr = (char*)(void*)&pVerify;
-	pPtr -= SHADER_DLL_VERIFY_DATA_PTR_OFFSET;
-	fn( pPtr );
+	memcpy( &pVerify, interfaceData + SHADER_DLL_VERIFY_DATA_PTR_OFFSET, sizeof(pVerify) );
 
 	// Test the first CRC.
 	CRC32_t testCRC;
 	CRC32_Init( &testCRC );
 	CRC32_ProcessBuffer( &testCRC, testData1, SHADER_DLL_VERIFY_DATA_LEN1 );
-	CRC32_ProcessBuffer( &testCRC, &pModule, 4 );
-	CRC32_ProcessBuffer( &testCRC, &pVerify, 4 );
+	CRC32_ProcessBuffer( &testCRC, &pModule, sizeof(pModule) );
+	CRC32_ProcessBuffer( &testCRC, &pVerify, sizeof(pVerify) );
 	CRC32_Final( &testCRC );
-	if ( testCRC != pVerify->Function1( testData1 - SHADER_DLL_VERIFY_DATA_PTR_OFFSET ) )
+	if ( testCRC != pVerify->Function1( testData ) )
 		Error( pErrorStr );
 
 	// Test the next one.
@@ -449,8 +445,6 @@ void CShaderSystem::VerifyBaseShaderDLL( CSysModule *pModule )
 		Error( pErrorStr );
 
 	pVerify->Function5();
-
-	delete [] testData1;
 #endif
 }
 
@@ -739,7 +733,7 @@ int CShaderSystem::GetShaders( int nFirstShader, int nMaxCount, IShader **ppShad
 		{
 			// Don't add shaders twice
 			const char *pShaderName = info.m_ShaderDict.GetElementName( j );
-			if ( uniqueNames.Find( pShaderName ) != UTL_INVAL_SYMBOL )
+			if ( uniqueNames.Find( pShaderName ).IsValid() )
 				continue;
 
 			// Indicate we've seen this shader

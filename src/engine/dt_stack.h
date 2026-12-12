@@ -121,7 +121,9 @@ inline unsigned char* UpdateRoutesExplicit_Template( DTStack *pStack, ProxyCalle
 	// Early out.
 	unsigned short iPropProxyIndex = pStack->m_pPrecalc->m_PropProxyIndices[pStack->m_iCurProp];
 	unsigned char **pTest = &pStack->m_pProxies[iPropProxyIndex];
-	if ( *pTest != (unsigned char*)0xFFFFFFFF )
+	// Init() fills unresolved proxy slots with 0xff across the entire pointer.
+	auto *const unresolved = reinterpret_cast<unsigned char *>( ~uintp( 0 ) );
+	if ( *pTest != unresolved )
 		return *pTest;
 	
 	// Ok.. setup this proxy.
@@ -133,7 +135,7 @@ inline unsigned char* UpdateRoutesExplicit_Template( DTStack *pStack, ProxyCalle
 		CSendTablePrecalc::CProxyPathEntry *pEntry = &pStack->m_pPrecalc->m_ProxyPathEntries[proxyPath.m_iFirstEntry + i];
 		int iProxy = pEntry->m_iProxy;
 		
-		if ( pStack->m_pProxies[iProxy] == (unsigned char*)0xFFFFFFFF )
+		if ( pStack->m_pProxies[iProxy] == unresolved )
 		{
 			pStack->m_pProxies[iProxy] = ProxyCaller::CallProxy( pStack, pStructBase, pEntry->m_iDatatableProp );
 			if ( !pStack->m_pProxies[iProxy] )

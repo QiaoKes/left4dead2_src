@@ -367,8 +367,7 @@ public:
 
 	unsigned int operator()( const EntsByStringList_t &item ) const
 	{
-		COMPILE_TIME_ASSERT( sizeof(char *) == sizeof(int) );
-		return HashInt( (int)item.iszStr.ToCStr() );
+		return HashItem( reinterpret_cast<uintptr_t>( item.iszStr.ToCStr() ) );
 	}
 };
 
@@ -881,7 +880,7 @@ CBaseEntity	*CGlobalEntityList::FindEntityByOutputTarget( CBaseEntity *pStartEnt
 				typedescription_t *dataDesc = &dmap->dataDesc[i];
 				if ( ( dataDesc->fieldType == FIELD_CUSTOM ) && ( dataDesc->flags & FTYPEDESC_OUTPUT ) )
 				{
-					CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((int)ent + (int)dataDesc->fieldOffset);
+					CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((char *)ent + dataDesc->fieldOffset);
 					if ( pOutput->GetActionForTarget( iTarget ) )
 						return ent;
 				}

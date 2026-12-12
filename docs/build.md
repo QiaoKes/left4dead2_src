@@ -1,6 +1,6 @@
 # Windows x64 构建与测试
 
-目前可构建 `tier0.dll`、导入库 `tier0.lib` 和独立的 `tier0_tests.exe`。本阶段不需要游戏安装目录、Steam 登录、物理源码或 `src/lib` 子模块。完整客户端仍需单独核对这些依赖。
+构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX9、VPhysics / IVP 和 Steamworks。编译无需安装游戏或登录 Steam。原版资源只用于可选的读取测试。当前验收情况见[开发进度](progress.md)。
 
 ## 工具链
 
@@ -12,18 +12,53 @@
 $env:Path = "$env:LOCALAPPDATA\l4d2-build\xmake\xmake;$env:Path"
 ```
 
-## 编译 DLL
+## 一键构建
 
-从仓库根目录运行。构建产物放在 `build/windows/x64/<模式>/`。只编译 DLL 时不需要测试依赖。
+在仓库根目录使用 PowerShell 7、Git for Windows 和 Windows 自带的 tar.exe。首次运行需要联网获取依赖。脚本会初始化缺失的 `src/lib`，准备 SDK 和物理源码，然后调用 Xmake。若 Xmake 不在 PATH 中，可传 `-Xmake <xmake.exe 的完整路径>`。
 
 ```powershell
-xmake f -c -p windows -a x64 -m release --tests=n
+# 默认构建 Release 游戏模块
+.\scripts\build-win64.ps1
+
+# 分别构建 Release 和 Debug，运行 GoogleTest
+.\scripts\build-win64.ps1 -Mode both -Jobs 6 -Tests
+
+# 用实际安装路径替换示例，-Content 会自动启用测试
+.\scripts\build-win64.ps1 -Mode both -Jobs 6 -Content 'D:\SteamLibrary\steamapps\common\Left 4 Dead 2\left4dead2'
+```
+
+`-Jobs` 控制并发数，内存不足时可降到 2。两种配置分别写入 `build/windows/x64/release/` 和 `build/windows/x64/debug/`。脚本最后保留最后一种模式的 Xmake 配置。
+
+| 相对配置目录的路径 | 内容 |
+| --- | --- |
+| `game/left4dead2.exe` | 启动入口，通过 `bin/launcher.dll` 进入引擎 |
+| `game/bin/` | 引擎、文件系统、DX9、界面、物理、脚本、声音、Steam API 和 D3DX9 等 DLL |
+| `game/left4dead2/bin/` | `client.dll`、`server.dll`、`matchmaking.dll` |
+| 配置目录本身 | 编译输出、导入库及启用的测试程序 |
+
+[装配规则](../scripts/runtime.lua)只复制二进制文件。目录不含地图、VPK、gameinfo.txt 或原版预编译着色器。脚本不写入 Steam 安装目录，也不启动游戏。不要将生成的 DLL 与原版 x86 DLL 混用。
+
+## 手动构建与分模块调试
+
+运行以下完整构建命令前，先准备好下文的 `src/lib` 及物理源码。
+
+```powershell
+.\src\lib\prepare-win64.ps1
+.\src\ivp\prepare-physics.ps1
+xmake f -y -p windows -a x64 -m release --game=y --tests=n --sdk_checks=n
+xmake build -j 6 game_runtime
+```
+
+调试单个模块可将 `game_runtime` 换为 `engine`、`client`、`server`、`vphysics` 或 `shaderapidx9`。完成后再次构建 `game_runtime` 更新装配目录。若只检查最小工具链，无需准备游戏依赖。
+
+```powershell
+xmake f -c -p windows -a x64 -m release --game=n --tests=n --sdk_checks=n
 xmake -v tier0
 ```
 
 ## 依赖仓库与 Git LFS
 
-`src/lib` 来自 [QiaoKes/left4dead2_libs](https://github.com/QiaoKes/left4dead2_libs)，由主仓库的 Git 子模块指针固定版本。首次检出或从旧地址切换时，在主仓库执行以下命令。已安装 Git LFS 是还原文件的前提。
+`src/lib` 来自 [QiaoKes/left4dead2_libs](https://github.com/QiaoKes/left4dead2_libs)，由主仓库的 Git 子模块指针固定版本。首次检出或从旧地址切换时，在主仓库执行以下命令。只有还原旧版 LFS 文件才需要 Git LFS。
 
 ```powershell
 git submodule sync -- src/lib
@@ -41,33 +76,40 @@ try {
 
 已抽查 `src/lib/public/tier0.lib` 为 x86。x64 工程使用 Xmake 的 `add_deps("tier0")` 链接本次生成的导入库，不将整个预编译目录加入搜索路径。接入其他模块时先核对每个库的目标架构。
 
+### 物理和音频
+
+[物理准备脚本](../src/ivp/prepare-physics.ps1)从 [WOA 的固定提交](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a) 导出 IVP 和 VPhysics，保留许可文件。优先使用含该提交的相邻检出，否则从 GitHub 拉取。也可为一键脚本指定 `-PhysicsRepository` 路径或 Git 地址。源码缓存在被忽略的 `src/ivp/vendor/`。若缓存不完整或版本不同，请先将其移出再重试。
+
+语音使用源码编译的 Speex，MP3 使用 minimp3。缺少 x64 Bink 时跳过相关视频，未接入旧 AVI 和 TrackIR 组件。使用原生 DX9，不需要 DXVK。Shader DLL 由 Xmake 编译，游戏的 .vcs 数据沿用安装资源。
+
 ### 可选的 x64 SDK 检查
 
 准备脚本从 Valve Source SDK 2013 和 Microsoft.DXSDK.D3DX 获取固定版本文件，校验 SHA-256，输出到 `src/lib/win64/`。其中 `lib/` 用于链接，`bin/` 存放运行库，`licenses/` 保留许可说明。先完成准备步骤再运行以下命令。
 
 ```powershell
-xmake f -c -y -p windows -a x64 -m release --tests=y --sdk_checks=y
-xmake build
-xmake test
+xmake f -c -y -p windows -a x64 -m release --game=n --tests=y --sdk_checks=y
+xmake build win64_sdk_tests
 xmake run win64_sdk_tests
 ```
 
-测试使用项目的 Steam 头文件和 `VERSION_SAFE_STEAM_API_INTERFACES`，验证客户端和服务端初始化入口、上下文所需符号能链接并加载，不调用 Steam 初始化。旧库与新库的导出集合不同，客户端仍需核对接口版本。另两个用例检查 D3DX9 版本及 JPEG 解压结构体兼容性。JPEG 使用 Xrepo 的 libjpeg-turbo 3.1.4.1（JPEG 6 ABI），与引擎的 `JPEG_LIB_VERSION=62` 对齐。
+测试使用项目的 Steam 头文件和 `VERSION_SAFE_STEAM_API_INTERFACES`，验证客户端和服务端初始化入口、上下文所需符号能链接并加载，不调用 Steam 初始化。旧库与新库的导出集合不同，客户端仍需核对接口版本。另两个用例检查 D3DX9 版本及 JPEG 解压结构体兼容性。JPEG 使用 Xrepo 的 libjpeg-turbo 3.1.4+1（JPEG 6 ABI），与引擎的 `JPEG_LIB_VERSION=62` 对齐。
 
 ## GoogleTest
 
 ```powershell
-xmake f -c -y -p windows -a x64 -m release --tests=y
-xmake -r -v tier0_tests
-xmake test
+xmake f -c -y -p windows -a x64 -m release --game=y --tests=y --sdk_checks=y
+xmake build -j 6
+xmake test -v
 xmake run tier0_tests --gtest_filter=Tier0.AtomicOperationsCross32BitBoundary
 ```
 
 将模式替换为 `debug` 即可验证调试版本。配置命令的 `-c` 清除旧配置，构建时的 `-r` 强制重编译。日常迭代可省去这两个选项。需要逐个查看全部用例时运行 `xmake run tier0_tests`。Xmake 汇总中的一个测试项对应一个 GTest 可执行程序，实际用例数看 GTest 输出。
 
-[测试配置](../tests/xmake.lua) 固定 GoogleTest v1.17.0，通过 Xrepo 的原生 Xmake 配方构建，使用 `gtest_main`。测试程序链接本仓库生成的 DLL 导入库。新增用例时优先扩展 [tier0_tests.cpp](../tests/tier0_tests.cpp)，使用标准 GTest 断言和筛选参数。
+[测试配置](../tests/xmake.lua) 固定 GoogleTest v1.17.0，通过 Xrepo 的原生 Xmake 配方构建，使用 `gtest_main`。测试程序链接本仓库生成的 DLL 导入库。新增用例时优先扩展对应模块的测试，使用标准 GTest 断言和筛选参数。
 
-## 模块差异与复核
+运行 `xmake test -v` 前可将环境变量 `L4D2_CONTENT` 指向含 `pak01_dir.vpk` 和 `maps/c1m1_hotel.bsp` 的目录。着色器测试还读取同级 `hl2/shaders/fxc/`。未设置时会跳过这两项，其他用例仍会运行。自动化验证覆盖缓存高位 ID、VPK 覆盖与卸载、模型布局、物理、脚本、音频、模块加载及接口查询。Steam 检查不登录账号，地图和 Shader 文件头检查不涉及游戏渲染。
+
+## tier0 差异与复核
 
 源文件清单见 [tier0/xmake.lua](../src/tier0/xmake.lua)。对照 [原始 VPC](../src/tier0/tier0.vpc) 和 [参考 Fork 的 tier0 配置](https://github.com/stephen-cusi/left4dead2_src/blob/24f62787776a038b0f97eaa0375be46762b2bd2a/src/tier0/CMakeLists.txt) 时，注意以下差异。
 

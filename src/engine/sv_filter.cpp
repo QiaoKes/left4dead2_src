@@ -17,6 +17,10 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+#ifdef CreateEvent
+#undef CreateEvent
+#endif
+
 static ConVar sv_filterban( "sv_filterban", "1", 0, "Set packet filtering by IP mode" );
 static ConVar sv_banid_enabled( "sv_banid_enabled", "1", FCVAR_RELEASE, "Whether server supports banid command" );
 static ConVar sv_banid_dev_enabled( "sv_banid_dev_enabled", "0" ); // Whether ban is enabled in dev mode

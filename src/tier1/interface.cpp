@@ -279,7 +279,7 @@ static HMODULE Sys_LoadLibraryGuts( const char *pLibraryName, Sys_Flags flags )
 static HMODULE Sys_LoadLibrary( const char *pLibraryName, Sys_Flags flags )
 {
 	// load a library. If a library suffix is set, look for the library first with that name
-	char *pSuffix = NULL;
+	const char *pSuffix = NULL;
 	
 	if ( CommandLine()->FindParm( "-xlsp" ) )
 	{

@@ -23,7 +23,13 @@
 typedef int32 *DWORD_PTR;
 #endif
 
+#if defined( L4D2_BITMAP_PORTABLE_COMPRESSION )
+#define STB_DXT_STATIC
+#define STB_DXT_IMPLEMENTATION
+#include "stb_dxt.h"
+#else
 #include "ati_compress.h"
+#endif
 #include "bitmap/float_bm.h"
 
 // Should be last include
@@ -421,9 +427,9 @@ static inline void DecodeColorBlock( CDestPixel *pOutputImage, DXTColBlock *pCol
 template <class CDestPixel> 
 static inline void DecodeAlpha3BitLinear( CDestPixel *pImPos, DXTAlphaBlock3BitLinear *pAlphaBlock, int width, int nChannelSelect = 3 )
 {
-	static BYTE		gBits[4][4];
-	static WORD		gAlphas[8];
-	static BGRA8888_t	gACol[4][4];
+	BYTE gBits[4][4];
+	WORD gAlphas[8];
+	BGRA8888_t gACol[4][4] = {};
 
 	gAlphas[0] = pAlphaBlock->alpha0;
 	gAlphas[1] = pAlphaBlock->alpha1;
@@ -461,7 +467,8 @@ static inline void DecodeAlpha3BitLinear( CDestPixel *pImPos, DXTAlphaBlock3BitL
 	// pRows = (Alpha3BitRows*) & ( pAlphaBlock->stuff[0] );
 	const DWORD mask = 0x00000007;		// bits = 00 00 01 11
 
-	DWORD bits = *( (DWORD*) & ( pAlphaBlock->stuff[0] ));
+	DWORD bits = 0;
+	memcpy( &bits, &pAlphaBlock->stuff[0], 3 );
 
 	gBits[0][0] = (BYTE)( bits & mask );
 	bits >>= 3;
@@ -480,7 +487,8 @@ static inline void DecodeAlpha3BitLinear( CDestPixel *pImPos, DXTAlphaBlock3BitL
 	gBits[1][3] = (BYTE)( bits & mask );
 
 	// now for last two rows:
-	bits = *( (DWORD*) & ( pAlphaBlock->stuff[3] ));		// last 3 bytes
+	// BC4 ends here. Reading a DWORD would cross the block boundary.
+	memcpy( &bits, &pAlphaBlock->stuff[3], 3 );
 
 	gBits[2][0] = (BYTE)( bits & mask );
 	bits >>= 3;
@@ -832,6 +840,7 @@ static void ConvertFromATIxN( const uint8 *src, CDestPixel *dst, int width, int 
 	}
 }
 
+#if !defined( L4D2_BITMAP_PORTABLE_COMPRESSION )
 static DWORD GetDXTCEncodeType( ImageFormat imageFormat )
 {
 	switch ( imageFormat )
@@ -849,12 +858,99 @@ static DWORD GetDXTCEncodeType( ImageFormat imageFormat )
 	}
 }
 
+#else
+static bool CompressImageBlocks( const uint8 *src, ImageFormat srcFormat, uint8 *dst,
+	ImageFormat dstFormat, int width, int height, int srcStride, int dstStride, bool dxt5GA )
+{
+	if ( srcStride || dstStride || width <= 0 || height <= 0 ||
+		(width > 4 && width % 4) || (height > 4 && height % 4) )
+		return false;
+
+	const auto toRGBA = GetUserFormatToRGBA8888Func_t( srcFormat );
+	if ( !toRGBA )
+		return false;
+
+	const int pixelSize = ImageLoader::SizeInBytes( srcFormat );
+	const bool singleChannel = dstFormat == IMAGE_FORMAT_ATI1N;
+	const int blockSize = (dstFormat == IMAGE_FORMAT_DXT1 || singleChannel) ? 8 : 16;
+	for ( int y = 0; y < height; y += 4 )
+	{
+		for ( int x = 0; x < width; x += 4, dst += blockSize )
+		{
+			uint8 rgba[64];
+			const int span = MIN( 4, width - x );
+			for ( int row = 0; row < 4; ++row )
+			{
+				const int sourceY = MIN( y + row, height - 1 );
+				uint8 *rowPixels = rgba + row * 16;
+				toRGBA( src + (static_cast<size_t>( sourceY ) * width + x) * pixelSize, rowPixels, span );
+				for ( int col = span; col < 4; ++col )
+					memcpy( rowPixels + col * 4, rowPixels + (span - 1) * 4, 4 );
+			}
+
+			switch ( dstFormat )
+			{
+			case IMAGE_FORMAT_ATI1N:
+			{
+				// The ATI compressor puts green in an ATI1N block when fed ARGB8888.
+				uint8 green[16];
+				for ( int pixel = 0; pixel < 16; ++pixel )
+					green[pixel] = rgba[pixel * 4 + 1];
+				stb_compress_bc4_block( dst, green );
+				break;
+			}
+			case IMAGE_FORMAT_ATI2N:
+			{
+				uint8 redGreen[16][2];
+				for ( int pixel = 0; pixel < 16; ++pixel )
+				{
+					redGreen[pixel][0] = rgba[pixel * 4];
+					redGreen[pixel][1] = rgba[pixel * 4 + 1];
+				}
+				stb_compress_bc5_block( dst, redGreen[0] );
+				break;
+			}
+			case IMAGE_FORMAT_DXT3:
+				for ( int i = 0; i < 8; ++i )
+				{
+					const int alpha0 = (rgba[8 * i + 3] * 15 + 127) / 255;
+					const int alpha1 = (rgba[8 * i + 7] * 15 + 127) / 255;
+					dst[i] = alpha0 | (alpha1 << 4);
+				}
+				stb_compress_dxt_block( dst + 8, rgba, 0, STB_DXT_HIGHQUAL );
+				break;
+			case IMAGE_FORMAT_DXT5:
+				if ( dxt5GA )
+				{
+					for ( uint8 *pixel = rgba; pixel < rgba + sizeof(rgba); pixel += 4 )
+					{
+						pixel[3] = pixel[1];
+						pixel[1] = pixel[0];
+						pixel[0] = pixel[2] = 0;
+					}
+				}
+				stb_compress_dxt_block( dst, rgba, 1, STB_DXT_HIGHQUAL );
+				break;
+			case IMAGE_FORMAT_DXT1:
+				stb_compress_dxt_block( dst, rgba, 0, STB_DXT_HIGHQUAL );
+				break;
+			default:
+				return false;
+			}
+		}
+	}
+	return true;
+}
+#endif
+
 // Use ATI compressor to convert RGBA input to ATI1N, ATI2N or DXT5_GA format
 bool ConvertToATIxN(  const uint8 *src, ImageFormat srcImageFormat,
 					  uint8 *dst, ImageFormat dstImageFormat,
 					  int width, int height, int srcStride, int dstStride, bool bDXT5GA = false )
 {
-#if !defined( _X360 ) && !defined( POSIX )
+#if defined( L4D2_BITMAP_PORTABLE_COMPRESSION )
+	return CompressImageBlocks( src, srcImageFormat, dst, dstImageFormat, width, height, srcStride, dstStride, bDXT5GA );
+#elif !defined( _X360 ) && !defined( POSIX )
 
 	// from rgb(a) to ATIxN
 	if( srcStride != 0 || dstStride != 0 )
@@ -928,7 +1024,9 @@ bool ConvertToDXT(  const uint8 *src, ImageFormat srcImageFormat,
  					uint8 *dst, ImageFormat dstImageFormat, 
 					int width, int height, int srcStride, int dstStride )
 {
-#if !defined( _X360 ) && !defined( POSIX )
+#if defined( L4D2_BITMAP_PORTABLE_COMPRESSION )
+	return CompressImageBlocks( src, srcImageFormat, dst, dstImageFormat, width, height, srcStride, dstStride, false );
+#elif !defined( _X360 ) && !defined( POSIX )
 	// from rgb(a) to dxtN
 	if( srcStride != 0 || dstStride != 0 )
 		return false;

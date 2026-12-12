@@ -2390,6 +2390,14 @@ int CMDLCache::UpdateOrCreate( studiohdr_t *pHdr, const char *pSourceName, char 
 //-----------------------------------------------------------------------------
 // Purpose: Attempts to read a file native to the current platform
 //-----------------------------------------------------------------------------
+static void InitializeStudioHdr2( studiohdr_t *pStudioHdr, int offset )
+{
+	pStudioHdr->studiohdr2index = offset;
+	studiohdr2_t *pStudioHdr2 = pStudioHdr->pStudioHdr2();
+	memset( pStudioHdr2, 0, sizeof( *pStudioHdr2 ) );
+	pStudioHdr2->flMaxEyeDeflection = 0.866f;
+}
+
 bool CMDLCache::ReadFileNative( char *pFileName, const char *pPath, CUtlBuffer &buf, int nMaxBytes )
 {
 	bool bOk = false;
@@ -2415,6 +2423,9 @@ bool CMDLCache::ReadFileNative( char *pFileName, const char *pPath, CUtlBuffer &
 //-----------------------------------------------------------------------------
 studiohdr_t *CMDLCache::UnserializeMDL( MDLHandle_t handle, void *pData, int nDataSize, bool bDataValid )
 {
+	if ( !bDataValid || !pData || nDataSize <= 0 )
+		return NULL;
+
 	CTempAllocHelper pOriginalData;
 	if ( IsX360() )
 	{
@@ -2436,43 +2447,68 @@ studiohdr_t *CMDLCache::UnserializeMDL( MDLHandle_t handle, void *pData, int nDa
 		}
 	}
 
-	studiohdr_t	*pStudioHdrIn = (studiohdr_t *)pData;
+	if ( nDataSize < static_cast<int>( sizeof( studiohdr_t ) ) )
+		return NULL;
 
-	if ( r_rootlod.GetInt() > 0 )
-	{
-		// raw data is already setup for lod 0, override otherwise
-		Studio_SetRootLOD( pStudioHdrIn, r_rootlod.GetInt() );
-	}
-	StudioHdrLookupSurfaceProps( pStudioHdrIn );
-	if ( pStudioHdrIn->numincludemodels == 0 )
-	{
-		StudioHdrSetAnimEventFlag( pStudioHdrIn );
-	}
+	const studiohdr_t *pStudioHdrIn = (const studiohdr_t *)pData;
+	const int nHeaderSize = pStudioHdrIn->length;
+	const int nStudioHdr2Size = sizeof( studiohdr2_t );
+	const int nStudioHdr2AlignmentMask = alignof( studiohdr2_t ) - 1;
+	if ( nHeaderSize < static_cast<int>( sizeof( studiohdr_t ) ) || nHeaderSize > nDataSize )
+		return NULL;
 
-	// critical! store a back link to our data
-	// this is fetched when re-establishing dependent cached data (vtx/vvd)
-	pStudioHdrIn->virtualModel = (void *)(uintp)handle;
+	int nCacheSize = nHeaderSize;
+	int nNewStudioHdr2Offset = 0;
+	if ( pStudioHdrIn->studiohdr2index == 0 )
+	{
+		// Queued reads bypass ReadFileNative and own the original read buffer.
+		if ( nHeaderSize > INT_MAX - nStudioHdr2AlignmentMask - nStudioHdr2Size )
+			return NULL;
+		nNewStudioHdr2Offset = ( nHeaderSize + nStudioHdr2AlignmentMask ) & ~nStudioHdr2AlignmentMask;
+		nCacheSize = nNewStudioHdr2Offset + nStudioHdr2Size;
+	}
+	else if ( pStudioHdrIn->studiohdr2index < static_cast<int>( sizeof( studiohdr_t ) ) ||
+		pStudioHdrIn->studiohdr2index > nHeaderSize - nStudioHdr2Size )
+	{
+		return NULL;
+	}
 
 	MdlCacheMsg( "MDLCache: Alloc studiohdr %s\n", GetModelName( handle ) );
 
 	// allocate cache space
 	MemAlloc_PushAllocDbgInfo( "Models:StudioHdr", 0);
-	studiohdr_t *pHdr = (studiohdr_t *)AllocData( MDLCACHE_STUDIOHDR, pStudioHdrIn->length );
+	studiohdr_t *pHdr = (studiohdr_t *)AllocData( MDLCACHE_STUDIOHDR, nCacheSize );
 	MemAlloc_PopAllocDbgInfo();
 	if ( !pHdr )
 		return NULL;
 
-	CacheData( &m_MDLDict[handle]->m_MDLCache, pHdr, pStudioHdrIn->length, GetModelName( handle ), MDLCACHE_STUDIOHDR, MakeCacheID( handle, MDLCACHE_STUDIOHDR) );
+	memcpy( pHdr, pStudioHdrIn, nHeaderSize );
+	if ( nNewStudioHdr2Offset )
+	{
+		memset( (byte *)pHdr + nHeaderSize, 0, nNewStudioHdr2Offset - nHeaderSize );
+		InitializeStudioHdr2( pHdr, nNewStudioHdr2Offset );
+		pHdr->length = nCacheSize;
+	}
+
+	if ( r_rootlod.GetInt() > 0 )
+	{
+		// raw data is already setup for lod 0, override otherwise
+		Studio_SetRootLOD( pHdr, r_rootlod.GetInt() );
+	}
+
+	// VVD/VTX processing uses this backlink to find the model's cache entry.
+	pHdr->SetVirtualModel( (void *)(uintp)handle );
+
+	StudioHdrLookupSurfaceProps( pHdr );
+	if ( pHdr->numincludemodels == 0 )
+		StudioHdrSetAnimEventFlag( pHdr );
+
+	CacheData( &m_MDLDict[handle]->m_MDLCache, pHdr, nCacheSize, GetModelName( handle ), MDLCACHE_STUDIOHDR, MakeCacheID( handle, MDLCACHE_STUDIOHDR) );
 
 	if ( mod_lock_mdls_on_load.GetBool() )
 	{
 		m_MDLDict[handle]->m_pForceLockedStudioHdr = (studiohdr_t *)GetCacheSection( MDLCACHE_STUDIOHDR )->Lock( m_MDLDict[handle]->m_MDLCache );
 	}
-
-	// FIXME: Is there any way we can compute the size to load *before* loading in
-	// and read directly into cache memory? It would be nice to reduce cache overhead here.
-	// move the complete, relocatable model to the cache
-	memcpy( pHdr, pStudioHdrIn, pStudioHdrIn->length );
 
 	// On first load, convert the flex deltas from fp16 to 16-bit fixed-point
 	if ( (pHdr->flags & STUDIOHDR_FLAGS_FLEXES_CONVERTED) == 0 )
@@ -2554,9 +2590,34 @@ bool CMDLCache::ReadMDLFile( MDLHandle_t handle, const char *pMDLFileName, CUtlB
 		return false;
 	}
 
+	const int nHeaderSize = pStudioHdr->length;
+	const int nStudioHdr2Size = sizeof( studiohdr2_t );
+	const int nStudioHdr2AlignmentMask = alignof( studiohdr2_t ) - 1;
+	if ( nHeaderSize < static_cast<int>( sizeof( studiohdr_t ) ) || nHeaderSize > buf.TellMaxPut() )
+		return false;
+
+	if ( pStudioHdr->studiohdr2index == 0 )
+	{
+		if ( nHeaderSize > INT_MAX - nStudioHdr2AlignmentMask - nStudioHdr2Size )
+			return false;
+		const int offset = ( nHeaderSize + nStudioHdr2AlignmentMask ) & ~nStudioHdr2AlignmentMask;
+		buf.SeekPut( CUtlBuffer::SEEK_HEAD, offset + nStudioHdr2Size );
+		if ( !buf.IsValid() )
+			return false;
+		pStudioHdr = (studiohdr_t *)buf.Base();
+		memset( (byte *)pStudioHdr + nHeaderSize, 0, offset - nHeaderSize );
+		InitializeStudioHdr2( pStudioHdr, offset );
+		pStudioHdr->length = offset + nStudioHdr2Size;
+	}
+	else if ( pStudioHdr->studiohdr2index < static_cast<int>( sizeof( studiohdr_t ) ) ||
+		pStudioHdr->studiohdr2index > nHeaderSize - nStudioHdr2Size )
+	{
+		return false;
+	}
+
 	// critical! store a back link to our data
 	// this is fetched when re-establishing dependent cached data (vtx/vvd)
-	pStudioHdr->virtualModel = (void*)(uintp)handle;
+	pStudioHdr->SetVirtualModel( (void *)(uintp)handle );
 
 	// Make sure all dependent files are valid (blocking loads and checks them in developer mode 2)
 	if ( ( developer.GetInt() >= 2 ) && 
@@ -3245,7 +3306,7 @@ vertexFileHeader_t *CMDLCache::CacheVertexData( studiohdr_t *pStudioHdr )
 
 	Assert( pStudioHdr );
 
-	handle = VoidPtrToMDLHandle( pStudioHdr->virtualModel );
+	handle = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 	Assert( handle != MDLHANDLE_INVALID );
 
 	if ( m_MDLDict[handle]->m_pForceLockedVertexFileHeader )
@@ -3991,7 +4052,7 @@ bool CMDLCache::SetAsyncLoad( MDLCacheDataType_t type, bool bAsync )
 //-----------------------------------------------------------------------------
 vertexFileHeader_t *CMDLCache::BuildAndCacheVertexData( studiohdr_t *pStudioHdr, vertexFileHeader_t *pRawVvdHdr  )
 {
-	MDLHandle_t	handle = VoidPtrToMDLHandle( pStudioHdr->virtualModel );
+	MDLHandle_t	handle = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 	vertexFileHeader_t *pVvdHdr;
 
 	MdlCacheMsg( "MDLCache: Load VVD for %s\n", pStudioHdr->pszName() );
@@ -4080,7 +4141,7 @@ vertexFileHeader_t *CMDLCache::LoadVertexData( studiohdr_t *pStudioHdr )
 	MDLHandle_t			handle;
 
 	Assert( pStudioHdr );
-	handle = VoidPtrToMDLHandle( pStudioHdr->virtualModel );
+	handle = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 	Assert( !m_MDLDict[handle]->m_VertexCache );
 
 	studiodata_t *pStudioData = m_MDLDict[handle];
@@ -4345,7 +4406,7 @@ void CMDLCache::QueuedLoaderCallback_MDL( void *pContext, void *pContext2, const
 
 	// journal each incoming buffer
 	ModelParts_t *pModelParts = (ModelParts_t *)pContext;
-	ModelParts_t::BufferType_t bufferType = static_cast< ModelParts_t::BufferType_t >((int)pContext2);
+	ModelParts_t::BufferType_t bufferType = static_cast< ModelParts_t::BufferType_t >( reinterpret_cast<uintp>( pContext2 ) );
 	pModelParts->Buffers[bufferType].SetExternalBuffer( (void *)pData, nSize, nSize, CUtlBuffer::READ_ONLY );
 	pModelParts->nLoadedParts += (1 << bufferType);
 
@@ -4515,17 +4576,17 @@ virtualmodel_t *studiohdr_t::GetVirtualModel( void ) const
 	if (numincludemodels == 0)
 		return NULL;
 
-	return g_MDLCache.GetVirtualModelFast( this, VoidPtrToMDLHandle( virtualModel ) );
+	return g_MDLCache.GetVirtualModelFast( this, VoidPtrToMDLHandle( VirtualModel() ) );
 }
 
 byte *studiohdr_t::GetAnimBlock( int i ) const
 {
-	return g_MDLCache.GetAnimBlock( VoidPtrToMDLHandle( virtualModel ), i );
+	return g_MDLCache.GetAnimBlock( VoidPtrToMDLHandle( VirtualModel() ), i );
 }
 
 int studiohdr_t::GetAutoplayList( unsigned short **pOut ) const
 {
-	return g_MDLCache.GetAutoplayList( VoidPtrToMDLHandle( virtualModel ), pOut );
+	return g_MDLCache.GetAutoplayList( VoidPtrToMDLHandle( VirtualModel() ), pOut );
 }
 
 const studiohdr_t *virtualgroup_t::GetStudioHdr( void ) const

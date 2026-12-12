@@ -609,9 +609,11 @@ bool CDispInfo::Render( CGroupMesh *pGroup, bool bAllowDebugModes )
 			VectorAdd( bbMin, bbMax, vecCenter );
 			vecCenter *= 0.5f;
 
-			int nInt = ( mat_surfaceid.GetInt() != 2 ) ? (int)m_ParentSurfID : (msurface2_t*)m_ParentSurfID - host_state.worldbrush->surfaces2;
 			char buf[32];
-			Q_snprintf( buf, sizeof( buf ), "%d", nInt );
+			if ( mat_surfaceid.GetInt() == 2 )
+				Q_snprintf( buf, sizeof( buf ), "%d", MSurf_Index( m_ParentSurfID ) );
+			else
+				Q_snprintf( buf, sizeof( buf ), "%p", static_cast<void *>( m_ParentSurfID ) );
 			CDebugOverlay::AddTextOverlay( vecCenter, 0, buf );
 		}
 

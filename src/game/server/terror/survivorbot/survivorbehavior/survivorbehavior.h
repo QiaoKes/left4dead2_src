@@ -32,7 +32,7 @@ public:
 	virtual SurvivorEventDesiredResult OnThreatChanged( SurvivorBot *me, CBaseEntity *threat );
 	virtual SurvivorEventDesiredResult OnPickUp( SurvivorBot *me, CBaseEntity *item, CBaseCombatCharacter *giver );
 	virtual SurvivorEventDesiredResult OnSight( SurvivorBot *me, CBaseEntity *subject );
-	virtual SurvivorEventDesiredResult OnSpokeConcept( SurvivorBot *me, CBaseCombatCharacter *who, AIConcept_t concept, AI_Response *response );
+	virtual SurvivorEventDesiredResult OnSpokeConcept( SurvivorBot *me, CBaseCombatCharacter *who, AIConcept_t speechConcept, AI_Response *response );
 	virtual SurvivorEventDesiredResult OnNavAreaChanged( SurvivorBot *me, CNavArea *newArea, CNavArea *oldArea );	// when bot enters a new navigation area
 
 	virtual SurvivorEventDesiredResult OnCommandApproach( SurvivorBot *me, const Vector &pos, float range );

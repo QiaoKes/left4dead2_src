@@ -93,7 +93,7 @@ static LRESULT CALLBACK MatSurfaceWindowProc( HWND hwnd, UINT uMsg, WPARAM wPara
 	{
 		s_hLastHWnd = hwnd;
 		event.m_nType = IE_IMESetWindow;
-		event.m_nData = (int)s_hLastHWnd;
+		event.m_nData = HandleToLong( s_hLastHWnd );
 		g_pInputSystem->PostUserEvent( event );
 	}
 
@@ -473,7 +473,7 @@ bool InputHandleInputEvent( const InputEvent_t &event )
 		return true;
 
 	case IE_IMESetWindow:
-		g_pIInput->SetIMEWindow( (void *)event.m_nData );
+		g_pIInput->SetIMEWindow( LongToHandle( event.m_nData ) );
 		return true;
 
 	case IE_LocateMouseClick:

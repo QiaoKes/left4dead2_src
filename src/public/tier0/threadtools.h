@@ -163,7 +163,7 @@ TT_INTERFACE void ThreadDetach( ThreadHandle_t );
 TT_INTERFACE void ThreadSetDebugName( ThreadId_t id, const char *pszName );
 inline		 void ThreadSetDebugName( const char *pszName ) { ThreadSetDebugName( (ThreadId_t)-1, pszName ); }
 
-TT_INTERFACE void ThreadSetAffinity( ThreadHandle_t hThread, int nAffinityMask );
+TT_INTERFACE void ThreadSetAffinity( ThreadHandle_t hThread, uintp nAffinityMask );
 
 //-----------------------------------------------------------------------------
 

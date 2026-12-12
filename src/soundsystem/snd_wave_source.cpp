@@ -30,49 +30,49 @@
 class StdIOReadBinary : public IFileReadBinary
 {
 public:
-	int open( const char *pFileName )
+	RiffFileHandle_t open( const char *pFileName )
 	{
-		return (int)g_pFullFileSystem->Open( pFileName, "rb", "GAME" );
+		return reinterpret_cast<RiffFileHandle_t>( g_pFullFileSystem->Open( pFileName, "rb", "GAME" ) );
 	}
 
-	int read( void *pOutput, int size, int file )
+	int read( void *pOutput, int size, RiffFileHandle_t file )
 	{
 		if ( !file )
 			return 0;
 
-		return g_pFullFileSystem->Read( pOutput, size, (FileHandle_t)file );
+		return g_pFullFileSystem->Read( pOutput, size, reinterpret_cast<FileHandle_t>( file ) );
 	}
 
-	void seek( int file, int pos )
+	void seek( RiffFileHandle_t file, int pos )
 	{
 		if ( !file )
 			return;
 
-		g_pFullFileSystem->Seek( (FileHandle_t)file, pos, FILESYSTEM_SEEK_HEAD );
+		g_pFullFileSystem->Seek( reinterpret_cast<FileHandle_t>( file ), pos, FILESYSTEM_SEEK_HEAD );
 	}
 
-	unsigned int tell( int file )
+	unsigned int tell( RiffFileHandle_t file )
 	{
 		if ( !file )
 			return 0;
 
-		return g_pFullFileSystem->Tell( (FileHandle_t)file );
+		return g_pFullFileSystem->Tell( reinterpret_cast<FileHandle_t>( file ) );
 	}
 
-	unsigned int size( int file )
+	unsigned int size( RiffFileHandle_t file )
 	{
 		if ( !file )
 			return 0;
 
-		return g_pFullFileSystem->Size( (FileHandle_t)file );
+		return g_pFullFileSystem->Size( reinterpret_cast<FileHandle_t>( file ) );
 	}
 
-	void close( int file )
+	void close( RiffFileHandle_t file )
 	{
 		if ( !file )
 			return;
 
-		g_pFullFileSystem->Close( (FileHandle_t)file );
+		g_pFullFileSystem->Close( reinterpret_cast<FileHandle_t>( file ) );
 	}
 };
 

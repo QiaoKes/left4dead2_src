@@ -157,7 +157,7 @@ void bf_write::StartWriting( void *pData, int nBytes, int iStartBit, int nBits )
 	// Make sure it's dword aligned and padded.
 	DEBUG_LINK_CHECK;
 	Assert( (nBytes % 4) == 0 );
-	Assert(((unsigned long)pData & 3) == 0);
+	Assert((reinterpret_cast<uintp>( pData ) & 3) == 0);
 
 	// The writing code will overrun the end of the buffer if it isn't dword aligned, so truncate to force alignment
 	nBytes &= ~3;
@@ -303,7 +303,7 @@ bool bf_write::WriteBits(const void *pInData, int nBits)
 	}
 
 	// Align input to dword boundary
-	while (((unsigned long)pIn & 3) != 0 && nBitsLeft >= 8)
+	while ((reinterpret_cast<uintp>( pIn ) & 3) != 0 && nBitsLeft >= 8)
 	{
 		WriteUBitLong( *pIn, 8, false );
 		++pIn;
@@ -418,7 +418,7 @@ void bf_write::WriteBitCoordMP( const float f, EBitCoordType coordType )
 	bool bLowPrecision = ( coordType == kCW_LowPrecision );  
 
 	int		signbit = (f <= -( bLowPrecision ? COORD_RESOLUTION_LOWPRECISION : COORD_RESOLUTION ));
-	int		intval = (int)abs(f);
+	int		intval = (int)fabsf(f);
 	int		fractval = bLowPrecision ? 
 		( abs((int)(f*COORD_DENOMINATOR_LOWPRECISION)) & (COORD_DENOMINATOR_LOWPRECISION-1) ) :
 		( abs((int)(f*COORD_DENOMINATOR)) & (COORD_DENOMINATOR-1) );
@@ -483,7 +483,7 @@ void bf_write::WriteBitCellCoord( const float f, int bits, EBitCoordType coordTy
 	bool bIntegral = ( coordType == kCW_Integral );
 	bool bLowPrecision = ( coordType == kCW_LowPrecision );  
 
-	int		intval = (int)abs(f);
+	int		intval = (int)fabsf(f);
 	int		fractval = bLowPrecision ? 
 		( abs((int)(f*COORD_DENOMINATOR_LOWPRECISION)) & (COORD_DENOMINATOR_LOWPRECISION-1) ) :
 		( abs((int)(f*COORD_DENOMINATOR)) & (COORD_DENOMINATOR-1) );
@@ -506,7 +506,7 @@ void bf_write::WriteBitCoord(const float f)
 	VPROF( "bf_write::WriteBitCoord" );
 #endif
 	int		signbit = (f <= -COORD_RESOLUTION);
-	int		intval = (int)abs(f);
+	int		intval = (int)fabsf(f);
 	int		fractval = abs((int)(f*COORD_DENOMINATOR)) & (COORD_DENOMINATOR-1);
 
 
@@ -729,7 +729,7 @@ old_bf_read::old_bf_read( const char *pDebugName, const void *pData, int nBytes,
 void old_bf_read::StartReading( const void *pData, int nBytes, int iStartBit, int nBits )
 {
 	// Make sure we're dword aligned.
-	Assert(((unsigned long)pData & 3) == 0);
+	Assert((reinterpret_cast<uintp>( pData ) & 3) == 0);
 
 	m_pData = (unsigned char*)pData;
 	m_nDataBytes = nBytes;
@@ -796,7 +796,7 @@ void old_bf_read::ReadBits(void *pOutData, int nBits)
 
 	
 	// align output to dword boundary
-	while( ((unsigned long)pOut & 3) != 0 && nBitsLeft >= 8 )
+	while( (reinterpret_cast<uintp>( pOut ) & 3) != 0 && nBitsLeft >= 8 )
 	{
 		*pOut = (unsigned char)ReadUBitLong(8);
 		++pOut;

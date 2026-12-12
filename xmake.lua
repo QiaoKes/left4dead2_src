@@ -8,18 +8,24 @@ set_runtimes(is_mode("debug") and "MDd" or "MD")
 
 -- Require the final C++23 mode even when Xmake maps c++23 to a preview flag.
 add_cxxflags("/std:c++23", {force = true})
+-- Legacy Source headers depend on MSVC extensions and mutable string arguments.
+add_cxxflags("/permissive", "/Zc:strictStrings-", "/bigobj", {force = true})
 add_includedirs("src/common", "src/public", "src/public/tier0", "src/public/tier1")
 add_defines("WIN32", "WIN64", "_WINDOWS", "PLATFORM_64BITS=1", "X64BITS",
             "COMPILER_MSVC=1", "COMPILER_MSVC64=1", "MSVC=1", "NO_X360_XDK",
             "_DLL_EXT=.dll", "_CRT_SECURE_NO_WARNINGS", "_CRT_NONSTDC_NO_DEPRECATE",
-            "RAD_TELEMETRY_DISABLED", "DISABLE_ETW")
+            "RAD_TELEMETRY_DISABLED", "NTELEMETRY=1", "DISABLE_ETW")
 if is_mode("debug") then
     add_defines("_DEBUG", "DEBUG")
 else
     add_defines("NDEBUG")
 end
 
-includes("src/tier0")
+option("game")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Build the Windows x64 DX9 client and its runtime modules")
+option_end()
 
 option("tests")
     set_default(false)
@@ -32,6 +38,31 @@ option("sdk_checks")
     set_showmenu(true)
     set_description("Test optional Windows x64 SDK dependencies (requires --tests=y)")
 option_end()
+
+if has_config("game") or (has_config("tests") and has_config("sdk_checks")) then
+    add_requires("libjpeg-turbo 3.1.4+1", {
+        system = false, debug = is_mode("debug"),
+        configs = {jpeg = "6", runtimes = is_mode("debug") and "MDd" or "MD"}
+    })
+end
+
+includes("src/tier0", "src/tier1", "src/vstdlib", "src/mathlib", "src/tier2", "src/tier3")
+includes("src/utils/bzip2", "src/bonesetup", "src/choreoobjects")
+includes("src/socketlib", "src/vpklib", "src/dmxloader", "src/responselib", "src/raytrace")
+includes("src/particles", "src/particles_server", "src/appframework", "src/filesystem")
+includes("src/scenefilecache", "src/soundemittersystem", "src/datacache", "src/vscript")
+if os.isfile("src/ivp/vendor/ivp/LICENSE") then
+    includes("src/ivp", "src/vphysics")
+end
+if has_config("game") then
+    includes("src/bitmap", "src/vtf", "src/videocfg", "src/materialsystem", "src/studiorender")
+    includes("src/vgui2/src", "src/vgui2/vgui_surfacelib", "src/vgui2/vgui_controls", "src/vgui2/matsys_controls")
+    includes("src/vguimatsurface", "src/inputsystem", "src/soundsystem", "src/gameui")
+    includes("src/launcher", "src/launcher_main", "src/unicode", "src/engine", "src/matchmaking")
+    includes("src/gcsdk", "src/engine/voice_codecs/minimp3", "src/game/client", "src/game/server")
+    includes("src/engine/voice_codecs/speex")
+    includes("scripts/runtime.lua")
+end
 
 if has_config("tests") then
     includes("tests")

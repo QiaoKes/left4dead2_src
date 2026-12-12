@@ -76,7 +76,7 @@ EXPOSE_INTERFACE_FN(CreateSpeexVoiceCodec, IVoiceCodec, "vaudio_speex")
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
 
-VoiceEncoder_Speex::VoiceEncoder_Speex()
+VoiceEncoder_Speex::VoiceEncoder_Speex() : m_Bits{}
 {
 	m_EncoderState = NULL;
 	m_DecoderState = NULL;
@@ -90,6 +90,8 @@ VoiceEncoder_Speex::~VoiceEncoder_Speex()
 
 bool VoiceEncoder_Speex::Init(int quality, int &rawFrameSize, int &encodedFrameSize)
 {
+	if ( m_EncoderState || m_DecoderState )
+		TermStates();
 	if ( !InitStates() )
 		return false;
 
@@ -108,8 +110,8 @@ bool VoiceEncoder_Speex::Init(int quality, int &rawFrameSize, int &encodedFrameS
 
 	encodedFrameSize = ENCODED_FRAME_SIZE[m_Quality];
 
-	speex_encoder_ctl( m_EncoderState, SPEEX_SET_QUALITY, &m_Quality);
-	speex_decoder_ctl( m_DecoderState, SPEEX_SET_QUALITY, &m_Quality);
+	// The decoder reads the mode from each frame. SET_QUALITY is encoder-only.
+	speex_encoder_ctl( m_EncoderState, SPEEX_SET_QUALITY, &m_Quality );
 
 	int postfilter = 1; // Set the perceptual enhancement on
 	speex_decoder_ctl( m_DecoderState, SPEEX_SET_ENH, &postfilter);
@@ -203,4 +205,5 @@ void VoiceEncoder_Speex::TermStates()
 	}
 
 	speex_bits_destroy( &m_Bits );
+	m_Bits = {};
 }

@@ -52,8 +52,8 @@ CAI_Concept &CAI_Concept::operator=(const char *fromString)
 
 bool CAI_Concept::operator==(const char *pszConcept)
 {
-	int otherConcept = g_pAIConceptTable->Find(pszConcept);
-	return ( otherConcept != UTL_INVAL_SYMBOL && otherConcept == m_iConcept );
+	const CUtlSymbol otherConcept = g_pAIConceptTable->Find(pszConcept);
+	return ( otherConcept.IsValid() && otherConcept == m_iConcept );
 }
 
 const char *CAI_Concept::GetStringConcept() const

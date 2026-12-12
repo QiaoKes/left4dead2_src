@@ -1930,7 +1930,7 @@ void CVideoMode_Common::WriteMovieFrame( const MovieInfo_t& info )
             GetModeWidth(), GetModeHeight(), (unsigned char*)hp );
     }
 
-    if ( info.DoAVI() )
+    if ( g_pAVI && info.DoAVI() )
     {
 		g_pAVI->AppendMovieFrame( g_hCurrentAVI, hp );
     }

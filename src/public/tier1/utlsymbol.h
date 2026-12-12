@@ -48,6 +48,7 @@ public:
 	
 	// operator==
 	bool operator==( CUtlSymbol const& src ) const { return m_Id == src.m_Id; }
+	bool operator==( UtlSymId_t id ) const { return m_Id == id; }
 	bool operator==( const char* pStr ) const;
 	
 	// Is valid?
@@ -235,35 +236,22 @@ private:
 //	  access to these.
 //-----------------------------------------------------------------------------
 
-// The handle is a CUtlSymbol for the dirname and the same for the filename, the accessor
-//  copies them into a static char buffer for return.
+// The handle packs the directory and file string-pool indices into an opaque value.
 typedef void* FileNameHandle_t;
 
 // Symbol table for more efficiently storing filenames by breaking paths and filenames apart.
 // Refactored from BaseFileSystem.h
 class CUtlFilenameSymbolTable
 {
-	// Internal representation of a FileHandle_t
-	// If we get more than 64K filenames, we'll have to revisit...
-	// Right now CUtlSymbol is a short, so this packs into an int/void * pointer size...
-	struct FileNameHandleInternal_t
+	static FileNameHandle_t MakeHandle( unsigned short path, unsigned short file )
 	{
-		FileNameHandleInternal_t()
-		{
-			path = 0;
-			file = 0;
-		}
-
-		// Part before the final '/' character
-		unsigned short path;
-		// Part after the final '/', including extension
-		unsigned short file;
-	};
+		return reinterpret_cast<FileNameHandle_t>( ( uintp( file ) << 16 ) | path );
+	}
 
 public:
 	FileNameHandle_t	FindOrAddFileName( const char *pFileName );
 	FileNameHandle_t	FindFileName( const char *pFileName );
-	int					PathIndex(const FileNameHandle_t &handle) { return (( const FileNameHandleInternal_t * )&handle)->path; }
+	int					PathIndex( const FileNameHandle_t &handle ) { return reinterpret_cast<uintp>( handle ) & 0xffff; }
 	bool				String( const FileNameHandle_t& handle, char *buf, int buflen );
 	void				RemoveAll();
 	void				SpewStrings();

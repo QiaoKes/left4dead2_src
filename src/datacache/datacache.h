@@ -12,7 +12,7 @@
 #endif
 
 #include "datamanager.h"
-#include "utlhash.h"
+#include <unordered_map>
 #include "mempool.h"
 #include "tier0/tslist.h"
 #include "datacache_common.h"
@@ -38,7 +38,7 @@ struct DataCacheItemData_t
 
 //-------------------------------------
 
-#define DC_NO_NEXT_LOCKED ((DataCacheItem_t *)0xffffffff)
+#define DC_NO_NEXT_LOCKED ((DataCacheItem_t *)-1)
 #define DC_MAX_THREADS_FRAMELOCKED 6
 
 
@@ -216,7 +216,7 @@ public:
 	CDataCacheSectionFastFind(CDataCache *pSharedCache, IDataCacheClient *pClient, const char *pszName )
 		: CDataCacheSection( pSharedCache, pClient, pszName )
 	{
-		m_Handles.Init( 1024 );
+		m_Handles.reserve( 1024 );
 	}
 
 private:
@@ -224,7 +224,8 @@ private:
 	virtual void OnAdd( DataCacheClientID_t clientId, DataCacheHandle_t hCacheItem );
 	virtual void OnRemove( DataCacheClientID_t clientId );
 
-	CUtlHashFast<DataCacheHandle_t> m_Handles;
+	// CUtlHashFast takes a 32-bit key and would alias pointers with equal low words.
+	std::unordered_map<DataCacheClientID_t, DataCacheHandle_t> m_Handles;
 };
 
 

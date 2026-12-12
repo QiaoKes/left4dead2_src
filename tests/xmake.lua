@@ -14,11 +14,12 @@ target("tier0_tests")
     add_tests("default")
 target_end()
 
+includes("foundation", "physics", "resources")
+if has_config("game") then
+    includes("render", "runtime")
+end
+
 if has_config("sdk_checks") then
-    add_requires("libjpeg-turbo 3.1.4+1", {
-        system = false, debug = is_mode("debug"),
-        configs = {jpeg = "6", runtimes = is_mode("debug") and "MDd" or "MD"}
-    })
     target("win64_sdk_tests")
         set_kind("binary")
         add_packages("gtest", "libjpeg-turbo")

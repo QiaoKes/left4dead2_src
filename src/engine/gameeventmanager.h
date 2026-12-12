@@ -20,6 +20,10 @@
 #include <utlsymbol.h>
 #include <utldict.h>
 
+#ifdef CreateEvent
+#undef CreateEvent
+#endif
+
 class SVC_GameEventList;
 class CLC_ListenEvents;
 

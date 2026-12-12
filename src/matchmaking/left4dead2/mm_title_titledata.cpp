@@ -7,6 +7,7 @@
 #include "mm_title.h"
 #include "matchext_l4d.h"
 #include "left4dead2.spa.h"
+#include "steam/isteamuserstats.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"

@@ -210,7 +210,7 @@ FORCEINLINE bool IsSRGBDetailTexture( int nMode )
 		   ( nMode == DETAIL_BLEND_MODE_BASE_OVER_DETAIL );
 }
 
-FORCEINLINE char * GetFlashlightTextureFilename()
+FORCEINLINE const char * GetFlashlightTextureFilename()
 {
 	//if ( !IsX360() && ( g_pHardwareConfig->SupportsBorderColor() ) )
 	//{

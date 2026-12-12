@@ -10,6 +10,7 @@
 #include <vgui/ischeme.h>
 #include <vgui/iborder.h>
 #include <vgui/isurface.h>
+#include <vgui/ivgui.h>
 #include <vgui/keycode.h>
 #include <keyvalues.h>
 
@@ -223,7 +224,9 @@ void MenuBar::OnMenuClose()
 //-----------------------------------------------------------------------------
 void MenuBar::OnCursorEnteredMenuButton(int VPanel)
 {
-	VPANEL menuButton = (VPANEL)VPanel;
+	VPANEL menuButton = ivgui()->HandleToPanel( static_cast<HPanel>( VPanel ) );
+	if ( !menuButton )
+		return;
 	// see if we had a menu open
 	for ( int i = 0; i < m_pMenuButtons.Count(); i++)
 	{

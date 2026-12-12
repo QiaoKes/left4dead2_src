@@ -10,11 +10,7 @@
 #if !defined( NO_ENTITY_PREDICTION )
 
 #include "igamesystem.h"
-#ifdef WIN32
-#include <typeinfo.h>
-#else
 #include <typeinfo>
-#endif
 
 #include "cdll_int.h"
 

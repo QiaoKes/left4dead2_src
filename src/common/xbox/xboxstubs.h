@@ -12,6 +12,9 @@
 #endif
 
 #include "tier0/platform.h"
+#if defined( _WIN32 )
+#include <basetsd.h>
+#endif
 
 //  Content creation/open flags
 #define XCONTENTFLAG_NONE                           0x00
@@ -322,10 +325,8 @@ enum XUSER_SIGNIN_STATE
 
 #if defined(POSIX)
 typedef size_t ULONG_PTR;
-#else
-typedef _W64 unsigned long ULONG_PTR;
-#endif
 typedef ULONG_PTR DWORD_PTR, *PDWORD_PTR;
+#endif
 
 
 typedef void * PXOVERLAPPED_COMPLETION_ROUTINE;

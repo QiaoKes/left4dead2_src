@@ -2,25 +2,47 @@
 
 ## 当前状态
 
-截至 2026-12-12，[第一阶段 1.1](roadmap.md) 的首个模块 `tier0` 已在本仓库编译、链接并通过独立测试。命令见 [构建与测试](build.md)。尚未构建完整游戏。
+截至 2026-12-12，已完成[第一阶段 1.2](roadmap.md) 的 Windows x64 编译和链接验收。Release 和 Debug 各通过 66 项离线测试。下一步验证 DX9 实际运行。命令见 [构建与测试](build.md)。
 
 | 工作项 | 状态 | 证据或待解决问题 |
 | --- | --- | --- |
 | 技术选型与文档 | 已完成 | [技术路线](roadmap.md) |
 | 参考 Fork 调研 | 已完成静态检查 | [参考提交 24f6278](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a)，未独立复现构建 |
-| Xmake 与 tier0 | 已验证 | Windows x64、MSVC 19.52、C++23，Debug 和 Release 均生成 DLL 及导入库，两个配置的 6 个 GTest 用例均通过 |
-| 后续依赖 | 部分完成 | Steam API x64、D3DX9 和 JPEG 的独立检查已通过。真实 Steam 会话、其他第三方依赖与物理实现仍待核实 |
-| x64 DX9 客户端 | 未构建 | 下一步接入 tier1，逐步验证基础库的链接与运行时兼容性 |
+| Xmake 与 tier0 | 已验证 | Windows x64、MSVC 19.52、C++23，Debug 和 Release 均生成 DLL 及导入库，均通过 7 个 tier0 用例 |
+| 基础库与第三方依赖 | 已接入 | 自编译 tier1 至 tier3、mathlib、vstdlib、gcsdk 和 bzip2。Steam API x64、D3DX9 和 JPEG 有独立检查。IVP 与 VPhysics 使用固定提交的外部源码 |
+| x64 DX9 客户端 | 两种配置已验证 | 每种配置自动装配 1 个 EXE 和 28 个 DLL，离线加载和接口查询通过 |
 | Mod、性能与真实 Steam 联机 | 未验证 | 分开记录本地资源加载、Workshop、好友大厅及原版服务器结果 |
 | DX12 | 未开始 | 等待可复现的 DX9 运行基线 |
 
 ## 下一步
 
-1. 对照原始 VPC 和参考 Fork 核对 tier1 依赖、编译宏和内存分配策略。
-2. 接入 tier1 的 Xmake 目标，验证与 tier0 导入库链接。使用现有 GTest 配置补充容器和跨模块内存测试。
-3. 同期核实物理实现来源和 Steam 接口版本。随后接入 vstdlib 和 mathlib，再通过 tier2、vpklib、filesystem_stdio 验证读取本地 VPK。
+1. 进入 1.3，在独立运行目录配置原版资源路径，不覆盖 Steam 安装。验证无 Mod 时可进入 DX9 主菜单。
+2. 加载 `c1m1_hotel`，核对渲染、碰撞、音频、脚本、存档、换图和退出，记录警告与崩溃栈。
+3. 在 1.4 分别验证资源 Mod、Workshop、好友大厅和原版服务器互通。
 
 ## 开发记录
+
+### 2026-12-12 · 1.2 全量构建与离线验证
+
+- **入口** [一键脚本](../scripts/build-win64.ps1)准备 x64 SDK、物理源码和 Xrepo 包，按配置调用 Xmake。引擎与游戏使用 MSVC 19.52、C++23、动态 CRT。参考工程仅用于移植和提取固定物理源码，无需同时运行 CMake。
+- **构建** 设置 `$env:L4D2_CONTENT` 为原版 left4dead2 目录，运行 `.\scripts\build-win64.ps1 -Mode both -Jobs 9 -Tests -Content $env:L4D2_CONTENT`。Release 和 Debug 均完成链接和自动装配，各运行 9 个 GoogleTest 程序、66 项通过，无跳过。另用独立输出目录验证 `--game=n` 的 tier0 干净构建，编译命令含 `/std:c++23`。运行目录测试从 `game/bin` 和 `game/left4dead2/bin` 加载全部 28 个 DLL，包含引擎、客户端、服务端及匹配接口。
+- **架构** 使用 `dumpbin /headers` 和 `dumpbin /dependents` 检查 Release 和 Debug 目录。每套 29 个文件均为 AMD64 PE32+。启动 EXE 不直接导入 tier0。launcher、engine、gameui、client、server 和 matchmaking 均导入 steam_api64.dll。shaderapidx9 导入 d3d9.dll 和 d3dx9_43.dll。
+- **资源** 使用 Steam 构建 23990068 的原版资源，验证酒店地图 BSP、VPK 内 MDL 和 VTF，以及 infected_ps30、lightmappedgeneric_vs30、engine_post_ps20b 三个 .vcs 头。另用自建小型 VPK 回归同名资源优先级、定位与卸载。未修改游戏安装目录。
+- **改动** 原生 Windows fibers 用于协程。修正 Win64 窗口回调、GameUI 句柄、启动器 PATH 和服务端 string_t 宽度断言。保留旧模型字段布局及网络位流。脚本自动嵌入 Squirrel 源文件，语音使用原 Speex，MP3 改用 minimp3。
+- **限制** 仍有旧代码指针转换、宏重定义等警告。Bink、AVI 和 TrackIR 缺少配套 x64 组件，未验证相关功能。未运行主菜单、实际渲染、存档、多人会话、Workshop 或性能测试。
+
+### 2026-12-12 · 1.2 分模块构建和集成
+
+- **来源** 参考 [WOA 24f6278](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a) 的 Windows x64 文件清单、IVP、VPhysics、模型布局、VGUI 面板句柄、SSE 和 MP3 适配。根据原版 VPC 恢复游戏协调器和匹配任务。主工程直接使用 Xmake，未接入离线 Steam 库或 DXVK。
+- **分工** 基础库和引擎、物理和服务端、渲染和 UI 各自使用独立配置与输出目录。主构建负责共享代码、资源、客户端、匹配模块、启动程序及运行目录。
+- **阶段验证** Release 下 `xmake -j 4 filesystem_stdio`、`xmake -j 4 datacache`、`xmake -j 4 launcher_main`、`xmake -j 2 matchmaking` 已通过。真实 VPK 读取得到 MDL 和 VTF 文件头，散装地图 `maps/c1m1_hotel.bsp` 返回 VBSP 标记。此项只验证文件访问。
+- **发现** 原版 Win64 CPUID 返回失败使 VPhysics 加载时报告不支持 SSE。改用 MSVC 内置指令识别 CPU 能力。数据缓存客户端 ID 改用指针宽度，并修复带通知的回收路径遗留快速查找记录的问题。回归覆盖高 32 位不同的 ID 和帧锁。
+
+### 2026-12-12 · 基础库与物理依赖复核
+
+- **基础库** 对照 WOA `24f6278` 的 CMake 清单，tier1 需要 tier0 和 Rpcrt4，vstdlib 需要 tier0、tier1、odbc32 和 odbccp32，mathlib 依赖 tier0。暂未发现需要额外采购或下载的第三方库，实际编译仍待验证。
+- **物理** 对比两仓库 `src/public/vphysics_interface.h` 和 WOA 的接口注册，三个版本均对应 `VPhysics031`、`VPhysicsCollision007`、`VPhysicsSurfaceProps001`。接口版本相同不能证明行为一致。核实来源与许可后，先验证碰撞、布娃娃、物理休眠和旧地图加载。
+- **后续模块** 参考分支的 bitmap 在 x64 下改用 stb_dxt 处理部分纹理压缩。原版 `snd_dma.cpp` 动态加载 vaudio_miles，需单独验证 x64 音频与语音。两者都不阻塞当前基础库阶段。
 
 ### 2026-12-12 · Windows x64 外部依赖
 

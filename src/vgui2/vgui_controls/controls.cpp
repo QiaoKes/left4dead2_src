@@ -7,6 +7,7 @@
 
 #include <vgui_controls/controls.h>
 #include <locale.h>
+#include "tier0/memalloc.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -21,7 +22,9 @@ static char g_szControlsModuleName[256];
 //-----------------------------------------------------------------------------
 // Purpose: Initializes the controls
 //-----------------------------------------------------------------------------
+#if defined( WIN32 ) && !defined( NO_MALLOC_OVERRIDE ) && !( _MSC_VER >= 1900 && defined( _DLL ) )
 extern "C" { extern int _heapmin(); }
+#endif
 
 bool VGui_InitInterfacesList( const char *moduleName, CreateInterfaceFn *factoryList, int numFactories )
 {
@@ -30,11 +33,17 @@ bool VGui_InitInterfacesList( const char *moduleName, CreateInterfaceFn *factory
 	// If you hit this error, then you need to include memoverride.cpp in the project somewhere or else
 	// you'll get crashes later when vgui_controls allocates KeyValues and vgui tries to delete them.
 #if !defined(NO_MALLOC_OVERRIDE) && defined( WIN32 )
+#if _MSC_VER >= 1900 && defined( _DLL )
+	// With the shared UCRT, _heapmin belongs to the CRT, not the Source allocator.
+	if ( !g_pMemAlloc )
+		Error( "VGUI requires the tier0 allocator." );
+#else
 	if ( _heapmin() != 1 )
 	{
 		Assert( false );
 		Error( "Must include memoverride.cpp in your project." );
 	}
+#endif
 #endif	
 	// keep a record of this module name
 	strncpy(g_szControlsModuleName, moduleName, sizeof(g_szControlsModuleName));

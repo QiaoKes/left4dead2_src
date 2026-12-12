@@ -295,7 +295,7 @@ void CGameUI::Connect( CreateInterfaceFn gameFactory )
 //-----------------------------------------------------------------------------
 // Purpose: Callback function; sends platform Shutdown message to specified window
 //-----------------------------------------------------------------------------
-int __stdcall SendShutdownMsgFunc(WHANDLE hwnd, int lparam)
+int __stdcall SendShutdownMsgFunc(WHANDLE hwnd, intptr_t lparam)
 {
 	Sys_PostMessage(hwnd, Sys_RegisterWindowMessage("ShutdownValvePlatform"), 0, 1);
 	return 1;
@@ -482,11 +482,15 @@ bool CGameUI::FindPlatformDirectory(char *platformDir, int bufferSize)
 		if ( IsPC() )
 		{
 #ifdef WIN32
-			if ( ::GetModuleFileName( ( HINSTANCE )GetModuleHandle( NULL ), platformDir, bufferSize ) )
+			const DWORD pathLength = ::GetModuleFileName( NULL, platformDir, bufferSize );
+			if ( pathLength && pathLength < static_cast<DWORD>( bufferSize ) )
 #else
 			if ( getcwd( platformDir, bufferSize ) )
 #endif
 			{
+#ifdef WIN32
+				V_StripFilename( platformDir );
+#endif
 				V_AppendSlash( platformDir, bufferSize );
 				Q_strncat(platformDir, "platform", bufferSize, COPY_ALL_CHARACTERS );
 				V_AppendSlash( platformDir, bufferSize );

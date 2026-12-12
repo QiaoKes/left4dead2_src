@@ -50,7 +50,7 @@ void QueryCacheKey_t::ComputeHashIndex( void )
 	for( int i = 0 ; i < m_nNumValidPoints; i++ )
 	{
 		ret += ( unsigned int ) m_pEntities[i].ToInt();
-		ret += ( unsigned int ) m_nOffsetMode;
+		ret += static_cast<unsigned int>( m_nOffsetMode[i] );
 	}
 	ret += *( ( uint32 *) &m_flMinimumUpdateInterval );
 	ret += m_nTraceMask;
@@ -116,7 +116,7 @@ static QueryCacheEntry_t *FindOrAllocateCacheEntry( EQueryType_t nType,
 													EEntityOffsetMode_t nMode1, EEntityOffsetMode_t nMode2,
 													unsigned int nTraceMask )
 {
-	QueryCacheKey_t entry;
+	QueryCacheKey_t entry{};
 	entry.m_Type = nType;
 	entry.m_pEntities[0] = pEntity1;
 	entry.m_pEntities[1] = pEntity2;
@@ -339,7 +339,7 @@ bool IsLineOfSightBetweenTwoEntitiesClear( CBaseEntity *pSrcEntity,
 										   float flMinimumUpdateInterval,
 										   bool bSkipDestinationEntity )
 {
-	QueryCacheKey_t entry;
+	QueryCacheKey_t entry{};
 	entry.m_Type = bSkipDestinationEntity ? EQUERY_ENTITY_LOS_CHECK_EXCLUDE_DESTINATION : EQUERY_ENTITY_LOS_CHECK;
 	entry.m_pEntities[0] = pSrcEntity;
 	entry.m_pEntities[1] = pDestEntity;

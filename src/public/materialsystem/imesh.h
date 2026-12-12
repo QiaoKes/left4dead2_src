@@ -1236,7 +1236,7 @@ inline void CVertexBuilder::FastVertex( const ModelVertexDX8_t &vertex )
 	Assert( m_CompressionType == VERTEX_COMPRESSION_NONE ); // FIXME: support compressed verts if needed
 	Assert( m_nCurrentVertex < m_nMaxVertexCount );
 
-#if defined( _WIN32 ) && !defined( _X360 )
+#if defined( _MSC_VER ) && defined( _M_IX86 ) && !defined( _X360 )
 	const void *pRead = &vertex;
 	void *pCurrPos = m_pCurrPosition;
 	__asm
@@ -1260,28 +1260,9 @@ inline void CVertexBuilder::FastVertex( const ModelVertexDX8_t &vertex )
 
 			emms
 	}
-#elif defined(GNUC)
-	const void *pRead = &vertex;
-	void *pCurrPos = m_pCurrPosition;
-	__asm__ __volatile__ (
-						  "movq (%0), %%mm0\n"
-						  "movq 8(%0), %%mm1\n"
-						  "movq 16(%0), %%mm2\n"
-						  "movq 24(%0), %%mm3\n"
-						  "movq 32(%0), %%mm4\n"
-						  "movq 40(%0), %%mm5\n"
-						  "movq 48(%0), %%mm6\n"
-						  "movq 56(%0), %%mm7\n"
-						  "movntq %%mm0, (%1)\n"
-						  "movntq %%mm1, 8(%1)\n"
-						  "movntq %%mm2, 16(%1)\n"
-						  "movntq %%mm3, 24(%1)\n"
-						  "movntq %%mm4, 32(%1)\n"
-						  "movntq %%mm5, 40(%1)\n"
-						  "movntq %%mm6, 48(%1)\n"
-						  "movntq %%mm7, 56(%1)\n"
-						  "emms\n"
-						  :: "r" (pRead), "r" (pCurrPos) : "memory");
+#elif !defined( _X360 )
+	static_assert( sizeof( vertex ) == 48, "Unexpected model vertex size" );
+	memcpy( m_pCurrPosition, &vertex, sizeof( vertex ) );
 #else
 	Error( "Implement CMeshBuilder::FastVertex(dx8)" );
 #endif
@@ -1300,7 +1281,7 @@ inline void CVertexBuilder::FastVertexSSE( const ModelVertexDX8_t &vertex )
 	Assert( m_CompressionType == VERTEX_COMPRESSION_NONE ); // FIXME: support compressed verts if needed
 	Assert( m_nCurrentVertex < m_nMaxVertexCount );
 
-#if defined( _WIN32 ) && !defined( _X360 )
+#if defined( _MSC_VER ) && defined( _M_IX86 ) && !defined( _X360 )
 	const void *pRead = &vertex;
 	void *pCurrPos = m_pCurrPosition;
 	__asm
@@ -1316,7 +1297,7 @@ inline void CVertexBuilder::FastVertexSSE( const ModelVertexDX8_t &vertex )
 		movntps [edi + 16], xmm1
 		movntps [edi + 32], xmm2
 	}
-#elif defined(GNUC)
+#elif defined( _M_X64 ) || defined( __i386__ ) || defined( __x86_64__ )
 	const char *pRead = (char *)&vertex;
 	char *pCurrPos = (char *)m_pCurrPosition;
 	__m128 m1 = _mm_load_ps( (float *)pRead );
@@ -1325,6 +1306,9 @@ inline void CVertexBuilder::FastVertexSSE( const ModelVertexDX8_t &vertex )
 	_mm_stream_ps( (float *)pCurrPos, m1 );
 	_mm_stream_ps( (float *)(pCurrPos + 16), m2 );
 	_mm_stream_ps( (float *)(pCurrPos + 32), m3 );
+#elif !defined( _X360 )
+	static_assert( sizeof( vertex ) == 48, "Unexpected model vertex size" );
+	memcpy( m_pCurrPosition, &vertex, sizeof( vertex ) );
 #else
 	Error( "Implement CMeshBuilder::FastVertexSSE((dx8)" );
 #endif
@@ -1344,7 +1328,7 @@ inline void CVertexBuilder::FastQuadVertexSSE( const QuadTessVertex_t &vertex )
 	Assert( m_CompressionType == VERTEX_COMPRESSION_NONE ); // FIXME: support compressed verts if needed
 	Assert( m_nCurrentVertex < m_nMaxVertexCount );
 
-#if defined( _WIN32 ) && !defined( _X360 )
+#if defined( _MSC_VER ) && defined( _M_IX86 ) && !defined( _X360 )
 	const void *pRead = &vertex;
 	void *pCurrPos = m_pCurrPosition;
 	__asm
@@ -1360,6 +1344,9 @@ inline void CVertexBuilder::FastQuadVertexSSE( const QuadTessVertex_t &vertex )
 		movntps [edi + 16], xmm1
 		movntps [edi + 32], xmm2
 	}
+#elif !defined( _X360 )
+	static_assert( sizeof( vertex ) == 48, "Unexpected quad tessellation vertex size" );
+	memcpy( m_pCurrPosition, &vertex, sizeof( vertex ) );
 #endif
 
 	IncrementFloatPointer( m_pCurrPosition, m_VertexSize_Position );

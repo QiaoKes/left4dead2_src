@@ -24,7 +24,13 @@
 #include "tier1/utllinkedlist.h"
 #include "tier1/utlvector.h"
 
+#if defined( _WIN32 ) && ( defined( _M_ARM64 ) || defined( _M_X64 ) )
+#define L4D2_COROUTINE_USE_FIBERS 1
+#include <windows.h>
+#include <intrin.h>
+#else
 #include <setjmp.h>
+#endif
 
 // for debugging
 //#define CHECK_STACK_CORRUPTION
@@ -59,6 +65,7 @@ void OutputDebugStringA( const char *pchMsg ) { fprintf( stderr, pchMsg ); fflus
 #define CoroutineDbgMsg( pchMsg, ... )
 #endif // COROUTINE_TRACE
 
+#if !defined( L4D2_COROUTINE_USE_FIBERS )
 // return values from setjmp()
 static const int k_iSetJmpStateSaved = 0x00;
 static const int k_iSetJmpContinue	= 0x01;
@@ -67,13 +74,19 @@ static const int k_iSetJmpDbgBreak	= 0x03;
 
 // distance up the stack that coroutine functions stacks' start
 static const int k_cubCoroutineStackGap = (64 * 1024);	
-static const int k_cubCoroutineStackGapSmall = 64;	
+#endif
+
+#if !defined( L4D2_COROUTINE_USE_FIBERS ) || defined( STEAM )
+static const int k_cubCoroutineStackGapSmall = 64;
+#endif
 
 // cap the size of allocated stacks
 static const int k_cubMaxCoroutineStackSize = (32 * 1024);
 
 
-#ifdef _WIN64
+#if defined( L4D2_COROUTINE_USE_FIBERS )
+#define GetStackPtr( pStackPtr )	byte *pStackPtr = (byte *)_AddressOfReturnAddress();
+#elif defined( _WIN64 )
 extern "C" byte *GetStackPtr64();
 #define GetStackPtr( pStackPtr)		byte *pStackPtr = GetStackPtr64();
 #else
@@ -109,6 +122,37 @@ int CalcAlignOffset( const unsigned char *p )
 //-----------------------------------------------------------------------------
 // Purpose: single coroutine descriptor
 //-----------------------------------------------------------------------------
+#if defined( L4D2_COROUTINE_USE_FIBERS )
+class CCoroutine
+{
+public:
+	~CCoroutine()
+	{
+		if ( m_pFiber )
+			DeleteFiber( m_pFiber );
+	}
+
+#ifdef DBGFLAG_VALIDATE
+	void Validate( CValidator &validator, const char *pchName )
+	{
+		validator.Push( "CCoroutine", this, pchName );
+		validator.Pop();
+	}
+#endif
+
+	void *m_pFiber = NULL;
+	void *m_pReturnFiber = NULL;
+	byte *m_pStackHigh = NULL;
+	CoroutineFunc_t m_pFunc = NULL;
+	void *m_pvParam = NULL;
+	const char *m_pchName = "(no name set)";
+	const char *m_pchDebugMsg = NULL;
+	bool m_bFinished = false;
+#ifdef COROUTINE_TRACE
+	HCoroutine m_hCoroutine = -1;
+#endif
+};
+#else
 class CCoroutine
 {
 public:
@@ -301,6 +345,8 @@ public:
 #endif
 };
 
+#endif
+
 //-----------------------------------------------------------------------------
 // Purpose: manages list of all coroutines
 //-----------------------------------------------------------------------------
@@ -328,10 +374,12 @@ public:
 
 		m_ListCoroutines[hCoroutine].m_pFunc = pFunc;
 		m_ListCoroutines[hCoroutine].m_pvParam = pvParam;
+#if !defined( L4D2_COROUTINE_USE_FIBERS )
 		m_ListCoroutines[hCoroutine].m_pSavedStack = NULL;
 		m_ListCoroutines[hCoroutine].m_cubSavedStack = 0;
 		m_ListCoroutines[hCoroutine].m_pStackHigh = m_ListCoroutines[hCoroutine].m_pStackLow = NULL;
 		m_ListCoroutines[hCoroutine].m_pchName = "(no name set)";
+#endif
 #ifdef COROUTINE_TRACE
 		m_ListCoroutines[hCoroutine].m_hCoroutine = hCoroutine;
 #endif
@@ -360,6 +408,18 @@ public:
 	{
 		return m_ListCoroutines.IsValidIndex( hCoroutine ) && hCoroutine > 0;
 	}
+
+#if defined( L4D2_COROUTINE_USE_FIBERS )
+	CCoroutine &GetCoroutine( HCoroutine hCoroutine )
+	{
+		return m_ListCoroutines[hCoroutine];
+	}
+
+	bool IsCoroutineOnStack( HCoroutine hCoroutine ) const
+	{
+		return m_VecCoroutineStack.Find( hCoroutine ) != m_VecCoroutineStack.InvalidIndex();
+	}
+#endif
 
 	void SetActiveCoroutine( HCoroutine hCoroutine )
 	{
@@ -432,16 +492,22 @@ void Coroutine_ReleaseThreadMemory()
 
 	if ( g_ThreadLocalCoroutineMgr != NULL )
 	{
+		Assert( !g_ThreadLocalCoroutineMgr->IsAnyCoroutineActive() );
+		if ( g_ThreadLocalCoroutineMgr->IsAnyCoroutineActive() )
+			return;
+
 		int iCoroutineMgr = g_VecPCoroutineMgr.Find( g_ThreadLocalCoroutineMgr );
 		delete g_VecPCoroutineMgr[iCoroutineMgr];
 		g_VecPCoroutineMgr.Remove( iCoroutineMgr );
+		g_ThreadLocalCoroutineMgr = NULL;
 	}
 }
 
 
-// predecs
+#if !defined( L4D2_COROUTINE_USE_FIBERS )
 void Coroutine_Launch( CCoroutine &coroutine );
 void Coroutine_Finish();
+#endif
 
 
 //-----------------------------------------------------------------------------
@@ -461,6 +527,68 @@ HCoroutine Coroutine_Create( CoroutineFunc_t pFunc, void *pvParam )
 //-----------------------------------------------------------------------------
 static const char *k_pchDebugMsg_GenericBreak = (const char *)1;
 
+#if defined( L4D2_COROUTINE_USE_FIBERS )
+static void WINAPI CoroutineFiberStart( void * )
+{
+	CCoroutineMgr &manager = GCoroutineMgr();
+	GetStackPtr( pStack );
+	CCoroutine &coroutine = manager.GetActiveCoroutine();
+	coroutine.m_pStackHigh = pStack;
+	coroutine.m_pFunc( coroutine.m_pvParam );
+
+	// Callbacks may create coroutines and grow the list, so fetch the descriptor again.
+	CCoroutine &finished = manager.GetActiveCoroutine();
+	finished.m_bFinished = true;
+	SwitchToFiber( finished.m_pReturnFiber );
+	Error( "A completed coroutine was resumed\n" );
+}
+
+bool Internal_Coroutine_Continue( HCoroutine hCoroutine, const char *pchDebugMsg, const char *pchName )
+{
+	CCoroutineMgr &manager = GCoroutineMgr();
+	Assert( manager.IsValidCoroutine( hCoroutine ) && !manager.IsCoroutineOnStack( hCoroutine ) );
+	if ( !manager.IsValidCoroutine( hCoroutine ) || manager.IsCoroutineOnStack( hCoroutine ) )
+		return false;
+
+	// The 64-bit Windows CRT unwinds on longjmp and cannot resume a suspended frame.
+	// A Windows fiber gives every coroutine a persistent stack on the calling thread.
+	CCoroutine &coroutine = manager.GetCoroutine( hCoroutine );
+	if ( pchName )
+		coroutine.m_pchName = pchName;
+	if ( !coroutine.m_pFiber )
+	{
+		coroutine.m_pFiber = CreateFiberEx( 0, 0, FIBER_FLAG_FLOAT_SWITCH, &CoroutineFiberStart, NULL );
+		if ( !coroutine.m_pFiber )
+		{
+			manager.DeleteCoroutine( hCoroutine );
+			return false;
+		}
+	}
+	else
+	{
+		coroutine.m_pchDebugMsg = pchDebugMsg;
+	}
+
+	const bool bConvert = !IsThreadAFiber();
+	coroutine.m_pReturnFiber = bConvert ? ConvertThreadToFiberEx( NULL, FIBER_FLAG_FLOAT_SWITCH ) : GetCurrentFiber();
+	if ( !coroutine.m_pReturnFiber )
+	{
+		manager.DeleteCoroutine( hCoroutine );
+		return false;
+	}
+
+	manager.SetActiveCoroutine( hCoroutine );
+	SwitchToFiber( coroutine.m_pFiber );
+	manager.PopCoroutineStack();
+
+	const bool bStillRunning = !manager.GetCoroutine( hCoroutine ).m_bFinished;
+	if ( !bStillRunning )
+		manager.DeleteCoroutine( hCoroutine );
+	if ( bConvert && !ConvertFiberToThread() )
+		Error( "Failed to restore the thread after running a coroutine\n" );
+	return bStillRunning;
+}
+#else
 bool Internal_Coroutine_Continue( HCoroutine hCoroutine, const char *pchDebugMsg, const char *pchName )
 {
 	Assert(  GCoroutineMgr().IsValidCoroutine(hCoroutine) );
@@ -594,6 +722,7 @@ bool Internal_Coroutine_Continue( HCoroutine hCoroutine, const char *pchDebugMsg
 	GCoroutineMgr().PopCoroutineStack();
 	return bStillRunning;
 }
+#endif
 
 
 //-----------------------------------------------------------------------------
@@ -608,6 +737,7 @@ bool Coroutine_Continue( HCoroutine hCoroutine, const char *pchName )
 //-----------------------------------------------------------------------------
 // Purpose: launches a coroutine way ahead on the stack
 //-----------------------------------------------------------------------------
+#if !defined( L4D2_COROUTINE_USE_FIBERS )
 void NOINLINE Coroutine_Launch( CCoroutine &coroutine )
 {
 	// set our marker
@@ -620,6 +750,7 @@ void NOINLINE Coroutine_Launch( CCoroutine &coroutine )
 	// longjmp back to the main 'thread'
 	Coroutine_Finish();
 }
+#endif
 
 
 //-----------------------------------------------------------------------------
@@ -627,6 +758,12 @@ void NOINLINE Coroutine_Launch( CCoroutine &coroutine )
 //-----------------------------------------------------------------------------
 void Coroutine_Cancel( HCoroutine hCoroutine )
 {
+#if defined( L4D2_COROUTINE_USE_FIBERS )
+	CCoroutineMgr &manager = GCoroutineMgr();
+	Assert( manager.IsValidCoroutine( hCoroutine ) && !manager.IsCoroutineOnStack( hCoroutine ) );
+	if ( !manager.IsValidCoroutine( hCoroutine ) || manager.IsCoroutineOnStack( hCoroutine ) )
+		return;
+#endif
 	GCoroutineMgr().DeleteCoroutine( hCoroutine );
 }
 
@@ -635,7 +772,12 @@ void Coroutine_Cancel( HCoroutine hCoroutine )
 //-----------------------------------------------------------------------------
 void Coroutine_DebugBreak( HCoroutine hCoroutine )
 {
-	Internal_Coroutine_Continue( hCoroutine,  k_pchDebugMsg_GenericBreak, NULL );
+	Internal_Coroutine_Continue( hCoroutine, k_pchDebugMsg_GenericBreak, NULL );
+}
+
+void Coroutine_DebugAssert( HCoroutine hCoroutine, const char *pchMsg )
+{
+	Internal_Coroutine_Continue( hCoroutine, pchMsg, NULL );
 }
 
 //-----------------------------------------------------------------------------
@@ -664,6 +806,24 @@ void Coroutine_YieldToMain()
 {
 	// if you've hit this assert, it's because you're calling yield when not in a coroutine
 	Assert( Coroutine_IsActive() );
+#if defined( L4D2_COROUTINE_USE_FIBERS )
+	if ( !Coroutine_IsActive() )
+		return;
+
+	for ( ;; )
+	{
+		SwitchToFiber( GCoroutineMgr().GetActiveCoroutine().m_pReturnFiber );
+		CCoroutine &resumed = GCoroutineMgr().GetActiveCoroutine();
+		const char *pchDebugMsg = resumed.m_pchDebugMsg;
+		resumed.m_pchDebugMsg = NULL;
+		if ( !pchDebugMsg )
+			return;
+		if ( pchDebugMsg == k_pchDebugMsg_GenericBreak )
+			DebuggerBreakIfDebugging();
+		else
+			AssertMsg1( !"Coroutine assert requested", "%s", pchDebugMsg );
+	}
+#else
 	CCoroutine &coroutinePrev = GCoroutineMgr().GetPreviouslyActiveCoroutine();
 	CCoroutine &coroutine = GCoroutineMgr().GetActiveCoroutine();
 	CoroutineDbgMsg( g_fmtstr.sprintf( "Coroutine_YieldToMain() %s#%x -> %s#%x\n", coroutine.m_pchName, coroutine.m_hCoroutine, coroutinePrev.m_pchName, coroutinePrev.m_hCoroutine ) );
@@ -736,11 +896,13 @@ void Coroutine_YieldToMain()
 	{
 		// we've been restored, now continue on our merry way
 	}
+#endif
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: done with the Coroutine, terminate safely
 //-----------------------------------------------------------------------------
+#if !defined( L4D2_COROUTINE_USE_FIBERS )
 void Coroutine_Finish()
 {
 	Assert( Coroutine_IsActive() );
@@ -756,6 +918,7 @@ void Coroutine_Finish()
 	// go back to the main thread, signaling that we're done
 	longjmp( GCoroutineMgr().GetPreviouslyActiveCoroutine().GetRegisters(), k_iSetJmpDone );
 }
+#endif
 
 #ifdef STEAM
 //-----------------------------------------------------------------------------
@@ -899,7 +1062,13 @@ size_t Coroutine_GetStackDepth()
 
 	GetStackPtr( pLocal );
 	CCoroutine &coroutine = GCoroutineMgr().GetActiveCoroutine();
+#if defined( L4D2_COROUTINE_USE_FIBERS )
+	const uintptr_t high = reinterpret_cast< uintptr_t >( coroutine.m_pStackHigh );
+	const uintptr_t current = reinterpret_cast< uintptr_t >( pLocal );
+	return high > current ? high - current : 0;
+#else
 	return ( coroutine.m_pStackHigh - pLocal );
+#endif
 }
 
 

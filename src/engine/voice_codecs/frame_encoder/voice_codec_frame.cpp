@@ -47,6 +47,7 @@ public:
 	{
 		if(m_pFrameEncoder && m_pFrameEncoder->Init(quality, m_nRawBytes, m_nEncodedBytes))
 		{
+			m_nEncodeBufferSamples = 0;
 			m_nRawSamples = m_nRawBytes >> 1;
 			Assert(m_nRawBytes <= MAX_FRAMEBUFFER_SAMPLES && m_nEncodedBytes <= MAX_FRAMEBUFFER_SAMPLES);
 			return true;
@@ -129,6 +130,7 @@ public:
 
 	virtual bool	ResetState()
 	{
+		m_nEncodeBufferSamples = 0;
 		if(m_pFrameEncoder)
 			return m_pFrameEncoder->ResetState();
 		else

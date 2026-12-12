@@ -1,4 +1,5 @@
 //========= Copyright c 1996-2008, Valve Corporation, All rights reserved. ============//
+#include <algorithm>
 #include "studiorender.h"
 #include "studio.h"
 #include "materialsystem/imesh.h"
@@ -16,7 +17,6 @@
 #include "tier2/tier2.h"
 #include "tier0/vprof.h"
 #include "tier0/miniprofiler.h"
-#include <algorithm>
 #include "filesystem.h"
 
 #define PROFILE_THIS_FILE 0

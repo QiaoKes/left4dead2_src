@@ -26,6 +26,10 @@
 #include "sys_dll.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#if defined( _WIN32 ) && !defined( _X360 )
+#include <windows.h>
+#endif
+
 #include "tier0/memdbgon.h"
 
 static void SvSearchKeyChangeCallback( IConVar *pConVar, const char *pOldValue, float flOldValue )
@@ -783,14 +787,6 @@ void CMaster::UseDefault ( void )
 	// don't bother with a default, if you can't find a HL2MS give up
 }
 
-#if defined( _WIN32 ) && !defined( _X360 )
-// Instead of including windows.h
-extern "C"
-{
-	extern void * __stdcall GetProcAddress( void *hModule, const char *pszProcName );
-};
-#endif
-
 //-----------------------------------------------------------------------------
 // Purpose: Initializes the default master server address
 //-----------------------------------------------------------------------------
@@ -900,10 +896,13 @@ void CMaster::InitConnection( void )
 	if ( m_hSteamDLL )
 	{
 #ifdef POSIX
-#define GetProcAddress dlsym
+		pfnSteamFindServersNumServers = reinterpret_cast<PFSteamFindServersNumServers>( dlsym( m_hSteamDLL, "SteamFindServersNumServers" ) );
+		pfnSteamFindServersIterateServer = reinterpret_cast<PFSteamFindServersIterateServer>( dlsym( m_hSteamDLL, "SteamFindServersIterateServer" ) );
+#else
+		auto module = reinterpret_cast<HMODULE>( m_hSteamDLL );
+		pfnSteamFindServersNumServers = reinterpret_cast<PFSteamFindServersNumServers>( GetProcAddress( module, "SteamFindServersNumServers" ) );
+		pfnSteamFindServersIterateServer = reinterpret_cast<PFSteamFindServersIterateServer>( GetProcAddress( module, "SteamFindServersIterateServer" ) );
 #endif
-		pfnSteamFindServersNumServers = (PFSteamFindServersNumServers) GetProcAddress( m_hSteamDLL, "SteamFindServersNumServers" );
-		pfnSteamFindServersIterateServer = (PFSteamFindServersIterateServer)GetProcAddress( m_hSteamDLL, "SteamFindServersIterateServer" );
 	}
 
 	if ( !m_hSteamDLL || !pfnSteamFindServersNumServers || !pfnSteamFindServersIterateServer )

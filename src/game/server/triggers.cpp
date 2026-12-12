@@ -1043,12 +1043,12 @@ void CTriggerMultiple::TransferOutputEvents( const char *pSrcOutputName, const c
 				if ( !Q_stricmp( dataDesc->externalName, pSrcOutputName ) )
 				{
 					// found a match
-					pSrcOutput = (CBaseEntityOutput *)((int)this + (int)dataDesc->fieldOffset);
+					pSrcOutput = (CBaseEntityOutput *)((char *)this + dataDesc->fieldOffset);
 				}
 				else if ( !Q_stricmp( dataDesc->externalName, pDestOutputName ) )
 				{
 					// found a match
-					pDestOutput = (CBaseEntityOutput *)((int)this + (int)dataDesc->fieldOffset);
+					pDestOutput = (CBaseEntityOutput *)((char *)this + dataDesc->fieldOffset);
 				}
 			}
 		}
@@ -4292,7 +4292,7 @@ public:
 			return IMotionEvent::SIM_NOTHING;
 
 		// Get a cosine modulated noise between 5 and 20 that is object specific
-		int nNoiseMod = 5+(int)pObject%15; // 
+		const int nNoiseMod = 5 + static_cast<int>( reinterpret_cast<uintptr_t>( pObject ) % 15 );
 
 		// Turn wind yaw direction into a vector and add noise
 		QAngle vWindAngle = vec3_angle;	

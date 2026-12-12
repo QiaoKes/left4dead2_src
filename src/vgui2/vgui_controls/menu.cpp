@@ -2328,9 +2328,9 @@ int Menu::GetCurrentlyHighlightedItem()
 //-----------------------------------------------------------------------------
 void Menu::OnCursorEnteredMenuItem(int VPanel)
 {
-	VPANEL menuItem = (VPANEL)VPanel;
+	VPANEL menuItem = ivgui()->HandleToPanel( static_cast<HPanel>( VPanel ) );
 	// if we are in mouse mode
-	if (m_iInputMode == MOUSE)
+	if (menuItem && m_iInputMode == MOUSE)
 	{
 		MenuItem *item = static_cast<MenuItem *>(ipanel()->GetPanel(menuItem, GetModuleName()));
 		// arm the menu
@@ -2346,9 +2346,9 @@ void Menu::OnCursorEnteredMenuItem(int VPanel)
 //-----------------------------------------------------------------------------
 void Menu::OnCursorExitedMenuItem(int VPanel)
 {
-	VPANEL menuItem = (VPANEL)VPanel;
+	VPANEL menuItem = ivgui()->HandleToPanel( static_cast<HPanel>( VPanel ) );
 	// only care if we are in mouse mode
-	if (m_iInputMode == MOUSE)
+	if (menuItem && m_iInputMode == MOUSE)
 	{
 		MenuItem *item = static_cast<MenuItem *>(ipanel()->GetPanel(menuItem, GetModuleName()));
 		// unhighlight the item.

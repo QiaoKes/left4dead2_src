@@ -512,18 +512,21 @@ bool CEngineAPI::Connect( CreateInterfaceFn factory )
 
 	g_pPhysics = (IPhysics*)factory( VPHYSICS_INTERFACE_VERSION, NULL );
 
+	// AVI and Bink are optional runtime modules on x64.
 	if ( IsPC() && !IsPosix() )
 	{
 		g_pAVI = (IAvi*)factory( AVI_INTERFACE_VERSION, NULL );
+#ifndef _WIN64
 		if ( !g_pAVI )
 			return false;
+#endif
 	}
 
 #if ( !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 ) ) && defined( BINK_VIDEO )
 	g_pBIK = (IBik*)factory( BIK_INTERFACE_VERSION, NULL );
+#ifndef _WIN64
 	Assert( g_pBIK );
-	//if ( !g_pBIK )
-	//	return false;
+#endif
 #endif
 
 	if ( !g_pStudioRender || !g_pDataCache || !g_pPhysics || !g_pMDLCache || !g_pMatSystemSurface || !g_pInputSystem )
@@ -678,7 +681,7 @@ InitReturnVal_t CEngineAPI::Init()
 
 
 	// Initialize the FPU control word
-#if defined(WIN32) && !defined( DEDICATED ) && !defined( _X360 )
+#if defined(_M_IX86) && !defined( DEDICATED ) && !defined( _X360 )
 #ifdef LINUX
  __asm__ __volatile__( "fninit" );
 #else

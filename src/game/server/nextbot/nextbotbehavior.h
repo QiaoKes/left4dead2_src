@@ -600,7 +600,7 @@ public:
 	virtual EventDesiredResult< Actor > OnLostSight( Actor *actor, CBaseEntity *subject )							{ return TryContinue(); }
 	virtual EventDesiredResult< Actor > OnThreatChanged( Actor *actor, CBaseEntity *threat )						{ return TryContinue(); }
 	virtual EventDesiredResult< Actor > OnSound( Actor *actor, CBaseEntity *source, const Vector &pos, KeyValues *keys )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnSpokeConcept( Actor *actor, CBaseCombatCharacter *who, AIConcept_t concept, AI_Response *response )	{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnSpokeConcept( Actor *actor, CBaseCombatCharacter *who, AIConcept_t speechConcept, AI_Response *response )	{ return TryContinue(); }
 	virtual EventDesiredResult< Actor > OnNavAreaChanged( Actor *actor, CNavArea *newArea, CNavArea *oldArea )		{ return TryContinue(); }
 	virtual EventDesiredResult< Actor > OnModelChanged( Actor *actor )												{ return TryContinue(); }
 	virtual EventDesiredResult< Actor > OnPickUp( Actor *actor, CBaseEntity *item, CBaseCombatCharacter *giver )	{ return TryContinue(); }
@@ -828,7 +828,7 @@ private:
 	virtual void OnLostSight( CBaseEntity *subject )					{ PROCESS_EVENT_WITH_1_ARG( OnLostSight, subject ); }
 	virtual void OnThreatChanged( CBaseEntity *threat )					{ PROCESS_EVENT_WITH_1_ARG( OnThreatChanged, threat ); }
 	virtual void OnSound( CBaseEntity *source, const Vector &pos, KeyValues *keys )					{ PROCESS_EVENT_WITH_3_ARGS( OnSound, source, pos, keys ); }
-	virtual void OnSpokeConcept( CBaseCombatCharacter *who, AIConcept_t concept, AI_Response *response )	{ PROCESS_EVENT_WITH_3_ARGS( OnSpokeConcept, who, concept, response ); }
+	virtual void OnSpokeConcept( CBaseCombatCharacter *who, AIConcept_t speechConcept, AI_Response *response )	{ PROCESS_EVENT_WITH_3_ARGS( OnSpokeConcept, who, speechConcept, response ); }
 	virtual void OnNavAreaChanged( CNavArea *newArea, CNavArea *oldArea )	{ PROCESS_EVENT_WITH_2_ARGS( OnNavAreaChanged, newArea, oldArea ); }
 	virtual void OnModelChanged( void )									{ PROCESS_EVENT( OnModelChanged ); }
 	virtual void OnPickUp( CBaseEntity *item, CBaseCombatCharacter *giver )	{ PROCESS_EVENT_WITH_2_ARGS( OnPickUp, item, giver ); }

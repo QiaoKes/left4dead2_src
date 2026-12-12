@@ -53,6 +53,10 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+#ifdef CopyFile
+#undef CopyFile
+#endif
+
 #define MAX_MESSAGE_SIZE	2500
 #define MAX_TOTAL_ENT_LEAFS		128
 

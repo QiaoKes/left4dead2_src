@@ -842,11 +842,12 @@ void DownloadManager::StartNewDownload()
 		DWORD threadID;
 #ifdef POSIX
 		VCRHook_CreateThread(NULL, 0, (void *)DownloadThread, m_activeRequest, 0, (unsigned long *)&threadID );
-#else
-		VCRHook_CreateThread(NULL, 0, DownloadThread, m_activeRequest, 0, (unsigned long *)&threadID );
-#endif
-
 		ThreadDetach( ( ThreadHandle_t )threadID );
+#else
+		void *thread = VCRHook_CreateThread( NULL, 0, DownloadThread, m_activeRequest, 0, &threadID );
+		if ( thread )
+			ReleaseThreadHandle( static_cast<ThreadHandle_t>( thread ) );
+#endif
 #endif // DEDICATED
 	}
 	else

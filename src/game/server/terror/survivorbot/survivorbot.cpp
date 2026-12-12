@@ -3390,14 +3390,14 @@ SurvivorActionResult SurvivorBot::RescueImmobilizedFriends( SurvivorAction *curr
 /**
  * Vocalize something in the future
  */
-void SurvivorBot::Say( const char *concept, SayPriorityType priority, float delay, CBaseCombatCharacter *subject )
+void SurvivorBot::Say( const char *speechConcept, SayPriorityType priority, float delay, CBaseCombatCharacter *subject )
 {
 	// don't repeat ourselves
 	const float minRepeatInterval = 5.0f;
 
 	for( int i=0; i<m_vocalizeHistoryCount; ++i )
 	{
-		if ( FStrEq( concept, m_vocalizeHistory[i].m_concept ) )
+		if ( FStrEq( speechConcept, m_vocalizeHistory[i].m_concept ) )
 		{
 			if ( gpGlobals->curtime - m_vocalizeHistory[i].m_timestamp < minRepeatInterval )
 			{
@@ -3417,13 +3417,13 @@ void SurvivorBot::Say( const char *concept, SayPriorityType priority, float dela
 		}
 	}
 
-	m_vocalizeConcept = concept;
+	m_vocalizeConcept = speechConcept;
 	m_vocalizePriority = priority;
 	m_vocalizeTimer.Start( delay );
 	m_vocalizeSubject = subject;
 
 	// remember when we said this
-	m_vocalizeHistory[ m_vocalizeHistoryIndex ].m_concept = concept;
+	m_vocalizeHistory[ m_vocalizeHistoryIndex ].m_concept = speechConcept;
 	m_vocalizeHistory[ m_vocalizeHistoryIndex ].m_timestamp = gpGlobals->curtime;
 
 	if ( ++m_vocalizeHistoryIndex >= VOCALIZE_HISTORY_COUNT )

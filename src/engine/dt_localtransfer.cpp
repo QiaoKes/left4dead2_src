@@ -173,13 +173,15 @@ void BuildPropOffsetToIndexMap( CSendTablePrecalc *pPrecalc, const CStandardSend
 		if ( pmStack.GetCurStructBase() != 0 )
 		{
 			const SendProp *pProp = pPrecalc->m_Props[i];
-			
-			int offset = pProp->GetOffset() + (int)pmStack.GetCurStructBase() - 1;
+			// This route starts at the synthetic base address 1, not an entity pointer.
+			const uintp base = reinterpret_cast<uintp>( pmStack.GetCurStructBase() ) - 1;
+			Assert( base <= USHRT_MAX );
+			int offset = pProp->GetOffset() + static_cast<int>( base );
 			int elementCount = 1;
 			int elementStride = 0;
 			if ( pProp->GetType() == DPT_Array )
 			{
-				offset = pProp->GetArrayProp()->GetOffset() + (int)pmStack.GetCurStructBase() - 1;
+				offset = pProp->GetArrayProp()->GetOffset() + static_cast<int>( base );
 				elementCount = pProp->m_nElements;
 				elementStride = pProp->m_ElementStride;
 			}

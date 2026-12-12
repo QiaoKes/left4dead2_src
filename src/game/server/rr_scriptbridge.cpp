@@ -999,9 +999,9 @@ HSCRIPT CSpeechScriptBridge::Script_FindBestResponse( HSCRIPT ent, HSCRIPT query
 	}
 
 	AI_Response response;
-	CAI_Concept concept = AIConceptFromCriteriaSet( crits ); ///< convert from string to struct
+	CAI_Concept speechConcept = AIConceptFromCriteriaSet( crits ); ///< convert from string to struct
 	pExpress->GatherLocalCriteria( &crits );  // add in any local criteria stored on the entity, since FindResponse() doesn't do it if you pass in a prebuilt set.
-	if ( pExpress->FindResponse( response, concept, &crits ) )
+	if ( pExpress->FindResponse( response, speechConcept, &crits ) )
 	{
 		return CopyAIResponseToScriptTable( &response, &crits );
 	}
@@ -1016,8 +1016,8 @@ bool CSpeechScriptBridge::Script_CommitAIResponse( HSCRIPT entity, HSCRIPT scrip
 {
 	AI_Response response;
 	AI_CriteriaSet criteria;
-	AIConcept_t concept;
-	if ( !UnpackScriptTableToAIResponse( &response, &criteria, &concept, scriptresponse ) )
+	AIConcept_t speechConcept;
+	if ( !UnpackScriptTableToAIResponse( &response, &criteria, &speechConcept, scriptresponse ) )
 	{
 		Warning( "Couldn't convert script object at %p back to an AI_Response\n" , scriptresponse  );
 		return false;
@@ -1029,7 +1029,7 @@ bool CSpeechScriptBridge::Script_CommitAIResponse( HSCRIPT entity, HSCRIPT scrip
 		return false;
 	}
 
-	return pExpress->SpeakDispatchResponse( concept, &response, &criteria );
+	return pExpress->SpeakDispatchResponse( speechConcept, &response, &criteria );
 }
 
 CScriptAutoRef CSpeechScriptBridge::CopyAIResponseToScriptTable( AI_Response *pResponse, AI_CriteriaSet *pOrigQuery )
