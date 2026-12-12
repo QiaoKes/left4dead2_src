@@ -8,7 +8,7 @@ target("render_tests")
     add_ldflags("/SUBSYSTEM:CONSOLE", {force = true})
     add_deps("bitmap", "vtf", "tier0", "tier1", "tier2", "mathlib", "vstdlib")
     -- Exercise the same runtime interface discovery used by the engine.
-    add_deps("materialsystem", "shaderapidx9", "stdshader_dx9", "stdshader_dbg",
+    add_deps("materialsystem", "shaderapidx11", "shaderapidx9", "stdshader_dx9", "stdshader_dbg",
              "studiorender", "vgui2", "vguimatsurface", "gameui", {inherit = false})
     add_files("render_tests.cpp")
     add_runenvs("PATH", path.join(os.projectdir(), "src/lib/win64/bin"))

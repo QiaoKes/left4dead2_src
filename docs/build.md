@@ -1,6 +1,6 @@
 # Windows x64 构建与测试
 
-构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX9、VPhysics / IVP 和 Steamworks。编译无需安装游戏或登录 Steam。原版资源用于可选的读取测试和[双地图运行验证](official-compatibility.md#独立目录双地图复测)。原生 DX11 后端仍在规划中，当前没有可用的 shaderapidx11 目标。2.1 接入后的[启动策略](roadmap.md#启动与兼容策略)为默认 DX11，迁移期显式传入 `-shaderapi shaderapidx9.dll` 可选用 DX9。后续使用 Windows SDK 的 D3D11、DXGI 和 x64 版 fxc.exe 离线编译 SM5 着色器，生成物与原版 .vcs 分开存放。当前验收情况见[开发进度](progress.md)。
+构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX11 和 DX9、VPhysics / IVP 及 Steamworks。编译无需安装游戏或登录 Steam，实际启动需要准备原版资源。当前默认启动 DX11 首帧预览。菜单与地图请手动选择 DX9。详见[启动策略](roadmap.md#启动与兼容策略)和[开发进度](progress.md)。
 
 ## 工具链
 
@@ -42,11 +42,28 @@ $env:Path = "$env:LOCALAPPDATA\l4d2-build\xmake\xmake;$env:Path"
 | 相对配置目录的路径 | 内容 |
 | --- | --- |
 | `game/left4dead2.exe` | 启动入口，通过 `bin/launcher.dll` 进入引擎 |
-| `game/bin/` | 引擎、文件系统、DX9、界面、物理、脚本、声音、Steam API 和 D3DX9 等 DLL |
+| `game/bin/` | 引擎、文件系统、DX11、DX9、界面、物理、脚本、声音、Steam API 和 D3DX9 等 DLL |
 | `game/left4dead2/bin/` | `client.dll`、`server.dll`、`matchmaking.dll` |
 | 配置目录本身 | 编译输出、导入库及启用的测试程序 |
 
 [装配规则](../scripts/runtime.lua)只复制二进制文件。目录不含地图、VPK、gameinfo.txt 或原版预编译着色器。脚本不写入 Steam 安装目录，也不启动游戏。不要将生成的 DLL 与原版 x86 DLL 混用。
+
+## DX11 首帧预览
+
+先按[双地图复测步骤](official-compatibility.md#独立目录双地图复测)准备独立目录中的游戏资源，确认 Steam 已登录。关闭运行中的游戏后再重新装配。以下命令在仓库根目录执行。
+
+```powershell
+$stage = (Resolve-Path build/windows/x64/release/game).Path
+$argsGame = '-game left4dead2 -localbaseline -insecure -windowed -w 960 -h 540 -novid -nojoy -nobreakpad +sv_lan 1'
+$p = Start-Process "$stage/left4dead2.exe" -WorkingDirectory $stage -ArgumentList $argsGame -PassThru -RedirectStandardOutput "$PWD/build/dx11-window.log"
+$p.WaitForExit()
+$p.ExitCode
+Select-String -Path build/dx11-window.log -Pattern 'ShaderAPI:|DX11:'
+```
+
+不传渲染参数时应出现深蓝色引擎窗口。调整大小后按 Esc 或关闭窗口，核对日志中的 shaderapidx11、适配器、功能级别、首次 Present、缩放尺寸和退出码 0。初始化早于游戏控制台，使用标准输出捕获日志。首帧预览不进入菜单和地图。
+
+需要游玩时将上述 `-ArgumentList $argsGame` 改为 `-ArgumentList "$argsGame -shaderapi shaderapidx9.dll"`。指定错误的模块或无效硬件适配器应返回非零退出码，不会自动切到 DX9。复测地图时使用[带脚本的 DX9 命令](official-compatibility.md#独立目录双地图复测)。
 
 ## 手动构建与分模块调试
 
@@ -59,7 +76,7 @@ xmake f -y -p windows -a x64 -m release --game=y --tests=n --sdk_checks=n
 xmake build -j 6 game_runtime
 ```
 
-调试单个模块可将 `game_runtime` 换为 `engine`、`client`、`server`、`vphysics` 或 `shaderapidx9`。完成后再次构建 `game_runtime` 更新装配目录。若只检查最小工具链，无需准备游戏依赖。
+调试单个模块可将 `game_runtime` 换为 `engine`、`client`、`server`、`vphysics`、`shaderapidx11` 或 `shaderapidx9`。完成后再次构建 `game_runtime` 更新装配目录。若只检查最小工具链，无需准备游戏依赖。
 
 ```powershell
 xmake f -c -p windows -a x64 -m release --game=n --tests=n --sdk_checks=n
@@ -90,7 +107,7 @@ try {
 
 [物理准备脚本](../src/ivp/prepare-physics.ps1)从 [WOA 的固定提交](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a) 导出 IVP 和 VPhysics，保留许可文件。优先使用含该提交的相邻检出，否则从 GitHub 拉取。也可为一键脚本指定 `-PhysicsRepository` 路径或 Git 地址。源码缓存在被忽略的 `src/ivp/vendor/`。若缓存不完整或版本不同，请先将其移出再重试。
 
-语音使用源码编译的 Speex，MP3 使用 minimp3。缺少 x64 Bink 时跳过相关视频，未接入旧 AVI 和 TrackIR 组件。使用原生 DX9，不需要 DXVK。Shader DLL 由 Xmake 编译，游戏的 .vcs 数据沿用安装资源。
+语音使用源码编译的 Speex，MP3 使用 minimp3。缺少 x64 Bink 时跳过相关视频，未接入旧 AVI 和 TrackIR 组件。两个后端均不需要 DXVK。DX11 链接 Windows SDK 的 d3d11、dxgi。DX9 着色器继续使用安装资源中的 .vcs，后续 2.2 的 SM5 产物单独存放。
 
 ### 可选的 x64 SDK 检查
 

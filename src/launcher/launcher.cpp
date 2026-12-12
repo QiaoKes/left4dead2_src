@@ -829,7 +829,11 @@ bool CSourceAppSystemGroup::Create()
 
 	// Load up the appropriate shader DLL
 	// This has to be done before connection.
+#if defined( _WIN64 )
+	char const* pDLLName = "shaderapidx11" DLL_EXT_STRING;
+#else
 	char const* pDLLName = "shaderapidx9" DLL_EXT_STRING;
+#endif
 	const char* pArg = NULL;
 	if ( CommandLine()->FindParm( "-noshaderapi" ) )
 	{
@@ -837,6 +841,11 @@ bool CSourceAppSystemGroup::Create()
 	}
 	if ( CommandLine()->CheckParm( "-shaderapi", &pArg ))
 	{
+		if ( !pArg || !*pArg || *pArg == '-' || *pArg == '+' )
+		{
+			Warning( "-shaderapi requires a module name.\n" );
+			return false;
+		}
 		pDLLName = pArg;
 	}
 	pMaterialSystem->SetShaderAPI( pDLLName );
@@ -1656,6 +1665,7 @@ extern "C" DLL_EXPORT int LauncherMain( int argc, char **argv )
 
 	g_LeakDump.m_bCheckLeaks = CommandLine()->CheckParm( "-leakcheck" ) ? true : false;
 
+	int nExitCode = 0;
 	bool bRestart = true;
 	while ( bRestart )
 	{
@@ -1675,6 +1685,15 @@ extern "C" DLL_EXPORT int LauncherMain( int argc, char **argv )
 		g_pPhysicsMiniProfilers = NULL;
 		g_pOtherMiniProfilers = NULL;
 #endif
+
+		// AppSystemGroup returns -1 for startup failures. Do not mask them or retry a reslist cycle.
+		if ( nRetval < 0 )
+		{
+			// Preserve early initialization diagnostics even before console.log exists.
+			fflush( stdout );
+			nExitCode = 1;
+			break;
+		}
 
 		if ( steamApplication.GetErrorStage() == CSourceAppSystemGroup::INITIALIZATION )
 		{
@@ -1777,5 +1796,5 @@ extern "C" DLL_EXPORT int LauncherMain( int argc, char **argv )
 #error
 #endif
 
-	return 0;
+	return nExitCode;
 }

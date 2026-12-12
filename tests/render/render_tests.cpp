@@ -141,6 +141,7 @@ TEST_P(RenderModules, ExportsOriginalSourceInterface)
 // Pin the interface strings to the existing client ABI. No device or game session is needed.
 INSTANTIATE_TEST_SUITE_P(Source, RenderModules, ::testing::Values(
     RenderModule{"materialsystem", "VMaterialSystem080"},
+    RenderModule{"shaderapidx11", "ShaderDeviceMgr001"},
     RenderModule{"shaderapidx9", "ShaderDeviceMgr001"},
     RenderModule{"stdshader_dx9", "ShaderDLL004"},
     RenderModule{"stdshader_dbg", "ShaderDLL004"},

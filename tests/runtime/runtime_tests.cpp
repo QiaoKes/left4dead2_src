@@ -95,6 +95,8 @@ INSTANTIATE_TEST_SUITE_P(Staged, SourceModule, testing::Values(
     Module{"bin/engine.dll", {"VENGINE_LAUNCHER_API_VERSION004", "VEngineClient013",
                                "VEngineServer022", "VWorkshop001"}},
     Module{"bin/inputsystem.dll", {"InputSystemVersion001"}},
+    Module{"bin/shaderapidx11.dll", {"ShaderDeviceMgr001", "MaterialSystemHardwareConfig013",
+                                    "ShaderApi029", "ShaderDevice001", "ShaderShadow010"}},
     Module{"bin/serverbrowser.dll", {"VGuiModuleServerBrowser001"}},
     Module{"bin/unicode.dll", {"VENGINEUNICODE001"}},
     Module{"bin/soundsystem.dll", {"SoundSystem001"}},

@@ -24,7 +24,7 @@ end
 option("game")
     set_default(true)
     set_showmenu(true)
-    set_description("Build the Windows x64 DX9 client and its runtime modules")
+    set_description("Build the Windows x64 client with DX11 and the DX9 reference backend")
 option_end()
 
 option("tests")

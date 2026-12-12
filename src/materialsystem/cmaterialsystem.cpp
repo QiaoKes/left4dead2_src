@@ -552,6 +552,7 @@ CMaterialSystem::CMaterialSystem()
 {
 	m_nRenderThreadID = 0xFFFFFFFF;
 	m_ShaderHInst = 0;
+	m_ShaderAPIFactory = NULL;
 	m_pMaterialProxyFactory = NULL;
 	m_pClientMaterialSystemInterface = NULL;
 	m_nAdapter = 0;
@@ -619,10 +620,15 @@ CreateInterfaceFn CMaterialSystem::CreateShaderAPI( char const* pShaderDLL )
 
 	// Error loading the shader
 	if ( !m_ShaderHInst )
-		return 0;
+	{
+		Warning( "ShaderAPI: failed to load %s or one of its dependencies.\n", pShaderDLL );
+		return NULL;
+	}
 
-	// Get our class factory methods...
-	return Sys_GetFactory( m_ShaderHInst );
+	CreateInterfaceFn factory = Sys_GetFactory( m_ShaderHInst );
+	if ( !factory )
+		Warning( "ShaderAPI: %s does not export CreateInterface.\n", pShaderDLL );
+	return factory;
 }
 
 void CMaterialSystem::DestroyShaderAPI()
@@ -635,6 +641,7 @@ void CMaterialSystem::DestroyShaderAPI()
 		g_pHWConfig = 0;
 		g_pShaderShadow = 0;
 		m_ShaderHInst = 0;
+		m_ShaderAPIFactory = NULL;
 	}
 }
 
@@ -652,12 +659,17 @@ void CMaterialSystem::SetShaderAPI( char const *pShaderAPIDLL )
 
 	if ( !pShaderAPIDLL )
 	{
+#if defined( _WIN64 )
+		pShaderAPIDLL = "shaderapidx11";
+#else
 		pShaderAPIDLL = "shaderapidx9";
+#endif
 	}
 
 	// m_pShaderDLL is needed to spew driver info
 	Assert( pShaderAPIDLL );
 	int len = Q_strlen( pShaderAPIDLL ) + 1;
+	delete[] m_pShaderDLL;
 	m_pShaderDLL = new char[len];
 	memcpy( m_pShaderDLL, pShaderAPIDLL, len );
 
@@ -688,15 +700,23 @@ bool CMaterialSystem::Connect( CreateInterfaceFn factory )
 
 	if ( !m_ShaderAPIFactory )
 	{
-		Warning( "Missing shaderapi factory\n" );
+		Warning( "ShaderAPI: no factory available for %s.\n", m_pShaderDLL ? m_pShaderDLL : "(not configured)" );
 		return false;
 	}
 
+	auto requireInterface = [this]( const char *version ) -> void *
+	{
+		void *result = m_ShaderAPIFactory( version, NULL );
+		if ( !result )
+			Warning( "ShaderAPI: %s does not provide %s.\n", m_pShaderDLL, version );
+		return result;
+	};
+
 	// Get at the interfaces exported by the shader DLL
-	g_pShaderDeviceMgr = (IShaderDeviceMgr*)m_ShaderAPIFactory( SHADER_DEVICE_MGR_INTERFACE_VERSION, 0 );
+	g_pShaderDeviceMgr = (IShaderDeviceMgr*)requireInterface( SHADER_DEVICE_MGR_INTERFACE_VERSION );
 	if ( !g_pShaderDeviceMgr )
 		return false;
-	g_pHWConfig = (IHardwareConfigInternal*)m_ShaderAPIFactory( MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION, 0 );
+	g_pHWConfig = (IHardwareConfigInternal*)requireInterface( MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION );
 	if ( !g_pHWConfig )
 		return false;
 	
@@ -738,20 +758,26 @@ bool CMaterialSystem::Connect( CreateInterfaceFn factory )
 
 
 	// FIXME: ShaderAPI, ShaderDevice, and ShaderShadow should only come in after setting mode
-	g_pShaderAPI = (IShaderAPI*)m_ShaderAPIFactory( SHADERAPI_INTERFACE_VERSION, 0 );
+	g_pShaderAPI = (IShaderAPI*)requireInterface( SHADERAPI_INTERFACE_VERSION );
 	if ( !g_pShaderAPI )
 		return false;
-	g_pShaderDevice = (IShaderDevice*)m_ShaderAPIFactory( SHADER_DEVICE_INTERFACE_VERSION, 0 );
+	g_pShaderDevice = (IShaderDevice*)requireInterface( SHADER_DEVICE_INTERFACE_VERSION );
 	if ( !g_pShaderDevice )
 		return false;
-	g_pShaderShadow = (IShaderShadow*)m_ShaderAPIFactory( SHADERSHADOW_INTERFACE_VERSION, 0 );
+	g_pShaderShadow = (IShaderShadow*)requireInterface( SHADERSHADOW_INTERFACE_VERSION );
 	if ( !g_pShaderShadow )
 		return false;
 	
 	// Remember the factory for connect
 	g_fnMatSystemConnectCreateInterface = factory;
 
-	return g_pShaderDeviceMgr->Connect( ShaderFactory );	
+	if ( !g_pShaderDeviceMgr->Connect( ShaderFactory ) )
+	{
+		Warning( "ShaderAPI: %s device manager failed to connect.\n", m_pShaderDLL );
+		return false;
+	}
+	Msg( "ShaderAPI: connected %s\n", m_pShaderDLL );
+	return true;
 }
 
 void CMaterialSystem::Disconnect()
@@ -853,10 +879,11 @@ InitReturnVal_t CMaterialSystem::Init()
 	// NOTE! : Overbright is 1.0 so that Hammer will work properly with the white bumped and unbumped lightmaps.
 	MathLib_Init( 2.2f, 2.2f, 0.0f, 2.0f );
 
-	g_pShaderDeviceMgr->SetAdapter( m_nAdapter, m_nAdapterFlags );
-	if ( g_pShaderDeviceMgr->Init( ) != INIT_OK )
+	if ( !g_pShaderDeviceMgr->SetAdapter( m_nAdapter, m_nAdapterFlags ) ||
+		 g_pShaderDeviceMgr->Init( ) != INIT_OK )
 	{
-		DestroyShaderAPI();
+		// Keep the manager valid for any subsequent Disconnect after a failed Init.
+		Warning( "ShaderAPI: %s failed to initialize adapter %d.\n", m_pShaderDLL, m_nAdapter );
 		return INIT_FAILED;
 	}
 
@@ -1386,7 +1413,11 @@ bool CMaterialSystem::SetMode( void* hwnd, const MaterialSystem_Config_t &config
 	bool bPreviouslyUsingGraphics = g_pShaderDevice->IsUsingGraphics();
 	bool bOk = g_pShaderAPI->SetMode( hwnd, m_nAdapter, info );
 	if ( !bOk )
+	{
+		Warning( "ShaderAPI: %s failed to set mode %dx%d on adapter %d.\n", m_pShaderDLL,
+			config.m_VideoMode.m_Width, config.m_VideoMode.m_Height, m_nAdapter );
 		return false;
+	}
 
 	TextureManager()->FreeStandardRenderTargets();
 	TextureManager()->AllocateStandardRenderTargets();

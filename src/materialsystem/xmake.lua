@@ -1,4 +1,4 @@
-includes("shaderlib", "stdshaders", "shaderapidx9")
+includes("shaderlib", "stdshaders", "shaderapidx9", "shaderapidx11")
 
 target("materialsystem")
     set_kind("shared")

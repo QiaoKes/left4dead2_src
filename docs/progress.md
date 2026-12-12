@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-截至 2026-12-13，已达到[1.3 最小运行基线](roadmap.md#13-运行基线)，下一项主线工作是[原生 DX11 后端接入](roadmap.md#实施顺序)。Release 已用官方资源重复完成酒店、街道双地图脚本检查并正常退出。原版行为、Mod 和真实联机仍需单独验收。现有命令见[构建与测试](build.md)。
+截至 2026-12-13，已完成 [2.1 DX11 首帧预览](build.md#dx11-首帧预览)，主线转入 [2.2 单材质绘制](roadmap.md#实施顺序)。默认启动显示清屏窗口。需要菜单和地图时显式传入 `-shaderapi shaderapidx9.dll`。原版行为、Mod 和真实联机仍需单独验收。
 
 | 工作项 | 状态 | 证据或待解决问题 |
 | --- | --- | --- |
@@ -10,20 +10,28 @@
 | 参考 Fork 调研 | 已完成静态检查 | [WOA 24f6278](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a) 与 [Mac-Port f09f0c2](https://github.com/smounives/l4d2_mac-port/commit/f09f0c2bb764faf9fbd0f3baa508720c8812ed84)，未独立复现两个分支的构建 |
 | Xmake 与 tier0 | 已验证 | Windows x64、MSVC 19.52、C++23，Debug 和 Release 均生成 DLL 及导入库，均通过 7 个 tier0 用例 |
 | 基础库与第三方依赖 | 已接入 | 自编译 tier1 至 tier3、mathlib、vstdlib、gcsdk 和 bzip2。Steam API x64、D3DX9 和 JPEG 有独立检查。IVP 与 VPhysics 使用固定提交的外部源码 |
-| x64 DX9 客户端 | Release 和 Debug 各通过 69 项 | ServerBrowser 接口、原生 64 位脚本参数和同名 VPK 脚本读取均有 GTest 覆盖 |
+| x64 客户端 | Release 和 Debug 各通过 71 项 | ServerBrowser 接口、原生 64 位脚本参数和同名 VPK 脚本读取均有 GTest 覆盖 |
 | 官方版本兼容性 | 首轮已接入 | Build 26770911，双地图运行结果及未覆盖项见[专项清单](official-compatibility.md) |
 | 运行基线 | 1.3 最小范围已通过 | 保留 DX9 双地图、截图、日志和退出码对照。测试工具按实际需要补充 |
 | Mod、性能与真实 Steam 联机 | 未验证 | 分开记录本地资源加载、Workshop、好友大厅及原版服务器结果 |
-| DX11 | 2.1 已规划，尚未实现 | 本机 Radeon RX 9070 GRE 已成功创建 D3D11 硬件设备。引擎尚未接入 |
+| DX11 | 2.1 首帧通过 | 引擎窗口已在 Radeon RX 9070 GRE 上验证显示、缩放及退出。未实现纹理、网格、UI 和地图绘制 |
 | PBR 与资源升级 | [v1 输入规范](pbr-materials.md)已定义 | 引擎渲染在 2.6 验证，独立转换工具留到稳定后评估，优先级低 |
 
 ## 下一步
 
-1. 实施 2.1。新增并装配 shaderapidx11，接通工厂接口、设备和首帧。游戏无参数默认启动 DX11，迁移期通过 `-shaderapi shaderapidx9.dll` 手动对照。
-2. 实施 2.2。用 UnlitGeneric 验证真实 VMT/VTF、FXC 编译的 SM5 变体、纹理上传和 D3D11 状态绑定，再扩展到界面与地图。
+1. 实施 2.2。先在首帧窗口使用 UnlitGeneric 绘制真实 VMT/VTF，打通 FXC 的 SM5 变体、输入布局、纹理与常量缓冲。
+2. 实施 2.3。接入界面和动态网格后，再解除首帧预览对正常游戏启动流程的隔离。
 3. [官方版本兼容性专项](official-compatibility.md)随相关改动推进。保留出生点和字符串表警告、存档、Workshop 和联机待办。等 DX11 能画同一场景后再做完整性能对照。
 
 ## 开发记录
+
+### 2026-12-13 · 2.1 DX11 首帧与手动 DX9 对照
+
+- **基线** 将验证过的 DX9 工作区提交并推送至 `feature-dx12-xmake`，远端核对为 [0a1f91f](https://github.com/QiaoKes/left4dead2_src/commit/0a1f91fc2f6550f1fbbc759adf7364dcaaffc7af)。从该提交创建 `feature-dx11`。
+- **实现** Xmake 装配 shaderapidx11 和 shaderapidx9。默认选择 DX11，显式选项优先。DX11 在原引擎窗口创建硬件设备、即时上下文、DXGI 交换链、颜色及深度模板视图。MaterialSystem 通过真实接口清屏和提交。以 ShaderFirstFramePreview001 标记隔离未就绪的启动图和游戏绘制，未实现的网格、纹理和状态接口暂复用 shaderapiempty 的基础实现。
+- **构建** 两套配置分别执行 `xmake build -j 6`、`xmake test -v`，设置 L4D2_CONTENT，Debug 使用独立 XMAKE_CONFIGDIR。各通过 9 个程序、71 项 GTest，新增 DLL 加载与五个接口查询。
+- **窗口** 按[预览命令](build.md#dx11-首帧预览)运行 Release。未指定渲染模块时进程加载 shaderapidx11.dll 和 d3d11.dll，未加载 shaderapidx9.dll。RX 9070 GRE、FL 11_1、驱动 32.0.31041.1004。首次 Present 为 960×540，调整窗口后交换链为 592×353，前后中心像素均为 RGB(20,57,92)。正常关闭退出码 0。显式传入 `-shaderapi shaderapi_missing.dll` 或 `-adapter 9999` 均报错并以 1 退出，未自动回退。
+- **DX9** 在隔离目录显式指定 `-shaderapi shaderapidx9.dll -testscript compatibility.txt`，酒店、街道均打印 COMPAT_PASS 并生成截图，退出码 0。日志仍有 Physics2、chromehtml 组件加载提示及 DX9 退出时 ShutdownMixerControls 警告。本轮未验收 DX11 游戏内容、性能或公网联机。
 
 ### 2026-12-13 · DX11 默认启动策略
 

@@ -566,6 +566,10 @@ bool CVideoMode_Common::CreateGameWindow( int nWidth, int nHeight, bool bWindowe
 
 		COM_TimestampedLog( "SetMode - Finish" );
 
+		// The first-frame backend cannot draw the startup materials yet.
+		if ( materials->QueryInterface( "ShaderFirstFramePreview001" ) )
+			return true;
+
 		// Play our intro videos
 		DrawStartupVideo();
 
@@ -1255,6 +1259,8 @@ void CVideoMode_Common::AdjustWindow( int nWidth, int nHeight, int nBPP, bool bW
 		if( !CommandLine()->FindParm( "-noborder" ) && !bNoWindowBorder )
         {
             style |= WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+            if ( materials->QueryInterface( "ShaderFirstFramePreview001" ) )
+                style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
         }
         else
         {

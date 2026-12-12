@@ -18,7 +18,7 @@ target("game_runtime")
     set_kind("phony")
     set_default(true)
     add_deps("win64_redist", "launcher_main", "engine", "filesystem_stdio", "inputsystem", "materialsystem",
-             "shaderapidx9", "stdshader_dx9", "stdshader_dbg", "studiorender", "datacache",
+             "shaderapidx11", "shaderapidx9", "stdshader_dx9", "stdshader_dbg", "studiorender", "datacache",
              "vscript", "vgui2", "vguimatsurface", "gameui", "unicode", "soundsystem",
              "soundemittersystem", "vaudio_minimp3", "vaudio_speex", "scenefilecache",
              "matchmaking", "client", "server", "serverbrowser", {inherit = false})

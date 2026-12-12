@@ -1217,8 +1217,43 @@ InitReturnVal_t CEngineAPI::HandleSetModeError()
 
 
 //-----------------------------------------------------------------------------
-// Purpose: Main loop for non-dedicated servers
+// Purpose: Presentation-only loop for a backend under development.
 //-----------------------------------------------------------------------------
+#if defined( _WIN64 ) && !defined( USE_SDL )
+// Temporary milestone 2.1 path. Use the actual game HWND and material context,
+// but don't start the mod or submit meshes before the backend supports them.
+static void RunFirstFramePreview()
+{
+	HWND window = static_cast<HWND>( game->GetMainWindow() );
+	SetWindowTextW( window, L"Source - DX11 first frame (Esc to close)" );
+	ShowWindow( window, SW_SHOWNORMAL );
+	Msg( "DX11: engine first-frame preview, gameplay and UI not available yet.\n" );
+
+	while ( IsWindow( window ) )
+	{
+		MSG message;
+		while ( PeekMessage( &message, NULL, 0, 0, PM_REMOVE ) )
+		{
+			if ( message.message == WM_QUIT || ( message.hwnd == window &&
+				( message.message == WM_CLOSE || ( message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE ) ) ) )
+				return;
+			TranslateMessage( &message );
+			DispatchMessage( &message );
+		}
+		if ( !IsWindow( window ) )
+			return;
+		if ( !IsIconic( window ) )
+		{
+			CMatRenderContextPtr context( materials );
+			context->ClearColor4ub( 20, 57, 92, 255 );
+			context->ClearBuffers( true, true, true );
+			materials->SwapBuffers();
+		}
+		MsgWaitForMultipleObjects( 0, NULL, FALSE, 16, QS_ALLINPUT );
+	}
+}
+#endif
+
 int CEngineAPI::RunListenServer()
 {
 	//
@@ -1226,20 +1261,26 @@ int CEngineAPI::RunListenServer()
 	// Systems which are mod-independent should be set up in the launcher or Init()
 	//
 
-	// Innocent until proven guilty
-	int nRunResult = RUN_OK;
+	// A failed window or render device must not look like a successful run.
+	int nRunResult = -1;
 
 	// Happens every time we start up and shut down a mod
 	if ( ModInit( m_StartupInfo.m_pInitialMod, m_StartupInfo.m_pInitialGame ) )
 	{
-		CModAppSystemGroup modAppSystemGroup( false, m_StartupInfo.m_pParentAppSystemGroup );
-
-		// Store off the app system factory...
-		g_AppSystemFactory = modAppSystemGroup.GetFactory();
-
-		nRunResult = modAppSystemGroup.Run();
-
-		g_AppSystemFactory = NULL;
+#if defined( _WIN64 ) && !defined( USE_SDL )
+		if ( materials->QueryInterface( "ShaderFirstFramePreview001" ) )
+		{
+			RunFirstFramePreview();
+			nRunResult = RUN_OK;
+		}
+		else
+#endif
+		{
+			CModAppSystemGroup modAppSystemGroup( false, m_StartupInfo.m_pParentAppSystemGroup );
+			g_AppSystemFactory = modAppSystemGroup.GetFactory();
+			nRunResult = modAppSystemGroup.Run();
+			g_AppSystemFactory = NULL;
+		}
 
 		// Shuts down the mod
 		ModShutdown();
