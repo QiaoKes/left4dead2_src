@@ -2,6 +2,18 @@
 
 目标是在保留现有玩法、Mod 和 Steam 联机体验的前提下，以可运行的 Windows x64 DX9 客户端为对照，逐步接入原生 DX11。默认启动进入 [DX11 主菜单](build.md#dx11-主菜单)。地图渲染尚在开发，稳定游玩请显式选择 DX9。
 
+## 主线与里程碑
+
+日常开发使用 `main`。查看历史版本可用 `git fetch origin --tags` 获取标签，再用 `git show <标签名>` 核对提交。在当前版本对照 DX9 时，启动游戏加 `-shaderapi shaderapidx9.dll` 即可。
+
+| 标签 | 保存的版本 |
+| --- | --- |
+| [upstream-original](https://github.com/QiaoKes/left4dead2_src/tree/upstream-original) | 移植前的原始源码 `c6e36f8` |
+| [v0.1.0-dx9-baseline](https://github.com/QiaoKes/left4dead2_src/tree/v0.1.0-dx9-baseline) | Xmake、C++23、Windows x64 的 DX9 双地图基线 `0a1f91f` |
+| [v0.2.0-dx11-preview](https://github.com/QiaoKes/left4dead2_src/tree/v0.2.0-dx11-preview) | DX11 菜单与双地图预览 `e5c6ab6`，2.4 和 2.5 仍在开发 |
+
+## 文档索引
+
 | 要了解的内容 | 文档 |
 | --- | --- |
 | 当前进展、阻塞、下一项工作、验证记录 | [开发进度](progress.md) |
