@@ -30,6 +30,7 @@
 #endif
 
 #include "quakedef.h"
+#include "shaderapi/ishaderpreview.h"
 #include "idedicatedexports.h"
 #include "engine_launcher_api.h"
 #include "ivideomode.h"
@@ -1220,15 +1221,22 @@ InitReturnVal_t CEngineAPI::HandleSetModeError()
 // Purpose: Presentation-only loop for a backend under development.
 //-----------------------------------------------------------------------------
 #if defined( _WIN64 ) && !defined( USE_SDL )
-// Temporary milestone 2.1 path. Use the actual game HWND and material context,
-// but don't start the mod or submit meshes before the backend supports them.
-static void RunFirstFramePreview()
+// The isolated material preview remains available for renderer diagnostics.
+static bool RunMaterialPreview( IShaderPreview *preview )
 {
+	IMaterial *background = materials->FindMaterial( "vgui/maps/background01_exit_widescreen", TEXTURE_GROUP_VGUI );
+	IMaterial *overlay = materials->FindMaterial( "vgui/left4dead2logo", TEXTURE_GROUP_VGUI );
+	if ( !preview->Load( background, overlay, g_pFileSystem ) )
+	{
+		Warning( "DX11: could not load preview materials.\n" );
+		return false;
+	}
 	HWND window = static_cast<HWND>( game->GetMainWindow() );
-	SetWindowTextW( window, L"Source - DX11 first frame (Esc to close)" );
+	SetWindowTextW( window, L"Source - DX11 UnlitGeneric (Esc to close)" );
 	ShowWindow( window, SW_SHOWNORMAL );
-	Msg( "DX11: engine first-frame preview, gameplay and UI not available yet.\n" );
+	Msg( "DX11: isolated engine material preview.\n" );
 
+	const bool snapshot = CommandLine()->FindParm( "-dx11snapshot" ) != 0;
 	while ( IsWindow( window ) )
 	{
 		MSG message;
@@ -1236,21 +1244,29 @@ static void RunFirstFramePreview()
 		{
 			if ( message.message == WM_QUIT || ( message.hwnd == window &&
 				( message.message == WM_CLOSE || ( message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE ) ) ) )
-				return;
+				return true;
 			TranslateMessage( &message );
 			DispatchMessage( &message );
 		}
 		if ( !IsWindow( window ) )
-			return;
+			return true;
 		if ( !IsIconic( window ) )
 		{
 			CMatRenderContextPtr context( materials );
 			context->ClearColor4ub( 20, 57, 92, 255 );
 			context->ClearBuffers( true, true, true );
+			if ( !preview->Draw() || ( snapshot && !preview->SaveSnapshot( g_pFileSystem ) ) )
+			{
+				Warning( "DX11: material preview draw or snapshot failed.\n" );
+				return false;
+			}
 			materials->SwapBuffers();
+			if ( snapshot )
+				return true;
 		}
 		MsgWaitForMultipleObjects( 0, NULL, FALSE, 16, QS_ALLINPUT );
 	}
+	return true;
 }
 #endif
 
@@ -1268,10 +1284,10 @@ int CEngineAPI::RunListenServer()
 	if ( ModInit( m_StartupInfo.m_pInitialMod, m_StartupInfo.m_pInitialGame ) )
 	{
 #if defined( _WIN64 ) && !defined( USE_SDL )
-		if ( materials->QueryInterface( "ShaderFirstFramePreview001" ) )
+		auto *preview = static_cast<IShaderPreview *>( materials->QueryInterface( SHADER_PREVIEW_VERSION ) );
+		if ( preview && ( CommandLine()->FindParm( "-dx11preview" ) || CommandLine()->FindParm( "-dx11snapshot" ) ) )
 		{
-			RunFirstFramePreview();
-			nRunResult = RUN_OK;
+			nRunResult = RunMaterialPreview( preview ) ? RUN_OK : -1;
 		}
 		else
 #endif

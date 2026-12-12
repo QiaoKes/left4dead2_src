@@ -1,6 +1,6 @@
 # Windows x64 构建与测试
 
-构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX11 和 DX9、VPhysics / IVP 及 Steamworks。编译无需安装游戏或登录 Steam，实际启动需要准备原版资源。当前默认启动 DX11 首帧预览。菜单与地图请手动选择 DX9。详见[启动策略](roadmap.md#启动与兼容策略)和[开发进度](progress.md)。
+构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX11 和 DX9、VPhysics / IVP 及 Steamworks。编译无需安装游戏或登录 Steam，实际启动需要准备原版资源。当前默认进入 DX11 主菜单，稳定游玩请手动选择 DX9。详见[启动策略](roadmap.md#启动与兼容策略)和[开发进度](progress.md)。
 
 ## 工具链
 
@@ -48,7 +48,7 @@ $env:Path = "$env:LOCALAPPDATA\l4d2-build\xmake\xmake;$env:Path"
 
 [装配规则](../scripts/runtime.lua)只复制二进制文件。目录不含地图、VPK、gameinfo.txt 或原版预编译着色器。脚本不写入 Steam 安装目录，也不启动游戏。不要将生成的 DLL 与原版 x86 DLL 混用。
 
-## DX11 首帧预览
+## DX11 主菜单
 
 先按[双地图复测步骤](official-compatibility.md#独立目录双地图复测)准备独立目录中的游戏资源，确认 Steam 已登录。关闭运行中的游戏后再重新装配。以下命令在仓库根目录执行。
 
@@ -61,7 +61,54 @@ $p.ExitCode
 Select-String -Path build/dx11-window.log -Pattern 'ShaderAPI:|DX11:'
 ```
 
-不传渲染参数时应出现深蓝色引擎窗口。调整大小后按 Esc 或关闭窗口，核对日志中的 shaderapidx11、适配器、功能级别、首次 Present、缩放尺寸和退出码 0。初始化早于游戏控制台，使用标准输出捕获日志。首帧预览不进入菜单和地图。
+默认加载 shaderapidx11.dll。确认 `-insecure` 提示后，使用左右方向键检查主菜单卡片和中文说明。可在控制台执行 `mat_setvideomode 1024 768 1`，检查改变分辨率后仍可导航。`-localbaseline` 仅用于隔离测试，跳过首次 Steam 云和文件关联选择，不修改这些偏好。启动早期日志使用标准输出，菜单和地图日志可另加 `-condebug`。
+
+### DX11 双地图复测
+
+先按[双地图复测步骤](official-compatibility.md#独立目录双地图复测)放好地图与 compatibility.nut。复用引擎测试脚本，保持游戏窗口可见以接收输入。
+
+```powershell
+Copy-Item tests/runtime/dx11map.txt "$stage/left4dead2/testscripts/"
+$p = Start-Process "$stage/left4dead2.exe" -WorkingDirectory $stage -PassThru -ArgumentList "$argsGame -testscript dx11map.txt -condebug -conclearlog"
+$p.WaitForExit()
+$p.ExitCode
+Get-Content "$stage/left4dead2/console.log" -Tail 150 | Select-String 'DX11:|COMPAT_PASS|setpos|Wrote'
+```
+
+核对本次运行的两条 COMPAT_PASS、移动前后的坐标、退出码和 screenshots 下新生成的 dx11_hotel_final.jpg、dx11_streets_final.jpg。脚本按固定时间等待，在加载较慢的设备上请检查截图时地图是否已就绪。单独的 COMPAT_PASS 只验证脚本绑定与本地游戏状态。
+
+### 固定视角画面对照
+
+沿用上面的隔离目录和 compatibility.nut。依次运行两个后端，每次退出后保留本轮截图。脚本固定相机，角色、粒子和手电筒仍随模拟变化。
+
+```powershell
+Copy-Item tests/runtime/rendercompare.txt "$stage/left4dead2/testscripts/"
+foreach ($backend in 'dx9','dx11') {
+    $api = if ($backend -eq 'dx9') { '-shaderapi shaderapidx9.dll' } else { '' }
+    $argsCompare = "-game left4dead2 $api -localbaseline -insecure -windowed -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript rendercompare.txt -condebug -conclearlog +mat_queue_mode 0 +sv_lan 1"
+    $start = Get-Date
+    $p = Start-Process "$stage/left4dead2.exe" -WorkingDirectory $stage -ArgumentList $argsCompare -PassThru -RedirectStandardOutput "$PWD/build/$backend-render.log"
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0) { throw "$backend exit $($p.ExitCode)" }
+    foreach ($scene in 'roof','room') {
+        $shot = Get-ChildItem "$stage/left4dead2/screenshots/render_$scene*.jpg" |
+            Where-Object LastWriteTime -ge $start | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (!$shot) { throw "$backend missing $scene" }
+        Copy-Item $shot.FullName "build/$backend-$scene.jpg"
+    }
+    Copy-Item "$stage/left4dead2/console.log" "build/$backend-render-console.log"
+}
+```
+
+检查两图的 COMPAT_PASS 和 getpos 输出。酒店视点约为 (518, 5632, 2974)，街道约为 (2270, 5112, 510)。街道应有 mat_fullbright 0。DX11 可单独加 `-dx11nopost` 关闭曝光和色调映射，或用 `-dx11bloom 1` 检查 Bloom。两者同时传入时关闭后处理。正式对照不加这些参数。FP16 仅用于引擎内部，最终输出仍为 SDR。
+
+`-localbaseline` 跳过常规插件扫描。测试本地 VPK 时可给 `-dx11snapshot` 加 `-vpk <包基名>`，在包内用 `materials/vgui/left4dead2logo.vmt` 引用不同的原版 VTF。对照移除参数前后日志中实际加载的纹理路径。此项只覆盖显式挂载，Workshop 需要另测。
+
+## DX11 材质预览
+
+在上述启动参数末尾加 `-dx11preview`，可单独显示原版街道背景和透明标识，按 Esc 或关闭窗口退出。此路径不启动完整客户端。
+
+快速复测可将参数改为 `-ArgumentList "$argsGame -dx11snapshot"`。引擎在 Present 前读取后缓冲区，覆盖独立游戏目录下的 `left4dead2/dx11-preview.tga`，提交画面后退出。普通预览不执行回读。两张原版 VTF 带 `NOMIP`，日志中 `fileMips` 为文件层数，`uploadedMips` 均应为 1。
 
 需要游玩时将上述 `-ArgumentList $argsGame` 改为 `-ArgumentList "$argsGame -shaderapi shaderapidx9.dll"`。指定错误的模块或无效硬件适配器应返回非零退出码，不会自动切到 DX9。复测地图时使用[带脚本的 DX9 命令](official-compatibility.md#独立目录双地图复测)。
 
@@ -107,7 +154,7 @@ try {
 
 [物理准备脚本](../src/ivp/prepare-physics.ps1)从 [WOA 的固定提交](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a) 导出 IVP 和 VPhysics，保留许可文件。优先使用含该提交的相邻检出，否则从 GitHub 拉取。也可为一键脚本指定 `-PhysicsRepository` 路径或 Git 地址。源码缓存在被忽略的 `src/ivp/vendor/`。若缓存不完整或版本不同，请先将其移出再重试。
 
-语音使用源码编译的 Speex，MP3 使用 minimp3。缺少 x64 Bink 时跳过相关视频，未接入旧 AVI 和 TrackIR 组件。两个后端均不需要 DXVK。DX11 链接 Windows SDK 的 d3d11、dxgi。DX9 着色器继续使用安装资源中的 .vcs，后续 2.2 的 SM5 产物单独存放。
+语音使用源码编译的 Speex，MP3 使用 minimp3。缺少 x64 Bink 时跳过相关视频，未接入旧 AVI 和 TrackIR 组件。两个后端均不需要 DXVK。DX11 链接 Windows SDK 的 d3d11、dxgi。DX9 着色器继续使用安装资源中的 .vcs，DX11 通过 [Xmake 规则](../src/materialsystem/shaderapidx11/shaderbuild.lua) 调用 Windows SDK 的 `fxc.exe` 离线编译 SM5，并将 DXBC 嵌入 DLL。
 
 ### 可选的 x64 SDK 检查
 

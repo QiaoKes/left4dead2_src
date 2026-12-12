@@ -86,6 +86,7 @@ ILauncherMgr *g_pLauncherMgr = NULL;
 #pragma warning( default : 4706 )
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "shaderapi/ishaderpreview.h"
 #include "tier0/memdbgon.h"
 
 #ifndef M_PI
@@ -765,6 +766,9 @@ void CMatSystemSurface::StartDrawing( void )
 	if ( !g_bCheckedCommandLine )
 	{
 		g_bCheckedCommandLine = true;
+		// DX11 rasterizes at pixel centers without the D3D9 half-pixel bias.
+		if ( g_pMaterialSystem->QueryInterface( SHADER_PREVIEW_VERSION ) )
+			g_flPixelOffsetX = g_flPixelOffsetY = 0.0f;
 		
 		const char *pX = CommandLine()->ParmValue( "-pixel_offset_x", (const char*)NULL );
 		if ( pX )

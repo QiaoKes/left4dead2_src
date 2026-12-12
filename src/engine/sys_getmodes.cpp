@@ -23,6 +23,7 @@
 
 #include "basetypes.h"
 #include "sysexternal.h"
+#include "shaderapi/ishaderpreview.h"
 #include "cmd.h"
 #include "modelloader.h"
 #include "gl_matsysiface.h"
@@ -566,8 +567,8 @@ bool CVideoMode_Common::CreateGameWindow( int nWidth, int nHeight, bool bWindowe
 
 		COM_TimestampedLog( "SetMode - Finish" );
 
-		// The first-frame backend cannot draw the startup materials yet.
-		if ( materials->QueryInterface( "ShaderFirstFramePreview001" ) )
+		// The material preview runs before the normal startup drawing path.
+		if ( materials->QueryInterface( SHADER_PREVIEW_VERSION ) )
 			return true;
 
 		// Play our intro videos
@@ -1259,7 +1260,7 @@ void CVideoMode_Common::AdjustWindow( int nWidth, int nHeight, int nBPP, bool bW
 		if( !CommandLine()->FindParm( "-noborder" ) && !bNoWindowBorder )
         {
             style |= WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-            if ( materials->QueryInterface( "ShaderFirstFramePreview001" ) )
+            if ( materials->QueryInterface( SHADER_PREVIEW_VERSION ) )
                 style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
         }
         else

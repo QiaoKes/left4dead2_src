@@ -1,0 +1,130 @@
+cbuffer DrawConstants : register(b0)
+{
+    row_major float4x4 modelViewProjection;
+    float4 linearTint;
+    float alphaReference;
+    uint effect;
+    float refractAmount;
+    float featherDistance;
+    float4 baseU, baseV;
+    float4 secondaryU, secondaryV;
+    float4 reflection;
+    float2 projectionZ;
+    uint linearNormal;
+};
+
+Texture2D baseTexture : register(t0);
+SamplerState baseSampler : register(s0);
+Texture2D secondaryTexture : register(t1);
+SamplerState secondarySampler : register(s1);
+Texture2D sceneColor : register(t2);
+SamplerState sceneSampler : register(s2);
+Texture2D<float> sceneDepth : register(t3);
+
+struct Interpolants
+{
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+    float2 uv2 : TEXCOORD1;
+    float4 color : COLOR0;
+};
+
+Interpolants UnlitVS(float3 position : POSITION, float2 uv : TEXCOORD0, float4 color : COLOR0)
+{
+    Interpolants output;
+    output.position = mul(float4(position, 1.0), modelViewProjection);
+    float4 coord = float4(uv, 0, 1);
+    output.uv = float2(dot(baseU, coord), dot(baseV, coord));
+    output.uv2 = float2(dot(secondaryU, coord), dot(secondaryV, coord));
+    // VGUI supplies display-encoded Color4ub values. Decode before
+    // interpolation and leave glyph coverage and vertex alpha linear.
+    float3 rgb = color.rgb <= 0.04045 ? color.rgb / 12.92 : pow(saturate((color.rgb + 0.055) / 1.055), 2.4);
+    output.color = float4(rgb, color.a) * linearTint;
+    return output;
+}
+
+float4 UnlitPS(Interpolants input) : SV_Target
+{
+    // The SRV and RTV handle the sRGB transfer. Keep alpha unpremultiplied.
+    return baseTexture.Sample(baseSampler, input.uv) * input.color;
+}
+
+float4 UnlitAlphaTestPS(Interpolants input) : SV_Target
+{
+    float4 color = UnlitPS(input);
+    clip(color.a - alphaReference);
+    return color;
+}
+
+// The current material loader uses sRGB views for all 8-bit RGBA textures.
+// Restore raw normal/decal channels before interpreting the packed values.
+float3 RawChannels(float3 rgb)
+{
+    return rgb <= 0.0031308 ? rgb * 12.92 : 1.055 * pow(saturate(rgb), 1.0 / 2.4) - 0.055;
+}
+
+float EyeDistance(float depth)
+{
+    return abs(projectionZ.y) / max(abs(depth + projectionZ.x), 1e-7);
+}
+
+float3 SkyTexel(int2 coord, int2 last)
+{
+    float4 packed = baseTexture.Load(int3(clamp(coord, int2(0, 0), last), 0));
+    return RawChannels(packed.rgb) * packed.a;
+}
+
+float4 EffectPS(Interpolants input) : SV_Target
+{
+    if (effect == 7) // Sky RGBScale must be decoded before bilinear filtering.
+    {
+        uint width, height;
+        baseTexture.GetDimensions(width, height);
+        int2 last = int2(width, height) - 1;
+        float2 pixel = input.uv * float2(width, height) - 0.5;
+        int2 p = int2(floor(pixel));
+        float2 f = frac(pixel);
+        float3 top = lerp(SkyTexel(p, last), SkyTexel(p + int2(1, 0), last), f.x);
+        float3 bottom = lerp(SkyTexel(p + int2(0, 1), last), SkyTexel(p + int2(1, 1), last), f.x);
+        return float4(lerp(top, bottom, f.y) * linearTint.rgb, 1);
+    }
+    float4 texel = baseTexture.Sample(baseSampler, input.uv);
+    if (effect == 8)
+        return float4(texel.rgb * linearTint.rgb, 1);
+    float4 result = texel * input.color;
+    if (effect == 1) // UnlitTwoTexture
+        result *= secondaryTexture.Sample(secondarySampler, input.uv2);
+    else if (effect == 2 && featherDistance > 0) // SpriteCard
+    {
+        float depth = sceneDepth.Load(int3(input.position.xy, 0));
+        result.a *= saturate((EyeDistance(depth) - EyeDistance(input.position.z)) / featherDistance);
+    }
+    else if (effect == 3) // DecalModulate: 50% grey is neutral for MOD2X.
+    {
+        clip(texel.a - 0.001);
+        return float4(lerp(0.5.xxx, RawChannels(texel.rgb), input.color.a), 1);
+    }
+    else if (effect == 4) // Projected non-deferred shadow. MOD2X supplies the factor 2.
+    {
+        float coverage = saturate(texel.a - input.color.a);
+        return float4(0.5 * lerp(1.0.xxx, saturate(linearTint.rgb), coverage), 1);
+    }
+    else if (effect == 5 || effect == 6) // Refract and Water
+    {
+        uint w, h;
+        sceneColor.GetDimensions(w, h);
+        float2 screenUV = input.position.xy / float2(w, h);
+        float2 normal = 2 * (linearNormal ? texel.rg : RawChannels(texel.rgb).rg) - 1;
+        float2 shift = normal * refractAmount * texel.a;
+        float3 background = sceneColor.Sample(sceneSampler, saturate(screenUV + shift)).rgb;
+        result = float4(background * input.color.rgb, input.color.a);
+        if (effect == 6 && reflection.a > 0)
+        {
+            float2 reflectedUV = saturate(float2(screenUV.x, 1 - screenUV.y) - shift);
+            float3 reflected = secondaryTexture.Sample(secondarySampler, reflectedUV).rgb;
+            result.rgb = lerp(result.rgb, reflected * reflection.rgb, saturate(reflection.a));
+        }
+    }
+    clip(result.a - alphaReference);
+    return result;
+}

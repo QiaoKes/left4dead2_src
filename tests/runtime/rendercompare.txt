@@ -1,0 +1,37 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m1_hotel coop
+Test_Wait 23
+sv_cheats 1
+script_execute compatibility
+unpause
+Test_Wait 14
+noclip
+Test_Wait 1
+setpos_exact 518 5632 2912
+setang_exact 9 -25 0
+Test_Wait 2
+setpos_exact 518 5632 2912
+setang_exact 9 -25 0
+Test_Wait 2
+getpos
+jpeg render_roof 97
+Test_Wait 1
+changelevel c1m2_streets
+Test_Wait 18
+sv_cheats 1
+script_execute compatibility
+unpause
+Test_Wait 2
+noclip
+setpos_exact 2270.051514 5111.726562 448.03125
+setang_exact 3 0 0
+mat_fullbright
+Test_Wait 2
+getpos
+jpeg render_room 97
+Test_Wait 1
+disconnect
+Test_Wait 1
+quit

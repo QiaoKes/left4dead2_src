@@ -33,6 +33,7 @@
 #endif
 
 // NOTE: This must be the last file included!!!
+#include "shaderapi/ishaderpreview.h"
 #include "tier0/memdbgon.h"
 
 #ifdef POSIX
@@ -976,6 +977,10 @@ InitReturnVal_t CMaterialSystem::Init()
 			}
 		}
 	}
+
+	// DX11 currently submits dynamic meshes on the immediate context.
+	if ( QueryShaderAPI( SHADER_PREVIEW_VERSION ) )
+		m_bThreadingNotAvailable = true;
 
 	return m_HardwareRenderContext.Init( this );
 }

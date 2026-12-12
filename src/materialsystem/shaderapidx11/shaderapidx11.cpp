@@ -1,8 +1,22 @@
-// DX11 presentation backend. The preview stops before mesh submission. Reuse
-// the no-draw contracts until each rendering subsystem has a native path.
+// DX11 presentation, VGUI and initial scene submission. The empty base
+// supplies the remaining legacy contracts until their native paths exist.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include "dx11_backend.h"
+#include "dx11_unlit.h"
+#include "dx11_mesh.h"
+#include "dx11_world.h"
+#include "dx11_model.h"
+#include "texture_group_names.h"
+#include "dx11_texture.h"
+#include "mathlib/vmatrix.h"
+#include "materialsystem/imaterialvar.h"
+#include "itextureinternal.h"
+#include "vtf/vtf.h"
+#include "pixelwriter.h"
 #include "tier0/icommandline.h"
 #include "tier1/KeyValues.h"
+#include "tier1/utlstring.h"
 #define SHADERAPI_EMPTY_BASE_ONLY
 #include "../shaderapiempty/shaderapiempty.cpp"
 #undef SHADERAPI_EMPTY_BASE_ONLY
@@ -13,6 +27,38 @@ int s_adapter = 0;
 CUtlVector<ShaderModeChangeCallbackFunc_t> s_modeCallbacks;
 ShaderViewport_t s_viewport;
 int s_width, s_height;
+#include "ui_state.inl"
+#include "ui_texture.inl"
+bool UIProcessPost( IMaterial *material )
+{
+    if ( V_stricmp( material->GetShaderName(), "Engine_Post_dx9" ) )
+        return false;
+    if ( !DX11::IsMainTarget() )
+        return true;
+    bool found = false;
+    auto *enable = material->FindVar( "$bloomenable", &found, false );
+    const bool bloom = !found || enable->GetIntValue() != 0;
+    auto *scale = material->FindVar( "$bloomamount", &found, false );
+    // TERROR uses the original bloom texture for the Boomer overlay.
+    // Only override its disabled bloom for an explicit developer comparison.
+    const float materialAmount = bloom ? ( found ? scale->GetFloatValue() : 1.f ) : 0.f;
+    const float amount = clamp( CommandLine()->ParmValue( "-dx11bloom", materialAmount ), 0.f, 8.f );
+    const bool effects = !CommandLine()->FindParm( "-dx11nopost" );
+    if ( !DX11::FinishScene( effects, amount ) )
+        Error( "DX11: scene resolve failed.\n" );
+    static bool reported = false;
+    static bool reportedBloom = false;
+    if ( !reported || ( effects && amount > 0 && !reportedBloom ) )
+    {
+        reportedBloom = effects && amount > 0;
+        Msg( "DX11: FP16 scene resolved before HUD, effects=%d bloom=%f\n", effects, amount );
+        reported = true;
+    }
+    return true;
+}
+#include "ui_submit.inl"
+#include "ui_mesh.inl"
+#include "scene_submit.inl"
 
 void UpdateSurfaceSize()
 {
@@ -31,6 +77,11 @@ void NotifyModeChanged()
 class CShaderDeviceDX11 final : public CShaderDeviceEmpty
 {
 public:
+    IMesh *CreateStaticMesh( VertexFormat_t format, const char *group, IMaterial *material, VertexStreamSpec_t * ) override
+    {
+        return UICreateStaticMesh( format, group, material );
+    }
+    void DestroyStaticMesh( IMesh *mesh ) override { UIDestroyStaticMesh( mesh ); }
     int GetCurrentAdapter() const override { return s_adapter; }
     bool IsUsingGraphics() const override { return DX11::Ready(); }
     ImageFormat GetBackBufferFormat() const override { return IMAGE_FORMAT_BGRA8888; }
@@ -87,6 +138,8 @@ public:
 
     void Shutdown() override
     {
+        UIReleaseTextures();
+        UIReleaseMeshResources();
         DX11::Shutdown();
         s_modeCallbacks.Purge();
         s_modes.Purge();
@@ -170,6 +223,11 @@ public:
     CreateInterfaceFn SetMode( void *window, int adapter, const ShaderDeviceInfo_t &info ) override
     {
         const auto &mode = info.m_DisplayMode;
+        if ( DX11::Ready() )
+        {
+            UIReleaseTextures();
+            UIReleaseMeshResources();
+        }
         const bool explicitAdapter = CommandLine()->FindParm( "-adapter" ) || adapter != 0;
         if ( !DX11::Init( window, explicitAdapter ? adapter : -1, mode.m_nWidth, mode.m_nHeight, info.m_bWaitForVSync ) )
             return nullptr;
@@ -219,6 +277,83 @@ CShaderDeviceMgrDX11 s_manager;
 class CShaderAPIDX11 final : public CShaderAPIEmpty
 {
 public:
+#include "ui_state_api.inl"
+#include "scene_api.inl"
+#include "ui_texture_api.inl"
+
+    IMesh *GetDynamicMesh( IMaterial *material, int, bool, IMesh *vertices, IMesh *indices ) override
+    {
+        return UIGetMesh( material, vertices, indices );
+    }
+
+    IMesh *GetDynamicMeshEx( IMaterial *material, VertexFormat_t, int bones, bool buffered,
+                             IMesh *vertices, IMesh *indices ) override
+    {
+        return GetDynamicMesh( material, bones, buffered, vertices, indices );
+    }
+
+    void Bind( IMaterial *material ) override { UIBindMaterial( material ); }
+    void BindTexture( Sampler_t sampler, ShaderAPITextureHandle_t handle ) override
+    {
+        if ( sampler == SHADER_SAMPLER1 )
+            s_lightmap = handle;
+    }
+    void SetNumBoneWeights( int weights ) override { s_boneWeights = weights; }
+    int GetCurrentNumBones() const override { return s_boneWeights; }
+    int MaxVertexShaderBlendMatrices() const override { return DX11::ModelBoneLimit; }
+    void LoadBoneMatrix( int index, const float *matrix ) override { DX11::SetModelBone( index, matrix ); }
+    void SetLights( int count, const LightDesc_t *lights ) override { DX11::SetModelLights( count, lights ); }
+    void SetAmbientLightCube( Vector4D cube[6] ) override { DX11::SetModelAmbient( cube ); }
+
+    void SetRenderTarget( int color, int depth ) override { SetRenderTargetEx( 0, color, depth ); }
+    void SetRenderTargetEx( int slot, int color, int depth ) override
+    {
+        if ( slot || !DX11::Ready() )
+            return;
+        auto *target = UIRecord( color );
+        auto *z = UIRecord( depth );
+        if ( target && !target->texture.Target() &&
+             !target->texture.CreateTarget( DX11::Device(), target->width, target->height, target->format ) )
+            Error( "DX11: unsupported color target %d, format %d.\n", color, target->format );
+        if ( target && depth == SHADER_RENDERTARGET_DEPTHBUFFER &&
+             ( target->width != DX11::Width() || target->height != DX11::Height() ) )
+            z = target;
+        if ( z && !z->texture.Depth() && !z->texture.CreateDepth( DX11::Device(), z->width, z->height ) )
+            Error( "DX11: cannot create depth target %d.\n", depth );
+        DX11::BindTarget( target ? &target->texture : nullptr, z ? &z->texture : nullptr,
+                          depth != SHADER_RENDERTARGET_NONE );
+        s_target = color;
+    }
+
+    HDRType_t GetHardwareHDRType() const override { return HDR_TYPE_INTEGER; }
+    HDRType_t GetHDRType() const override { return hdr ? HDR_TYPE_INTEGER : HDR_TYPE_NONE; }
+    bool GetHDREnabled() const override { return hdr; }
+    void SetHDREnabled( bool enabled ) override { hdr = enabled; }
+    bool SupportsHDRMode( HDRType_t type ) const override { return type == HDR_TYPE_NONE || type == HDR_TYPE_INTEGER; }
+
+    bool ReadPixelsFromFrontBuffer() const override { return false; }
+
+    void ReadPixels( int x, int y, int w, int h, unsigned char *data, ImageFormat format ) override
+    {
+        Rect_t src{ x, y, w, h }, dst{ 0, 0, w, h };
+        ReadPixels( &src, &dst, data, format, w * ImageLoader::SizeInBytes( format ) );
+    }
+
+    void ReadPixels( Rect_t *src, Rect_t *dst, unsigned char *data, ImageFormat format, int stride ) override
+    {
+        const int w = DX11::Width(), h = DX11::Height();
+        if ( !data || !src || !dst || src->x < 0 || src->y < 0 || src->width <= 0 || src->height <= 0 ||
+             src->x > w - src->width || src->y > h - src->height || dst->width != src->width ||
+             dst->height != src->height || dst->x < 0 || dst->y < 0 )
+            return;
+        CUtlVector<unsigned char> pixels;
+        pixels.SetCount( w * h * 4 );
+        if ( DX11::ReadBackBGRA( pixels.Base(), w * 4 ) )
+            ImageLoader::ConvertImageFormat( pixels.Base() + 4 * ( src->y * w + src->x ), IMAGE_FORMAT_BGRA8888,
+                data + dst->y * stride + dst->x * ImageLoader::SizeInBytes( format ), format,
+                src->width, src->height, w * 4, stride );
+    }
+
     bool SetMode( void *window, int adapter, const ShaderDeviceInfo_t &info ) override
     {
         return s_manager.SetMode( window, adapter, info ) != nullptr;
@@ -241,7 +376,13 @@ public:
 
     void GetCurrentRenderTargetDimensions( int &width, int &height ) const override
     {
-        GetBackBufferDimensions( width, height );
+        if ( auto *target = UIRecord( s_target ) )
+        {
+            width = target->width;
+            height = target->height;
+        }
+        else
+            GetBackBufferDimensions( width, height );
     }
 
     void GetCurrentViewport( int &x, int &y, int &width, int &height ) const override
@@ -275,9 +416,14 @@ public:
 
     void ClearColor4ub( unsigned char r, unsigned char g, unsigned char b, unsigned char a ) override
     {
-        rgba[0] = r / 255.f;
-        rgba[1] = g / 255.f;
-        rgba[2] = b / 255.f;
+        // ClearRenderTargetView receives linear RGB for the sRGB view.
+        auto linear = []( unsigned char channel ) {
+            const float c = channel / 255.f;
+            return c <= 0.04045f ? c / 12.92f : powf( ( c + 0.055f ) / 1.055f, 2.4f );
+        };
+        rgba[0] = linear( r );
+        rgba[1] = linear( g );
+        rgba[2] = linear( b );
         rgba[3] = a / 255.f;
     }
 
@@ -301,6 +447,8 @@ public:
     }
 
 private:
+    bool hdr = true;
+    int s_target = SHADER_RENDERTARGET_BACKBUFFER;
     float rgba[4] = { 0, 0, 0, 1 };
 };
 
@@ -314,6 +462,5 @@ EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderAPIDX11, IMaterialSystemHardwareConfig
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderAPIDX11, IDebugTextureInfo, DEBUG_TEXTURE_INFO_VERSION, s_api )
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderShadowEmpty, IShaderShadow, SHADERSHADOW_INTERFACE_VERSION, g_ShaderShadow )
 
-// The engine queries this marker before entering the presentation-only loop.
-static void *GetPreviewDevice() { return static_cast<IShaderDevice *>( &s_device ); }
-EXPOSE_INTERFACE_FN( GetPreviewDevice, ShaderFirstFramePreview, "ShaderFirstFramePreview001" )
+static void *GetPreviewDevice() { return DX11::Preview(); }
+EXPOSE_INTERFACE_FN( GetPreviewDevice, ShaderMaterialPreview, SHADER_PREVIEW_VERSION )

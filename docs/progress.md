@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-截至 2026-12-13，已完成 [2.1 DX11 首帧预览](build.md#dx11-首帧预览)，主线转入 [2.2 单材质绘制](roadmap.md#实施顺序)。默认启动显示清屏窗口。需要菜单和地图时显式传入 `-shaderapi shaderapidx9.dll`。原版行为、Mod 和真实联机仍需单独验收。
+截至 2026-12-13，已通过 [2.3 DX11 主菜单](build.md#dx11-主菜单)，[2.4](roadmap.md#实施顺序) 已实测本地移动和双地图切换，仍需完成材质、光照和动画核对。默认启动进入 DX11 主菜单，稳定游玩请显式传入 `-shaderapi shaderapidx9.dll`。
 
 | 工作项 | 状态 | 证据或待解决问题 |
 | --- | --- | --- |
@@ -13,24 +13,51 @@
 | x64 客户端 | Release 和 Debug 各通过 71 项 | ServerBrowser 接口、原生 64 位脚本参数和同名 VPK 脚本读取均有 GTest 覆盖 |
 | 官方版本兼容性 | 首轮已接入 | Build 26770911，双地图运行结果及未覆盖项见[专项清单](official-compatibility.md) |
 | 运行基线 | 1.3 最小范围已通过 | 保留 DX9 双地图、截图、日志和退出码对照。测试工具按实际需要补充 |
-| Mod、性能与真实 Steam 联机 | 未验证 | 分开记录本地资源加载、Workshop、好友大厅及原版服务器结果 |
-| DX11 | 2.1 首帧通过 | 引擎窗口已在 Radeon RX 9070 GRE 上验证显示、缩放及退出。未实现纹理、网格、UI 和地图绘制 |
+| Mod、性能与真实 Steam 联机 | 局部验证 | 预览窗口已验证显式 VPK 材质覆盖和恢复。常规插件、Workshop、性能基线、好友大厅及原版服务器待测 |
+| DX11 | 2.3 已验证，2.4 与 2.5 并行开发 | RX 9070 GRE 上验证中文主菜单、按键、缩放、酒店移动、街道换图及退出。仍有缺失着色器和光照差异 |
 | PBR 与资源升级 | [v1 输入规范](pbr-materials.md)已定义 | 引擎渲染在 2.6 验证，独立转换工具留到稳定后评估，优先级低 |
 
 ## 下一步
 
-1. 实施 2.2。先在首帧窗口使用 UnlitGeneric 绘制真实 VMT/VTF，打通 FXC 的 SM5 变体、输入布局、纹理与常量缓冲。
-2. 实施 2.3。接入界面和动态网格后，再解除首帧预览对正常游戏启动流程的隔离。
+1. 先完成 2.4。沿用[固定视角](build.md#固定视角画面对照)，检查室内环境光、曝光、投影阴影和 HUD 标识。单独对照感染者动作、伤口和骨骼变形。
+2. 并行完善 2.5 的水面反射、粒子深度淡化、手电筒深度阴影和缺失后处理，保留原版材质和默认开关。量化换图后资源占用与帧时间。
 3. [官方版本兼容性专项](official-compatibility.md)随相关改动推进。保留出生点和字符串表警告、存档、Workshop 和联机待办。等 DX11 能画同一场景后再做完整性能对照。
 
 ## 开发记录
+
+### 2026-12-13 · 2.4 与 2.5 并行开发首轮
+
+- **范围** 三条线分别接入双纹理 HUD、粒子与折射，模型实例、感染者调色和投影灯，FP16 场景、GPU 测光、Bloom 和色调映射。主线整合渲染目标、深度复制、静态缓冲、缩放和双后端对照。两个阶段继续独立验收。
+- **光照与崩溃** 酒店、街道只有 HDR 光照块。启用整数 HDR 后读到 RGBA16161616 光照页，按 16 倍解码，街道 mat_fullbright 为 0。两次加载崩溃的转储及链接映射指向 StaticPropColorMeshCallback。原先把整批 VHV 数据写入零步长占位地址。已为静态道具分配独立的 4 或 12 字节顶点流，实例和普通网格均可绑定。实测命中 4 字节流。
+- **构建与运行** Release 和 Debug 均运行 `xmake build -j 6`、`xmake test -v`，各 9 个测试目标、71 个用例通过。RX 9070 GRE、1280×720、同步提交，手动 DX9 和默认 DX11 均完成酒店、街道固定视角对照。复测 `-dx11bloom 1` 时两次 COMPAT_PASS，返回主菜单后切到 1024×768，中文菜单可见，退出码 0。TERROR 默认禁用普通 Bloom，保留原版行为。整理脚本见[构建与测试](build.md#固定视角画面对照)。
+- **画面** 对照文件位于本机 `build/stage25_roof.png` 和 `build/stage25_room.png`，左 DX9、右 DX11。修复 HDR 天空白图和 DrawInstances 未提交导致的围栏、家具消失。室内仍偏暗，雾、阴影、队友标识有差异。日志确认双纹理、Spritecard、折射、贴花、投影灯、静态和蒙皮实例以及感染者调色板。未逐动作核对感染者，也未实测完整水面、粒子变体或深度阴影。仍跳过 MotionBlur、SplineRope 等着色器。曝光采用对数平均，与 DX9 直方图算法不同。
+- **静态网格** 顶点和索引按流缓存，修改后失效，跨设备重新上传。默认对照一轮统计 33,904,394 字节上传、2,044,361 次流缓存命中，不含独立 VHV，不能据此推断帧率。仍保留 CPU 副本和索引扫描，模型按实例逐次提交。后续排查日志中的 `running out of space: block size 16`。
+- **资源覆盖** 在隔离目录以 `-dx11snapshot -vpk dx11mod25/pak01` 显式挂载本地测试包，标识 VMT 指向 256×256 的背景 VTF。移除参数后恢复原始 1024×512 标识，两次退出码均为 0。单放同名散装 VMT 未覆盖原包。未改变搜索顺序，未验证 Workshop 或真实联机。
+
+### 2026-12-13 · 2.3 主菜单验收和 2.4 首次双地图运行
+
+- **并行实现** VGUI 动态网格、字体图集局部更新、矩阵裁剪与混合，BSP 静态网格和 LightmappedGeneric，模型与 VertexLitGeneric 骨骼蒙皮三线并行。主线接入原版启动流程、单颜色渲染目标、D24S8、读回及资源释放。保留 `-dx11preview` 和 `-dx11snapshot`。DX11 暂用同步提交，不改变 DX9 的线程选项。
+- **测试入口** 修复 Test_SendKey 的 Win32 扫描码。仅在 `-localbaseline` 跳过云和文件关联选择，保留 `-insecure` 提示。沿用现有 -testscript 和 compatibility.nut，增加[地图脚本](../tests/runtime/dx11map.txt)。
+- **构建** Debug 和 Release 各执行 `xmake build -j 6`、`xmake test -v`，分别通过 9 个程序、71 项 GTest。实机使用 Release，Radeon RX 9070 GRE、FL 11_1。
+- **主菜单** 默认 DX11 启动。确认提示后方向键切换到突变和写实模式，中文标题、说明和卡片随选择变化。960×540 改到 1024×768 后菜单仍可见，退出码 0。
+- **地图** 按[DX11 双地图复测](build.md#dx11-双地图复测)启动本地 listen server。酒店日志确认光照贴图、静态模型和 gambler_head 蒙皮批次。前进一秒后坐标由 (518,5632,2912) 变为 (416,5690,2910)。切换到街道，两图均返回 COMPAT_PASS，截图可见场景、第一人称模型和 HUD，正常退出 0。此前黑屏由未支持的全屏效果误走普通矩形绘制造成，现跳过并记录不支持的着色器。
+- **限制** 尚未核对感染者专用材质和连续动画。街道室内偏亮，部分界面文字对比度不足。UnlitTwoTexture_DX9、Shadow、Engine_Post_dx9、Spritecard 等仍缺失。静态网格暂存 CPU 并按批上传，光照贴图保留 CPU 副本，性能与峰值内存未测。日志仍有 joint27、出生点及字符串表警告。本轮未重跑 DX9 双地图，也未验证 Workshop 或真实联机。
+
+### 2026-12-13 · 2.2 原版材质与 DX11 绘制接口
+
+- **实现** 三个子任务分别完成 SM5 着色器、VTF 上传与动态网格。引擎通过 FindMaterial 获取原版 VMT，预览读取材质参数，沿 GAME 搜索路径加载 VTF。独立的 ShaderMaterialPreview001 使用同一设备、上下文和交换链绘制，不改变既有 ShaderAPI 的 ABI。当前只覆盖预览所需的 UnlitGeneric 参数，尚未实现通用 IMesh 和纹理句柄管理。
+- **复用** [DrawUnlit](../src/materialsystem/shaderapidx11/dx11_unlit.h) 接收行主序矩阵、线性颜色、透明混合、Alpha 测试、裁剪和深度模式。纹理使用 t0/s0，常量使用 b0。[Texture](../src/materialsystem/shaderapidx11/dx11_texture.h) 支持多槽绑定、图集创建与矩形更新。[DrawTriangles](../src/materialsystem/shaderapidx11/dx11_mesh.h) 支持不同顶点步长和 16/32 位索引。状态缓存与资源在设备关闭时释放，窗口缩放仅重建交换链视图。
+- **构建** 设置 L4D2_CONTENT，Debug 使用独立 XMAKE_CONFIGDIR。Debug 和 Release 分别执行 `xmake build -j 6`、`xmake test -v`，各通过 9 个程序、71 项 GTest。FXC 离线编译一个顶点入口和两个像素入口。
+- **实机** 按[材质预览命令](build.md#dx11-材质预览)运行 Release，RX 9070 GRE、FL 11_1。默认加载 shaderapidx11.dll 和 d3d11.dll，960×540 缩放至 624×345，关闭退出码 0。加 `-dx11snapshot` 回读后缓冲区并正常退出。背景为 vgui/maps/background01_exit_widescreen（BC1，256×256），透明标识为 vgui/left4dead2logo（BC3，1024×512）。
+- **像素核对** 独立解码两张 VTF 的基础层，按原版 NOMIP、UV、双线性采样、sRGB 解码、线性空间透明混合和 sRGB 编码计算参考值。对 960×540 截图隔点采样，排除贴图边界，背景、标识和半透明区域共比较 379314 个 RGB 通道值，最大绝对误差 2/255。
+- **未验证** 多级 Mip 实际采样、Alpha 测试变体、图集更新、裁剪和地图深度路径待对应场景复测。已有 Steam3Client 关闭警告仍在。本轮未复测 DX9 双地图、Workshop、真实联机或性能。
 
 ### 2026-12-13 · 2.1 DX11 首帧与手动 DX9 对照
 
 - **基线** 将验证过的 DX9 工作区提交并推送至 `feature-dx12-xmake`，远端核对为 [0a1f91f](https://github.com/QiaoKes/left4dead2_src/commit/0a1f91fc2f6550f1fbbc759adf7364dcaaffc7af)。从该提交创建 `feature-dx11`。
 - **实现** Xmake 装配 shaderapidx11 和 shaderapidx9。默认选择 DX11，显式选项优先。DX11 在原引擎窗口创建硬件设备、即时上下文、DXGI 交换链、颜色及深度模板视图。MaterialSystem 通过真实接口清屏和提交。以 ShaderFirstFramePreview001 标记隔离未就绪的启动图和游戏绘制，未实现的网格、纹理和状态接口暂复用 shaderapiempty 的基础实现。
 - **构建** 两套配置分别执行 `xmake build -j 6`、`xmake test -v`，设置 L4D2_CONTENT，Debug 使用独立 XMAKE_CONFIGDIR。各通过 9 个程序、71 项 GTest，新增 DLL 加载与五个接口查询。
-- **窗口** 按[预览命令](build.md#dx11-首帧预览)运行 Release。未指定渲染模块时进程加载 shaderapidx11.dll 和 d3d11.dll，未加载 shaderapidx9.dll。RX 9070 GRE、FL 11_1、驱动 32.0.31041.1004。首次 Present 为 960×540，调整窗口后交换链为 592×353，前后中心像素均为 RGB(20,57,92)。正常关闭退出码 0。显式传入 `-shaderapi shaderapi_missing.dll` 或 `-adapter 9999` 均报错并以 1 退出，未自动回退。
+- **窗口** 按[预览命令](build.md#dx11-材质预览)运行 Release。未指定渲染模块时进程加载 shaderapidx11.dll 和 d3d11.dll，未加载 shaderapidx9.dll。RX 9070 GRE、FL 11_1、驱动 32.0.31041.1004。首次 Present 为 960×540，调整窗口后交换链为 592×353，前后中心像素均为 RGB(20,57,92)。正常关闭退出码 0。显式传入 `-shaderapi shaderapi_missing.dll` 或 `-adapter 9999` 均报错并以 1 退出，未自动回退。
 - **DX9** 在隔离目录显式指定 `-shaderapi shaderapidx9.dll -testscript compatibility.txt`，酒店、街道均打印 COMPAT_PASS 并生成截图，退出码 0。日志仍有 Physics2、chromehtml 组件加载提示及 DX9 退出时 ShutdownMixerControls 警告。本轮未验收 DX11 游戏内容、性能或公网联机。
 
 ### 2026-12-13 · DX11 默认启动策略

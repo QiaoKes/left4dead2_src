@@ -347,6 +347,7 @@ protected:
 };
 
 
+#include "shaderapi/ishaderpreview.h"
 // NOTE: This must be the last file included
 // Has to exist *after* fixed size allocator declaration
 #include "tier0/memdbgon.h"
@@ -2952,6 +2953,11 @@ bool CMaterial::IsVertexLit()
 bool CMaterial::IsSpriteCard()
 {
 	Precache();
+	// Use the existing CPU billboard expansion until the packed sprite
+	// vertex stream has a native DX11 input layout.
+	if ( ( GetMaterialVarFlags2() & MATERIAL_VAR2_IS_SPRITECARD ) &&
+	     MaterialSystem()->QueryInterface( SHADER_PREVIEW_VERSION ) )
+		return false;
 	if (IsValidRenderState())
 	{
 		return ( GetMaterialVarFlags2() & MATERIAL_VAR2_IS_SPRITECARD ) != 0;

@@ -1180,6 +1180,9 @@ void MainMenu::OnOpen()
 	SetFooterState();
 
 #ifndef _X360
+	// Isolated test runs must not prompt for persistent cloud or file association choices.
+	if ( CommandLine()->FindParm( "-localbaseline" ) )
+		return;
 	bool bSteamCloudVisible = false;
 
 	{

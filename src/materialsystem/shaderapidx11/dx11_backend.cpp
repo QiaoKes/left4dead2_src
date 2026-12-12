@@ -1,4 +1,10 @@
 #include "dx11_backend.h"
+#include "dx11_mesh.h"
+#include "dx11_shader.h"
+#include "dx11_unlit.h"
+#include "dx11_world.h"
+#include "dx11_post.h"
+#include "dx11_model.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -7,12 +13,20 @@
 #include <dxgi1_2.h>
 #include <wrl/client.h>
 #include "tier0/dbg.h"
+#include "dx11_texture.h"
 
 namespace DX11
 {
 namespace
 {
 using Microsoft::WRL::ComPtr;
+
+struct Snapshot
+{
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11ShaderResourceView> view;
+    bool current = false;
+};
 
 struct Renderer
 {
@@ -21,11 +35,18 @@ struct Renderer
     int width = 0, height = 0;
     bool vsync = false;
     bool firstFrame = true;
+    bool resolved = false;
+    bool mainTarget = false;
+    Snapshot sceneCopy, depthCopy;
+    ComPtr<ID3D11SamplerState> copySampler;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<IDXGISwapChain1> chain;
     ComPtr<ID3D11RenderTargetView> color;
     ComPtr<ID3D11DepthStencilView> depth;
+    ComPtr<ID3D11BlendState> alpha, additive, modulate;
+    ComPtr<ID3D11DepthStencilState> depthStates[3];
+    ComPtr<ID3D11RasterizerState> raster[2];
 };
 Renderer renderer;
 
@@ -127,25 +148,34 @@ bool CreateViews()
         return Failure( "GetBuffer", hr );
     D3D11_TEXTURE2D_DESC desc{};
     backBuffer->GetDesc( &desc );
-    hr = renderer.device->CreateRenderTargetView( backBuffer.Get(), nullptr, &renderer.color );
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    view.Format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    hr = renderer.device->CreateRenderTargetView( backBuffer.Get(), &view, &renderer.color );
     if ( FAILED( hr ) )
         return Failure( "CreateRenderTargetView", hr );
 
-    desc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    desc.Format = DXGI_FORMAT_R24G8_TYPELESS;
     desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
     desc.MiscFlags = 0;
     ComPtr<ID3D11Texture2D> depthTexture;
     hr = renderer.device->CreateTexture2D( &desc, nullptr, &depthTexture );
     if ( FAILED( hr ) )
         return Failure( "CreateTexture2D(depth)", hr );
-    hr = renderer.device->CreateDepthStencilView( depthTexture.Get(), nullptr, &renderer.depth );
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};
+    dsv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    dsv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    hr = renderer.device->CreateDepthStencilView( depthTexture.Get(), &dsv, &renderer.depth );
     if ( FAILED( hr ) )
         return Failure( "CreateDepthStencilView", hr );
 
     renderer.width = static_cast<int>( desc.Width );
     renderer.height = static_cast<int>( desc.Height );
     SetViewport( 0, 0, Width(), Height(), 0, 1 );
-    renderer.context->OMSetRenderTargets( 1, renderer.color.GetAddressOf(), renderer.depth.Get() );
+    renderer.resolved = false;
+    if ( !CreatePost( Width(), Height() ) )
+        return false;
+    BindTarget( nullptr, nullptr, true );
     constexpr float initialColor[4] = { 0.025f, 0.18f, 0.28f, 1.0f };
     Clear( true, true, true, initialColor );
     return true;
@@ -245,6 +275,71 @@ bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
     return true;
 }
 
+ID3D11Device *Device() { return renderer.device.Get(); }
+ID3D11DeviceContext *Context() { return renderer.context.Get(); }
+
+bool BindState( bool translucent, DepthMode depth, const ClipRect *clip, bool additive, bool modulate )
+{
+    if ( !Ready() )
+        return false;
+    HRESULT hr;
+    auto &blend = modulate ? renderer.modulate : additive ? renderer.additive : renderer.alpha;
+    if ( ( translucent || additive || modulate ) && !blend )
+    {
+        D3D11_BLEND_DESC desc{};
+        auto &rt = desc.RenderTarget[0];
+        rt.BlendEnable = TRUE;
+        rt.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+        rt.DestBlend = additive ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
+        rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        rt.SrcBlendAlpha = D3D11_BLEND_ONE;
+        if ( modulate )
+        {
+            rt.SrcBlend = D3D11_BLEND_DEST_COLOR;
+            rt.DestBlend = D3D11_BLEND_SRC_COLOR;
+            rt.SrcBlendAlpha = D3D11_BLEND_ZERO;
+            rt.DestBlendAlpha = D3D11_BLEND_ONE;
+        }
+        rt.BlendOp = rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        hr = Device()->CreateBlendState( &desc, &blend );
+        if ( FAILED( hr ) )
+            return Failure( "CreateBlendState", hr );
+    }
+    auto &ds = renderer.depthStates[static_cast<unsigned>( depth )];
+    if ( !ds )
+    {
+        D3D11_DEPTH_STENCIL_DESC desc{};
+        desc.DepthEnable = depth != DepthMode::Disabled;
+        desc.DepthWriteMask = depth == DepthMode::ReadWrite ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+        desc.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+        hr = Device()->CreateDepthStencilState( &desc, &ds );
+        if ( FAILED( hr ) )
+            return Failure( "CreateDepthStencilState", hr );
+    }
+    auto &rs = renderer.raster[clip != nullptr];
+    if ( !rs )
+    {
+        D3D11_RASTERIZER_DESC desc{};
+        desc.FillMode = D3D11_FILL_SOLID;
+        desc.CullMode = D3D11_CULL_NONE;
+        desc.DepthClipEnable = TRUE;
+        desc.ScissorEnable = clip != nullptr;
+        hr = Device()->CreateRasterizerState( &desc, &rs );
+        if ( FAILED( hr ) )
+            return Failure( "CreateRasterizerState", hr );
+    }
+    Context()->OMSetBlendState( ( translucent || additive || modulate ) ? blend.Get() : nullptr, nullptr, ~0u );
+    Context()->OMSetDepthStencilState( ds.Get(), 0 );
+    Context()->RSSetState( rs.Get() );
+    if ( clip )
+    {
+        D3D11_RECT rect{ clip->left, clip->top, clip->right, clip->bottom };
+        Context()->RSSetScissorRects( 1, &rect );
+    }
+    return true;
+}
+
 bool Ready() { return renderer.color && renderer.depth; }
 int CurrentAdapter() { return renderer.adapter; }
 int Width() { return renderer.width; }
@@ -263,6 +358,12 @@ void Shutdown()
     if ( renderer.context )
     {
         renderer.context->ClearState();
+        ReleasePost();
+        ReleasePreview();
+        DX11::ReleaseMeshes();
+        ReleaseWorld();
+        ReleaseModels();
+        DX11::ReleaseShaders();
         renderer.depth.Reset();
         renderer.color.Reset();
         renderer.chain.Reset();
@@ -280,6 +381,9 @@ bool Resize( int width, int height )
     if ( !width || !height || ( width == Width() && height == Height() ) )
         return true;
     renderer.context->OMSetRenderTargets( 0, nullptr, nullptr );
+    ReleasePost();
+    renderer.sceneCopy = {};
+    renderer.depthCopy = {};
     renderer.depth.Reset();
     renderer.color.Reset();
     HRESULT hr = renderer.chain->ResizeBuffers( 0, width, height, DXGI_FORMAT_UNKNOWN, 0 );
@@ -294,15 +398,132 @@ bool Resize( int width, int height )
     return true;
 }
 
+void BindTarget( const Texture *color, const Texture *depth, bool useDepth )
+{
+    if ( !Ready() )
+        return;
+    renderer.mainTarget = !color && !depth;
+    ID3D11RenderTargetView *target = color ? color->Target() : renderer.resolved ? renderer.color.Get() : SceneTarget();
+    ID3D11DepthStencilView *z = depth ? depth->Depth() : renderer.depth.Get();
+    if ( color )
+    {
+        // Unbind the sampled views before switching a texture to output.
+        ID3D11ShaderResourceView *empty[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT]{};
+        Context()->PSSetShaderResources( 0, ARRAYSIZE( empty ), empty );
+    }
+    Context()->OMSetRenderTargets( 1, &target, useDepth ? z : nullptr );
+}
+
 void Clear( bool color, bool depth, bool stencil, const float rgba[4], float depthValue, unsigned char stencilValue )
 {
     if ( !Ready() )
         return;
-    if ( color && rgba )
-        renderer.context->ClearRenderTargetView( renderer.color.Get(), rgba );
+    ComPtr<ID3D11RenderTargetView> target;
+    ComPtr<ID3D11DepthStencilView> depthView;
+    Context()->OMGetRenderTargets( 1, &target, &depthView );
+    if ( color && rgba && target )
+        Context()->ClearRenderTargetView( target.Get(), rgba );
     const UINT flags = ( depth ? D3D11_CLEAR_DEPTH : 0 ) | ( stencil ? D3D11_CLEAR_STENCIL : 0 );
-    if ( flags )
-        renderer.context->ClearDepthStencilView( renderer.depth.Get(), flags, depthValue, stencilValue );
+    if ( flags && depthView )
+        renderer.context->ClearDepthStencilView( depthView.Get(), flags, depthValue, stencilValue );
+}
+
+// Snapshot once for all transparent batches in the current scene. Never bind
+// an active render target as a shader resource or read it back through the CPU.
+static bool BindSnapshot( unsigned slot, bool depth )
+{
+    if ( !Ready() || slot >= D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT )
+        return false;
+    auto &copy = depth ? renderer.depthCopy : renderer.sceneCopy;
+    if ( !copy.current )
+    {
+        ComPtr<ID3D11Resource> src;
+        if ( depth )
+            renderer.depth->GetResource( &src );
+        else
+            SceneTarget()->GetResource( &src );
+        if ( !copy.view )
+        {
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = Width();
+            desc.Height = Height();
+            desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+            desc.Format = depth ? DXGI_FORMAT_R24G8_TYPELESS : DXGI_FORMAT_R16G16B16A16_FLOAT;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+            srv.Format = depth ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : desc.Format;
+            srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            srv.Texture2D.MipLevels = 1;
+            if ( FAILED( Device()->CreateTexture2D( &desc, nullptr, &copy.texture ) ) ||
+                 FAILED( Device()->CreateShaderResourceView( copy.texture.Get(), &srv, &copy.view ) ) )
+            {
+                copy = {};
+                return false;
+            }
+        }
+        ID3D11ShaderResourceView *empty = nullptr;
+        Context()->PSSetShaderResources( slot, 1, &empty );
+        Context()->CopyResource( copy.texture.Get(), src.Get() );
+        copy.current = true;
+    }
+    if ( !renderer.copySampler )
+    {
+        D3D11_SAMPLER_DESC sampler{};
+        sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sampler.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        sampler.MaxLOD = D3D11_FLOAT32_MAX;
+        if ( FAILED( Device()->CreateSamplerState( &sampler, &renderer.copySampler ) ) )
+            return false;
+    }
+    Context()->PSSetShaderResources( slot, 1, copy.view.GetAddressOf() );
+    Context()->PSSetSamplers( slot, 1, renderer.copySampler.GetAddressOf() );
+    return true;
+}
+
+bool BindSceneCopy( unsigned slot ) { return BindSnapshot( slot, false ); }
+bool BindDepthCopy( unsigned slot ) { return BindSnapshot( slot, true ); }
+
+bool IsMainTarget() { return renderer.mainTarget; }
+
+bool FinishScene( bool effects, float bloomScale )
+{
+    if ( renderer.resolved )
+        return true;
+    if ( !Ready() || !ResolvePost( renderer.color.Get(), effects, bloomScale ) )
+        return false;
+    renderer.resolved = true;
+    BindTarget( nullptr, nullptr, true );
+    return true;
+}
+
+bool ReadBackBGRA( unsigned char *pixels, unsigned pitch )
+{
+    if ( !Ready() || !pixels || pitch < 4u * Width() )
+        return false;
+    if ( !FinishScene( false ) )
+        return false;
+    ComPtr<ID3D11Texture2D> source, staging;
+    HRESULT hr = renderer.chain->GetBuffer( 0, IID_PPV_ARGS( &source ) );
+    if ( FAILED( hr ) )
+        return Failure( "GetBuffer(readback)", hr );
+    D3D11_TEXTURE2D_DESC desc{};
+    source->GetDesc( &desc );
+    desc.BindFlags = desc.MiscFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    hr = Device()->CreateTexture2D( &desc, nullptr, &staging );
+    if ( FAILED( hr ) )
+        return Failure( "CreateTexture2D(readback)", hr );
+    Context()->CopyResource( staging.Get(), source.Get() );
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    hr = Context()->Map( staging.Get(), 0, D3D11_MAP_READ, 0, &mapped );
+    if ( FAILED( hr ) )
+        return Failure( "Map(readback)", hr );
+    for ( int y = 0; y < Height(); ++y )
+        memcpy( pixels + y * pitch, static_cast<const unsigned char *>( mapped.pData ) + y * mapped.RowPitch, Width() * 4 );
+    Context()->Unmap( staging.Get(), 0 );
+    return true;
 }
 
 bool Present()
@@ -315,6 +536,8 @@ bool Present()
     if ( !client.right || !client.bottom || IsIconic( renderer.window ) )
         return true;
 
+    if ( !FinishScene( false ) )
+        return false;
     const HRESULT hr = renderer.chain->Present( renderer.vsync ? 1 : 0, 0 );
     if ( FAILED( hr ) )
     {
@@ -327,11 +550,16 @@ bool Present()
         Msg( "DX11: first Present succeeded (%dx%d)\n", Width(), Height() );
         renderer.firstFrame = false;
     }
+    renderer.resolved = false;
+    renderer.sceneCopy.current = renderer.depthCopy.current = false;
     // Resize after submitting the completed frame, before drawing the next one.
     if ( client.right != Width() || client.bottom != Height() )
         return Resize( client.right, client.bottom );
-    // A flip-model Present unbinds the previous back buffer from the output merger.
-    renderer.context->OMSetRenderTargets( 1, renderer.color.GetAddressOf(), renderer.depth.Get() );
+    // Flip-discard leaves the next image undefined. Until every sky and
+    // background shader is available, uncovered pixels must not trail.
+    BindTarget( nullptr, nullptr, true );
+    constexpr float black[] = { 0, 0, 0, 1 };
+    Clear( true, true, true, black );
     return true;
 }
 }

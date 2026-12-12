@@ -1569,8 +1569,10 @@ void Sys_TestSendKey( const char *pKey )
 	}
 
 	HWND hWnd = (HWND)game->GetMainWindow();
-	PostMessageA( hWnd, WM_KEYDOWN, key, 0 );
-	PostMessageA( hWnd, WM_KEYUP, key, 0 );
+	// The Win32 input system identifies keys by scan code, including Return.
+	const LPARAM keyData = 1 | ( LPARAM( MapVirtualKeyA( key, MAPVK_VK_TO_VSC ) ) << 16 );
+	PostMessageA( hWnd, WM_KEYDOWN, key, keyData );
+	PostMessageA( hWnd, WM_KEYUP, key, keyData | 0xc0000000u );
 
 	//void Key_Event (int key, bool down);
 	//Key_Event( key, 1 );
