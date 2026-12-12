@@ -1480,7 +1480,7 @@ void CDbgMemAlloc::DumpStatsFileBase( char const *pchFileBase )
 	static int s_FileCount = 0;
 	if (m_OutputFunc == DefaultHeapReportFunc)
 	{
-		char *pPath = "";
+		const char *pPath = "";
 		if ( IsX360() )
 		{
 			pPath = "D:\\";
@@ -1625,7 +1625,7 @@ void CDbgMemAlloc::SetCRTAllocFailed( size_t nSize )
 	m_sMemoryAllocFailed = nSize;
 	DebuggerBreakIfDebugging();
 	char buffer[256];
-	_snprintf( buffer, sizeof( buffer ), "***** OUT OF MEMORY! attempted allocation size: %u ****\n", nSize );
+	_snprintf( buffer, sizeof( buffer ), "***** OUT OF MEMORY! attempted allocation size: %zu ****\n", nSize );
 #ifdef _X360 
 	XBX_OutputDebugString( buffer );
 	if ( !Plat_IsInDebugSession() )

@@ -239,7 +239,7 @@ typedef unsigned char BYTE;
 typedef unsigned char byte;
 typedef unsigned short word;
 
-#ifndef POSIX
+#if !defined(POSIX) && (!defined(_MSC_VER) || _MSC_VER < 1600)
 typedef unsigned int uintptr_t;
 #else
 #include <stdint.h>
@@ -260,7 +260,7 @@ typedef __int32 vec_t_as_gpr; // a general purpose register type equal in size t
 
 
 template <typename T>
-inline T AlignValue( T val, unsigned alignment )
+inline T AlignValue( T val, uintptr_t alignment )
 {
 	return (T)( ( (uintptr_t)val + alignment - 1 ) & ~( alignment - 1 ) );
 }

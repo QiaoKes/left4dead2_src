@@ -24,6 +24,10 @@
 #define THREAD_PRIORITY_HIGHEST 2
 #endif
 
+#if defined( _MSC_VER ) && defined( _M_X64 )
+#include <intrin.h>
+#endif
+
 #ifdef OSX
 // Add some missing defines
 #define PTHREAD_MUTEX_TIMED_NP         PTHREAD_MUTEX_NORMAL
@@ -136,6 +140,8 @@ inline void ThreadPause()
 {
 #if defined( __GNUC__ )
 	__asm __volatile("pause");
+#elif defined( _MSC_VER ) && defined( _M_X64 )
+	_mm_pause();
 #elif defined( _WIN32 ) && !defined( _X360 )
 	__asm pause;
 #elif defined( _X360 )
@@ -404,19 +410,19 @@ private:
 	public:
 		CThreadLocal()
 		{
-			COMPILE_TIME_ASSERT( sizeof(T) == sizeof(void *) );
+			COMPILE_TIME_ASSERT( sizeof(T) <= sizeof(void *) );
 		}
 
 		void operator=( T i ) { Set( i ); }
 
 		T Get() const
 		{
-			return reinterpret_cast<T>(CThreadLocalBase::Get());
+			return (T)reinterpret_cast<uintptr_t>(CThreadLocalBase::Get());
 		}
 
 		void Set(T val)
 		{
-			CThreadLocalBase::Set(reinterpret_cast<void *>(val));
+			CThreadLocalBase::Set(reinterpret_cast<void *>((uintptr_t)val));
 		}
 	};
 
@@ -1145,7 +1151,7 @@ private:
 class ALIGN8 TT_CLASS CThreadSpinRWLock
 {
 public:
-	CThreadSpinRWLock()	{ COMPILE_TIME_ASSERT( sizeof( LockInfo_t ) == sizeof( int64 ) ); Assert( (int)this % 8 == 0 ); memset( this, 0, sizeof( *this ) ); }
+	CThreadSpinRWLock()	{ COMPILE_TIME_ASSERT( sizeof( LockInfo_t ) == sizeof( int64 ) ); Assert( reinterpret_cast<uintptr_t>(this) % 8 == 0 ); memset( this, 0, sizeof( *this ) ); }
 
 	bool TryLockForWrite();
 	bool TryLockForRead();

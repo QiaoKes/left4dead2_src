@@ -221,7 +221,7 @@ public:
 	int Count() const
 	{
 #ifdef USE_NATIVE_SLIST
-		return QueryDepthSList( &m_Head );
+		return QueryDepthSList( const_cast<PSLIST_HEADER>( &m_Head ) );
 #else
 		return m_Head.value.Depth;
 #endif
@@ -659,7 +659,7 @@ public:
 
 	Node_t *Pop()
 	{
-		#define TSQUEUE_BAD_NODE_LINK ((Node_t *)0xdeadbeef)
+		#define TSQUEUE_BAD_NODE_LINK ((Node_t *)(uintptr_t)0xdeadbeef)
 		NodeLink_t * volatile		pHead = &m_Head;
 		NodeLink_t * volatile		pTail = &m_Tail;
 		Node_t * volatile *			pHeadNode = &m_Head.value.pNode;

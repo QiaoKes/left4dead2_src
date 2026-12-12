@@ -49,7 +49,8 @@
 #define ALLOW_NOSBH
 #endif
 
-#ifdef _WIN32
+// Keep x64 allocations on the shared MSVC runtime heap.
+#if defined(_WIN32) && !defined(_WIN64)
 #define USE_DLMALLOC
 #define MEMALLOC_SEGMENT_MIXED
 //#define MEMALLOC_REGIONS
@@ -1780,6 +1781,10 @@ size_t CStdMemAlloc::GetSize( void *pMem )
 	}
 #elif POSIX
 	return malloc_usable_size( pMem );
+#else
+	if ( !pMem )
+		return CalcHeapUsed();
+	return msize_internal( pMem );
 #endif
 }
 
@@ -1909,6 +1914,7 @@ void CStdMemAlloc::DumpStatsFileBase( char const *pchFileBase )
 	}
 #endif
 
+#ifdef MEM_SBH_ENABLED
 	if ( pFile )
 		fprintf( pFile, "Fixed Page SBH:\n" );
 	else
@@ -1927,6 +1933,7 @@ void CStdMemAlloc::DumpStatsFileBase( char const *pchFileBase )
 	else
 		Msg( "\nFallback SBH:\n" );
 	m_FallbackSBH.DumpStats("Fallback SBH", pFile);	// Dump statistics to small block heap
+#endif
 #endif
 
 	heapstats_internal( pFile );
@@ -2016,10 +2023,10 @@ void CStdMemAlloc::CompactHeap( bool bNoOutput )
 	}
 #endif
 
- 	nBytesRecovered = compact_internal();
-	if ( !bNoOutput && nBytesRecovered && IsX360() )
+	size_t nMixedBytesRecovered = compact_internal();
+	if ( !bNoOutput && nMixedBytesRecovered && IsX360() )
 	{
-		Msg( "Compact released %d bytes from the mixed block heap\n", nBytesRecovered );
+		Msg( "Compact released %zd bytes from the mixed block heap\n", nMixedBytesRecovered );
 	}
 
 	m_bInCompact = false;

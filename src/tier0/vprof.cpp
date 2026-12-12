@@ -493,7 +493,7 @@ static bool PeakOverAverageCompare( const TimeSums_t &lhs, const TimeSums_t &rhs
 
 map<CVProfNode *, double> 	g_TimesLessChildren;
 int							g_TotalFrames;
-map<const tchar *, unsigned> g_TimeSumsMap;
+map<const tchar *, size_t> g_TimeSumsMap;
 vector<TimeSums_t> 			g_TimeSums;
 CVProfNode *				g_pStartNode;
 const tchar *				g_pszSumNode;
@@ -522,11 +522,11 @@ void CVProfile::SumTimes( CVProfNode *pNode, int budgetGroupID )
 			
 			g_TimesLessChildren.insert( make_pair( pNode, timeLessChildren ) );
 			
-			map<const tchar *, unsigned>::iterator iter;
+			map<const tchar *, size_t>::iterator iter;
 			iter = g_TimeSumsMap.find( pNode->GetName() ); // intenionally using address of string rather than string compare (toml 01-27-03)
 			if ( iter == g_TimeSumsMap.end() )
 			{
-				TimeSums_t timeSums = { pNode->GetName(), pNode->GetTotalCalls(), pNode->GetTotalTime(), timeLessChildren, pNode->GetPeakTime() };
+				TimeSums_t timeSums = { pNode->GetName(), static_cast<unsigned>(pNode->GetTotalCalls()), pNode->GetTotalTime(), timeLessChildren, pNode->GetPeakTime() };
 				g_TimeSumsMap.insert( make_pair( pNode->GetName(), g_TimeSums.size() ) );
 				g_TimeSums.push_back( timeSums );
 			}

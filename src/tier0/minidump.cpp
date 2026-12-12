@@ -88,12 +88,12 @@ bool WriteMiniDumpUsingExceptionInfo(
 #else
 		::GetModuleFileName( NULL, rgchModuleName, sizeof(rgchModuleName) / sizeof(tchar) );
 #endif
-		tchar *pch = _tcsrchr( rgchModuleName, '.' );
-		if ( pch )
+		tchar *extension = _tcsrchr( rgchModuleName, '.' );
+		if ( extension )
 		{
-			*pch = 0;
+			*extension = 0;
 		}
-		pch = _tcsrchr( rgchModuleName, '\\' );
+		const tchar *pch = _tcsrchr( rgchModuleName, '\\' );
 		if ( pch )
 		{
 			// move past the last slash

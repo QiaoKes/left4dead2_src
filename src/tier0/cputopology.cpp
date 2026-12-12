@@ -14,16 +14,8 @@
 
 #undef malloc
 #undef free
-#ifdef _WIN64
-    // Inline assembly is not supported in 64-bit.  Ideally, we would prefer to
-    // use the __cpuid intrinsic to avoid having to drop to assembly altogether.
-    // However, as of MSVC 9.0, the __cpuid intrinsic does not enable the
-    // ability to set the ECX register, which is required for obtaining certain
-    // extended CPU information.  To overcome these issues, we must call the
-    // Cpuid64() external function, which is written in assembly and located in
-    // the cpuid64.asm file included in this project.  This project contains a build
-    // step that invokes 64-bit MASM on cpuid64.asm when building a 64-bit target.
-    extern "C" void Cpuid64(void* argsPtr);
+#if defined(_M_X64)
+#include <intrin.h>
 #endif
 
 //---------------------------------------------------------------------------------
@@ -562,19 +554,14 @@ private:
     //-----------------------------------------------------------------------------
     void        UncheckedCall_( FnSet fnSet, DWORD fn )
     {
-#ifdef _WIN64
-            // Inline assembly is not supported in 64-bit.  Ideally, we would prefer to
-            // use the __cpuid intrinsic to avoid having to drop to assembly altogether.
-            // However, as of MSVC 9.0, the __cpuid intrinsic does not enable the
-            // ability to set the ECX register, which is required for obtaining certain
-            // extended CPU information.  To overcome these issues, we must call the
-            // Cpuid64() external function, which is written in assembly and located in
-            // the cpuid64.asm file included in this project.  This project contains a build
-            // step that invokes 64-bit MASM on cpuid64.asm when building a 64-bit target.
-            m_eax = fnSet | fn;
-            m_ecx = 0;
-            Cpuid64(this);
-        #else
+#if defined(_M_X64)
+        int registers[4];
+        __cpuidex( registers, static_cast<int>( fnSet | fn ), 0 );
+        m_eax = registers[0];
+        m_ebx = registers[1];
+        m_ecx = registers[2];
+        m_edx = registers[3];
+#else
         __asm
             {
             mov ecx, 0

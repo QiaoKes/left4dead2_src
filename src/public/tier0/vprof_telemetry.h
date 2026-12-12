@@ -10,7 +10,7 @@
 
 #if !defined( MAKE_VPC )
 
-#if defined( IS_WINDOWS_PC ) || defined( _LINUX )
+#if (defined( IS_WINDOWS_PC ) || defined( _LINUX )) && !defined(RAD_TELEMETRY_DISABLED)
 // Rad Telemetry profiling is enabled on Win32 and Win64.
 #define RAD_TELEMETRY_ENABLED
 #endif

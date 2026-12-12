@@ -191,8 +191,10 @@ typedef void *HWND;
 typedef unsigned char uint8;
 typedef signed char int8;
 
-#ifdef __x86_64__
+#if defined( __x86_64__ ) || defined( _WIN64 )
+#ifndef X64BITS
 #define X64BITS
+#endif
 #endif
 
 // MSVC CRT uses 0x7fff while gcc uses MAX_INT, leading to mismatches between platforms
@@ -394,7 +396,9 @@ typedef void * HINSTANCE;
 #define MAX_UNICODE_PATH_IN_UTF8 MAX_UNICODE_PATH*4
 
 
-#ifdef GNUC
+#if defined( _MSC_VER ) && _MSC_VER >= 1900
+#include <stddef.h>
+#elif defined( GNUC )
 #undef offsetof
 //#define offsetof( type, var ) __builtin_offsetof( type, var ) 
 #define offsetof(s,m)	(size_t)&(((s *)0)->m)
@@ -406,11 +410,15 @@ typedef void * HINSTANCE;
 #endif
 
 
-#define ALIGN_VALUE( val, alignment ) ( ( val + alignment - 1 ) & ~( alignment - 1 ) ) //  need macro for constant expression
+#define ALIGN_VALUE( val, alignment ) ( ( (val) + (alignment) - 1 ) & ~( (uintptr_t)(alignment) - 1 ) ) //  need macro for constant expression
 
 // Used to step into the debugger
 #if defined( _WIN32 ) && !defined( _X360 )
+#if defined( _M_IX86 )
 #define DebuggerBreak()  __asm { int 3 }
+#else
+#define DebuggerBreak()  __debugbreak()
+#endif
 #elif defined( _X360 )
 #define DebuggerBreak() DebugBreak()
 #else
@@ -767,7 +775,7 @@ FORCEINLINE int ieqsel( int x, int y, int a, int b )
 //#define CHECK_FLOAT_EXCEPTIONS 1
 
 #if !defined( _X360 )
-#if defined( _MSC_VER )
+#if defined( _MSC_VER ) && defined( _M_IX86 )
 
 inline void SetupFPUControlWordForceExceptions()
 {
@@ -806,6 +814,25 @@ inline void SetupFPUControlWord()
 }
 
 #endif
+
+#elif defined( _MSC_VER ) && defined( _M_X64 )
+#include <xmmintrin.h>
+
+// x64 uses SSE arithmetic. Preserve the rounding mode and denormal controls.
+inline void SetupFPUControlWordForceExceptions()
+{
+    _mm_setcsr( ( _mm_getcsr() & ~( _MM_EXCEPT_MASK | _MM_MASK_MASK ) ) |
+                _MM_MASK_INEXACT | _MM_MASK_UNDERFLOW );
+}
+
+inline void SetupFPUControlWord()
+{
+#ifdef CHECK_FLOAT_EXCEPTIONS
+    SetupFPUControlWordForceExceptions();
+#else
+    _mm_setcsr( _mm_getcsr() | _MM_MASK_MASK );
+#endif
+}
 
 #else
 
@@ -913,7 +940,7 @@ inline T DWordSwap360Intr( T dw )
 	return output;
 }
 
-#elif defined( _MSC_VER )
+#elif defined( _MSC_VER ) && defined( _M_IX86 )
 
 #define WordSwap  WordSwapAsm
 #define DWordSwap DWordSwapAsm

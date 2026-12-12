@@ -49,7 +49,7 @@
 // Once those perf issues are worked out, it might make sense to do perf tests with SBH, libc, and tcmalloc.
 //
 //$ #if defined( _WIN32 ) || defined( _PS3 ) || defined( LINUX )
-#if defined( _WIN32 ) || defined( _PS3 )
+#if ( defined( _WIN32 ) && !defined( _WIN64 ) ) || defined( _PS3 )
 #define MEM_SBH_ENABLED 1
 #endif
 

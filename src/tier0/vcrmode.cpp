@@ -257,10 +257,7 @@ static void VCR_Error( const char *pFormat, ... )
 				iCurThread = i;
 		}
 
-		__asm
-		{
-				int 3
-		}
+		DebuggerBreak();
 	#endif
 
 	char str[256];
@@ -511,7 +508,7 @@ static void VCR_End()
 		// It's going to get screwy now, especially if we have threads, so just exit.
 		#ifdef _DEBUG
 			if ( IsDebuggerPresent() )
-				__asm int 3;
+				DebuggerBreak();
 		#endif
 
 		TerminateProcess( GetCurrentProcess(), 1 );

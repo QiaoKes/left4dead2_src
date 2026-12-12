@@ -99,9 +99,9 @@ public:
 	bool IsInitialized() const;
 	SYSTEM_CALL_RESULT_t CallResult() const;
 
-	SYSTEM_CALL_RESULT_t InitializeLoadModule( _TCHAR *pszModule, char *pszFunction );
-	SYSTEM_CALL_RESULT_t InitializeFindModule( _TCHAR *pszModule, char *pszFunction );
-	SYSTEM_CALL_RESULT_t InitializeFindProc( HMODULE hModule, char *pszFunction );
+	SYSTEM_CALL_RESULT_t InitializeLoadModule( const _TCHAR *pszModule, const char *pszFunction );
+	SYSTEM_CALL_RESULT_t InitializeFindModule( const _TCHAR *pszModule, const char *pszFunction );
+	SYSTEM_CALL_RESULT_t InitializeFindProc( HMODULE hModule, const char *pszFunction );
 
 	void SetFailed( SYSTEM_CALL_RESULT_t eResult );
 	void Reset();
@@ -119,15 +119,15 @@ protected:
 
 struct CSysCallCacheEntry_LoadModule : public CSysCallCacheEntry
 {
-	CSysCallCacheEntry_LoadModule( _TCHAR *pszModule, char *pszFunction ) { InitializeLoadModule( pszModule, pszFunction ); }
+	CSysCallCacheEntry_LoadModule( const _TCHAR *pszModule, const char *pszFunction ) { InitializeLoadModule( pszModule, pszFunction ); }
 };
 struct CSysCallCacheEntry_FindModule : public CSysCallCacheEntry
 {
-	CSysCallCacheEntry_FindModule( _TCHAR *pszModule, char *pszFunction ) { InitializeFindModule( pszModule, pszFunction ); }
+	CSysCallCacheEntry_FindModule( const _TCHAR *pszModule, const char *pszFunction ) { InitializeFindModule( pszModule, pszFunction ); }
 };
 struct CSysCallCacheEntry_FindProc : public CSysCallCacheEntry
 {
-	CSysCallCacheEntry_FindProc( HMODULE hModule, char *pszFunction ) { InitializeFindProc( hModule, pszFunction ); }
+	CSysCallCacheEntry_FindProc( HMODULE hModule, const char *pszFunction ) { InitializeFindProc( hModule, pszFunction ); }
 };
 
 
@@ -157,7 +157,7 @@ SYSTEM_CALL_RESULT_t CSysCallCacheEntry::CallResult() const
 	return m_eResult;
 }
 
-SYSTEM_CALL_RESULT_t CSysCallCacheEntry::InitializeLoadModule( _TCHAR *pszModule, char *pszFunction )
+SYSTEM_CALL_RESULT_t CSysCallCacheEntry::InitializeLoadModule( const _TCHAR *pszModule, const char *pszFunction )
 {
 	m_bInitialized = true;
 
@@ -169,7 +169,7 @@ SYSTEM_CALL_RESULT_t CSysCallCacheEntry::InitializeLoadModule( _TCHAR *pszModule
 	return InitializeFindProc( m_hModule, pszFunction );
 }
 
-SYSTEM_CALL_RESULT_t CSysCallCacheEntry::InitializeFindModule( _TCHAR *pszModule, char *pszFunction )
+SYSTEM_CALL_RESULT_t CSysCallCacheEntry::InitializeFindModule( const _TCHAR *pszModule, const char *pszFunction )
 {
 	m_bInitialized = true;
 
@@ -181,7 +181,7 @@ SYSTEM_CALL_RESULT_t CSysCallCacheEntry::InitializeFindModule( _TCHAR *pszModule
 	return InitializeFindProc( m_hModule, pszFunction );
 }
 
-SYSTEM_CALL_RESULT_t CSysCallCacheEntry::InitializeFindProc( HMODULE hModule, char *pszFunction )
+SYSTEM_CALL_RESULT_t CSysCallCacheEntry::InitializeFindProc( HMODULE hModule, const char *pszFunction )
 {
 	m_bInitialized = true;
 

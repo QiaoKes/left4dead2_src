@@ -295,7 +295,7 @@ void inline SinCos( float radians, float *sine, float *cosine )
 {
 #if defined( _X360 )
 	XMScalarSinCos( sine, cosine, radians );
-#elif defined( MSVC )
+#elif defined( MSVC ) && defined( _M_IX86 )
 	_asm
 	{
 		fld		DWORD PTR [radians]
@@ -307,12 +307,15 @@ void inline SinCos( float radians, float *sine, float *cosine )
 		fstp DWORD PTR [edx]
 		fstp DWORD PTR [eax]
 	}
-#elif defined( POSIX )
+#elif defined( POSIX ) && ( defined( __i386__ ) || defined( __x86_64__ ) )
 	register double __cosr, __sinr;
  	__asm __volatile__ ("fsincos" : "=t" (__cosr), "=u" (__sinr) : "0" ((double)radians));
 
   	*sine = __sinr;
   	*cosine = __cosr;
+#else
+	*sine = sinf( radians );
+	*cosine = cosf( radians );
 #endif
 }
 
@@ -1090,16 +1093,18 @@ FORCEINLINE int RoundFloatToInt(float f)
 	return pResult[1];
 #else // !X360
 	int nResult;
-#if defined( _WIN32 )
+#if defined( _WIN32 ) && defined( _M_IX86 )
 	__asm
 	{
 		fld f
 		fistp nResult
 	}
-#else
+#elif defined( __GNUC__ ) && ( defined( __i386__ ) || defined( __x86_64__ ) )
 	__asm __volatile__ (
 		"fistpl %0;": "=m" (nResult): "t" (f) : "st"
 	);
+#else
+	nResult = (int)lrintf( f );
 #endif
 	return nResult;
 #endif
@@ -1127,16 +1132,18 @@ FORCEINLINE unsigned char RoundFloatToByte(float f)
 	
 	int nResult;
 
-#if defined( _WIN32 )
+#if defined( _WIN32 ) && defined( _M_IX86 )
 	__asm
 	{
 		fld f
 		fistp nResult
 	}
-#else
+#elif defined( __GNUC__ ) && ( defined( __i386__ ) || defined( __x86_64__ ) )
 	__asm __volatile__ (
 		"fistpl %0;": "=m" (nResult): "t" (f) : "st"
 	);
+#else
+	nResult = (int)lrintf( f );
 #endif
 
 #ifdef Assert
@@ -1164,21 +1171,23 @@ FORCEINLINE unsigned long RoundFloatToUnsignedLong(float f)
 	return pResult[1];
 #else  // !X360
 	
+#if defined( _WIN32 ) && defined( _M_IX86 )
 	unsigned char nResult[8];
-
-#if defined( _WIN32 )
 	__asm
 	{
 		fld f
 		fistp       qword ptr nResult
 	}
-#else
+	return *((unsigned long*)nResult);
+#elif defined( __GNUC__ ) && ( defined( __i386__ ) || defined( __x86_64__ ) )
+	unsigned char nResult[8];
 	__asm __volatile__ (
 		"fistpl %0;": "=m" (nResult): "t" (f) : "st"
 	);
-#endif
-
 	return *((unsigned long*)nResult);
+#else
+	return (unsigned long)llrintf( f );
+#endif
 #endif
 }
 
@@ -1202,7 +1211,7 @@ FORCEINLINE int Float2Int( float a )
 	
 	int RetVal;
 
-#if defined( _WIN32 )
+#if defined( _WIN32 ) && defined( _M_IX86 )
 	int CtrlwdHolder;
 	int CtrlwdSetter;
 	__asm 
@@ -1232,7 +1241,7 @@ inline int Floor2Int( float a )
 
 #if defined( _X360 )
 	RetVal = (int)floor( a );
-#elif defined( MSVC )
+#elif defined( MSVC ) && defined( _M_IX86 )
    int CtrlwdHolder;
    int CtrlwdSetter;
    __asm 
@@ -1296,7 +1305,7 @@ inline int Ceil2Int( float a )
 
 #if defined( _X360 )
 	RetVal = (int)ceil( a );
-#elif defined( MSVC )
+#elif defined( MSVC ) && defined( _M_IX86 )
    int CtrlwdHolder;
    int CtrlwdSetter;
    __asm 

@@ -932,7 +932,7 @@ bool ThreadInterlockedAssignIf64(volatile int64 *pDest, int64 value, int64 compe
 {
 	Assert( (size_t)pDest % 8 == 0 );
 
-#if defined(_WIN32) && !defined(_X360)
+#if defined(_WIN32) && defined(_M_IX86) && !defined(_X360)
 	__asm
 	{
 		lea esi,comperand;
@@ -1072,6 +1072,26 @@ int64 ThreadInterlockedExchangeAdd64( int64 volatile *pDest, int64 value )
 	} while (ThreadInterlockedCompareExchange64(pDest, Old + value, Old) != Old);
 
 	return Old;
+}
+
+int64 ThreadInterlockedIncrement64( int64 volatile *pDest )
+{
+	Assert( (size_t)pDest % 8 == 0 );
+#if defined( _WIN64 )
+	return InterlockedIncrement64( pDest );
+#else
+	return ThreadInterlockedExchangeAdd64( pDest, 1 ) + 1;
+#endif
+}
+
+int64 ThreadInterlockedDecrement64( int64 volatile *pDest )
+{
+	Assert( (size_t)pDest % 8 == 0 );
+#if defined( _WIN64 )
+	return InterlockedDecrement64( pDest );
+#else
+	return ThreadInterlockedExchangeAdd64( pDest, -1 ) - 1;
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -1993,7 +2013,7 @@ CThread::ThreadProc_t CThread::GetThreadProc()
 
 unsigned __stdcall CThread::ThreadProc(LPVOID pv)
 {
-  std::auto_ptr<ThreadInit_t> pInit((ThreadInit_t *)pv);
+  std::unique_ptr<ThreadInit_t> pInit((ThreadInit_t *)pv);
   
 #ifdef _X360
 	// Make sure all threads are consistent w.r.t floating-point math

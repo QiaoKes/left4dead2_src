@@ -503,7 +503,11 @@ bool RunTSListTests( int nListSize, int nTests )
 	TSLHead_t foo;
 	NOTE_UNUSED( foo );
 #ifdef USE_NATIVE_SLIST
+#ifdef _WIN64
+	int maxSize = USHRT_MAX; // QueryDepthSList returns USHORT.
+#else
 	int maxSize = ( 1 << (sizeof( foo.Depth ) * 8) ) - 1;
+#endif
 #else
 	int maxSize = ( 1 << (sizeof( foo.value.Depth ) * 8) ) - 1;
 #endif
