@@ -346,6 +346,7 @@ public:
 
 	const char *GetGameMode();
 	const char *GetGameModeBase();
+	const char *GetMapName();
 	bool IsSinglePlayerGame();
 	bool IsPlayingOnConsole();
 
@@ -386,6 +387,8 @@ public:
 	const CUtlVector< CBaseEntity * > &GetForbiddenTargets( void ) const;		// return a list of entities to not shoot
 	void RegisterForbiddenTarget( CBaseEntity *prop );
 	void UnregisterForbiddenTarget( CBaseEntity *prop );
+	void ScriptRegisterForbiddenTarget( HSCRIPT hTarget );
+	void ScriptUnregisterForbiddenTarget( HSCRIPT hTarget );
 
 	int GetTotalElapsedMissionTime( void ) const;
 	void SetNextMission( const char *mission );
@@ -611,6 +614,20 @@ public:
 	void DebugHulkOffers( void );
 
 	KeyValues *GetPopulationData( void );
+	void WarpAllSurvivorsToCheckpoint( void );
+	void WarpAllSurvivorsToBattlefield( void );
+	void WarpAllSurvivorsToFinale( void );
+	int GetSurvivorSet( void );
+	bool IsL4D1Campaign( void );
+	bool ScriptAreAllSurvivorsInBattlefield( void ) const;
+	HSCRIPT ScriptGetClosestCharacterWhoIsIT( HSCRIPT hEnt ) const;
+	HSCRIPT ScriptGetClosestSurvivorOrigin( Vector origin, bool includeIncap, bool includeOnRescueVehicle ) const;
+	HSCRIPT ScriptGetHighestFlowSurvivor( void ) const;
+	HSCRIPT ScriptGetLowestFlowSurvivor( void ) const;
+	HSCRIPT ScriptGetRandomSurvivor( void ) const;
+	bool ScriptIsLocationFoggedToSurvivors( Vector vecLocation ) const;
+	float ScriptGetTimeSinceSpecialZombieKilled( int zombieClass ) const;
+	HSCRIPT ScriptGetClosestActivePipeBomb( Vector origin ) const;
 	bool IsInfectedModelAllowedInLowViolence( const char *modelName ) const;
 
 	void OnPlayerNavAreaChanged( CTerrorPlayer *player, CNavArea *enteredArea, CNavArea *leftArea );	// invoked when given player has moved into a new nav area

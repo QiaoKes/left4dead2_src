@@ -1,6 +1,6 @@
 # Windows x64 构建与测试
 
-构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX9、VPhysics / IVP 和 Steamworks。编译无需安装游戏或登录 Steam。原版资源只用于可选的读取测试。当前验收情况见[开发进度](progress.md)。
+构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX9、VPhysics / IVP 和 Steamworks。编译无需安装游戏或登录 Steam。原版资源用于可选的读取测试和[双地图运行验证](official-compatibility.md#独立目录双地图复测)。原生 DX11 后端仍在规划中，当前没有可用的 shaderapidx11 目标。2.1 接入后的[启动策略](roadmap.md#启动与兼容策略)为默认 DX11，迁移期显式传入 `-shaderapi shaderapidx9.dll` 可选用 DX9。后续使用 Windows SDK 的 D3D11、DXGI 和 x64 版 fxc.exe 离线编译 SM5 着色器，生成物与原版 .vcs 分开存放。当前验收情况见[开发进度](progress.md)。
 
 ## 工具链
 
@@ -11,6 +11,16 @@
 ```powershell
 $env:Path = "$env:LOCALAPPDATA\l4d2-build\xmake\xmake;$env:Path"
 ```
+
+## clice 代码导航
+
+在 VS Code 中打开仓库根目录，安装推荐的 [clice 扩展](https://github.com/clice-io/clice)。工作区启用 clice 并关闭 clangd。首次检出先按下节准备构建依赖，再运行 VS Code 任务“clice: 刷新编译数据库”，或在根目录执行以下命令。
+
+```powershell
+.\scripts\update-clice.ps1
+```
+
+脚本默认生成 Release x64 游戏和测试的编译命令，可传 `-Mode debug` 切换或用 `-Xmake` 指定程序路径。编辑器配置独立保存在 `build/clice`，不改变主构建选项。增删源文件或修改 Xmake 参数后重新运行。部分旧文件使用非 UTF-8 编码，clice 对其中的非 ASCII 文本可能显示乱码或定位偏移。
 
 ## 一键构建
 

@@ -101,6 +101,18 @@ void Cmd_ShowtriggersToggle_f( const CCommand &args )
 static ConCommand showtriggers_toggle( "showtriggers_toggle", Cmd_ShowtriggersToggle_f, "Toggle show triggers", FCVAR_CHEAT );
 
 // Global Savedata for base trigger
+BEGIN_ENT_SCRIPTDESC( CBaseTrigger, CBaseEntity, "Trigger" )
+	DEFINE_SCRIPTFUNC( Enable, "" )
+	DEFINE_SCRIPTFUNC( Disable, "" )
+	DEFINE_SCRIPTFUNC_NAMED( Script_IsTouching, "IsTouching", "Is the passed entity touching this trigger?" )
+END_SCRIPTDESC();
+
+bool CBaseTrigger::Script_IsTouching( HSCRIPT hEnt )
+{
+	CBaseEntity *pOther = ToEnt( hEnt );
+	return pOther ? IsTouching( pOther ) : false;
+}
+
 BEGIN_DATADESC( CBaseTrigger )
 
 	// Keyfields

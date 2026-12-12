@@ -138,7 +138,7 @@ class CRopeManager : public IRopeManager
 public:
 
 	CRopeManager();
-	~CRopeManager();
+	void ReleaseMaterials();
 
 	void ResetRenderCache( void );
 	void AddToRenderCache( C_RopeKeyframe *pRope );
@@ -194,7 +194,13 @@ CRopeManager::CRopeManager()
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-CRopeManager::~CRopeManager()
+// Client DLL static destructors run after the material system has shut down.
+void RopeManager_Shutdown()
+{
+	s_RopeManager.ReleaseMaterials();
+}
+
+void CRopeManager::ReleaseMaterials()
 {
 	int nRenderCacheCount = m_aRenderCache.Count();
 	for ( int iRenderCache = 0; iRenderCache < nRenderCacheCount; ++iRenderCache )
@@ -206,6 +212,16 @@ CRopeManager::~CRopeManager()
 	}
 
 	m_aRenderCache.Purge();
+	if ( m_pDepthWriteMaterial )
+	{
+		m_pDepthWriteMaterial->DecrementReferenceCount();
+		m_pDepthWriteMaterial = NULL;
+	}
+	if ( g_pSplineCableShadowdepth )
+	{
+		g_pSplineCableShadowdepth->DecrementReferenceCount();
+		g_pSplineCableShadowdepth = NULL;
+	}
 }
 
 //-----------------------------------------------------------------------------

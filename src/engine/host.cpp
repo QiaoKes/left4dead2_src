@@ -1312,7 +1312,7 @@ void Host_WriteConfiguration( const int iController, const char *filename )
 #if defined(NO_STEAM)
 		AssertMsg( false, "SteamCloud not available on Xbox 360. Badger Martin to fix this." );
 #else
-		ISteamRemoteStorage *pRemoteStorage = SteamClient()?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
+		ISteamRemoteStorage *pRemoteStorage = !CommandLine()->FindParm( "-localbaseline" ) && SteamClient() ?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
 			SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
 
 		if ( pRemoteStorage )
@@ -1567,7 +1567,7 @@ void Host_ReadConfiguration( const int iController, const bool readDefault )
 #else
 	bool saveconfig = false;
 
-	ISteamRemoteStorage *pRemoteStorage = SteamClient()?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
+	ISteamRemoteStorage *pRemoteStorage = !CommandLine()->FindParm( "-localbaseline" ) && SteamClient() ?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
 		SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
 
 	if ( pRemoteStorage )

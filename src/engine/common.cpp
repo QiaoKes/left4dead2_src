@@ -1042,7 +1042,8 @@ void COM_InitAudioPaths()
 				continue;
 			}
 
-			if ( Q_stricmp( pLocation, "hl2" ) == 0 || Q_stricmp( pLocation, "update" ) == 0 )
+			// The update path contains both sound.cache and loose replacement WAVs.
+			if ( Q_stricmp( pLocation, "hl2" ) == 0 )
 				continue;
 
 			char path[MAX_PATH];

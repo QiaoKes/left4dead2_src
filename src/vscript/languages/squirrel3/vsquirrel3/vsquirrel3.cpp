@@ -2516,7 +2516,9 @@ void CSquirrelVM::PushVariant( const ScriptVariant_t &value, bool bCopy /*= fals
 #ifdef TODO_SQUIRREL3_PORT
 	case FIELD_UTLSTRINGTOKEN: { SQUtlStringToken t = { value.m_utlStringToken }; sq_pushutlstringtoken( m_hVM, t ); break; }
 #endif
-	case FIELD_UINT64:		AssertMsg( sizeof(uint64) == sizeof(int), CFmtStr( "Trying to pack a %d-byte variant integer into a %d-byte script integer.\n", sizeof(uint64) , sizeof(int) ).Access() );
+	case FIELD_UINT64:
+		AssertMsg( sizeof(uint64) == sizeof(SQInteger), CFmtStr( "Trying to pack a %d-byte variant integer into a %d-byte script integer.\n", (int)sizeof(uint64), (int)sizeof(SQInteger) ).Access() );
+		sq_pushinteger( m_hVM, (SQInteger)value.m_uint64 ); break;
 	case FIELD_UINT:
 	case FIELD_INTEGER:		sq_pushinteger( m_hVM, value.m_int ); break;
 	case FIELD_BOOLEAN:		sq_pushbool( m_hVM, value.m_bool ); break;

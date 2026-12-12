@@ -1,5 +1,6 @@
 target("client")
     set_kind("shared")
+    add_shflags("/MAP", {force = true})
     add_defines("CLIENT_DLL", "CSTRIKE_DLL", "DLLNAME=client", "L4D2_DEDICATED_CRT",
                 "MEMOVERRIDE_MODULE=client", "NO_STRING_T", "PROTECTED_THINGS_ENABLE", "TERROR",
                 "TERRORANIMSTATE", "VECTOR", "VERSION_SAFE_STEAM_API_INTERFACES", "_USRDLL")

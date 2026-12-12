@@ -30,6 +30,7 @@
 
 #if !defined( NO_STEAM )
 #include "iworkshop.h"
+#include "tier0/icommandline.h"
 #endif // !NO_STEAM
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -984,7 +985,7 @@ void FileSystem_ManageAddonsForActiveSession( bool bIsVanilla, const char *pMiss
 //-----------------------------------------------------------------------------
 static void FileSystem_UpdateAddonSearchPaths( void )
 {
-	if ( !g_pFileSystem )
+	if ( !g_pFileSystem || CommandLine()->FindParm( "-localbaseline" ) )
 		return;
 
 	s_vecAddonMetadata.Purge();

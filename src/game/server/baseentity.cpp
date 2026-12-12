@@ -2331,17 +2331,22 @@ BEGIN_ENT_SCRIPTDESC_ROOT( CBaseEntity, "Root class of all server-side entities"
 	
 	DEFINE_SCRIPTFUNC( GetHealth, "" )
 	DEFINE_SCRIPTFUNC( SetHealth, "" )
+	DEFINE_SCRIPTFUNC( GetMaxHealth, "" )
+	DEFINE_SCRIPTFUNC( SetMaxHealth, "" )
 
 	DEFINE_SCRIPTFUNC( IsPlayer, "" )
 	DEFINE_SCRIPTFUNC_NAMED( entindex, "GetEntityIndex", "" )
 
 	DEFINE_SCRIPTFUNC_NAMED( ScriptPrecacheModel, "PrecacheModel", "" )    
 	DEFINE_SCRIPTFUNC_NAMED( Script_PrecacheScriptSound, "PrecacheScriptSound", "" )    
-	// dota had a SetModel here too, but i dont think we need it
+	DEFINE_SCRIPTFUNC( SetModel, "Set a model for this entity" )
 	
 	DEFINE_SCRIPTFUNC_NAMED( ScriptInputKill, "Kill", "" )
 	DEFINE_SCRIPTFUNC( GetClassname, "" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetModelName, "GetModelName", "Returns the name of this entity's model" )
 	DEFINE_SCRIPTFUNC_NAMED( GetEntityNameAsCStr, "GetName", "" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptTakeDamage, "TakeDamage", "Takes damage (damage, damageType, attacker)" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptTakeDamageEx, "TakeDamageEx", "(hInflictor, hAttacker, hWeapon, vecDamageForce, vecDamagePosition, flDamage, nDamageType)" )
 	DEFINE_SCRIPTFUNC( GetPreTemplateName, "Get the entity name stripped of template unique decoration" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetEHandle, "GetEntityHandle", "Get the entity as an EHANDLE" )
 
@@ -2349,6 +2354,7 @@ BEGIN_ENT_SCRIPTDESC_ROOT( CBaseEntity, "Root class of all server-side entities"
 	DEFINE_SCRIPTFUNC_NAMED( ScriptSetOrigin, "SetOrigin", ""  )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetForward, "GetForwardVector", "Get the forward vector of the entity"  )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptSetForward, "SetForwardVector", "Set the orientation of the entity to have this forward vector"  )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetWorldSpaceCenter, "GetCenter", "Get world space center of object - absolute coords" )
 
 	// im not sure these do anything useful...
 	DEFINE_SCRIPTFUNC_NAMED( GetAbsVelocity, "GetVelocity", ""  )
@@ -2372,6 +2378,10 @@ BEGIN_ENT_SCRIPTDESC_ROOT( CBaseEntity, "Root class of all server-side entities"
 
 	DEFINE_SCRIPTFUNC_NAMED( GetAbsAngles, "GetAngles", "" )
 	DEFINE_SCRIPTFUNC_NAMED( SetAbsAngles, "SetAngles", "" )
+	DEFINE_SCRIPTFUNC( GetLocalOrigin, "" )
+	DEFINE_SCRIPTFUNC( GetLocalAngles, "" )
+	DEFINE_SCRIPTFUNC( SetLocalOrigin, "" )
+	DEFINE_SCRIPTFUNC( SetLocalAngles, "" )
 
 	DEFINE_SCRIPTFUNC_NAMED( AddContextForScript, "SetContext", "SetContext( name , value, duration ): store any key/value pair in this entity's dialog contexts. Value must be a string. Will last for duration (set 0 to mean 'forever')." )
 	DEFINE_SCRIPTFUNC_NAMED( AddContextForScriptNumeric, "SetContextNum", "SetContext( name , value, duration ): store any key/value pair in this entity's dialog contexts. Value must be a number (int or float). Will last for duration (set 0 to mean 'forever')." )
@@ -5496,6 +5506,28 @@ void CBaseEntity::PrecacheModelComponents( int nModelIndex )
 void CBaseEntity::ScriptPrecacheModel( const char *name )
 {
 	CBaseEntity::PrecacheModel( name );
+}
+
+const char *CBaseEntity::ScriptGetModelName( void ) const
+{
+	return ( GetModelName() != NULL_STRING ) ? STRING( GetModelName() ) : "";
+}
+
+void CBaseEntity::ScriptTakeDamage( float flDamage, int bitsDamageType, HSCRIPT hAttacker )
+{
+	CBaseEntity *pAttacker = ToEnt( hAttacker );
+	CTakeDamageInfo info( pAttacker ? pAttacker : this, pAttacker ? pAttacker : this, flDamage, bitsDamageType );
+	info.SetDamagePosition( WorldSpaceCenter() );
+	TakeDamage( info );
+}
+
+void CBaseEntity::ScriptTakeDamageEx( HSCRIPT hInflictor, HSCRIPT hAttacker, HSCRIPT hWeapon, Vector vecDamageForce, Vector vecDamagePosition, float flDamage, int bitsDamageType )
+{
+	CBaseEntity *pInflictor = ToEnt( hInflictor );
+	CBaseEntity *pAttacker = ToEnt( hAttacker );
+	CBaseEntity *pWeapon = ToEnt( hWeapon );
+	CTakeDamageInfo info( pInflictor, pAttacker, pWeapon, vecDamageForce, vecDamagePosition, flDamage, bitsDamageType );
+	TakeDamage( info );
 }
 			
 //-----------------------------------------------------------------------------

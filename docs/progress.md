@@ -2,25 +2,75 @@
 
 ## 当前状态
 
-截至 2026-12-12，已完成[第一阶段 1.2](roadmap.md) 的 Windows x64 编译和链接验收。Release 和 Debug 各通过 66 项离线测试。下一步验证 DX9 实际运行。命令见 [构建与测试](build.md)。
+截至 2026-12-13，已达到[1.3 最小运行基线](roadmap.md#13-运行基线)，下一项主线工作是[原生 DX11 后端接入](roadmap.md#实施顺序)。Release 已用官方资源重复完成酒店、街道双地图脚本检查并正常退出。原版行为、Mod 和真实联机仍需单独验收。现有命令见[构建与测试](build.md)。
 
 | 工作项 | 状态 | 证据或待解决问题 |
 | --- | --- | --- |
 | 技术选型与文档 | 已完成 | [技术路线](roadmap.md) |
-| 参考 Fork 调研 | 已完成静态检查 | [参考提交 24f6278](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a)，未独立复现构建 |
+| 参考 Fork 调研 | 已完成静态检查 | [WOA 24f6278](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a) 与 [Mac-Port f09f0c2](https://github.com/smounives/l4d2_mac-port/commit/f09f0c2bb764faf9fbd0f3baa508720c8812ed84)，未独立复现两个分支的构建 |
 | Xmake 与 tier0 | 已验证 | Windows x64、MSVC 19.52、C++23，Debug 和 Release 均生成 DLL 及导入库，均通过 7 个 tier0 用例 |
 | 基础库与第三方依赖 | 已接入 | 自编译 tier1 至 tier3、mathlib、vstdlib、gcsdk 和 bzip2。Steam API x64、D3DX9 和 JPEG 有独立检查。IVP 与 VPhysics 使用固定提交的外部源码 |
-| x64 DX9 客户端 | 两种配置已验证 | 每种配置自动装配 1 个 EXE 和 28 个 DLL，离线加载和接口查询通过 |
+| x64 DX9 客户端 | Release 和 Debug 各通过 69 项 | ServerBrowser 接口、原生 64 位脚本参数和同名 VPK 脚本读取均有 GTest 覆盖 |
+| 官方版本兼容性 | 首轮已接入 | Build 26770911，双地图运行结果及未覆盖项见[专项清单](official-compatibility.md) |
+| 运行基线 | 1.3 最小范围已通过 | 保留 DX9 双地图、截图、日志和退出码对照。测试工具按实际需要补充 |
 | Mod、性能与真实 Steam 联机 | 未验证 | 分开记录本地资源加载、Workshop、好友大厅及原版服务器结果 |
-| DX12 | 未开始 | 等待可复现的 DX9 运行基线 |
+| DX11 | 2.1 已规划，尚未实现 | 本机 Radeon RX 9070 GRE 已成功创建 D3D11 硬件设备。引擎尚未接入 |
+| PBR 与资源升级 | [v1 输入规范](pbr-materials.md)已定义 | 引擎渲染在 2.6 验证，独立转换工具留到稳定后评估，优先级低 |
 
 ## 下一步
 
-1. 进入 1.3，在独立运行目录配置原版资源路径，不覆盖 Steam 安装。验证无 Mod 时可进入 DX9 主菜单。
-2. 加载 `c1m1_hotel`，核对渲染、碰撞、音频、脚本、存档、换图和退出，记录警告与崩溃栈。
-3. 在 1.4 分别验证资源 Mod、Workshop、好友大厅和原版服务器互通。
+1. 实施 2.1。新增并装配 shaderapidx11，接通工厂接口、设备和首帧。游戏无参数默认启动 DX11，迁移期通过 `-shaderapi shaderapidx9.dll` 手动对照。
+2. 实施 2.2。用 UnlitGeneric 验证真实 VMT/VTF、FXC 编译的 SM5 变体、纹理上传和 D3D11 状态绑定，再扩展到界面与地图。
+3. [官方版本兼容性专项](official-compatibility.md)随相关改动推进。保留出生点和字符串表警告、存档、Workshop 和联机待办。等 DX11 能画同一场景后再做完整性能对照。
 
 ## 开发记录
+
+### 2026-12-13 · DX11 默认启动策略
+
+- **决定** 将无参数启动 DX11 纳入 2.1。迁移期保留现有手动选用 DX9 的入口，不做自动回退。2.5 评估发布包是否仍需 DX9。旧材质可由 DX11 绘制，材质回退不切换设备。
+- **核对** 用 `rg -n 'shaderapidx9|shaderapidx11' src/launcher/launcher.cpp src/materialsystem/cmaterialsystem.cpp src/materialsystem/xmake.lua scripts/runtime.lua` 核对默认值和装配。当前尚无 DX11 模块，实际启动仍为 DX9。仅更新规划和复测说明，检查文档链接及 `git diff --check -- docs`，未改启动代码或运行游戏。
+
+### 2026-12-13 · 确定 PBR 资源边界
+
+- **决策** 引擎只渲染成品资源。v1 在原 VMT 中显式声明增强字段，使用基础色、可选法线、ORM 或标量。所有旧资源推断和转换均在游戏外完成。2.6 用手工样例验收，工具列为[稳定后的低优先级待办](roadmap.md#稳定后的低优先级待办)。主线仍为 DX11 首帧。
+- **核对** 查看 `src/materialsystem/cmaterial.cpp` 的 Patch、参数和代理解析路径，检查文档相对链接和 `git diff --check -- agent.md docs`。本轮只定规范，未实现 PBR 或转换工具，未运行构建和游戏。
+
+### 2026-12-13 · 第二阶段改用原生 DX11
+
+- **决策** 本条取代此前 DX12 选型。保留 DX9 默认启动和回退，新增后端采用 D3D11、DXGI、SM5、FXC 和 DXBC。优先复用 Source 材质与状态接口，先跑通首帧和真实材质，再推进地图、PBR 和 SSGI。测试仍按改动范围执行。
+- **本机核对** 用 `Get-CimInstance Win32_VideoController` 确认 AMD Radeon RX 9070 GRE，驱动 32.0.31041.1004，系统另有虚拟显示适配器。使用 MSVC 临时探针（`cl /nologo /EHsc probe.cpp dxgi.lib d3d11.lib`）枚举 DXGI 硬件适配器，显式传入适配器调用 D3D11CreateDevice，依次请求 11_1、11_0。AMD 设备返回 S_OK 和 [11_1（0xb100）](https://learn.microsoft.com/en-us/windows/win32/api/d3dcommon/ne-d3dcommon-d3d_feature_level)。使用 Windows SDK 10.0.26100.0 的 x64 fxc.exe，分别以 `/T vs_5_0 /E VS` 和 `/T ps_5_0 /E PS` 编译最小着色器，两份产物均有 DXBC 文件头。探针仅在本机 build 目录，不是项目构建目标。
+- **范围** 已核对文档链接、选型引用和 `git diff --check -- agent.md docs`。本轮未更改引擎代码，未重跑全量 GTest，未验证游戏内 DX11 首帧、画质或性能。
+
+### 2026-12-13 · 调整 DX12 与测试优先级（渲染选型已更新）
+
+- **决策** 保留已有 1.3 双地图证据，将 1.4、1.5 和完整原版验收移出 DX12 启动条件。测试沿用 Xmake、GTest 和原生脚本，暂缓通用扫描、报告及自动转储工具。此前记录中的执行顺序以新版[技术路线](roadmap.md)为准。
+- **核对** 用 `rg -n 'shaderapi|SetShaderAPI|GetMaxDXSupportLevel' src/launcher/launcher.cpp src/materialsystem/cmaterialsystem.cpp src/materialsystem/shadersystem.cpp` 核对加载路径，并检查 Xmake 目标、运行目录装配和已有渲染测试。检查文档链接和 `git diff --check -- docs`。本次仅修改文档，未重跑构建或游戏，尚未验证 DX12 设备与旧材质的兼容性。
+
+### 2026-12-13 · 官方版本兼容性首轮
+
+- **来源与范围** 对比 WOA `1f95502`、Mac-Port `f09f0c2` 和本仓库 `78e3977`，详见[专项清单](official-compatibility.md)。12 个文件中的 270 项脚本注册名差异已补齐。按 Mac-Port 给地图配置文件名加引号，并修正出生点警告重复打印 Z 坐标的问题。未改变出生点判定、网络消息或存档字段宽度。
+- **修复** 接入 update 声音搜索路径，补齐脚本注册和按挂载顺序读取同名扩展脚本。修正 AI 失败文本和 VScript 整数在 x64 的截断问题。绳索材质在客户端关闭时释放，避免静态析构访问已关闭的材质系统。
+- **构建与回归** 两套 x64 配置分别运行 `xmake build -j 5` 和 `xmake test -v`，设置 `L4D2_CONTENT`，Debug 使用独立 `XMAKE_CONFIGDIR`。两种配置均通过 9 个测试程序、69 项 GTest，无跳过。首次 Debug 在打包时触发向量下标断言，已将 VPK 分块读写的临时数组改为按有效长度分配。另修正同目录有其他文件时的精确名称匹配，双 VPK 用例覆盖排在目标前面的文件和同前缀文件。
+- **运行** 在隔离目录按[双地图复测步骤](official-compatibility.md#独立目录双地图复测)执行 Release，使用 Steam Build 26770911 资源、原生 DX9、局域网回环及两个临时同名探针。酒店和街道均有 COMPAT_PASS，均依次执行 update 和 left4dead2 探针。截图可见酒店开场、街道 HUD 和队友轮廓。两条声音加载错误及 GetMapName 异常未复现，退出码 0。运行期间 Xmake 重新装配会因 EXE 占用失败，已在退出后独立重跑测试。
+- **限制** 仍有出生点和字符串表字典警告。没有逐个调用全部注册项，未实测已订阅 Mod、真实联机、存档恢复或原版画面对照。隔离模式不挂载 Workshop，不向公共服务器发起连接。
+
+### 2026-12-13 · clice 代码导航
+
+- **配置与验证** 按[构建与测试](build.md#clice-代码导航)运行 `pwsh -NoProfile -File scripts/update-clice.ps1`，生成 2,800 条 Release x64 编译命令。clice 1.2.0 的 `clice command src/engine/host.cpp` 读到 MSVC 和 C++23 参数。`clice inspect document-symbols` 对该文件、`src/game/client/c_rope.cpp` 和 `tests/runtime/runtime_tests.cpp` 均返回符号。
+- **限制与后续** clice 提示 3,089 个文件不是 UTF-8，保留原编码。未验证全库索引和编辑器交互，下一步可抽查旧文件中的跳转位置。运行基线计划不变。
+
+### 2026-12-12 · Mac-Port 与 Steam Build 26770911 对照
+
+- **来源** 检出 [Mac-Port f09f0c2](https://github.com/smounives/l4d2_mac-port/commit/f09f0c2bb764faf9fbd0f3baa508720c8812ed84)，在该检出运行 `git diff --shortstat c6e36f8 HEAD` 和文件级差异检查。相对共同基线改动 503 个文件。提交标题称同步到 Build 26770911。打包脚本依赖已有 Steam 安装，差异中没有 VPK、BSP 或 VCS，无法据此确认与官方游戏逻辑、联机协议完全一致。
+- **版本核对** 本机 `appmanifest_550.acf` 当前 BuildID 为 26770911，`steam.inf` 的 PatchVersion 为 2.2.4.3。清单更新时间晚于首次换图截图。用 `Get-FileHash` 核对本体、update 和三个 DLC 的 `pak01_dir.vpk`，五份索引均与独立目录一致。未比对所有分包和散装资源，保留 1.2 当时的构建号记录。
+- **可复用部分** 按 `src/game/server/vscript_server.cpp` 中直接注册的全局函数名去重，基线 57 个，本地工作区 58 个，Mac-Port 89 个。将差异作为 1.3.1 的候选清单，另查 NetProps、EntityOutputs、ResponseCriteria 和导航脚本绑定。1.3.2 可对照其截图和日志收集流程，1.4 可参考插件冲突提示。逐项验证脚本签名与实际行为，避免整体迁入 Metal、Havok 桥接和网络改动。
+- **未验证** 仅静态对照，未运行 macOS 构建、部署或测试脚本。该提交未修改 `c_rope.cpp`，未确认能解决本项目的退出崩溃和声音加载问题。
+
+### 2026-12-12 · 1.3 首次运行与路线细分
+
+- **规划** 首次运行发现静态链接和离线接口用例未覆盖的动态依赖。将 1.3 拆为依赖清单、自动化游戏测试、崩溃诊断、集中修复和原版对照五步。新增命令和耗时均为规划，本次文档调整仅检查链接与内容一致性。
+- **此前实测** 独立目录下使用 Release、原版资源和已登录的 Steam 客户端。首次启动因 `PlatformMenu.vdf` 指定的 `serverbrowser.dll` 缺失而停止。补建模块后，用 `-localbaseline -insecure -testscript baseline.txt` 在本地运行，`mat_info` 显示 `shaderapidx9.dll`。截图记录了启动警告、酒店场景及街道 HUD。尚未验证完整菜单交互和存档。
+- **待复测** `mapspawn.nuc` 调用的 `GetMapName` 已参考 WOA `24f6278` 补注册并编译，尚未复跑。另有声音加载失败。换图后执行 `disconnect`、`quit` 时出现 `0xc0000005`，该次构建的 `client.dll+0xDB997` 对应 `CRopeManager` 析构期间的材质访问，需用匹配符号和转储确认根因。
 
 ### 2026-12-12 · 1.2 全量构建与离线验证
 

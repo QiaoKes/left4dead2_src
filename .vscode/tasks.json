@@ -1,0 +1,12 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "clice: 刷新编译数据库",
+            "type": "process",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-File", "${workspaceFolder}/scripts/update-clice.ps1"],
+            "problemMatcher": []
+        }
+    ]
+}

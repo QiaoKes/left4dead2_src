@@ -125,12 +125,18 @@ protected:
         system->AddVPKFile(mounts.back().c_str(), order);
     }
 
-    void MakePack(const char* name, std::string payload)
+    void MakePack(const char* name, std::string payload, const char* file = "scripts/override.txt")
     {
         const auto path = (temporary / name).string();
         CPackedStore store(path.c_str(), system);
-        ASSERT_EQ(store.AddFile("scripts/override.txt", 1, 4, payload.data(),
+        ASSERT_EQ(store.AddFile(file, 1, 4, payload.data(),
                                 static_cast<uint32>(payload.size()), false), EPADD_NEWFILE);
+        if (std::string(file) == "scripts/vscripts/mapspawn_addon.nut") {
+            for (auto other : {"scripts/vscripts/aaa.nut", "scripts/vscripts/mapspawn_addon_extra.nut"}) {
+                ASSERT_EQ(store.AddFile(other, 1, 4, payload.data(),
+                                        static_cast<uint32>(payload.size()), false), EPADD_NEWFILE);
+            }
+        }
         store.Write();
     }
 
@@ -162,6 +168,21 @@ TEST_F(GameFiles, VpkPrioritySeekAndUnmount)
     EXPECT_EQ(Read("scripts/override.txt", 64), "base content");
     system->RemoveVPKFile(mounts[0].c_str());
     EXPECT_FALSE(system->FileExists("scripts/override.txt", "GAME"));
+}
+
+TEST_F(GameFiles, MapSpawnAddonsReadEachMountedCopyInOrder)
+{
+    constexpr auto script = "scripts/vscripts/mapspawn_addon.nut";
+    ASSERT_NO_FATAL_FAILURE(MakePack("base", "printl(1)", script));
+    ASSERT_NO_FATAL_FAILURE(MakePack("addon", "printl(2)", script));
+    Mount(temporary / "base");
+    Mount(temporary / "addon", PATH_ADD_TO_HEAD);
+    CUtlVector<CUtlString> paths;
+    system->FindFileAbsoluteList(paths, script, "GAME");
+    ASSERT_EQ(paths.Count(), 2);
+    EXPECT_EQ(Read(paths[0].Get(), 64), "printl(2)");
+    EXPECT_EQ(Read(paths[1].Get(), 64), "printl(1)");
+    EXPECT_EQ(Read(script, 64), "printl(2)");
 }
 
 TEST_F(GameFiles, InstalledHotelMapAndPackedModel)

@@ -57,7 +57,7 @@ end
 if has_config("game") then
     includes("src/bitmap", "src/vtf", "src/videocfg", "src/materialsystem", "src/studiorender")
     includes("src/vgui2/src", "src/vgui2/vgui_surfacelib", "src/vgui2/vgui_controls", "src/vgui2/matsys_controls")
-    includes("src/vguimatsurface", "src/inputsystem", "src/soundsystem", "src/gameui")
+    includes("src/vguimatsurface", "src/inputsystem", "src/soundsystem", "src/gameui", "src/serverbrowser")
     includes("src/launcher", "src/launcher_main", "src/unicode", "src/engine", "src/matchmaking")
     includes("src/gcsdk", "src/engine/voice_codecs/minimp3", "src/game/client", "src/game/server")
     includes("src/engine/voice_codecs/speex")

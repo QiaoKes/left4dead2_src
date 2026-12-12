@@ -3390,6 +3390,8 @@ void CL_ChangeCloudSettingsCvar( IConVar *var, const char *pOldValue, float flOl
 ConVar cl_cloud_settings( "cl_cloud_settings", "-1", FCVAR_HIDDEN, "Cloud enabled from (from HKCU\\Software\\Valve\\Steam\\Apps\\appid\\Cloud)", CL_ChangeCloudSettingsCvar );
 void CL_InitCloudSettingsCvar()
 {
+	if ( CommandLine()->FindParm( "-localbaseline" ) )
+		return;
 	if ( IsPC()	&& Steam3Client().SteamUtils() )
 	{
 		int iCloudSettings = -1;

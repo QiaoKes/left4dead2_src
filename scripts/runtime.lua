@@ -21,7 +21,7 @@ target("game_runtime")
              "shaderapidx9", "stdshader_dx9", "stdshader_dbg", "studiorender", "datacache",
              "vscript", "vgui2", "vguimatsurface", "gameui", "unicode", "soundsystem",
              "soundemittersystem", "vaudio_minimp3", "vaudio_speex", "scenefilecache",
-             "matchmaking", "client", "server", {inherit = false})
+             "matchmaking", "client", "server", "serverbrowser", {inherit = false})
     if os.isfile(path.join(os.projectdir(), "src/ivp/vendor/ivp/LICENSE")) then
         add_deps("vphysics", {inherit = false})
     else

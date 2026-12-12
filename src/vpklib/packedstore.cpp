@@ -309,7 +309,7 @@ CPackedStore::CPackedStore( char const *pFileBasename, IFileSystem *pFS, bool bO
 
 					// We'll allocate around half a meg of contiguous memory for the read. Any more and the SDK's VPK 
 					// utility has a higher chance of choking on low-end machines.
-					readBuffer.EnsureCapacity( 524288 );
+					readBuffer.SetCount( MIN( nRemainingSize, 524288 ) );
 
 					while ( nRemainingSize > 0 ) 
 					{
@@ -535,7 +535,7 @@ void CPackedStore::Write( void )
 		int nRemainingSize = m_EmbeddedChunkData.Count();
 		CUtlVector<uint8> writeBuffer;
 		
-		writeBuffer.EnsureCapacity( 524288 );
+		writeBuffer.SetCount( MIN( nRemainingSize, 524288 ) );
 		int nChunkOffset = 0;
 
 		while ( nRemainingSize > 0 )
@@ -1065,13 +1065,12 @@ int CPackedStore::GetFileAndDirLists( const char *pWildCard, CUtlStringList &out
 					V_FileBase( filesInDirectory[iFile], szFNameOutBase, sizeof( szFNameOutBase ) );
 					V_ExtractFileExtension( filesInDirectory[iFile], szFNameOutExt, sizeof( szFNameOutExt ) );
 
-					// Since we have a sorted list we can optimize using the return code of the compare
- 					if ( V_strnicmp( szWildCardBase, szFNameOutBase, V_strlen( szWildCardBase ) ) )
- 					{
- 						break;
- 					}
-
-					matches = ( !V_strlen( szWildCardExt ) || bNoExtWildcard ? 0 == V_strnicmp( szFNameOutExt, szWildCardExt, strlen( szWildCardExt ) ) : V_stristr( szFNameOutExt, szWildCardExt ) != NULL );
+					// Exact file searches must skip unrelated entries and reject prefix matches.
+					if ( bNoBaseWildcard && bNoExtWildcard )
+						matches = !V_stricmp( V_UnqualifiedFileName( pWildCard ), filesInDirectory[iFile] );
+					else
+						matches = !V_strnicmp( szWildCardBase, szFNameOutBase, V_strlen( szWildCardBase ) ) &&
+							( !*szWildCardExt || ( bNoExtWildcard ? !V_stricmp( szFNameOutExt, szWildCardExt ) : V_stristr( szFNameOutExt, szWildCardExt ) != NULL ) );
 				}
 
 				// Add the file to the output list

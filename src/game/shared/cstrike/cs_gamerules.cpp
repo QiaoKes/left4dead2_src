@@ -647,7 +647,7 @@ ConVar cl_autohelp(
 		if ( filesystem->FileExists( UTIL_VarArgs( "maps/cfg/%s.cfg", STRING(gpGlobals->mapname) ) ) )
 		{
 			// Execute a map specific cfg file - as in Day of Defeat
-			engine->ServerCommand( UTIL_VarArgs( "exec %s.cfg */maps\n", STRING(gpGlobals->mapname) ) );
+			engine->ServerCommand( UTIL_VarArgs( "exec \"%s.cfg\" */maps\n", STRING(gpGlobals->mapname) ) );
 		}
 
 #ifndef CLIENT_DLL
@@ -2414,7 +2414,7 @@ ConVar cl_autohelp(
 				else
 				{
 					Warning("Invalid terrorist spawnpoint at (%.1f,%.1f,%.1f)\n",
-						ent->GetAbsOrigin()[0],ent->GetAbsOrigin()[2],ent->GetAbsOrigin()[2] );
+						ent->GetAbsOrigin()[0],ent->GetAbsOrigin()[1],ent->GetAbsOrigin()[2] );
 				}
 			}
 
@@ -2427,7 +2427,7 @@ ConVar cl_autohelp(
 				else
 				{
 					Warning("Invalid counterterrorist spawnpoint at (%.1f,%.1f,%.1f)\n",
-						ent->GetAbsOrigin()[0],ent->GetAbsOrigin()[2],ent->GetAbsOrigin()[2] );
+						ent->GetAbsOrigin()[0],ent->GetAbsOrigin()[1],ent->GetAbsOrigin()[2] );
 				}
 			}
 

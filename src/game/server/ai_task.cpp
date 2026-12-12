@@ -46,14 +46,37 @@ const char * g_ppszTaskFailureText[] =
 	"Too frozen",									 // FAIL_FROZEN
 };
 
+// Keep save fields at 32 bits. Custom text is local to this server process.
+static CUtlVector<CUtlString> s_CustomTaskFailures;
+static CThreadFastMutex s_CustomTaskFailureMutex;
+
+int MakeFailCode( const char *pszGeneralError )
+{
+	if ( !pszGeneralError )
+		return FAIL_NO_TARGET;
+	AUTO_LOCK( s_CustomTaskFailureMutex );
+	for ( int i = 0; i < s_CustomTaskFailures.Count(); ++i )
+	{
+		if ( !V_strcmp( s_CustomTaskFailures[i], pszGeneralError ) )
+			return NUM_FAIL_CODES + i;
+	}
+	int idx = s_CustomTaskFailures.AddToTail( CUtlString( pszGeneralError ) );
+	return NUM_FAIL_CODES + idx;
+}
+
 const char *TaskFailureToString( AI_TaskFailureCode_t code )
 {
-	const char *pszResult;
-	if ( code < 0 || code >= NUM_FAIL_CODES )
-		pszResult = (const char *)code;
-	else
-		pszResult = g_ppszTaskFailureText[code];
-	return pszResult;
+	if ( code >= NUM_FAIL_CODES )
+	{
+		AUTO_LOCK( s_CustomTaskFailureMutex );
+		int idx = code - NUM_FAIL_CODES;
+		if ( idx >= 0 && idx < s_CustomTaskFailures.Count() )
+			return s_CustomTaskFailures[idx];
+		return "Unknown failure";
+	}
+	if ( code < 0 )
+		return "Unknown failure";
+	return g_ppszTaskFailureText[code];
 }
 
 #if !defined( TERROR )

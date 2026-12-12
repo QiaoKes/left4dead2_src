@@ -8,6 +8,7 @@
 #include "matchmaking/imatchframework.h"
 #include "tier2/tier2.h"
 #include "fmtstr.h"
+#include "tier0/icommandline.h"
 #include "cdll_int.h"
 
 #if !defined( NO_STEAM )
@@ -213,8 +214,10 @@ bool CWorkshop::Connect( CreateInterfaceFn factory )
 InitReturnVal_t CWorkshop::Init()
 {
 #if !defined( DEDICATED )
-	// Find what files we're subscribed to
-	QueryForSubscribedFiles();
+	if ( CommandLine()->FindParm( "-localbaseline" ) )
+		m_bSubscribedFileEnumerationCompleted = true;
+	else
+		QueryForSubscribedFiles();
 #endif // !DEDICATED
 		
 	return INIT_OK;
@@ -253,8 +256,10 @@ IWorkshopManager *CWorkshop::WorkshopManager( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: Update heartbeat for the Workshop
 //-----------------------------------------------------------------------------
-void CWorkshop::RunFrame( void ) 
-{ 
+void CWorkshop::RunFrame( void )
+{
+	if ( CommandLine()->FindParm( "-localbaseline" ) )
+		return;
 	if ( m_bSubscribedToMatchmakingEvents == false )
 	{
 		if ( g_pMatchFramework )

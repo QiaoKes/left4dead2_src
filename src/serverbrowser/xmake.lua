@@ -1,0 +1,11 @@
+target("serverbrowser")
+    set_kind("shared")
+    add_defines("VERSION_SAFE_STEAM_API_INTERFACES", "SERVERBROWSER_EXPORTS", "GAME_SRC",
+                "TERROR", "_USRDLL", "DLLNAME=serverbrowser")
+    add_deps("tier0", "tier1", "tier2", "tier3", "vstdlib", "vgui_controls", "mathlib", "dmxloader")
+    add_syslinks("advapi32", "wsock32", "ws2_32", "user32", "shell32", "gdi32", "ole32", "rpcrt4")
+    add_linkdirs("../lib/win64/lib")
+    add_links("steam_api64")
+    add_includedirs(".")
+    add_files("*.cpp|pch_serverbrowser.cpp", "../public/vgui_controls/vgui_controls.cpp")
+target_end()

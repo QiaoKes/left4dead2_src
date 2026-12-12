@@ -1672,6 +1672,8 @@ void CHLClient::Shutdown( void )
 	VGui_ClearVideoPanels();
 
 	C_BaseAnimating::ShutdownBoneSetupThreadPool();
+	extern void RopeManager_Shutdown();
+	RopeManager_Shutdown();
 	ClientWorldFactoryShutdown();
 
 	g_pGameSaveRestoreBlockSet->RemoveBlockHandler( GetViewEffectsRestoreBlockHandler() );
