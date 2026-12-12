@@ -9,7 +9,7 @@
 | 技术选型与文档 | 已完成 | [技术路线](roadmap.md) |
 | 参考 Fork 调研 | 已完成静态检查 | [参考提交 24f6278](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a)，未独立复现构建 |
 | Xmake 与 tier0 | 已验证 | Windows x64、MSVC 19.52、C++23，Debug 和 Release 均生成 DLL 及导入库，两个配置的 6 个 GTest 用例均通过 |
-| 后续依赖 | 部分完成 | `src/lib` 已切换至 QiaoKes 仓库并初始化，LFS 按需拉取。仍缺少 `src/ivp` 与 `src/vphysics` 实现目录 |
+| 后续依赖 | 部分完成 | Steam API x64、D3DX9 和 JPEG 的独立检查已通过。真实 Steam 会话、其他第三方依赖与物理实现仍待核实 |
 | x64 DX9 客户端 | 未构建 | 下一步接入 tier1，逐步验证基础库的链接与运行时兼容性 |
 | Mod、性能与真实 Steam 联机 | 未验证 | 分开记录本地资源加载、Workshop、好友大厅及原版服务器结果 |
 | DX12 | 未开始 | 等待可复现的 DX9 运行基线 |
@@ -18,8 +18,21 @@
 
 1. 对照原始 VPC 和参考 Fork 核对 tier1 依赖、编译宏和内存分配策略。
 2. 接入 tier1 的 Xmake 目标，验证与 tier0 导入库链接。使用现有 GTest 配置补充容器和跨模块内存测试。
+3. 同期核实物理实现来源和 Steam 接口版本。随后接入 vstdlib 和 mathlib，再通过 tier2、vpklib、filesystem_stdio 验证读取本地 VPK。
 
 ## 开发记录
+
+### 2026-12-12 · Windows x64 外部依赖
+
+- **变更** 依赖分支 `codex/win64-dependencies` 的 `f8485b4` 提供 Steam API 和 D3DX9 准备脚本。全新检出已通过脚本验证。主工程增加可选的 [GTest 检查](../tests/win64_sdk_tests.cpp)。
+- **验证** 见 [构建与测试](build.md)。开启 `--tests=y --sdk_checks=y` 后，Debug 和 Release 均通过 6 个 tier0 用例与 3 个 SDK 用例。`dumpbin /imports` 确认测试程序导入 `steam_api64.dll` 和 `d3dx9_43.dll`。未验证 Steam 登录、服务器、Workshop 或游戏画面。
+- **剩余依赖** `dumpbin /headers` 确认旧 jpeglib、D3DX9、fileextd、mss32 和 binkw32 库是 x86。后续核对 fileextd 的系统 SDK 替代方案、Miles 和 Bink 的实际需求。Protobuf 需匹配生成代码与运行库版本，先核实哪些客户端目标需要它。IVP 和 VPhysics 仍缺实现。
+
+### 2026-12-12 · 1.2 客户端编译范围初查
+
+- **规模** 静态统计参考分支 `24f6278` 的 `src/**/CMakeLists.txt`，排除专服启动目标、空渲染后端及 ARM64 专用 minimp3，计 56 个库或程序定义。包含 Steam 占位库、protoc 和嵌套 Shader 目标。该数量只用于估算范围，尚未核实最小链接闭包。
+- **基础库** 对照参考分支的 `src/tier1/CMakeLists.txt`，Windows 清单有 37 个 C++ 源文件，依赖 tier0 和 Rpcrt4。优先验证容器的 64 位元素对齐、符号表与位流兼容性。
+- **依赖检查** 执行 `git -C src/lib lfs pull --include="public/steam_api.lib"` 后，用 `dumpbin /headers src/lib/public/steam_api.lib` 确认机器类型为 `14C (x86)`。参考工程使用 `NO_STEAM` 和 `stub_steam`，无法证明真实 Steam x64 可链接或联机。
 
 ### 2026-12-12 · 统一仓库地址
 

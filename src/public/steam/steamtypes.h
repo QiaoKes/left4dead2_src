@@ -22,7 +22,7 @@ typedef unsigned char uint8;
 	#define POSIX 1
 #endif
 
-#if defined(__x86_64__) || defined(_WIN64)
+#if !defined(X64BITS) && (defined(__x86_64__) || defined(_WIN64))
 #define X64BITS
 #endif
 

@@ -27,6 +27,12 @@ option("tests")
     set_description("Build GoogleTest suites")
 option_end()
 
+option("sdk_checks")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Test optional Windows x64 SDK dependencies (requires --tests=y)")
+option_end()
+
 if has_config("tests") then
     includes("tests")
 end

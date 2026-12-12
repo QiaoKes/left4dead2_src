@@ -27,14 +27,32 @@ xmake -v tier0
 
 ```powershell
 git submodule sync -- src/lib
-git submodule update --init -- src/lib
-git -C src/lib lfs pull --include=".gitattributes,public/tier0.lib"
-git -C src/lib lfs ls-files
+$oldSkip = $env:GIT_LFS_SKIP_SMUDGE
+try {
+    $env:GIT_LFS_SKIP_SMUDGE = '1'
+    git submodule update --init -- src/lib
+} finally {
+    $env:GIT_LFS_SKIP_SMUDGE = $oldSkip
+}
+.\src\lib\prepare-win64.ps1
 ```
 
-提交 `3bd9912` 把 `.gitattributes` 本身存成了 LFS 指针，初次检出可能提示属性名无效。先还原它，再按需拉取所需的库。`lfs ls-files` 中的 `*` 表示本地已有内容，`-` 表示仍为指针。需要全部平台的二进制时再运行 `git -C src/lib lfs pull`。
+依赖提交 [f8485b4](https://github.com/QiaoKes/left4dead2_libs/commit/f8485b44883de49591bd2d0a166f8bb66efc3d35) 将 `.gitattributes` 恢复为普通文本。以上命令跳过历史 LFS 库，可按需运行 `git -C src/lib lfs pull --include="public/steam_api.lib"` 取回旧 x86 导入库。
 
 已抽查 `src/lib/public/tier0.lib` 为 x86。x64 工程使用 Xmake 的 `add_deps("tier0")` 链接本次生成的导入库，不将整个预编译目录加入搜索路径。接入其他模块时先核对每个库的目标架构。
+
+### 可选的 x64 SDK 检查
+
+准备脚本从 Valve Source SDK 2013 和 Microsoft.DXSDK.D3DX 获取固定版本文件，校验 SHA-256，输出到 `src/lib/win64/`。其中 `lib/` 用于链接，`bin/` 存放运行库，`licenses/` 保留许可说明。先完成准备步骤再运行以下命令。
+
+```powershell
+xmake f -c -y -p windows -a x64 -m release --tests=y --sdk_checks=y
+xmake build
+xmake test
+xmake run win64_sdk_tests
+```
+
+测试使用项目的 Steam 头文件和 `VERSION_SAFE_STEAM_API_INTERFACES`，验证客户端和服务端初始化入口、上下文所需符号能链接并加载，不调用 Steam 初始化。旧库与新库的导出集合不同，客户端仍需核对接口版本。另两个用例检查 D3DX9 版本及 JPEG 解压结构体兼容性。JPEG 使用 Xrepo 的 libjpeg-turbo 3.1.4.1（JPEG 6 ABI），与引擎的 `JPEG_LIB_VERSION=62` 对齐。
 
 ## GoogleTest
 
