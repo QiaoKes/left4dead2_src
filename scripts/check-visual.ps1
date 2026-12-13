@@ -138,7 +138,7 @@ if ($Scene -eq 'smaa_motion') {
     $angles=@(90) + @(91..102) + @(101..90) + @(90,90,90)
     $sweep=foreach ($i in 1..24) {
         $frame=$i.ToString('D2')
-        "setang_exact -10 $($angles[$i]) 0`nTest_RunFrame`nTest_RunFrame`ngetpos`njpeg hedge_turn_$frame 100`nTest_RunFrame"
+        "setang_exact -10 $($angles[$i]) 0`nTest_Wait 0.15`ngetpos`njpeg hedge_turn_$frame 100`nTest_RunFrame"
     }
     $source=$source.Replace('// SWEEP',($sweep -join "`n"))
 }
