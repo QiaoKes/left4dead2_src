@@ -1,6 +1,6 @@
 # DX11 光照性能目标与采样方案
 
-本方案服务于[技术路线](roadmap.md#性能测量与预算)的 2.5～3.8。先测旧材质，再逐项开启光照效果。验收时保留 PC 原有的 300 FPS 上限，游戏默认设置和玩家配置保持不变。
+**本方案留给[第五阶段](roadmap.md#第五阶段--最终性能优化与本地验收)执行。** 2.5 已接入基本诊断。当前以可玩场景和画面覆盖为主，日常不跑基准。只有崩溃、内存无界增长或严重停顿才做针对性短检查。最终保留 PC 原有的 300 FPS 上限。
 
 ## 参考机与目标
 
@@ -8,12 +8,12 @@
 
 以下均为**优化目标**。已有前台样本见[第二阶段验收记录](dx11-acceptance.md)，重复长测已后移。表内 FPS 按应用提交帧计算。优先改善开着实时光照时的慢帧，尤其是本地主机同时模拟尸潮的情况。
 
-| DX11 档位 | 固定开启的效果 | 普通路线平均 FPS | 平均帧间隔预算 | 普通 1% Low | 本地尸潮 1% Low |
+| DX11 开发对照 | 固定开启的效果 | 普通路线平均 FPS | 平均帧间隔预算 | 普通 1% Low | 本地尸潮 1% Low |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 原版光照 | 原版材质、烘焙光照、原有动态光和阴影 | 290～300 | ≤ 3.45 ms | 240 | 180 |
-| PBR | 上述场景使用指定 PBR 材质包和 IBL | 280 | ≤ 3.57 ms | 210 | 165 |
-| **实时 GI** | **PBR、IBL、GTAO、半分辨率 SSGI** | **240** | **≤ 4.17 ms** | **180** | **144** |
-| 增强反射 | 在实时 GI 档上提高 SSGI 采样质量并加 SSR | 180 | ≤ 5.56 ms | 144 | 120 |
+| 0 旧光照 | 原版材质、烘焙光照、原有动态光和阴影 | 290～300 | ≤ 3.45 ms | 240 | 180 |
+| 1 PBR | 上述场景使用指定 PBR 材质包和 IBL | 280 | ≤ 3.57 ms | 210 | 165 |
+| **2 屏幕空间 GI** | **PBR、IBL、GTAO、半分辨率 SSGI** | **240** | **≤ 4.17 ms** | **180** | **144** |
+| 3 增强反射 | 在实时 GI 档上提高 SSGI 采样质量并加 SSR | 180 | ≤ 5.56 ms | 144 | 120 |
 
 - **先确认效果真的开启。** 同一场景保持镜头、阴影、纹理、动态光源和感染者负载一致。记录材质包版本、PBR 实际绘制数量或覆盖率、GI 内部分辨率、采样数、历史有效性和反射路径。2.6 的单道具样例只能验证功能。缺少代表性覆盖、材质回退或关掉某项效果时，不计作对应档位通过。
 - **从慢帧倒推工作量。** 实时 GI 档普通路线最慢 1% 的帧平均要控制在 5.56 ms 内，尸潮为 6.94 ms。若旧材质下尸潮已经超出这个时间，优先调查基础路径和模拟。不要用降低感染者数量或放慢游戏 tick 达标。
@@ -24,9 +24,9 @@
 
 ### 四档复现
 
-`-dx11quality 0` 为默认兼容档，`1` 开启 PBR 与 IBL，`2` 加 GTAO 和 6 样本 SSGI，`3` 使用 12 样本 SSGI 并开启 SSR。各档均使用原生分辨率主画面。`-dx11pbr`、`-dx11ibl`、`-dx11gtao`、`-dx11ssgi`、`-dx11ssr` 各接 `0` 或 `1` 覆盖档位，重启生效。SSR 依赖 IBL，IBL 依赖增强材质。可在 0 档单开 AO 或 GI。只在诊断时用 `-dx11scene 11` 至 `14` 依次显示环境可见度、间接光放大 16 倍、反射置信度和反射颜色。
+当前代码未传参数时使用 `-dx11quality 0`，用于 DX11 旧光照对照。四个数字组合仅供开发复现，不要求玩家选择兼容档。`1` 开启 PBR 与 IBL，`2` 加 GTAO 和 6 样本 SSGI，`3` 使用 12 样本 SSGI 并开启 SSR。各档均使用原生分辨率主画面。`-dx11pbr`、`-dx11ibl`、`-dx11gtao`、`-dx11ssgi`、`-dx11ssr` 各接 `0` 或 `1` 覆盖档位，重启生效。SSR 依赖 IBL，IBL 依赖增强材质。可在 0 档单开 AO 或 GI。只在诊断时用 `-dx11scene 11` 至 `14` 依次显示环境可见度、间接光放大 16 倍、反射置信度和反射颜色。
 
-在仓库根目录用 PowerShell 7 生成测试 VPK，并采集一轮详细计时。
+以下命令用于复现历史样例。3.7 与 4.5 冻结后，按固定版本分别记录原版、自制基础色对照、自制 PBR 成品和叠加玩家 Mod 的结果。注明实际启用的资源、分辨率和覆盖范围，历史试验包不能代替最终资源。
 
 ```powershell
 ./tests/runtime/new-pbr-fixtures.ps1 -Variants coverage,gray
@@ -67,9 +67,9 @@ pwsh -NoProfile -File scripts/measure-perf.ps1 -Scene roof -AllowBackgroundDiagn
 | 慢在模拟、动画还是绘制提交 | [Source VProf](../src/engine/vprof_engine.cpp) 先看已有分组，再用 [WPR](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/wpr-command-line-options) 录制和 [WPA](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/cpu-analysis) 解析 CPU 调用栈与调度 | 复现回退、尸潮或周期性卡顿时短录 |
 | 阴影、GI、反射各花多久 | [DX11 时间戳查询](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/ne-d3d11-d3d11_query) 配合固定镜头开关差分 | 2.5 建立计时，2.6～2.7 逐项接入 |
 | 是否画错、重复绘制或绑定错误 | [RenderDoc](https://github.com/baldurk/renderdoc) 检查自编译 DX11 客户端的单帧、资源、状态与着色器 | 仅在隔离场景抓帧，抓帧轮次不用于帧率验收 |
-| 哪个并行任务让主线程等了很久 | 先看 WPA。跨线程依赖仍无法解释时，再评估 [Tracy](https://github.com/wolfpld/tracy) 的任务、锁和 DX11 时间线 | 3.3 按需试点，保持可关闭，不随游戏强制分发 |
+| 哪个并行任务让主线程等了很久 | 先看 WPA。跨线程依赖仍无法解释时，再评估 [Tracy](https://github.com/wolfpld/tracy) 的任务、锁和 DX11 时间线 | 5.3 按需试点，保持可关闭，不随游戏强制分发 |
 
-日常只开 PresentMon。详细采样和最终成绩分轮获取，先测同场景开关采样后的波动。首轮不另建性能服务、常驻覆盖层或独立测试框架。沿用 Xmake、现有 GTest 和 Source `-testscript`。
+画质开发不要求开启 PresentMon。进入性能阶段后，基准轮只开 PresentMon。详细采样和最终成绩分轮获取，先测同场景开关采样后的波动。首轮不另建性能服务、常驻覆盖层或独立测试框架。沿用 Xmake、现有 GTest 和 Source `-testscript`。
 
 ## 可复现的采样流程
 
@@ -81,16 +81,16 @@ pwsh -NoProfile -File scripts/measure-perf.ps1 -Scene roof -AllowBackgroundDiagn
 | 本地尸潮 | 固定战役位置、难度、队伍、触发方式、持续时间和观察视角。记录存活感染者数量分布、实体数和模拟 tick。负载差异明显时分组重测 | 1% Low、服务端 tick 长尾、主线程等待、蒙皮与阴影 |
 | 特效密集 | 同一段火焰、烟雾和动态光事件，另用沼泽查水面与反射 | 透明绘制、过度绘制、场景拷贝和 GPU 峰值 |
 | 大量 Mod | 固定包版本、数量和挂载顺序，用无包、常用组合及大量包分别对照 | 冷启动、预热、换图、首见卡顿、内存和显存峰值 |
-| 联机 | 区分单机、本地主机、连接远程服务器。第四阶段用真实 Steam 合作场景复核 | 分开报告本地帧时间、服务端 tick 和网络波动。远程服务端耗时没有数据就留空 |
+| 联机 | 区分单机、本地主机、连接指定自建非 VAC 服。第四阶段验证真实联机，第五阶段仅复核已通过的环境 | 分开报告本地帧时间、服务端 tick 和网络波动。远程服务端耗时没有数据就留空 |
 
-2.5 先做普通路线和本地尸潮，后续按改动增加场景。[现有脚本](../tests/runtime/rendercompare.txt)包含启动、等待、截图和换图，适合[画面对照](build.md#固定视角画面对照)。复用镜头和检查点，另设稳定采样段。回放可以测渲染，验证 Director、导航和物理时需要真实本地模拟。`-localbaseline` 跳过常规插件扫描，不能用来证明 Workshop 性能。
+2.5 已建立普通路线和本地尸潮样例。第五阶段补充冻结资产和代表性负载。[现有脚本](../tests/runtime/rendercompare.txt)包含启动、等待、截图和换图，适合[画面对照](build.md#固定视角画面对照)。复用镜头和检查点，另设稳定采样段。回放可以测渲染，验证 Director、导航和物理时需要真实本地模拟。`-localbaseline` 跳过常规插件扫描，不能用来证明 Workshop 性能。
 
 ### 固定运行条件
 
 1. 使用隔离运行目录和明确的 Release 构建。记录提交、工作区改动、资源 Build、CPU、GPU、驱动、窗口大小、刷新率、垂直同步、驱动限帧、画质和 Mod 清单。保持游戏窗口前台。
 2. 光照吞吐对照使用 `-windowed -noborder -w 2560 -h 1440 -mat_vsync 0`。保持 [PC 默认限帧](../src/engine/sys_engine.cpp)，进图后只查询 `fps_max`。本地[开图](../src/engine/sv_main.cpp)会恢复默认值。核对实际交换链尺寸、日志 `vsync 0` 和 Present 模式。用玩家正常同步配置另测 144 Hz 显示体验，两组结果分开。
 3. 性能运行使用默认材质队列设置，记录配置值及实际线程模式。[画面对照命令](build.md#固定视角画面对照)强制 `mat_queue_mode 0`，且该变量可存档。使用独立配置或确认测试目录未沿用该值。不能仅凭 `-1` 判断实际启用了多线程。
-4. 仅测稳定游玩时先预热约 30 秒，确认地图就绪后再取连续 60 秒。普通开发先测受影响场景一次，出现差异或做里程碑对照时按 A/B、B/A、A/B 交替跑三对。比较各轮中位数并附范围。变化落在重复运行波动内时不下结论。保留真实游玩卡顿，启动、换图、失焦和抓图分开记录。
+4. 仅测稳定游玩时先预热约 30 秒，确认地图就绪后再取连续 60 秒。性能优化期先测受影响场景一次，出现差异或做里程碑对照时按 A/B、B/A、A/B 交替跑三对。比较各轮中位数并附范围。变化落在重复运行波动内时不下结论。保留真实游玩卡顿，启动、换图、失焦和抓图分开记录。
 
 ### PresentMon 采集示例
 
@@ -135,6 +135,37 @@ Import-Csv -LiteralPath $csv | Group-Object ProcessID,SwapChainAddress | Select-
 
 ## 自动化交付边界
 
-2.5 计划在现有 PowerShell 和 `-testscript` 上增加一个薄封装，负责选场景、记录进程与时间窗口、调用 PresentMon、汇总 CSV 和比较两次结果。保留游戏检查点和退出码。引擎新增标记使用帧号、模拟 tick、场景名与高精度时间，便于跨工具匹配。采集失败、效果未生效和性能未达目标分别记录。
+2.5 已通过 [measure-perf.ps1](../scripts/measure-perf.ps1) 和 [report-quality.ps1](../scripts/report-quality.ps1) 复用 `-testscript`，负责选场景、记录进程与时间窗口、调用 PresentMon、汇总 CSV 和比较结果。保留游戏检查点和退出码。引擎新增标记使用帧号、模拟 tick、场景名与高精度时间，便于跨工具匹配。采集失败、效果未生效和性能未达目标分别记录。
 
 原始 CSV、ETL、抓帧、符号和配置保存在 `build/perf/` 或本机符号目录。提交到 `docs/` 的摘要只写构建、场景、设置、样本量、各档结果、瓶颈证据和下一项改动。新增计算逻辑复用已有测试体系，普通构建和游戏运行不依赖这些分析工具。
+
+## RenderDoc 单帧检查
+
+在隔离的本地客户端使用官方 Windows x64 便携包。普通构建的 `renderdoc_sdk` 为空，不包含抓帧接口。诊断构建只查询启动器已加载的模块，不复制 DLL 到游戏目录。使用 `-localbaseline -insecure -dx11capture N`，在第 N 次主视图合成之后请求捕获下一帧。选择 2 或 3 档，或主动开启一项屏幕空间效果。场景尺寸变化会重置合成计数，只发起一次抓帧请求。
+
+以下命令在仓库根目录运行，要求已按[构建与测试](build.md)装配隔离客户端，已生成覆盖包。抓帧和回放均不能计入性能对照。使用未占用的测试脚本名，保留已有文件。
+
+```powershell
+$sdk = (Resolve-Path build/tools/renderdoc/RenderDoc_1.47_64).Path
+$stage = (Resolve-Path build/windows/x64/release/game).Path
+$pack = (Resolve-Path build/perf/fixtures/pbr-coverage).Path + '\pak01'
+$out = (New-Item -ItemType Directory "build/perf/rdoc-$(Get-Date -Format yyyyMMdd-HHmmss)").FullName
+xmake f -m release --game=y --tests=y --sdk_checks=y --perf_background=y "--renderdoc_sdk=$sdk"
+xmake build --shallow shaderapidx11
+Copy-Item build/windows/x64/release/shaderapidx11.dll "$stage/bin" -Force
+$name = "rdoc_$([guid]::NewGuid().ToString('N')).txt"
+$file = "$stage/left4dead2/testscripts/$name"
+Copy-Item tests/runtime/smoke_fire.txt $file
+try {
+    & "$sdk/renderdoccmd.exe" capture -w -d $stage -c "$out/frame" "$stage/left4dead2.exe" -game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $name -condebug -perfbackground -dx11stats -dx11quality 3 -dx11capture 1200 -vpk $pack +sv_lan 1
+    $capture = (Get-ChildItem $out -Filter '*.rdc' -File | Select-Object -First 1).FullName
+    if (!$capture) { throw 'No capture was saved' }
+    & "$sdk/renderdoccmd.exe" thumb -o "$out/thumb.png" $capture
+    & "$sdk/renderdoccmd.exe" replay -l 1 $capture
+} finally {
+    Remove-Item -LiteralPath $file
+    xmake f --renderdoc_sdk=
+    xmake build --shallow shaderapidx11
+    if (!$LASTEXITCODE) { Copy-Item build/windows/x64/release/shaderapidx11.dll "$stage/bin" -Force }
+}
+```

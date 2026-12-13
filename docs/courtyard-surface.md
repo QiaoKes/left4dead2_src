@@ -1,0 +1,162 @@
+# 庭院完整材质样板
+
+本页规定其他**单层不透明世界表面**复用的制作与验收流程。材质参数、探针和分辨率须按现场决定。当前版本用于技术对照，是否可交付见[当前状态](progress.md#当前状态)。
+
+## 从原版到完整表面
+
+1. **确定原版下限。** 固定地图、表面、世界尺度、贴花和受光条件，取无遮挡的普通、近景、斜视和手电切换画面。记录原始 VMT、VTF、Patch、压缩和 mip 的来源及摘要。来源已被换肤覆盖时保留玩家选择，显式试包不承担通用匹配。
+2. **单独试主色。** 按[分档](visual-upgrade.md#高清资源选材)选尺寸，检查板缝、裂纹、色调和重复周期。庭院同名 VTF 从 512² 变 2048² 时，用 UV 缩放 4 恢复原尺度。独立 DDS 保留原版 VTF 映射尺寸，沿用原 UV，不能再乘 4。保留原版 512 及以下 mip 的版本与全链重算分开检验。必须记录引擎实际驻留的顶级尺寸。
+3. **只增加 Detail。** 在相同主色上叠加围绕 0.5 的线性细节数据。庭院用 1K、mode 0、scale 1、factor 0.72。高频来自同一贴图与邻域均值的差，在 512 级改用对应原版纹理。检查中距离颗粒是否自然，单独排查过锐、摩尔纹和跨级突变。木纹和砖缝需要重新确定尺度与方向。
+4. **再加材质响应。** [离线脚本](../scripts/ai-floor-surface.cjs)从局部明暗估计相对高度并计算切线法线，另写线性 ORM，R 为遮蔽、G 为粗糙度、B 为金属度。混凝土金属度为零，粗糙度限制在 0.56～0.88。颜色无法唯一确定高度或粗糙度，需用侧光检查污迹是否被错误凸起，必要时手工遮罩。局部探针只适用于当前场景。无高度位移。切换手电检查光斑、接缝和反射，缺少变化时可用常量。
+5. **决定是否推广。** 按[画质下限](visual-upgrade.md#庭院画质基线)逐镜头筛查。正常曝光和常用 mip 下，普通距离必须看得出有益变化。用相同路径检查移动中的稳定性，再盲评并验证重载、换图及卸包恢复。若有遮挡必须重拍。只有这些都通过，才冻结该材质的参数。法线和 ORM 的单独贡献需要额外关闭相应通道验证。双层地形、SSBump、透明与角色另做样板。
+
+## 隔离复现
+
+本节复现现有 VMT/VTF 试包。独立包按[相同镜头](visual-upgrade.md#同镜头对照)检查独立 DDS 包，复用本页的验收条件。两种输入分组挂载，避免同名覆盖干扰。
+
+先按[AI 制作流程](visual-upgrade.md#原版贴图的离线-ai-增强)准备 slabs-2k。以下以首次导出为例，重试换新名称。所有组使用同一构建与 3 档，未改默认配置。
+
+~~~powershell
+node scripts/ai-floor-surface.cjs slabs-2k pilot-v1
+$run='build/perf/ai-floor-surface/pilot-v1'
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -ReferenceRoot build/perf/ai-floor-export/slabs-2k/mount -Surface base
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -ReferenceRoot "$run/detail/mount" -Surface detail
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -ReferenceRoot "$run/full/mount" -Surface full
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -CourtyardMotion
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -CourtyardMotion -ReferenceRoot "$run/full/mount" -Surface full
+./scripts/measure-courtyard.ps1 0553645e83 de305e6a1c
+node scripts/compare-surface.cjs 0553645e83 329b842c58 ac679e431d de305e6a1c 869fb9dff2 60c8b3af76
+~~~
+
+最后两行替换为本机证据 ID。[对照页生成器](../scripts/compare-surface.cjs)按上面六组顺序接收 ID，写入 build/perf/courtyard-surface.html。固定曝光四组强制主色顶级，普通与切换后的手电初始状态需看图确认。移动两组取消强制顶级和固定曝光，沿 32 个位置逐步接近，保留实测位姿。插值有差异，只看变化趋势，不能当作同帧像素差或真实帧率录像。
+
+## 独立 DDS 对照
+
+先确认隔离目录的原版依赖与 pilot-v1 一致。制作端 Python 需 Pillow 和 ispc_texcomp 1.0.1。已有 sample-v1 可直接核验 encode.json 和五个文件，再从打包开始。每次新建输出换一个名称。所有命令在仓库根运行，先结束构建，再逐次运行游戏。
+
+~~~powershell
+python scripts/courtyard-dds.py pilot-v1 sample-v1
+node scripts/courtyard-pack.cjs sample-v1 compare-v1
+$packs='build/perf/courtyard-packs/compare-v1'
+$vtf='build/perf/ai-floor-surface/pilot-v1/full/mount'
+./scripts/check-visual.ps1 -Scene pbr_world
+./scripts/check-visual.ps1 -Scene pbr_world -ReferenceRoot $vtf -Surface full
+./scripts/check-visual.ps1 -Scene pbr_world -PbrPackRoot "$packs/orm" -DdsExpected orm
+./scripts/check-visual.ps1 -Scene pbr_world -PbrPackRoot "$packs/bc4" -DdsExpected roughness
+./scripts/check-visual.ps1 -Scene pbr_world -CourtyardMotion
+./scripts/check-visual.ps1 -Scene pbr_world -CourtyardMotion -PbrPackRoot "$packs/bc4" -DdsExpected roughness
+node scripts/compare-surface.cjs --dds 9d0ff7a014 6c3724323f 0c8ae4d2ec 7f3c9bf613 e271163b4b 0fc0f10ce0
+./scripts/measure-courtyard.ps1 9d0ff7a014 7f3c9bf613
+./scripts/measure-courtyard.ps1 e271163b4b 0fc0f10ce0 -Motion
+~~~
+
+六组 ID 按上面命令的顺序替换。可再用 bc4-half 目录代替 bc4 拍一组固定对照，作为第七个 ID 传给对照页生成器。对照页为 build/perf/courtyard-dds.html，支持分屏和逐帧查看。固定镜头要求普通与近景位置和角度误差各不超过 0.01，建议同时检查重载、手电切换和室内镜头。移动报告保留每帧位姿、固定屏幕区域的均值和邻差。移动时地面采样点、曝光与插值均会变化，不能把单帧邻差或两帧之差直接当作闪烁量。只对比无遮挡的区域。
+
+### 分开检查主色最高级与 Detail
+
+在 2K 主色上只移除最高一级 BC7 数据块，更新 DDS 的宽高、线性大小和级数，得到 1K 对照。保留 1K 到 1×1 的每个压缩块，法线、粗糙度和探针不变。两个尺寸各测无 Detail 和 0.36，前者省略 Detail 贴图与参数。原版单独运行。以下命令使用 PowerShell 7，重试时给打包和盲评输出换新名称。
+
+~~~powershell
+node --test tests/runtime/courtyard-pack.test.cjs tests/runtime/import-pbr.test.cjs
+node scripts/courtyard-pack.cjs sample-v1 isolate-v1
+$packs='build/perf/courtyard-packs/isolate-v1'
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3
+foreach ($v in '2k-plain','1k-plain','bc4-half','1k-half') {
+    ./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -PbrPackRoot "$packs/$v" -DdsExpected roughness
+}
+./scripts/blind-courtyard.ps1 -Run detail01 -Stock 03859e5b52 -Candidate a038b3d2e5,2d357b355b,d7fee6adce,6038049150
+./scripts/blind-courtyard.ps1 -Run motion01 -Stock e271163b4b -Candidate 0fc0f10ce0 -Motion
+~~~
+
+[匿名对照脚本](../scripts/blind-courtyard.ps1)接收本机同构建截图编号。最后一行示范较早的一对运动证据，两项需一起替换。脚本复用 [measure-courtyard.ps1](../scripts/measure-courtyard.ps1) 核对模块、机位、曝光模式和启动参数，在 build/perf/blind-运行名/ 下按随机顺序写出原尺寸局部图。各图从上到下为 A、B、C 等，行顺序在同一次运行中不变。floor 左右为手电切换前后，close 和 reload 另图。运动每页从左到右四帧，取 (600,390) 284×180。先记录观察和排序，再查看 key.json 与数值。检查完整原图、遮挡及日志中的命中情况，不能只看裁切区域。
+
+2026-12-13 的固定曝光对照采用同一隔离 Release 构建，shaderapidx11.dll 的 SHA-256 前缀为 0F7028B3。原版 03859e5b52 作分母。表中每格依次为 [delta1 和 delta4 的比值](visual-upgrade.md#庭院画质基线)。
+
+| 主色与 Detail | 实机编号 | 普通 | 近景 | 切换手电后 |
+| --- | --- | --- | --- | --- |
+| 1K，无 | 2d357b355b | 0.952 / 0.951 | 1.358 / 1.096 | 0.956 / 0.954 |
+| 2K，无 | a038b3d2e5 | 0.952 / 0.951 | 2.601 / 1.564 | 0.955 / 0.953 |
+| 1K，0.36 | 6038049150 | 1.155 / 1.116 | 1.544 / 1.254 | 1.158 / 1.119 |
+| 2K，0.36 | d7fee6adce | 1.155 / 1.116 | 2.723 / 1.708 | 1.158 / 1.119 |
+
+五组随机排序后，普通、近景、手电和重载综合首选 D，揭盲为 **2K、Detail 0.36**。普通视角两档的主要差别来自 Detail。近景去掉 Detail 后 2K 的两项邻差仍触发复核。观察到 2K 保留了小骨料轮廓，1K 边缘偏软，原版近景有明显方块。较早同构建的 9d0ff7a014、7f3c9bf613、4b39e2188f 单独隐藏标签复评，0.72 的细颗粒比 0.36 密，普通视角略有砂噪感。只据此选下一轮候选，保留近景预警。
+
+另查 5efbee6d86 的 2K、0.36 自然曝光移动序列，32 个采样位置的裂纹、板缝和骨料随接近逐渐放大，未看到明显跳变。该次没有同构建原版运动组，实测俯角有六对相邻帧重复。运动报告的 PitchStep 为相邻采样的实测俯角差，PitchError 为相对脚本目标（37 度加帧号）的偏差。遇到停顿、跨步时先核对机位，再判断纹理变化。旧组 e271163b4b 与 0fc0f10ce0 只比较原版和 0.72，不能替代 0.36 的对照。逐帧截图无法排除实时闪烁，仍需检查斜视运动、侧光、贴花、换图及卸包恢复。
+
+### 法线与粗糙度单通道对照
+
+固定同一 2K 主色、Detail 0.36、探针和曝光。flat-half 仅撤下法线，constant-half 仅将 BC4 换为最高级逐像素解码均值 0.719755，绘制日志显示 0.720。离线打包器按 BC4 两种端点顺序计算调色板，读出 3 位索引，不重新编码贴图。
+
+~~~powershell
+node scripts/courtyard-pack.cjs sample-v1 channels-v1
+$dir='build/perf/courtyard-packs/channels-v1'
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -PbrPackRoot "$dir/bc4-half" -DdsExpected roughness
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -PbrPackRoot "$dir/flat-half" -DdsExpected flat
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -PbrPackRoot "$dir/constant-half" -DdsExpected constant
+./scripts/blind-courtyard.ps1 -Run channels01 -Stock 34e6bcb4c9 -Candidate 2c647bec24,16d44606c5,7f09053ca0
+~~~
+
+| 组别 | 证据后缀 | 普通 delta1 | 近景 delta1 | 手电切换后 delta1 |
+| --- | --- | --- | --- | --- |
+| 原版 | 34e6bcb4c9 | 4.68 | 1.23 | 4.41 |
+| 完整通道 | 2c647bec24 | 5.40 | 3.35 | 5.11 |
+| 不绑定法线 | 16d44606c5 | 5.41 | 3.35 | 5.11 |
+| 常量粗糙度 | 7f09053ca0 | 5.41 | 3.34 | 5.11 |
+
+盲评第二行的原版近景最模糊，其余三行在当前光线下难以可靠排序。日志核实法线及粗糙度各自开关生效。上述空间差值无法判断法线方向和镜面分布，保留完整通道，下一轮用低角度侧光和不同观察方向复查。
+
+### 运动与同会话重载
+
+集成构建以 2K、Detail 0.36 为候选。以下后缀对应 build/perf/pbr_world-vis_，换图场景使用 dds_lifecycle-vis_。所有对照在隔离 Release、DX11 档 3 运行。以下命令用 PowerShell 7，盲评编号需替换成本次输出。
+
+~~~powershell
+$dds='build/perf/courtyard-packs/isolate-v1/bc4-half'
+$pack=@{PbrPackRoot=$dds; DdsExpected='roughness'}
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -CourtyardMotion
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -CourtyardMotion @pack
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -CourtyardOblique
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -CourtyardOblique @pack
+./scripts/blind-courtyard.ps1 -Run oblique01 -Stock b1b93aebcc -Candidate ca31ec7393 -Motion
+./scripts/check-visual.ps1 -Scene dds_lifecycle -Quality 3 @pack
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -PackReload @pack
+./scripts/measure-courtyard.ps1 34e6bcb4c9 9177cd26e7 -Reload
+~~~
+
+- **接近**　原版 fd182e8c67 与增强 e6096b5a82 各 32 帧。匿名对照的第二行在接近时仍有骨料边缘，揭盲为增强。实测俯角分别有 6 和 5 对相邻帧重复，只作趋势参考。
+- **斜视横移**　原版 b1b93aebcc 与增强 ca31ec7393 各 32 点。俯角 19°，每点等待 0.25 秒，实测位置和角度与目标各分量误差均小于 0.01。匿名逐帧看板缝随镜头连续移动，增强颗粒更清晰。区域平均 delta1 从 6.46 到 9.51，最大相邻帧平均亮度变化分别为 0.437、0.423。该组检查稳定机位间的变化，仍需实时连续运动、侧光及贴花验证。
+- **换图**　e01ddb42d5 先把 1280×720 切到 1024×768 再恢复，街道到酒店后返回街道，再手动重载。三次选择均命中 crc32:ba497290，BC5、BC4、Detail 和五级探针均有记录。初次 f6ab6bfc60 缺 Detail 跟踪参数，已补参数重跑。分辨率切换不能证明设备丢失后的完整恢复。
+- **同局撤包**　9177cd26e7 只对证据目录里的副本移走和还原清单，并分别重载 _02。固定地面区域 delta1 依次 5.40、4.68、5.40，另启原版 34e6bcb4c9 为 4.68。撤包时未出现增强绑定，恢复后再次命中。此项没有改动真实订阅或玩家目录。
+
+
+### 来源与回退复测
+
+[样例生成器](../tests/runtime/courtyard-overrides.cjs)创建全新隔离目录，两份 Patch 共用相同包名和主 VMT，只给后一份被包含文件追加注释。显式关闭样例也提供匹配摘要，防止用摘要失配掩盖优先级错误。使用上面的变量。
+
+~~~powershell
+node tests/runtime/courtyard-overrides.cjs sample-v1 patch-v1
+$p='build/perf/overrides-patch-v1'
+./scripts/check-visual.ps1 -Scene pbr_world -ReferenceRoot "$p/patch" -PbrPackRoot "$p/patch" -DdsExpected roughness
+./scripts/check-visual.ps1 -Scene pbr_world -ReferenceRoot "$p/changed" -PbrPackRoot "$p/patch" -DdsExpected fallback
+./scripts/check-visual.ps1 -Scene pbr_world -ReferenceRoot "$p/disabled" -PbrPackRoot "$p/disabled" -DdsExpected fallback
+./scripts/check-visual.ps1 -Scene pbr_world -ReferenceRoot $vtf -PbrPackRoot "$packs/bc4" -DdsExpected native
+./scripts/check-visual.ps1 -Scene pbr_world -ConflictFixture -PrecacheTrace -NoSoundPrecache -PbrPackRoot "$packs/bc4" -DdsExpected fallback
+~~~
+
+核对 PBR_SOURCE 的 VMT、包含文件和 VTF 实际来源。修改包含文件时应看到 source_mismatch。显式关闭和原生声明应跳过清单。冲突样例还要验证只替换 VTF 的包先命中、另一包被遮盖、缺失和截断分开报告、挂载前后哈希相同。卸包恢复需再次运行不带任何包参数的原版对照。
+
+## RTX Remix 参考分析
+
+2026-12-13 只读核对两个项目，没有运行外部二进制或移植素材。主仓库在 build/perf/references/l4d2-rtx，配套仓库采用部分克隆，只读取选定对象。
+
+- [兼容层 1fc8ded](https://github.com/xoxor4d/l4d2-rtx/tree/1fc8ded63a8491e9c1972eb2940d6cebbc20ad9e) 是 Win32 x86、D3D9 与定制 DXVK Remix 路线。[世界绘制](https://github.com/xoxor4d/l4d2-rtx/blob/1fc8ded63a8491e9c1972eb2940d6cebbc20ad9e/src/components/modules/model_render.cpp#L606-L616)把相应网格的位置、法线、两套纹理坐标与世界矩阵交给固定功能管线，供 Remix 接管。检查 102 张 VTF 文件头，100 张是 128² 标记图，2 张为 8² 效果图。未发现按此流程批量放大原版贴图的证据。
+- [街道配置](https://github.com/xoxor4d/l4d2-rtx/blob/1fc8ded63a8491e9c1972eb2940d6cebbc20ad9e/assets/l4d2-rtx/map_configs/c1m2_streets.conf)单设天空亮度、体积雾颜色、视距淡出和 Bloom。[场景配置](https://github.com/xoxor4d/l4d2-rtx/blob/1fc8ded63a8491e9c1972eb2940d6cebbc20ad9e/assets/l4d2-rtx/map_settings.toml)还处理可见性、雾与锚点。镜头中的明暗层次和远景辨识度会受这些设置影响。
+- [配套资源 723bfb0](https://github.com/xoxor4d/l4d2-rtx-base-mod/tree/723bfb0f129a76c2a916444cf6e56dc3e082d288) 用 USD 图层分开配置世界、道具、灯光、自发光、水等。[刷纹混凝土](https://github.com/xoxor4d/l4d2-rtx-base-mod/blob/723bfb0f129a76c2a916444cf6e56dc3e082d288/mods/l4d2rtx/hq_world.usda#L269-L315)引用主色、切线法线和粗糙度。读取三张 DDS 的文件头，均为 2048²、12 级 mip。原版顶级 DXT1 块的 XXH3-64 确认该资产对应 concrete_floor_10。庭院地面 concrete_floor_02 为 131B2A2F1A0F7EAA，未命中这两个高清图层。没有证据确定展示截图使用了哪些包、升频或锐化参数。
+- 可复用的是分层制作、逐场景光照校准和独立验收方法。我们的 x64 DX11 继续使用原生世界着色器、烘焙光、手电和局部探针。没有接入 Remix 路径追踪，不能把两个项目的效果差异归因于单一贴图。
+
+### 原版哈希反查
+
+[离线扫描脚本](../scripts/remix-hashes.py)依赖 Python 的 xxhash 包和 build/perf/references/l4d2-rtx-base-mod 克隆。运行 `python scripts/remix-hashes.py`，读取隔离游戏五个原版 VPK 索引，逐项校验 CRC，结果写入 build/perf/remix-hashes.json。按 [Remix 的上传数据哈希](https://github.com/NVIDIAGameWorks/dxvk-remix/blob/main/src/d3d9/d3d9_common_texture.cpp#L652-L686)计算每级 DXT 压缩块的 XXH3-64 和旧 XXH64，排除 VTF 头、缩略图和其他级。对照[首张颜色纹理的材质哈希](https://github.com/NVIDIAGameWorks/dxvk-remix/blob/main/src/dxvk/rtx_render/rtx_materials.h#L2059-L2065)。
+
+[原版对照表](remix-materials.csv)列出 723bfb0 的 hq_world 和 hq_props 中 29 个标识。7,325 张有效 VTF 中 7,010 张符合单帧二维 DXT 条件，共检查 66,499 级。29 项各自仅命中一张顶级纹理，全部为 XXH3-64。直写的 $basetexture 引用只作候选，可能多对一或为空，不能代替 Patch、地图覆盖和引擎来源验证。贴图命中也不代表所有 USD 参数已支持。

@@ -1,6 +1,8 @@
 # Windows x64 构建与测试
 
-构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX11 和 DX9、VPhysics / IVP 及 Steamworks。编译无需安装游戏或登录 Steam，实际启动需要准备原版资源。当前默认进入 DX11 主菜单，稳定游玩请手动选择 DX9。详见[启动策略](roadmap.md#启动与兼容策略)和[开发进度](progress.md)。
+构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX11 和 DX9、VPhysics / IVP 及 Steamworks。编译无需安装游戏或登录 Steam，实际启动需要准备原版资源。当前默认进入 DX11 主菜单，未指定增强参数时沿用旧光照。DX9 仅作开发对照。下文启动示例为隔离测试，不能用于验证[原版 Workshop 与自建服](official-compatibility.md#原版-workshop-与自建社区服)。
+
+> 构建和启动均不依赖本地增强包、OpenUSD 或外部材质制作工具。安装边界见[一键构建](#一键构建)。
 
 ## 工具链
 
@@ -23,6 +25,8 @@ $env:Path = "$env:LOCALAPPDATA\l4d2-build\xmake\xmake;$env:Path"
 脚本默认生成 Release x64 游戏和测试的编译命令，可传 `-Mode debug` 切换或用 `-Xmake` 指定程序路径。编辑器配置独立保存在 `build/clice`，不改变主构建选项。增删源文件或修改 Xmake 参数后重新运行。部分旧文件使用非 UTF-8 编码，clice 对其中的非 ASCII 文本可能显示乱码或定位偏移。
 
 ## 一键构建
+
+下方命令仅生成当前隔离开发目录。最终[单入口 ZIP](architecture.md#压缩包里有什么)将替换 `left4dead2.exe`，自带模块改用两处 `bin64/`。当前装配与加载仍使用下表中的 `bin/`，尚未完成[路径迁移和验收](runtime-paths.md#41-实施与通过条件)。禁止把现有输出直接覆盖到 Steam 目录。
 
 在仓库根目录使用 PowerShell 7、Git for Windows 和 Windows 自带的 tar.exe。首次运行需要联网获取依赖。脚本会初始化缺失的 `src/lib`，准备 SDK 和物理源码，然后调用 Xmake。若 Xmake 不在 PATH 中，可传 `-Xmake <xmake.exe 的完整路径>`。
 
@@ -104,7 +108,7 @@ foreach ($backend in 'dx9','dx11') {
 
 脚本为两次加载各预留 30 秒。若仍在加载时执行了定位命令，或第二张图仍打印酒店坐标，该次对照无效。两图均须核对实际画面和退出码。高画质专项在两个后端使用相同的 `-noborder +gpu_level 3 +gpu_mem_level 2 +mat_bumpmap 1 +mat_specular 1 +r_flashlightdepthtexture 1`。这些参数只用于复测，不改玩家默认设置。
 
-当前脚本比较 DX9 和 DX11 旧材质。按改动选取酒店屋顶、街道室内或沼泽水面，涉及换图和资源释放时跑完整双地图。PBR、GI 开关和分阶段 GPU 计时尚未实现，后续沿用相同镜头和日志，见[测试策略](roadmap.md#测试框架与执行时机)。
+当前脚本比较 DX9 和 DX11 旧材质。按改动选取酒店屋顶、街道室内或沼泽水面，涉及换图和资源释放时跑完整双地图。PBR、SSGI、SSR 和分阶段 GPU 计时已接入。增强材质还需对应的资源包，见[开发组合](performance.md#四档复现)与[单场景复测](dx11-acceptance.md#只跑一个场景)。
 
 **性能采样另跑。** 上面的命令固定了 720p 和同步单线程材质模式，还会读回截图、切换地图。测量四档光照时沿用 300 FPS 上限，按[采样流程](performance.md#可复现的采样流程)在 1440p 采集稳定游玩时段，分开记录应用提交和显示间隔。外部分析工具不参与游戏构建或发布装配。
 
@@ -121,7 +125,7 @@ DX11 诊断开关可单独使用。
 
 快速复测可将参数改为 `-ArgumentList "$argsGame -dx11snapshot"`。引擎在 Present 前读取后缓冲区，覆盖独立游戏目录下的 `left4dead2/dx11-preview.tga`，提交画面后退出。普通预览不执行回读。两张原版 VTF 带 `NOMIP`，日志中 `fileMips` 为文件层数，`uploadedMips` 均应为 1。
 
-需要游玩时将上述 `-ArgumentList $argsGame` 改为 `-ArgumentList "$argsGame -shaderapi shaderapidx9.dll"`。指定错误的模块或无效硬件适配器应返回非零退出码，不会自动切到 DX9。复测地图时使用[带脚本的 DX9 命令](official-compatibility.md#独立目录双地图复测)。
+手动对照 DX9 时将上述 `-ArgumentList $argsGame` 改为 `-ArgumentList "$argsGame -shaderapi shaderapidx9.dll"`。指定错误的模块或无效硬件适配器应返回非零退出码，不会自动切到 DX9。复测地图时使用[带脚本的 DX9 命令](official-compatibility.md#独立目录双地图复测)。
 
 ## 手动构建与分模块调试
 

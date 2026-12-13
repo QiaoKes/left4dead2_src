@@ -1,0 +1,62 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 2
+director_stop
+sb_stop 1
+ent_remove_all infected
+god 1
+r_drawviewmodel 0
+cl_drawhud 0
+noclip
+Test_Wait 1
+setpos_exact 260 3050 520
+setang_exact -10 90 0
+Test_Wait 2
+getpos
+jpeg sign_west 100
+Test_Wait 0.4
+setpos_exact 2300 4890 450
+setang_exact 12 -90 0
+Test_Wait 1
+script GetPlayerFromUserID(5).SetOrigin(Vector(2350,4760,452))
+script GetPlayerFromUserID(3).SetOrigin(Vector(2250,4760,452))
+script GetPlayerFromUserID(4).SetOrigin(Vector(2300,4760,452))
+Test_Wait 2
+getpos
+jpeg survivors_a 100
+Test_Wait 0.4
+impulse 100
+Test_Wait 2
+getpos
+jpeg survivors_b 100
+Test_Wait 0.4
+setpos_exact 2010 3705 555
+setang_exact 9 8 0
+Test_Wait 1
+script GetPlayerFromUserID(3).SetOrigin(Vector(2120,3690,570))
+script GetPlayerFromUserID(4).SetOrigin(Vector(2120,3750,570))
+script GetPlayerFromUserID(5).SetOrigin(Vector(2120,3810,570))
+Test_Wait 2
+getpos
+jpeg palm_east 100
+Test_Wait 0.4
+setpos_exact 815 3210 577
+setang_exact 8 2 0
+Test_Wait 1
+script GetPlayerFromUserID(3).SetOrigin(Vector(925,3205,590))
+script GetPlayerFromUserID(4).SetOrigin(Vector(925,3250,590))
+script GetPlayerFromUserID(5).SetOrigin(Vector(925,3290,590))
+Test_Wait 2
+getpos
+jpeg palm_street 100
+Test_Wait 0.4
+echo STREET_LIGHTING_END
+disconnect
+Test_Wait 1
+quit

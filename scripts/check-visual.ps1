@@ -1,0 +1,390 @@
+#requires -Version 7.0
+# Run one isolated visual check. Screenshots are never performance samples.
+[CmdletBinding()]
+param(
+    [ValidateSet('smoke_fire','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
+    [string]$Scene='smoke_fire',
+    [ValidateRange(0,3)][int]$Quality=3,
+    [ValidateSet('stock','coverage','gray','legacy-props','world','world-gray','world-vtf',
+                 'world-1k-base','world-1k-pbr','world-2k-base','world-2k-pbr','world-4k-base','world-4k-pbr')]
+    [string]$Pack='stock',
+    [ValidateSet('preset','gi','ao','ssr','off')][string]$Effect='preset',
+    [switch]$ReadOnlyFixture,
+    [switch]$ConflictFixture,
+    [switch]$PrecacheTrace,
+    [switch]$NoSoundPrecache,
+    [string]$ReferenceRoot,
+    [string]$PbrPackRoot,
+    [ValidateSet('orm','roughness','flat','constant','fallback','native')][string]$DdsExpected,
+    [ValidateSet('base','detail','full')][string]$Surface,
+    [switch]$CourtyardMotion,
+    [switch]$CourtyardOblique,
+    [switch]$ExpectPackRetry,
+    [switch]$PackReload,
+    [ValidatePattern("^[a-zA-Z0-9_/-]+$")][string]$FloorTexture="concrete/concrete_floor_02",
+    [switch]$Dx9
+)
+$ErrorActionPreference='Stop'
+if ($ConflictFixture) { $ReadOnlyFixture=$true }
+$root=Split-Path $PSScriptRoot
+$stage=(Resolve-Path "$root/build/windows/x64/release/game").Path
+$mod="$stage/left4dead2"
+if ($Surface -and (!$ReferenceRoot -or $Dx9 -or $Effect -ne 'preset' -or ($Surface -eq 'full' -and !$Quality))) {
+    throw 'Surface verification requires DX11 reference packs and an enabled preset for full PBR.'
+}
+if ($CourtyardOblique) { $CourtyardMotion=$true }
+if ($CourtyardMotion -and ($Scene -ne 'pbr_world' -or $Pack -ne 'stock' -or $Dx9)) { throw 'Use pbr_world with DX11 and optional ReferenceRoot.' }
+if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
+if ($Dx9 -and ($Quality -ne 0 -or $Effect -ne 'preset')) { throw 'DX9 comparison requires -Quality 0 -Effect preset.' }
+$flags=switch ($Effect) {
+    'gi'  { '-dx11gtao 0 -dx11ssgi 1 -dx11ssr 0 -dx11scene 12' }
+    'ao'  { '-dx11gtao 1 -dx11ssgi 0 -dx11ssr 0 -dx11scene 11' }
+    'ssr' { '-dx11pbr 1 -dx11ibl 1 -dx11gtao 0 -dx11ssgi 0 -dx11ssr 1 -dx11scene 13' }
+    'off' { '-dx11pbr 0 -dx11gtao 0 -dx11ssgi 0' }
+}
+if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
+$sample=if ($Scene -eq 'remix_floor') { 'concrete/concrete_floor_10' } else { 'concrete/concrete_floor_02' }
+if ($ExpectPackRetry -and (!$PbrPackRoot -or $DdsExpected -notin 'roughness','orm')) { throw 'Retry requires a valid lower-priority DDS fixture.' }
+if ($Scene -eq 'remix_floor' -and ($Pack -ne 'stock' -or $DdsExpected -in 'native','orm','flat','constant')) { throw 'Remix floor uses stock or a standalone roughness pack.' }
+if ($PbrPackRoot -or $DdsExpected) {
+    if (!$PbrPackRoot -or !$DdsExpected -or $Scene -notin 'pbr_world','remix_floor','dds_lifecycle' -or $Dx9 -or $Surface -or
+        $Effect -ne 'preset' -or (!$Quality -and $DdsExpected -ne 'fallback')) {
+        throw 'DDS comparison requires a pack root, an expected result and the DX11 courtyard preset.'
+    }
+    $PbrPackRoot=(Resolve-Path -LiteralPath $PbrPackRoot).Path
+    if (!(Test-Path -LiteralPath "$PbrPackRoot/local/materials.kv" -PathType Leaf)) { throw 'Missing local manifest' }
+    $flags+=' -pbrpackroot "'+$PbrPackRoot+'"'
+    $flags+=' -tracevpk materials\'+$sample.Replace('/','\')+'.vtf'
+}
+$tier=[regex]::Match($Pack,'^world-([124])k-(base|pbr)$','IgnoreCase')
+if ($tier.Success -and ($Dx9 -or ($Quality -eq 0 -and $Pack.EndsWith('pbr')) -or $Effect -ne 'preset')) { throw 'Use DX11 preset and enable PBR for PBR variants.' }
+if ($ReferenceRoot) {
+    if ($ReadOnlyFixture -or $Scene -ne 'pbr_world' -or $Pack -ne 'stock') { throw 'Reference requires an isolated stock courtyard run.' }
+    $ReferenceRoot=(Resolve-Path -LiteralPath $ReferenceRoot).Path
+    if (!(Test-Path -LiteralPath "$ReferenceRoot/addonlist.txt")) { throw 'Missing reference addon list' }
+} elseif ($FloorTexture -ne 'concrete/concrete_floor_02') { throw 'Custom floor requires ReferenceRoot.' }
+if ($Scene -eq 'dds_lifecycle') {
+    if (!$PbrPackRoot -or $DdsExpected -notin 'roughness','orm') { throw 'Lifecycle needs an active courtyard DDS pack.' }
+    $flags+=" -dx11tracetexture $sample"
+}
+if ($Scene -eq 'pbr_world') {
+    if (!$Dx9) { $flags+=" -dx11tracetexture $FloorTexture" }
+    if (!$CourtyardMotion) { $flags+=" -testfullmip $FloorTexture" }
+}
+if ($Pack -like 'world*' -and $Scene -ne 'pbr_world') { throw 'World fixtures are specific to c1m2_streets.' }
+if ($Pack -ne 'stock') {
+    $folder=if ($Pack -eq 'legacy-props') { $Pack } else { "pbr-$Pack" }
+    $base="$root/build/perf/fixtures/$folder/pak01"
+    if (!(Test-Path -LiteralPath "${base}_dir.vpk")) { throw "Generate the $Pack fixture first." }
+    $flags+=" -vpk `"$base`""
+}
+if ($PrecacheTrace) { $flags+=" -precachetrace" }
+if ($NoSoundPrecache) {
+    if (!$PrecacheTrace -or $Scene -ne 'pbr_world' -or $Pack -ne 'stock') {
+        throw 'NoSoundPrecache requires pbr_world, stock and PrecacheTrace.'
+    }
+    $flags+=' -nosound -preload'
+}
+$id='vis_'+[guid]::NewGuid().ToString('N').Substring(0,10)
+$out=(New-Item -ItemType Directory "$root/build/perf/$Scene-$id").FullName
+$source=Get-Content -LiteralPath "$root/tests/runtime/$Scene.txt" -Raw
+if ($PackReload) {
+    if ($Scene -ne 'pbr_world' -or $Pack -ne 'stock' -or $CourtyardMotion -or $ExpectPackRetry -or
+        $ReferenceRoot -or $ReadOnlyFixture -or $DdsExpected -notin 'roughness','orm') { throw 'Reload needs an isolated courtyard DDS fixture.' }
+    # Only rename our private copy. Do not operate on the source or any installed pack.
+    $scratch=(New-Item -ItemType Directory "$out/packs/local").FullName
+    Copy-Item -LiteralPath "$PbrPackRoot/local/materials.kv" -Destination $scratch
+    Get-ChildItem -LiteralPath "$PbrPackRoot/local" -Filter '*.dds' -File | Copy-Item -Destination $scratch
+    $flags=$flags.Replace('"'+$PbrPackRoot+'"','"'+$out+'/packs"')
+    $PbrPackRoot="$out/packs"
+    $source=$source.Substring(0,$source.IndexOf('jpeg pbr_world_floor'))+@'
+jpeg dds_enabled 100
+Test_Wait 1
+echo DDS_DISABLE_REQUEST
+Test_Wait 3
+mat_reloadmaterial concrete/concrete_floor_02
+Test_Wait 2
+getpos
+jpeg dds_disabled 100
+Test_Wait 1
+echo DDS_ENABLE_REQUEST
+Test_Wait 3
+mat_reloadmaterial concrete/concrete_floor_02
+Test_Wait 2
+getpos
+jpeg dds_enabled_again 100
+Test_Wait 1
+echo DDS_RELOAD_END
+disconnect
+Test_Wait 1
+quit
+'@
+}
+if ($CourtyardMotion) {
+    $source=$source.Substring(0,$source.IndexOf('mat_force_tonemap_scale 1'))
+    $source+="mat_force_tonemap_scale 0`nnoclip`nsetpos_exact 2300 4760 464`nsetang_exact 37 115 0`nTest_Wait 3`n"
+    if ($CourtyardOblique) {
+        $source+="setpos_exact 2300 4760 438`nsetang_exact 19 115 0`nTest_Wait 3`n"
+    }
+    # Keep the fast approach and a separate settled lateral sweep.
+    foreach ($i in 0..31) {
+        $frame=$i.ToString('D2')
+        if ($CourtyardOblique) {
+            $source+="setpos_exact $(2300+2*$i) $(4760+$i) 438`nTest_Wait 0.25`ngetpos`njpeg pbr_world_move_$frame 100`nTest_RunFrame`n"
+            continue
+        }
+        $source+="setpos_exact $(2300-$i) $(4760+2*$i) $(464-2*$i)`nsetang_exact $(37+$i) 115 0`nTest_RunFrame`nTest_RunFrame`ngetpos`njpeg pbr_world_move_$frame 100`nTest_RunFrame`n"
+    }
+    $source+="echo PBR_WORLD_END`ndisconnect`nTest_Wait 1`nquit`n"
+}
+$scriptPath="$mod/testscripts/$id.txt"
+$expected=[regex]::Matches($source,'(?m)^jpeg (\w+) ')
+$end=[regex]::Match($source,'(?m)^echo (\w+_END)\s*$').Groups[1].Value
+if (!$expected.Count -or !$end) { throw 'The test needs named screenshots and an end marker.' }
+$cfg="$mod/cfg/config.cfg"
+$log="$mod/console.log"
+$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats -dx11quality $Quality $flags +sv_lan 1"
+if ($ReferenceRoot) {
+    $command=$command.Replace('-localbaseline',('-readonlyaddons "'+$ReferenceRoot+'"'))
+}
+if ($ReadOnlyFixture) {
+    if ($Pack -ne 'stock' -or $Scene -ne 'pbr_world') { throw 'ReadOnlyFixture requires pbr_world and stock.' }
+    $fixture="$out/source"
+    New-Item -ItemType Directory "$fixture/addons/workshop" -Force | Out-Null
+    Copy-Item "$root/build/perf/fixtures/pbr-world-vtf/pak01_dir.vpk" "$fixture/addons/workshop/123.vpk"
+    $entries='"workshop\123.vpk" "1" "disabled.vpk" "0"'
+    if ($ConflictFixture) {
+        Copy-Item "$root/build/perf/fixtures/pbr-world-1k-base/pak01_dir.vpk" "$fixture/addons/manual.vpk"
+        $bytes=[IO.File]::ReadAllBytes("$fixture/addons/workshop/123.vpk")
+        [IO.File]::WriteAllBytes("$fixture/addons/broken.vpk", $bytes[0..($bytes.Length-2)])
+        $entries+=' "missing.vpk" "1" "broken.vpk" "1" "manual.vpk" "1"'
+        if (!$PbrPackRoot) { $command+=' -tracevpk materials\concrete\concrete_floor_02.vtf' }
+    }
+    ('"AddonList" { '+$entries+' }') | Set-Content "$fixture/addonlist.txt" -Encoding ascii
+    $command=$command.Replace('-localbaseline',"-readonlyaddons `"$fixture`"")
+    Get-ChildItem $fixture -File -Recurse | Get-FileHash | Export-Csv "$out/source-before.csv"
+}
+if ($Pack -like 'world*') {
+    $manifest=Get-Content "$root/build/perf/fixtures/$folder/manifest.json" -Raw | ConvertFrom-Json
+    if ((Get-FileHash "${base}_dir.vpk").Hash -ne $manifest.sha256) { throw 'Fixture hash mismatch' }
+    if ($tier.Success) {
+        $size=1024 * [int]$tier.Groups[1].Value
+        if ($manifest.texture.uvScale.Count -ne 2 -or $manifest.texture.uvScale[0] -ne $size / 512 -or $manifest.texture.uvScale[1] -ne $size / 512) {
+            throw 'Regenerate courtyard fixtures with the original 512 px mapping scale.'
+        }
+        if ($manifest.variant -ne $Pack -or $manifest.texture.width -ne $size -or $manifest.texture.height -ne $size) {
+            throw 'Unexpected concrete fixture variant or dimensions'
+        }
+    }
+    Copy-Item "$root/build/perf/fixtures/$folder/manifest.json" "$out/manifest.json"
+}
+$command | Set-Content "$out/args.txt"
+Get-FileHash -LiteralPath "$stage/bin/engine.dll","$stage/bin/shaderapidx11.dll","$stage/bin/materialsystem.dll","$mod/bin/client.dll","$mod/bin/server.dll","$stage/bin/stdshader_dx9.dll" | Export-Csv "$out/hashes.csv"
+if (Test-Path $cfg) { Copy-Item $cfg "$out/before.cfg" }
+$p=$null
+Write-Host "Evidence: $out"
+try {
+    if (Test-Path $log) { Move-Item $log "$out/previous.log" }
+    $source.Replace('jpeg ',"jpeg ${id}_") | Set-Content -LiteralPath $scriptPath -Encoding ascii
+    Copy-Item $scriptPath "$out/scenario.txt"
+    $p=Start-Process "$stage/left4dead2.exe" -WindowStyle Hidden -WorkingDirectory $stage -ArgumentList $command -PassThru -RedirectStandardOutput "$out/game.log" -RedirectStandardError "$out/game.err"
+    if ($PackReload) {
+        foreach ($action in 'DISABLE','ENABLE') {
+            $timer=[Diagnostics.Stopwatch]::StartNew()
+            while (!(Test-Path -LiteralPath $log) -or !(Select-String -LiteralPath $log -Pattern "^DDS_${action}_REQUEST" -Quiet)) {
+                if ($timer.Elapsed.TotalSeconds -gt 120 -or $p.WaitForExit(100)) { throw "Missing pack switch $action" }
+            }
+            if ($action -eq 'DISABLE') { Rename-Item -LiteralPath "$scratch/materials.kv" -NewName 'disabled.kv' }
+            else { Rename-Item -LiteralPath "$scratch/disabled.kv" -NewName 'materials.kv' }
+        }
+    }
+    if (!$p.WaitForExit(210000)) { throw 'Isolated visual test timed out.' }
+    $p.ExitCode | Set-Content "$out/exit.txt"
+    if ($p.ExitCode -ne 0) { throw "Client exit $($p.ExitCode)" }
+    if (!(Select-String -LiteralPath $log -SimpleMatch $end -Quiet)) { throw "Missing $end" }
+    if ($Scene -eq 'street_lighting') {
+        $backend=if ($Dx9) { 'shaderapidx9.dll' } else { 'shaderapidx11.dll' }
+        if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch "ShaderAPI: connected $backend" -Quiet)) { throw 'Unexpected backend' }
+        $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
+        if ($poses.Count -ne $expected.Count -or (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURRED|^Unknown command: ' -Quiet)) {
+            throw 'Incomplete street camera or script evidence'
+        }
+        $expectedPoses=@('260 3050 582','2300 4890 512','2300 4890 512','2010 3705 617','815 3210 639')
+        foreach ($i in 0..($poses.Count-1)) {
+            $xyz=[double[]](($poses[$i].Line -split ' ')[1..3] -replace ';setang','')
+            if (($xyz -join ' ') -ne $expectedPoses[$i]) { throw "Unexpected street camera at capture $i" }
+        }
+    }
+    if ($ReadOnlyFixture) {
+        Get-ChildItem $fixture -File -Recurse | Get-FileHash | Export-Csv "$out/source-after.csv"
+        if (Compare-Object (Get-Content "$out/source-before.csv") (Get-Content "$out/source-after.csv")) { throw 'Fixture changed' }
+        $checks=if ($ConflictFixture) {
+            'Addons: read-only list .*accepted=2 skipped=2'
+            'Addons: skipped VPK reason=missing path=".*[/\\]missing\.vpk"'
+            'Addons: skipped VPK reason=invalid_tree_or_payload path=".*[/\\]broken\.vpk"'
+            'VPK_SOURCE file=materials[/\\]concrete[/\\]concrete_floor_02\.vtf winner=".*[/\\]workshop[/\\]123\.vpk"'
+            'VPK_SOURCE file=materials[/\\]concrete[/\\]concrete_floor_02\.vtf shadowed=".*[/\\]manual\.vpk"'
+        } else { 'Addons: read-only list .*accepted=1 skipped=0' }
+        foreach ($check in $checks) {
+            if (!(Select-String -LiteralPath "$out/game.log",$log -Pattern $check -Quiet)) { throw "Missing read-only evidence: $check" }
+        }
+    }
+    if ($Scene -in 'pbr_world','remix_floor','dds_lifecycle') {
+        if ($Scene -eq 'remix_floor') {
+            $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
+            if ($poses.Count -ne 4) { throw 'Missing Remix floor cameras' }
+            $targetPose=-4990,1100,454,35,90,0,-4990,1100,454,35,90,0,-4990,1180,412,70,90,0,-1152,2660,326,35,90,0
+            $actualPose=foreach ($pose in $poses) {
+                [double[]](($pose.Line -replace '^setpos |;setang','').Trim() -split '\s+')
+            }
+            if ($actualPose.Count -ne 24) { throw 'Invalid Remix floor cameras' }
+            foreach ($i in 0..23) {
+                if ([math]::Abs($targetPose[$i]-$actualPose[$i]) -gt .01) { throw 'Unsettled Remix floor camera' }
+            }
+        } elseif ($Scene -eq 'dds_lifecycle') {
+            $events=Get-Content -LiteralPath $log -Raw
+            $parts=$events -split '(?m)^DDS_LIFE_(?:RESIZE|HOTEL|RETURN|RELOAD)\s*'
+            if ($parts.Count -ne 5 -or $parts[2] -notmatch '(?m)^Map: c1m1_hotel\s*$' -or
+                $parts[3] -notmatch '(?m)^Map: c1m2_streets\s*$' -or
+                $parts[1] -notmatch 'dds_small.jpg.*1024x768' -or $parts[1] -notmatch 'dds_restored.jpg.*1280x720') {
+                throw 'Incomplete DDS reload or map round trip'
+            }
+            foreach ($i in 0,3,4) {
+                if ($parts[$i] -notmatch "PBR_PACK material=$sample .* digest=") { throw 'Missing DDS selection on load, return or reload' }
+            }
+            if (($events -split '(?m)^setpos 2300\.000000 4760\.000000 526\.000000;setang 3[67]\.').Count -ne 5) { throw 'Unsettled lifecycle cameras' }
+        } elseif ($CourtyardOblique) {
+            $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
+            if ($poses.Count -ne 32) { throw 'Missing oblique sweep samples' }
+            foreach ($i in 0..31) {
+                $pose=[double[]](($poses[$i].Line -replace '^setpos |;setang','').Trim() -split '\s+')
+                $goal=@((2300+2*$i),(4760+$i),500,19,115,0)
+                foreach ($j in 0..5) {
+                    if ([math]::Abs($pose[$j]-$goal[$j]) -gt .01) { throw "Unsettled oblique sample $i" }
+                }
+            }
+        } elseif ($PackReload) {
+            $parts=(Get-Content -LiteralPath $log -Raw) -split '(?m)^DDS_(?:DISABLE|ENABLE)_REQUEST'
+            if ($parts.Count -ne 3 -or $parts[1] -match "PBR_PACK material=$sample .* digest=" -or
+                $parts[1] -notmatch 'dds_disabled.jpg') { throw 'Unexpected binding while pack was absent' }
+            foreach ($part in $parts) {
+                if ($part -notmatch '(?m)^setpos 2300\.000000 4760\.000000 526\.000000;setang 3[67]\.') { throw 'Pack reload camera moved' }
+            }
+            foreach ($i in 0,2) {
+                if ($parts[$i] -notmatch "PBR_PACK material=$sample .* digest=") { throw 'Missing pack before or after switch' }
+            }
+        } elseif (!$CourtyardMotion -and !$Dx9) {
+            $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
+            if ($poses.Count -lt 2) { throw 'Missing courtyard camera positions' }
+            $targetPose=2300,4760,526,37,115,0,2300,4760,464,78,115,0
+            $actualPose=foreach ($pose in $poses[0,1]) {
+                [double[]](($pose.Line -replace '^setpos |;setang','').Trim() -split '\s+')
+            }
+            if ($actualPose.Count -ne 12) { throw 'Invalid courtyard camera positions' }
+            foreach ($i in 0..11) {
+                if ([math]::Abs($targetPose[$i]-$actualPose[$i]) -gt .01) {
+                    throw 'Courtyard camera was not settled. Discard this capture.'
+                }
+            }
+        }
+        if ($ReferenceRoot -and !(Select-String -LiteralPath $log -Pattern 'Addons: read-only list .*accepted=[1-9]\d* skipped=0' -Quiet)) { throw 'Incomplete reference mount' }
+        if (!$Dx9 -and !(Select-String -LiteralPath "$out/game.log" -SimpleMatch 'ShaderAPI: connected shaderapidx11.dll' -Quiet)) { throw 'Unexpected backend' }
+        $worldDraw=Select-String -LiteralPath $log -Pattern 'DX11_PBR draw=.*kind=world'
+        if ($tier.Success) {
+            $allocations=Select-String -LiteralPath $log -Pattern 'DX11_TEXTURE name=concrete/concrete_floor_02 size='
+            if (!$allocations -or ($allocations.Line -notmatch "size=${size}x${size} ")) { throw "Expected a $size px courtyard texture. Check mip limits." }
+        }
+        if ($DdsExpected) {
+            $draw=@($worldDraw.Line) -match "draw=$sample "
+            if ($DdsExpected -eq 'fallback') {
+                if ($draw -or (Select-String -LiteralPath $log -Pattern "PBR_PACK material=$sample .* digest=" -Quiet)) {
+                    throw 'Unexpected courtyard binding after fallback'
+                }
+                if ($ConflictFixture -and !(Select-String -LiteralPath $log -Pattern 'PBR_PACK material=concrete/concrete_floor_02 .*reason=source_mismatch' -Quiet)) {
+                    throw 'Missing conflict rejection'
+                }
+            } elseif ($DdsExpected -eq 'native') {
+                if (!($draw -match 'normal=1 orm=1 ibl=1 .*bc5=0 roughness_map=0 kind=world') -or
+                    (Select-String -LiteralPath $log -Pattern 'PBR_(PACK|DIGEST) material=concrete/concrete_floor_02 ' -Quiet)) {
+                    throw 'Native PBR did not take precedence'
+                }
+            } else {
+                $orm=[int]($DdsExpected -eq 'orm')
+                $rough=[int]($DdsExpected -in 'roughness','flat')
+                $normal=[int]($DdsExpected -ne 'flat')
+                $binding=Select-String -LiteralPath $log -Pattern "^PBR_PACK material=$sample root=(.+) digest=(\S+)" | Select-Object -Last 1
+                if (!$binding) { throw "Missing independent material binding for $sample" }
+                $folder=Split-Path -Leaf $binding.Matches[0].Groups[1].Value
+                $expectedFolder=if ($ExpectPackRetry) { 'base' } else { 'local' }
+                if ($folder -ne $expectedFolder) { throw 'Unexpected pack folder' }
+                if ($ExpectPackRetry -and !(Select-String -LiteralPath $log -Pattern "^PBR_PACK material=$sample root=.*[/\\]local reason=unavailable_channel" -Quiet)) {
+                    throw 'Missing failed local channel before retry'
+                }
+                $manifest=Get-Content -LiteralPath "$PbrPackRoot/$folder/materials.kv" -Raw
+                $entry=[regex]::Match($manifest,'"'+$sample+'"\s*\{([^{}]*)\}').Groups[1].Value
+                if (!$entry.Contains('"'+$binding.Matches[0].Groups[2].Value+'"')) { throw 'Source digest mismatch' }
+                if ($DdsExpected -eq 'constant') {
+                    $value=[regex]::Match($entry,'"roughness"\s+"([0-9.]+)"')
+                    if (!$value.Success) { throw 'Missing roughness constant' }
+                    $literal=([double]$value.Groups[1].Value).ToString('F3',[Globalization.CultureInfo]::InvariantCulture)
+                    if (!($draw -match ('roughness='+[regex]::Escape($literal)+' '))) { throw 'Incorrect roughness constant' }
+                }
+                $channels=[regex]::Matches($entry,'"(albedo|normal|roughness|orm|detail)"\s+"([a-f0-9]{64}\.dds)"')
+                if ($channels.Count -lt 3) { throw 'Missing fixture channels' }
+                foreach ($channel in $channels) {
+                    $file=$channel.Groups[2].Value
+                    [byte[]]$header=Get-Content -LiteralPath "$PbrPackRoot/$folder/$file" -AsByteStream -TotalCount 32
+                    $w=[BitConverter]::ToUInt32($header,16)
+                    $h=[BitConverter]::ToUInt32($header,12)
+                    $levels=[BitConverter]::ToUInt32($header,28)
+                    # TextureManager deduplicates byte-identical uploads per channel across roots.
+                    $path="$PbrPackRoot/$folder/$file"
+                    if ((Get-FileHash -LiteralPath $path).Hash -ne $file.Substring(0,64)) { throw 'Fixture content changed' }
+                    $key=(Get-FileHash -LiteralPath $path -Algorithm MD5).Hash
+                    $slot=@{albedo=0;normal=1;roughness=2;orm=3;detail=4}[$channel.Groups[1].Value]
+                    $pattern="PBR_DDS name=__dds/$slot/$key size=${w}x$h levels=$levels file=.*[/\\]"+[regex]::Escape($file)+'$'
+                    if (!(Select-String -LiteralPath $log -Pattern $pattern -Quiet)) { throw "Missing DDS upload for $file" }
+                }
+                $detailHit=Select-String -LiteralPath $log -Pattern "DX11_DETAIL material=$sample .*mode=0 .*linear=1" -Quiet
+                $probe=if ($Scene -eq 'remix_floor') { '[01]' } else { '1' }
+                if (!($draw -match "normal=$normal orm=$orm ibl=$probe .*bc5=$normal roughness_map=$rough kind=world") -or
+                    $detailHit -ne $entry.Contains('"detail"') -or
+                    (Select-String -LiteralPath $log -Pattern 'DX11: cannot upload texture' -Quiet)) {
+                    throw 'Missing DDS mip chain, channels, detail or probe, or failed texture upload'
+                }
+            }
+        } elseif ($Surface) {
+            $detailHit=Select-String -LiteralPath $log -Pattern 'DX11_DETAIL material=concrete/concrete_floor_02 .*mode=0 .*linear=1' -Quiet
+            if ($detailHit -ne ($Surface -ne 'base')) { throw 'Unexpected courtyard detail state' }
+            if ($Surface -eq 'full') {
+                if (!($worldDraw.Line -match 'draw=concrete/concrete_floor_02 .*normal=1 orm=1 ibl=1 .*kind=world')) { throw 'Missing normal, ORM or probe' }
+            } elseif ($worldDraw) { throw 'Unexpected world PBR draw' }
+        } elseif (($Pack -in 'world','world-gray' -or $Pack -like 'world-*-pbr') -and $Quality -ge 1 -and $Effect -eq 'preset') {
+            if (!($worldDraw.Line -match 'draw=concrete/concrete_floor_02 .*ibl=1 .*kind=world')) { throw 'Missing courtyard probe draw' }
+        } elseif (($Pack -in 'stock','world-vtf' -or $Pack -like 'world-*-base') -and $worldDraw) { throw 'Unexpected world PBR draw' }
+        if ($PrecacheTrace) {
+            if ($NoSoundPrecache) {
+                $failures=@(Select-String -LiteralPath $log -Pattern 'PrecacheTrace side=client .*table=soundprecache .*first_error=load_null ')
+                if ($failures.Count -ne 1 -or $failures[0].Line -notmatch 'lookup_source=(vpk|loose|bsp|pack) lookup_path="(sound/[^"]+)" lookup_status=opened lookup_resolved="[^"]+/\2"') {
+                    throw 'Expected one client sound load failure with an independently opened source.'
+                }
+            }
+            foreach ($side in 'server','client') {
+                if (!(Select-String -LiteralPath $log -Pattern "PrecacheTrace side=$side map=c1m2_streets peak_models=[1-9]\d*/\d+ peak_sounds=[1-9]\d*/\d+" -Quiet)) { throw "Missing $side peaks" }
+            }
+        }
+    }
+    foreach ($match in $expected) {
+        $name=$match.Groups[1].Value
+        if (!(Test-Path -LiteralPath "$mod/screenshots/${id}_$name.jpg")) { throw "Missing $name" }
+    }
+} finally {
+    if ($p -and !$p.HasExited) { $p.Kill(); $p.WaitForExit() }
+    if (Test-Path "$out/before.cfg") { Copy-Item "$out/before.cfg" $cfg -Force }
+    if (Test-Path $scriptPath) { Remove-Item -LiteralPath $scriptPath }
+    if (Test-Path $log) { Move-Item $log "$out/console.log" }
+    if (Test-Path "$out/previous.log") { Move-Item "$out/previous.log" $log }
+    foreach ($shot in Get-ChildItem "$mod/screenshots/${id}_*.jpg") {
+        Move-Item -LiteralPath $shot.FullName -Destination "$out/$($shot.Name.Substring($id.Length+1))"
+    }
+}

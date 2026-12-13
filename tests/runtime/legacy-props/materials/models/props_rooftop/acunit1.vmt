@@ -1,0 +1,6 @@
+"VertexLitGeneric"
+{
+    "$basetexture" "wood/plywood_ext_01"
+    "$surfaceprop" "default"
+    "$color2" "[0.03 1 1]"
+}

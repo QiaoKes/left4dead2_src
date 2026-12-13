@@ -1,0 +1,53 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 4
+director_stop
+sb_stop 1
+// Keep wandering common infected out of the fixed material comparison.
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+// Direct references in c1m2_streets, distinct from the courtyard floor.
+setpos_exact -4990 1100 392
+setang_exact 35 90 0
+Test_Wait 2
+getpos
+jpeg remix_wide 100
+Test_Wait 1
+impulse 100
+Test_Wait 1
+jpeg remix_toggle 100
+Test_Wait 1
+impulse 100
+mat_reloadmaterial concrete/concrete_floor_10
+Test_Wait 2
+getpos
+jpeg remix_reload 100
+Test_Wait 1
+setpos_exact -4990 1180 350
+setang_exact 70 90 0
+Test_Wait 2
+getpos
+jpeg remix_close 100
+Test_Wait 1
+setpos_exact -1152 2660 264
+setang_exact 35 90 0
+Test_Wait 2
+getpos
+jpeg remix_walk 100
+Test_Wait 1
+mat_force_tonemap_scale 0
+echo REMIX_FLOOR_END
+disconnect
+Test_Wait 1
+quit

@@ -1,0 +1,51 @@
+// Allow a simulation tick for setang/impulse before comparing early and settled frames.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 1
+director_stop
+sb_stop 1
+god 1
+r_drawviewmodel 0
+cl_drawhud 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 2384 5253 438
+setang_exact 33 130 0
+Test_Wait 1
+jpeg pbr_temporal_before 100
+Test_Wait 0.3
+setang_exact 5 0 0
+Test_Wait 0.08
+jpeg pbr_temporal_cut 100
+Test_Wait 1
+jpeg pbr_temporal_settled 100
+Test_Wait 0.3
+setang_exact 33 130 0
+Test_Wait 0.08
+jpeg pbr_temporal_back 100
+Test_Wait 1
+jpeg pbr_temporal_recovered 100
+Test_Wait 0.3
+impulse 100
+Test_Wait 0.08
+jpeg pbr_temporal_toggle 100
+Test_Wait 1
+jpeg pbr_temporal_final 100
+Test_Wait 0.4
+mat_force_tonemap_scale 0
+Test_Wait 3
+jpeg pbr_temporal_auto 100
+Test_Wait 15
+jpeg pbr_temporal_static 100
+Test_Wait 0.5
+echo PBR_TEMPORAL_END
+disconnect
+Test_Wait 1
+quit

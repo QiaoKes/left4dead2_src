@@ -2,27 +2,219 @@
 
 ## 当前状态
 
-截至 2026-12-13，已通过 [2.3 DX11 主菜单](build.md#dx11-主菜单)，[2.4](roadmap.md#实施顺序) 已实测本地移动和双地图切换，仍需完成材质、光照和动画核对。默认启动进入 DX11 主菜单，稳定游玩请显式传入 `-shaderapi shaderapidx9.dll`。
+**2026-12-13 · 通用引擎、离线工具和本地 PBR 包分开维护。** 1.3 已有双图基线，[2.8](dx11-acceptance.md)已验证局部功能。当前默认 DX11 旧光照（`-dx11quality 0`），DX9 仅手动对照。3.7 先验收配套资源和旧 Mod，再切换默认值并分别核对无第三方包和已装本地成品时的无参数启动。先看[架构总览](architecture.md)和[下一步](#下一步)。
+
+| 阶段 | 交接结论 |
+| --- | --- |
+| 3.1～3.2 | [独立包首版](pbr-materials.md#独立增强包格式)已接入原生纹理管理、有效依赖摘要、BC7 主色、BC5 法线、BC4 粗糙度及受限 USDA 离线导入。[庭院对照](courtyard-surface.md#独立-dds-对照)已采集同构建原版、VTF、DDS 两种参数和移动序列。[RTX 全量对齐](remix-alignment.md)已唯一定位 86 个标识，校验 111 份 DDS，列出 27 个 USDA 的 466 条输入赋值，刷纹混凝土对应 _10，庭院 _02 未覆盖。[五组对照](courtyard-surface.md#分开检查主色最高级与-detail)首选 2K 主色和 Detail 0.36。[斜视横移、换图和同局撤包](courtyard-surface.md#运动与同会话重载)已复验。[刷纹混凝土](remix-alignment.md#刷纹混凝土实机对照)三通道实机命中，未绑定探针。庭院尚未冻结 |
+| 3.3～3.7 | 地形、蒙皮 PBR、光照校准、烟火与全战役验收待推进。按[选档规则](visual-upgrade.md#高清资源选材)制作增强，未覆盖处沿用当前有效材质。[街道遮挡与角色高光](dx11-acceptance.md#街道植被与角色光照)已完成原版低档实机对照和 DX11 档 3 回归。现有烟火修复有局部证据，仍要复核运动与遮挡。画质菜单尚未接入 |
+| 4.1～4.3 | [单入口替换](architecture.md#目录与写入边界)已定方案。[目标清单与路径解析](runtime-paths.md)已接入入口和启动器，隔离 bin 的 31 个程序通过装配检查，完整 bin64 迁移和 ZIP 待做。[只读挂载](official-compatibility.md#只读挂载开发对照)已实测单图覆盖、双包冲突、缺包和截断拒绝，[预缓存诊断](mod-stability.md#预缓存诊断)已记录街道双端峰值及音频停用首错。DX11 立即模式容量查询已按写入布局修正。真实订阅、跨启动索引、重 Mod 和自建非 VAC 服未验 |
+| 4.4～5.9 | 待画面和兼容性汇总。3.7 与 4.5 冻结后再集中优化，保留 300 FPS 上限。WPR/WPA 环境问题不阻塞画质开发 |
+
+### 已有验证范围
+
+下表的测试数字来自不同构建和用例范围，不能相加。新会话先核对当前工作区。
 
 | 工作项 | 状态 | 证据或待解决问题 |
 | --- | --- | --- |
-| 技术选型与文档 | 已完成 | [技术路线](roadmap.md) |
+| 技术选型与文档 | 已调整 | [技术路线](roadmap.md)以可玩场景、适用材质和全战役交付为主 |
 | 参考 Fork 调研 | 已完成静态检查 | 构建参考 [WOA 24f6278](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a) 与 [Mac-Port f09f0c2](https://github.com/smounives/l4d2_mac-port/commit/f09f0c2bb764faf9fbd0f3baa508720c8812ed84)。官方兼容性另对照 [WOA 1f95502](official-compatibility.md#来源和取舍)，未独立复现两个分支的构建 |
 | Xmake 与 tier0 | 已验证 | Windows x64、MSVC 19.52、C++23，Debug 和 Release 均生成 DLL 及导入库，均通过 7 个 tier0 用例 |
 | 基础库与第三方依赖 | 已接入 | 自编译 tier1 至 tier3、mathlib、vstdlib、gcsdk 和 bzip2。Steam API x64、D3DX9 和 JPEG 有独立检查。IVP 与 VPhysics 使用固定提交的外部源码 |
 | x64 客户端 | Release 和 Debug 各通过 71 项 | ServerBrowser 接口、原生 64 位脚本参数和同名 VPK 脚本读取均有 GTest 覆盖 |
 | 官方版本兼容性 | 首轮已接入 | Build 26770911，双地图运行结果及未覆盖项见[专项清单](official-compatibility.md) |
 | 运行基线 | 1.3 最小范围已通过 | 保留 DX9 双地图、截图、日志和退出码对照。测试工具按实际需要补充 |
-| Mod、性能与真实 Steam 联机 | 局部验证 | 预览窗口已验证显式 VPK 材质覆盖和恢复。常规插件、Workshop、性能基线、好友大厅及原版服务器待测 |
-| DX11 | 已进入 2.8 功能验收 | RX 9070 GRE 上已对照酒店与街道，修复主视图曝光和距离雾，实测蒙皮、感染者伤口、手电阴影、粒子淡化与光晕提交。仍需核对动画、特效和性能稳定性 |
-| 性能采样 | [前台采样与后台诊断](performance.md#前台基准与后台诊断)已接入 | 1440p 采集已取得前台 60 秒屋顶和尸潮样本，按最新安排暂停批量长测 |
-| PBR 与资源升级 | [v1 输入规范](pbr-materials.md)已定义 | 模型 PBR、IBL、GTAO、SSGI、SSR 已有实机证据。正在校准与验收。离线转换工具留到第五阶段 |
+| Mod | 显式覆盖和恢复通过 | 旧换肤和同名脚本有记录。真实订阅和重包未验，见[容量与崩溃专项](mod-stability.md) |
+| Steam 与原版订阅 | 待实测 | 目标由 x64 客户端同步 L4D2 订阅并只读挂载。真实认证、订阅同步和自建非 VAC 服换图未验，见[联机矩阵](official-compatibility.md#验收矩阵) |
+| DX11 | 平台样例可用 | 三处场景已有曝光、蒙皮、伤口、阴影、烟火、水面和时域证据。旧着色器完整性和更多场景留待第三阶段 |
+| 性能采样 | 保留工具和样本 | 1440p 已有六份有效的屋顶和尸潮记录。停止重复长测，等画质与兼容范围冻结后按[方案](performance.md)优化 |
+| PBR 与资源升级 | 街道单层试验 | [道具 v1](pbr-materials.md)与 IBL、GTAO、SSGI、SSR 已有局部实机证据。静态统计 14 个合作战役、57 张图、2,043 个世界材质候选。没有实测全屏覆盖率 |
 
 ## 下一步
 
-[第二阶段验收记录](dx11-acceptance.md)汇总六轮证据。保留旧材质与 DX9 对照，重点检查实际游戏中报告的视觉问题。性能长测、函数级分析和深度优化按最新安排后移，真实联机和完整 Workshop 留在第四阶段。
+1. **3.2**　以[2K 和 Detail 0.36](courtyard-surface.md#运动与同会话重载)为候选，补实时连续运动和贴花，用侧光复核[单通道对照](courtyard-surface.md#法线与粗糙度单通道对照)中未分辨的高光与起伏。普通距离有收益、近景无过锐、运动无闪烁才冻结，随后扩到酒店。另用高档原版材质和旧 Mod 复查角色遮罩及感染者残骸。
+2. **3.1 与 4.1**　复核 [_10 的法线方向和探针来源](remix-alignment.md#刷纹混凝土实机对照)，保留 _02 的独立映射。验证 Patch 和额外纹理被 Mod 单独替换时的绑定、完整设备恢复及真实订阅刷新。继续[单入口路径迁移](runtime-paths.md#41-实施与通过条件)，重点核对间接加载、旧 DLL 共存和用户数据读回。
+3. **4.2**　按[容量与崩溃专项](mod-stability.md)验证实际高密度贴花、粒子控制流和重包跨图。真实订阅、联机和重 Mod 单独验收。
 
 ## 开发记录
+
+> 历史记录只说明当时的结果。旧双入口和全量重制方案已被替代。以[单入口 ZIP](architecture.md#压缩包里有什么)、[自制分级](visual-upgrade.md#高清资源选材)和[下一步](#下一步)为准。
+
+### 2026-12-13 · 庭院对照、RTX 实机、启动路径与动态网格
+
+- **3.1～3.2**　扩展材质显式纹理依赖摘要，保留旧五项顺序。按[庭院步骤](courtyard-surface.md#运动与同会话重载)完成五组固定视角盲评、去法线和常量粗糙度对照、两条各 32 点原版与增强运动、缩放、跨图和同会话清单撤下恢复。[真实 RTX 三图](remix-alignment.md#刷纹混凝土实机对照)通过直接绑定、撤包及末通道损坏后切换到 base 的实机检查。_10 没有探针，尚未验收完整光照。
+- **4.1～4.2**　EXE 和 launcher 共用宽字符根目录解析，检查模块导入来源。DX11 动态顶点预算按写入布局计算，换图小预算与正常预算分别核对边界。尚未在真实重包上复现密集贴花问题，隔离目录仍按开发布局装配。
+- **集成**　依次运行 `xmake build -j 2 render_tests`、`xmake run render_tests`、`xmake build -j 2 runtime_tests`、`xmake run runtime_tests`。Release 分别 37、29 项通过。编译仍有 C4005 宏重定义警告。`node --test --test-concurrency=1 tests/runtime/*.test.cjs` 41 项通过。`node scripts/check-runtime-layout.cjs` 核对 31 个 PE，共 38,790,912 字节。`./scripts/check-visual.ps1 -Scene street_lighting -Quality 3` 的 5fe9aeea43 五图未复现草片穿墙和衣服镜面白斑，未改原版 GPU 等级。
+
+### 2026-12-13 · 街道植被与角色光照
+
+- 修复透视半透明 UnlitGeneric 草片缺少深度测试、普通模型未绑定高光遮罩仍发亮的问题。新增 [street_lighting 场景与复验方法](dx11-acceptance.md#街道植被与角色光照)。
+- 依次运行 `xmake build -j 2 render_tests`、`xmake run render_tests`、`xmake build -j 2 runtime_tests`、`xmake run runtime_tests`，Release 34 项渲染、26 项运行时测试通过。运行 `pwsh -File scripts/check-visual.ps1 -Scene street_lighting -Quality 0`，另加 -Dx9 对照，五张截图均已人工复核。原版低档下两处现象消失。未验证高档和特殊 Mod，感染者残骸未纳入本次角色判断。
+
+### 2026-12-13 · RTX 全量数据对齐
+
+- 在固定版本 723bfb0 上运行 `python scripts/remix-hashes.py --all`，核对五组原版 VPK，79 个纹理哈希和 7 个水面逻辑名均唯一命中。111 份 DDS 对应 136 条引用，文件内容及布局校验通过。`python tests/resources/test_remix_hashes.py` 通过 5 项。
+- [移植清单](remix-alignment.md)记录直接引用、图层和原始参数。尚未合成 USD，5 个网格及 18 个灯光只清点定义，未建立 Source 实体映射。先验证 _10 的实际绘制，庭院 _02 继续独立处理。
+
+### 2026-12-13 · RTX 原版纹理反查
+
+- **变更与验证**　运行 `python scripts/remix-hashes.py`，按[反查流程](courtyard-surface.md#原版哈希反查)确认 29 个哈希均唯一命中。另用 world-pbr.cjs 读取 VMT 与地图，酒店直接引用 _10，街道同时引用 _02 和 _10，均无这两项的内嵌覆盖。
+- **导入**　`node scripts/import-pbr.cjs build/perf/usd-fixture-723bfb0/floor10.json floor10-723bfb0` 导入 _10，依赖摘要 27e2df72，三张 DDS 输出 SHA-256 与输入一致。未挂载、未进行实机验收。下一步在 _10 实际可见处核对命中、法线方向和粗糙度，禁止按名称把它套到 _02。
+
+### 2026-12-13 · 原生 DDS 首包与庭院同源对照
+
+- **变更**　补全中断的清单与纹理加载，复用 CTexture 管理压缩块和设备恢复。限定二维 DDS，逐级校验，主色按 sRGB，参数按线性。清单先查 local 再查 base。修复实机发现的 CRC32 终值缺失，庭院原版摘要与制作端均为 ba497290。新增[受限 USDA 导入](pbr-materials.md#受限-usda-离线导入)、[庭院实机流程](courtyard-surface.md#独立-dds-对照)和[多包与模型配套诊断](mod-stability.md)。
+- **验证**　Windows x64 Release，执行 `xmake build -j 2 render_tests`、`xmake run render_tests`、`xmake build -j 3 runtime_tests`、`xmake run runtime_tests`，分别通过 34、26 项。`node --test tests/runtime/*.test.cjs` 通过 32 项。WARP 检查 BC4、BC5、法线方向、ORM/常量、BC7 sRGB 与线性采样及 2×2、1×1 尾级。以两张类型明确的 BC7 测试纹理分别验证，单个 typeless 资源同时建立两种视图的试验曾触发访问异常，该组合未通过。
+- **素材**　`node scripts/import-pbr.cjs build/perf/usd-fixture-723bfb0/audit.json world-723bfb0` 盘点 RTX 世界层 18 项、49 次 DDS 引用、35 份不同内容。12 项可继续核对。刷纹混凝土三张 2K DDS 已做虚拟目标导入，未确定与庭院对应。庭院使用已有原版 AI 母图的 sample-v1，未新生成图片或更改 Steam 安装。
+- **实机**　[庭院记录](dx11-acceptance.md#独立-dds-同源对照)列出同构建证据。Patch 引用原版内容 2bb20b92a7 命中，单改包含文件 6e51428769 两次 source_mismatch，显式关闭 de548ef783 未查包，原生声明 8222fb02ba 保留 RGB 法线和 ORM。均退出 0。卸包后重启补拍 27ce99192c，三个区域恢复原版。不同进程的样例不能证明同会话更新或真实 Workshop。
+- **4.1 / 4.2**　按[来源与回退复测](courtyard-surface.md#来源与回退复测)执行冲突场景。66847002dc 接受两包，分别拒绝缺失和截断包，workshop/123.vpk 的单图覆盖优先于 manual.vpk 和原版，独立包因失配停用。源文件前后哈希相同。双端模型 681/2048、声音 19090/20000，停用音频时首错对应文件实际可打开。隔离样例不代表真实订阅。
+- **阻塞与通过条件**　高并发编译时 VTF 试跑 da3822680c 首机位为零，结束标记后退出 -1073740791，未取得新转储。该次作废，完整装配后串行复测 6c3724323f 正常，原因未定位。已加固定机位检查。继续以近景和移动盲评为推广条件，截图运行不作为性能基准。
+
+### 2026-12-13 · 统一原生材质加载和离线制作边界
+
+- **变更**　确定保留 VMT/VTF，3.1 计划在现有材质与纹理系统中接入 DDS 和 KeyValues。USD 限于离线输入。区分现有 VPK 试包与独立增强成品，清理未采用的素材调研和相关链接。
+- **验证**　核对现有 PBR 初始化、纹理格式与试包脚本。执行 `node build/perf/verify-roadmap-docs.cjs`、`git -c core.safecrlf=false diff --check`，另查未跟踪文档、旧引用和表格。检查通过。仅修改文档，未构建或启动游戏。
+- **通过条件**　同一庭院表面能按有效来源选中成品，换肤或依赖失配后保留当前材质。分别验证通道解码、实际 mip 和卸载恢复。
+
+### 2026-12-13 · 庭院逐层验证与 RTX Remix 核对
+
+[参考代码与资产](courtyard-surface.md#rtx-remix-参考分析)仅静态核对。DX11 单层世界新增线性 Detail mode 0，PBR 复用该调制。按[复现命令](courtyard-surface.md#隔离复现)从同一 2K 主色生成 detail/full 两包，原版、主色、Detail、完整四组均退出 0。完整组前两次因遮挡排除，使用 de305e6a1c。3 档普通 delta1 相对原版依次 100%、97.4%、140.1%、137.6%，完整组均值 99%、delta4 131.3%、切换手电 delta1 137.7%、近景 delta1 268.6% 触发复核。自然曝光两组各 32 帧，正常设置下原版和增强主色实际顶级为 256 和 1024，插值不完全同步。不能据此判定无闪烁。试样的高度、法线和粗糙度由亮度估计，尚未通过美术验收。
+
+Release 依次执行 xmake build -j 8 加 shaderapidx11、stdshader_dx9、render_tests、game_runtime，xmake run render_tests 通过 27/27。node --test tests/runtime/ai-floor-surface.test.cjs tests/runtime/ai-floor-export.test.cjs tests/runtime/concrete-vtf.test.cjs tests/runtime/world-pbr.test.cjs 通过 16/16。对照入口 build/perf/courtyard-surface.html。未验证其他混合模式、所有地图或 RTX 项目实机。
+
+### 2026-12-13 · 确认分档和原版 AI 分块增强
+
+默认 2K，按用途选 1K 或 4K。按[离线流程](visual-upgrade.md#原版贴图的离线-ai-增强)从原版 512² 提取四块 256²，模型逐块输出 1254²，合图 2508²。首轮从 build/perf/ai-floor/slabs.png 以 stock 模式导出 slabs-2k、slabs-1k，随后用 split 和 join 复核合图 SHA-256 完全一致。node --test tests/runtime/ai-floor-export.test.cjs tests/runtime/concrete-vtf.test.cjs tests/runtime/world-pbr.test.cjs 通过 12/12。
+
+两次隔离 DX11 画质 0 退出 0，日志确认 2048²、1024²。./scripts/measure-courtyard.ps1 97051cc97d 分别配 0b5041dcc7、56ee0e77e8。按 2K、1K 排列，普通 delta1 为原版 97.4%、97.5%，手电 97.3%、97.4%，近景 271.9%、140.4%。对照页 build/perf/ai-slabs-compare.html。2K 近景 delta4 达 160%，需复核过锐与运动稳定性。两档仅为本地试包，未做有效 4K 母版、压缩或自然曝光移动验收，未替换正式资源。
+
+### 2026-12-13 · 仅本机的模型增强试样
+
+从原版 512² 地面提取主色，图像模型重建为 1254²，缩至 1024²。用 ./scripts/check-visual.ps1 -Scene pbr_world -Quality 0 -ReferenceRoot build/perf/ai-floor/mount 和同目录 mount2 实测，均退出 0。./scripts/measure-courtyard.ps1 97051cc97d 分别配 e08843d4b1、e9b911f602。相同 1K 顶层，全链重算与保留原版 512² 以下（含 512²）各级相比，普通 delta1 为原版 68.5% 与 97.6%，近景 150.1% 与 149.3%，手电 68.8% 与 97.9%。后一组仅通过固定曝光静帧初筛，近景略暗。对照页 build/perf/ai-floor-compare.html。只作实验，不纳入自制成品。未测同源 2K、自然曝光、移动时颗粒跳变与闪烁，不据此确定生产档位。
+
+### 2026-12-13 · 庭院原版画质下限
+
+以 DX11 画质 0 的原版 97051cc97d 为基准，程序生成的 4K 主色 7be678bb45 在普通视角和切换手电后的 delta1 均为原版 41%，仅留作工程夹具。复拍原版 af76dfe585，用 [measure-courtyard.ps1](../scripts/measure-courtyard.ps1) 核对 12 项比值，四舍五入后为 0.999～1.001。跨后端负例被拒绝。
+
+### 2026-12-13 · 自制混凝土实机对照、路径清单和首错来源
+
+- **3.1**　按[离线步骤](visual-upgrade.md#自制混凝土三档对照)运行 node scripts/concrete-master.cjs、concrete-vtf.cjs、world-pbr.cjs --concrete 和 verify-concrete.cjs。母版 SHA-256 为 c70c2e1552fe331dc7b728fc375b20c5f6ba97abe57870d2d411603cbc63af2a。三档六包回读通过。node --test tests/runtime/*.test.cjs 通过 14 项，含缺 mip、摘要错、UV 错和同名冲突。
+- **构建**　Release x64 用 xmake build -j 6 分别构建 game_runtime、runtime_tests、render_tests。修复预缓存诊断缓冲区常量未声明后通过。运行 Release 目录的 runtime_tests.exe、render_tests.exe，分别通过 25、26 项。原有 Windows 宏重定义警告仍在。
+- **3.2**　首次 4K 实际只申请 2048，场景命令 mat_picmip 不可用。改用[单纹理测试参数](dx11-acceptance.md#自制三档与恢复)，不改默认设置。首次直接替换还导致板块放大，按原图尺寸补偿 UV 并只对单层世界 PBR 放行正向轴对齐缩放。早期错比例截图作废。按该节命令运行 pbr_world 与 -PrecacheTrace，全部退出 0。首尾原版均为 512，三档分别为 1024、2048、4096，重载尺寸一致。仅 PBR 组命中庭院 IBL。部分镜头被感染者遮挡，隔离脚本增加清场并补拍三档近景。
+- **本机证据**　运行 `node scripts/compare-courtyard.cjs 4ef4527357 38e1c8b850 8202024dd8 a43dc4e811 90afd39414 1b3ff2b03e 26368b5d01 e6f6da70d1` 生成 build/perf/courtyard.html。1280×720 固定曝光下普通镜头三档接近，贴地时 1K 偏糊，4K 比 2K 的细骨料更清楚，保留 4K 候选。近景仅补拍 PBR。新图表面磨损和裂纹偏少，尚不能认定整体优于原版。
+- **4.1**　对照 runtime-layout.json 和当前隔离 bin，31 个文件长度与 Get-FileHash SHA-256 匹配。三项路径测试通过。未切换入口，未覆盖 Steam。
+- **4.2**　运行 `./scripts/check-visual.ps1 -Scene pbr_world -PrecacheTrace -NoSoundPrecache`，222db778da 退出 0。客户端声音表一次 load_null，lookup_source=loose，Test-Path 确认 sound/player/footsteps/survivor/walk/concrete1.wav 存在。正常场景双端模型 681/2048、声音 19090/20000，未改容量。
+- **未验证与下一步**　未验证正式匹配、跨图覆盖、真实订阅、联机和性能。按[下一步](#下一步)先补同源法线与移动镜头，区分材质细节和光照贡献。
+
+### 2026-12-13 · 4K 母版与三档验收
+
+- **变更**　将母版、导出、打包、路径、首错、独立复核和集成拆成七项。庭院首轮直接对比三档，替代先试两档再决定是否制作 4K 的安排。
+- **验证**　运行 git status --short --branch、git log -3 --oneline 和 rg 核对现状，运行 node build/perf/verify-roadmap-docs.cjs 与 git -c core.safecrlf=false diff --check，检查链接、锚点和格式。
+- **未验证项**　本轮调整计划，未生成资产、构建或运行游戏。首次合流需确认三档来自同一母版，六包通过回读校验。
+
+### 2026-12-13 · 首轮并行分工
+
+- **变更**　核对资产、装配、预缓存三条路径，明确[分工与交接](#下一步)。现有 4×4 测试贴图不能代替分级资产，当前装配仍使用两处 bin，预缓存请求名不能证明最终包来源。
+- **核对**　运行 git status --short --branch、git log -3 --oneline、git diff --stat 和 rg，检查现有脚本、场景和测试。用 node build/perf/verify-roadmap-docs.cjs 和 git -c core.safecrlf=false diff --check 检查文档。
+- **范围**　本轮只拆分工作，未构建或实测。首个合流条件为同档两包的基础色摘要一致，能在隔离场景区分基础色与着色变化。
+
+### 2026-12-13 · 自制材质按 1K、2K、4K 分级
+
+- **变更**　统一路线、架构、生产输入、优先级和验收矩阵。2K 为常用起点。成品按贴图选一个尺寸，保留 mip 链。
+- **验证**　用 rg 复查全套文档中的材质优先级、路径和性能口径。运行 `node build/perf/verify-roadmap-docs.cjs`、`git -c core.safecrlf=false diff --check`，另查未跟踪文档格式。链接、锚点和格式检查通过。
+- **未验证项**　仅修改文档，未制作贴图、构建或启动游戏。显存、加载时间和帧率变化未测。
+- **下一步**　先让庭院样板在隔离目录通过依赖校验，再对照原版与自制画面。
+
+### 2026-12-13 · 通用引擎与可选高清资源分离
+
+- **变更**　统一[架构](architecture.md#引擎工具与本地资源)、[路线](roadmap.md#开发顺序)、材质优先级、ZIP 边界和验收口径。全战役仍检查游玩画面，高清覆盖、增强通过和可见面积分别统计。
+- **验证**　运行 `git status --short --branch`、`git log -3 --oneline`、`git diff --stat -- docs`，用 `Get-Content` 和 `rg` 核对装配、入口、订阅、试验脚本及材质初始化。运行本机 `node build/perf/verify-roadmap-docs.cjs` 检查链接和锚点，`git diff --check` 检查格式，另查未跟踪文档。用 `Import-Csv` 核对候选表 32 个唯一路径，四组分别为 15、6、10、1 项。链接、锚点和格式检查均通过。
+- **未验证项**　仅更新文档，未构建、启动、安装、订阅或转换资源。现有离线脚本会排除指定的冲突包，尚不能为其制作匹配增强。单入口 ZIP 与真实订阅同步仍待验收。
+- **下一步**　按上方 3.1 验证有效依赖清单，确保更换单张贴图后能定位新的生效来源。
+
+### 2026-12-13 · 确定单入口替换方案
+
+- **变更**　统一架构、路径、构建、路线和协作说明。保留旧 DLL 和原用户数据路径，分开验证 Steamworks 同步、只读挂载与离线增强。
+- **验证**　用 `rg` 和 `Get-Content` 复核文档及当前装配路径，运行 `node build/perf/verify-roadmap-docs.cjs` 和 `git -c core.safecrlf=false diff --check -- AGENTS.md README.md docs`。仅修改文档，未构建、打包或改动 Steam 安装。
+- **下一步**　画质主线继续庭院法线和 ORM。4.1 先让路径解析测试与装配清单一致，再验证旧 DLL 同名冲突和原路径读写。
+
+### 2026-12-13 · 补齐脚本 Mod 持久化边界
+
+- **变更**　4.1 增加 [EMS、配置和存档的配对读写](runtime-paths.md#脚本与-mod-写入兼容)，将 ems 纳入用户数据保留范围。
+- **验证**　用 `rg` 和 `Get-Content` 核对 VScript、导演表、配置与存档路径。`Test-Path` 未发现本机原版 left4dead2/ems。运行 `node build/perf/verify-roadmap-docs.cjs` 与 `git diff --check -- docs`。未执行 Mod 或修改运行逻辑。
+- **下一步**　隔离样板验证脚本建目录、重启读回及缓存清理后保留。
+
+### 2026-12-13 · 文档一致性复核
+
+- **变更**　统一[清单职责](runtime-paths.md#清单和缓存的边界)、[材质优先级](pbr-materials.md#选择与回退)与[只读挂载验收](official-compatibility.md#验收矩阵)，区分第二阶段道具样例、第三阶段街道试验和当时的安装草案（已废止）。
+- **验证**　用 `rg` 和 `Get-Content` 核对世界着色器、材质声明、只读挂载和场景参数。运行 `node build/perf/verify-roadmap-docs.cjs`、`git diff --check -- AGENTS.md README.md docs`，检查入口和阶段引用。仅修改文档，未重新构建或复测游戏。
+- **下一步**　继续庭院法线与 ORM 对照，再验证旧换肤与增强包共存。
+
+### 2026-12-13 · 街道世界 PBR、只读换肤与预缓存首错
+
+- **3.1**　运行 `node --test tests/runtime/world-pbr.test.cjs`，4 项通过。运行 `node scripts/world-pbr.cjs` 生成三个独立样例及清单。用 `--preview` 分别传入换肤和同名 VMT 样例，均从 13/15 降为 0/15，移除参数后恢复 13/15。仅处理显式输入，未接入自动配对。
+- **3.2**　[世界着色](../src/materialsystem/shaderapidx11/world.hlsl)与刚性道具共用 GGX、ORM、反射和手电响应，保留 BSP 光照贴图和雾。首次镜头被盆栽遮挡，移至 2300 4760 464。禁用不可靠的全局模型探针后，`431c42128f` 记录 0 次 IBL，`af6d7fe9d1` 诊断旧环境图为空。改为显式 [`$pbrprobe`](pbr-materials.md#vmt-字段)，未改默认档位。
+- **构建和测试**　Release x64 运行 `xmake build -j 8 game_runtime`，设置 `L4D2_CONTENT` 为隔离的 left4dead2 目录，依次运行 `xmake run runtime_tests`、`xmake run render_tests`、`xmake run resource_tests`，19、25、6 项通过。早期游戏运行时装配被文件占用，退出后重跑成功。执行 `node build/perf/verify-roadmap-docs.cjs` 和 `git diff --check`。本轮未复测 Debug 或 DX9。
+- **实机**　运行 `./scripts/check-visual.ps1 -Scene pbr_world -PrecacheTrace`，分别加 `-Pack world-gray`、`-Pack world`、`-Pack stock`。本机 `build/perf/pbr_world-vis_` 后缀依次为 `52c868cf1f`、`c307a87711`、`376e84fed5`。三轮退出 0，各 4 张图。中灰地面可见栏杆反射，原纹理包绘制 4 种世界 PBR 材质，仅地面命中探针，5 级 mip、2,436 次 IBL 绘制。重载后仍可见原纹理，无包恢复旧路径。角色和贴花有变化，未做逐像素等价断言。
+- **4.1～4.2**　同一脚本加 `-ReadOnlyFixture -PrecacheTrace`，`8aa0dc98b6` 在探针修正前验证本地清单，未用 `-localbaseline` 或 `-vpk`。日志一次 accepted=1、skipped=0，青色地面可见，无世界 PBR 绘制，源文件哈希相同，退出 0，4 张图。街道服务端和客户端分别提示声音表达到 90%，清图均记录模型 681/2048、声音 19090/20000，未触发添加或加载首错。未改容量或协议。
+- **剩余范围**　按[下一步](#下一步)补表面细节和三类输入共存。只读样例尚不能证明真实订阅、运行中更新或正式安装的写入行为。首错去重已测，尚缺真实加载失败样例与包来源。未跑性能长测。
+
+### 2026-12-13 · 早期安装布局调研（已废止）
+
+- **历史决策**　曾评估双客户端和独立用户数据目录，后改为单入口替换。保留集中定义路径、复用 Source Path ID 和隔离装配测试的设计。
+- **核对范围**　用 `rg`、`Get-Content` 和 `Test-Path` 核对入口、装配、模块重试、写入回退、存档、只读挂载以及 DX11 着色器嵌入规则。仅有静态检查和文档验证，未构建、安装或启动。
+
+### 2026-12-13 · 新会话交接与文档整理
+
+- **变更**　根目录合并为 [AGENTS.md](../AGENTS.md)，增加[架构总览](architecture.md)。交接时 HEAD 为 `50505ee`，本地已有未提交的 DX11 时域、Xmake、重投影测试和场景脚本改动，包括未跟踪的 `scripts/check-visual.ps1`、`tests/runtime/legacy-props/` 与 `tests/runtime/pbr_temporal.txt`。下一次以实时 Git 状态为准，保留已有工作。
+- **验证**　运行 `git status -sb`、`git log -3 --oneline`、`rg`、`node build/perf/verify-roadmap-docs.cjs` 和 `git diff --check`，核对入口、链接、锚点与阶段编号。校验脚本是本机临时文件，其他检出不依赖它。
+- **未验证项**　仅整理文档，未重新构建或运行游戏。尚未提交的内容只在共享此工作目录的新窗口可见。
+- **下一步**　按上面的[交接顺序](#下一步)先验证一个世界表面。
+
+
+### 2026-12-13 · Workshop 原包复用与重启验收
+
+- **变更**　4.1 增加[原包直读和无变化重启](official-compatibility.md#workshop-文件复用与重复拷贝)验收，区分安装器移动、订阅请求、跨启动挂载与会话内重载。
+- **验证**　核对 `ugc_utils.cpp` 和 `filesystem_engine.cpp`，执行 `node build/perf/verify-roadmap-docs.cjs`、`git diff --check -- docs`。
+- **下一步**　正常挂载路径记录拷贝字节、请求与刷新次数。未启动游戏，尚无实际重复下载、复制或耗时证据。
+
+### 2026-12-13 · Workshop 增量加载设计
+
+- **变更**　[4.1](official-compatibility.md#workshop-启动与重复加载)与 3.1 共用清单。挂载时只读原版资源和订阅包，成品、用户配置、可重建索引分开存放。
+- **验证**　用 `rg` 和 `Get-Content` 核对订阅等待、菜单刷新、插件重挂载及会话刷新分支。执行 `node build/perf/verify-roadmap-docs.cjs` 和 `git diff --check -- docs`。
+- **下一步**　区分网络等待与本地重复刷新，先验证会话状态等价时的跳过条件，再复用跨启动索引。仅完成静态检查与设计，未改变游戏逻辑或实测加载耗时。
+
+### 2026-12-13 · 三类材质输入与旧版社区内容
+
+- **变更**　3.2 共用光照并验证三类材质输入，4.1 按[包内内容与宿主架构](mod-stability.md#旧版社区内容兼容)验收。
+- **验证**　运行 `node build/perf/verify-roadmap-docs.cjs` 和 `git diff --check -- docs`。
+- **下一步**　用代表性旧换肤、模型和地图做隔离对照。本次没有执行包内程序、启动游戏或验证真实订阅兼容率。
+
+### 2026-12-13 · 画质优先与增强包职责
+
+- **变更**　明确阶段 3～4 不以性能数字验收。保留必要的稳定性修复，统一后置 CPU、GPU、内存优化。区分[现有 VPK 样例与计划中的来源匹配](pbr-materials.md#增强包与旧-mod)。
+- **验证**　核对金属门 VMT、场景挂载参数和 DX11 材质绑定。执行 `node build/perf/verify-roadmap-docs.cjs` 和 `git diff --check -- docs`。仅更新文档，未运行游戏或性能采样。
+- **下一步**　酒店和街道世界 PBR 样板，配套验证同名材质及仅替换贴图的旧 Mod。
+
+### 2026-12-13 · 明确本地增强版范围
+
+- **变更**　[路线](roadmap.md)限定原版 Workshop 和自建非 VAC 服。加入[画质设置](visual-upgrade.md#玩家画质设置)、[轻量离线初稿](visual-upgrade.md#轻量离线工具与工作量)及[低风险 Mod 专项](mod-stability.md#首轮优先级)。下方早期记录的公开发布和安全服准入已移出范围。
+- **验证**　用 rg 检查视频菜单、画质缓存和插件文件操作。运行本机临时脚本 node build/perf/roadmap-sort.cjs 重新扫描 57 张图，五组计数合计 2,043。用 node build/perf/verify-roadmap-docs.cjs 和 git diff --check -- docs 检查文档。
+- **未验证项**　仅更新规划。未构建、启动、联网、改写用户资源或运行性能测试。719 个单层候选未实际转换，菜单、只读同步和重包修复均待开发。
+- **下一步**　从 15 个普通候选试做离线初稿和世界着色，记录人工复核用时，同时验证一个只换 VTF 的旧 Mod。
+
+### 2026-12-13 · 调整画质主线并盘点合作地图
+
+- **变更**　重排[五阶段路线](roadmap.md#开发顺序)，将内部离线生产提前到 3.1，玩家工具继续后置。补充[画质计划](visual-upgrade.md)、[Mod 容量](mod-stability.md)和[联机条件](official-compatibility.md#原版-workshop-与自建社区服)。原 2.4～2.8 六轮计划归档，既有测量留作历史诊断。
+- **验证**　用 `rg` 核对着色与容量路径，`git show c6e36f8:README.md` 复核来源，并查阅 Steamworks 官方文档。运行本机临时脚本 `node build/perf/roadmap-inventory.cjs`，只读五组 VPK 和 57 张合作地图，校验读取的 VMT 数据 CRC。按首个 Patch 引用追溯并排除 `materials/tools/` 后得到 1,923 个 `LightmappedGeneric` 和 120 个 `WorldVertexTransition` 候选。完整清单 `build/perf/roadmap-pbr-candidates.csv` 留在本机，[首批 32 项](pbr-first-pass.csv)随文档保存。用 `Import-Csv` 复核分组和去重，`node build/perf/verify-roadmap-docs.cjs` 检查本地链接、锚点和阶段编号，`git diff --check -- docs` 检查格式。
+- **未验证项**　未改变装配、渲染默认值、游戏文件或网络逻辑，未重新构建、启动游戏、跑 GTest 或采样，未向 Valve 发送申请。静态候选不代表全游戏最终材质数、实际可见比例、重包稳定性或发布资格。
+- **下一步**　3.1 与 3.2 联合验证世界单层材质、烘焙光、局部反射和旧换肤的同场表现。核对贴图来源及卸载恢复后扩展地形和蒙皮。
+
+### 2026-12-13　时域、旧 Mod 和最终画面复核
+
+- 调整当前视口深度保留、SSGI 半分辨率历史坐标与遮挡拒绝。增加切镜测试和独立开关实测。`visual-141537` 的单开 SSGI、单开 GTAO、单加 SSR 与全关组合符合预期。切镜脚本原先只等待两个渲染帧，部分画面早于模拟更新，改为等待 80 毫秒。
+- `visual-140815` 室外中灰与原贴图、`visual-141024` 传统换肤与恢复均通过。保留 DX9 原有的全屏队友栏。`rdoc-141331` 已用 RenderDoc 1.47 实抓 3 档烟火场景并成功回放。默认构建不链接或加载抓帧工具。
+- 新增单场景脚本 `scripts/check-visual.ps1`。候选版已验证 3 档烟火、转身、关灯、恢复自动曝光后 3 秒和 18 秒的静止画面。两次运行退出 0。详见[阶段验收记录](dx11-acceptance.md)。两种构建各 44 项通过。按用户最新安排，性能长测和优化继续后移；WPR 权限及 WPA 环境仍未解决，未将其记作通过。
 
 ### 2026-12-13　修复换图后粒子插值的 x64 崩溃
 
@@ -81,8 +273,6 @@
 - 隔离菜单实测两次 1280×720 → 1280×715、最小化、恢复到失焦可见、退出码均为 0。`build/perf/focus-121913/` 中常规路径每秒等待约 940～986 ms，诊断路径为 0 ms，帧计数每秒约 274～287，均保留上限 300。仅说明失焦等待解除，不能代替地图性能。先前驱动异常根因未确认。
 - `build/perf/r1-122127/` 保存 `animation`、`effects_water`、`effects` 实机日志和截图，三次退出码均为 0。酒店、街道、沼泽均有 `COMPAT_PASS`。实测遮挡代理、Boomer 覆盖层绑定与恢复、沼泽岸边及转向。感染者同一实体 11 个采样点中烧灼动作周期从 0.0263 推进到 0.2895。首段动作变化不足，手电深度设置在脚本内报告未知命令，需高画质启动复跑。
 - `build/perf/20261213-122008-198-roof/` 已对齐酒店屋顶视角、1440p 和 `vsync 0`，PresentMon 丢失 169954 个 ETW 事件且无 CSV，判为无效。已停止上轮残留的专属会话，并补异常清理与丢事件检查。
-
-以下按当时的构建和计划记录。当前优先级与阶段定义以[五阶段技术路线](roadmap.md#开发顺序)为准。
 
 ### 2026-12-13 · 拆分 2.4～2.8 并行任务
 
@@ -167,7 +357,7 @@
 
 ### 2026-12-13 · 确定 PBR 资源边界
 
-- **决策** 引擎只渲染成品资源。v1 在原 VMT 中显式声明增强字段，使用基础色、可选法线、ORM 或标量。所有旧资源推断和转换均在游戏外完成。2.6 用手工样例验收，工具列为[稳定后的低优先级待办](roadmap.md#第五阶段--资源升级工具)。主线仍为 DX11 首帧。
+- **决策** 引擎只渲染成品资源。v1 在原 VMT 中显式声明增强字段，使用基础色、可选法线、ORM 或标量。所有旧资源推断和转换均在游戏外完成。2.6 用手工样例验收，当时工具列为低优先级待办，现行安排见[3.1](roadmap.md#材质接入顺序)。主线仍为 DX11 首帧。
 - **核对** 查看 `src/materialsystem/cmaterial.cpp` 的 Patch、参数和代理解析路径，检查文档相对链接和 `git diff --check -- agent.md docs`。本轮只定规范，未实现 PBR 或转换工具，未运行构建和游戏。
 
 ### 2026-12-13 · 第二阶段改用原生 DX11
