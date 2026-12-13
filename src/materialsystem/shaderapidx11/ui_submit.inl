@@ -180,7 +180,13 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
     const bool blocker = !V_stricmp( shader, "Black" ) && !V_stricmp( material->GetName(), "dev/black_cheap" );
     const bool sky = !V_stricmp( shader, "Sky_HDR_DX9" ) || !V_stricmp( shader, "Sky" );
     const bool dual = !V_stricmp( shader, "UnlitTwoTexture" ) || !V_stricmp( shader, "UnlitTwoTexture_DX9" );
-    const bool particle = !V_stricmp( shader, "Spritecard" ) || !V_stricmp( shader, "Sprite" );
+    // CEngineSprite creates a separate procedural material per RenderMode_t.
+    // Glow visibility is evaluated by C_Sprite. TransAdd still tests scene depth.
+    const int spriteMode = !V_stricmp( shader, "Sprite_DX9" ) ?
+                           int( UIFloat( material, "$spriterendermode", -1 ) ) : -1;
+    const bool glow = spriteMode == kRenderGlow || spriteMode == kRenderWorldGlow;
+    const bool spriteAdd = glow || spriteMode == kRenderTransAdd;
+    const bool particle = spriteAdd || !V_stricmp( shader, "Spritecard" ) || !V_stricmp( shader, "Sprite" );
     const bool decal = !V_stricmp( shader, "DecalModulate_dx9" ) || !V_stricmp( shader, "DecalModulate" );
     const bool shadow = !V_stricmp( shader, "Shadow" );
     const bool water = !V_stricmp( shader, "Water_DX9_HDR" ) ||
@@ -332,7 +338,12 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
     {
         if ( texture == &s_uiWhite )
             return;
-        draw.effect = shadow ? Effect::Shadow : Effect::Modulate;
+        draw.effect = shadow ? Effect::Shadow : Effect::Decal;
+        if ( decal )
+        {
+            BindEnvironment( material );
+            draw.decalModel = s_uiTransform.current[MATERIAL_MODEL].Base();
+        }
     }
     else if ( water || refract )
     {
@@ -445,8 +456,40 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
         if ( ref && ref->GetFloatValue() > 0.f )
             draw.alphaRef = ref->GetFloatValue();
     }
+    DX11::Vertex quad[4];
+    if ( spriteAdd )
+    {
+        draw.additive = true;
+        if ( glow ) draw.depth = DX11::DepthMode::Disabled;
+        draw.particleFog = 1.f;
+        BindEnvironment( material );
+        auto *scale = UIParameter( material, "$hdrcolorscale" );
+        if ( scale )
+        {
+            float rgb[3];
+            if ( scale->GetType() == MATERIAL_VAR_TYPE_VECTOR ) scale->GetVecValue( rgb, 3 );
+            else rgb[0] = rgb[1] = rgb[2] = scale->GetFloatValue();
+            for ( int i = 0; i < 3; ++i ) draw.tint[i] *= rgb[i];
+        }
+        // C_Sprite emits one quad. Do not alter the source mesh in place.
+        if ( !glow && vertexCount == 4 && UIFloat( material, "$ignorevertexcolors", 1 ) )
+        {
+            memcpy( quad, vertices, sizeof( quad ) );
+            for ( auto &v : quad ) v.color = 0xffffffffu;
+            vertices = quad;
+        }
+    }
     if ( !DX11::DrawUnlit( *texture, draw, vertices, vertexCount, indices, indexCount ) )
         Error( "DX11: failed to draw UI material %s.\n", material->GetName() );
+    if ( spriteAdd )
+    {
+        static bool reported[2]{};
+        if ( !reported[glow] && CommandLine()->FindParm( "-dx11stats" ) )
+        {
+            Msg( "DX11: first additive sprite %s, vertices=%u\n", material->GetName(), vertexCount );
+            reported[glow] = true;
+        }
+    }
     if ( DX11::orderTrace.active )
     {
         if ( water ) DX11::OrderEvent( "draw.water", 1 );

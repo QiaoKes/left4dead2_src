@@ -43,8 +43,9 @@ struct alignas( 16 ) DrawConstants
     float addBaseTexture2, addSelf, particleFog;
     unsigned blendFrames;
     unsigned particleFlags, paddingParticle[3];
+    float decalModel[16];
 };
-static_assert( sizeof( DrawConstants ) == 304 && offsetof( DrawConstants, baseUV ) == 96 &&
+static_assert( sizeof( DrawConstants ) == 368 && offsetof( DrawConstants, decalModel ) == 304 && offsetof( DrawConstants, baseUV ) == 96 &&
                offsetof( DrawConstants, addBaseTexture2 ) == 272 );
 
 struct UnlitPipeline
@@ -122,6 +123,7 @@ bool BindUnlit( ID3D11Device *device, ID3D11DeviceContext *context, const UnlitD
     data.particleFog = draw.particleFog;
     data.blendFrames = draw.blendFrames;
     data.particleFlags = draw.particleFlags;
+    if ( draw.decalModel ) std::memcpy( data.decalModel, draw.decalModel, sizeof( data.decalModel ) );
     data.refractAmount = draw.refractAmount;
     data.featherDistance = draw.featherDistance;
     data.linearNormal = draw.linearNormal;

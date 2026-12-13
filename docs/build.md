@@ -81,6 +81,28 @@ Get-Content "$stage/left4dead2/console.log" -Tail 150 | Select-String 'DX11:|COM
 
 核对本次运行的两条 COMPAT_PASS、移动前后的坐标、退出码和 screenshots 下新生成的 dx11_hotel_final.jpg、dx11_streets_final.jpg。脚本按固定时间等待，在加载较慢的设备上请检查截图时地图是否已就绪。单独的 COMPAT_PASS 只验证脚本绑定与本地游戏状态。
 
+### C1 本地预览与同机位对照
+
+先完成上面的 Release 构建和隔离原版资源准备。旧开发树需重新运行 [prepare-runtime.ps1](../scripts/prepare-runtime.ps1)，包含 C1 四图的地图、导航和更新。按[材质审计](remix-alignment.md)准备已核实的离线输入，缺失时不能使用空素材替代。以下名称须未被使用。
+
+~~~powershell
+xmake build -j 2 launcher_install
+node scripts/c1-materials.cjs review1
+./scripts/prepare-c1-preview.ps1 -Run review1 -Pack review1
+./scripts/check-c1-preview.ps1 -Run review1 -Variant enhanced
+./scripts/check-c1-preview.ps1 -Run review1 -Variant stock
+$out = 'build/perf/install-review1'
+$on = (Get-Item "$out/enhanced-c1_*").Name.Split('_')[-1]
+$off = (Get-Item "$out/stock-c1_*").Name.Split('_')[-1]
+./scripts/compare-c1-preview.ps1 -Run review1 -Enhanced $on -Stock $off
+node scripts/c1-stability.cjs "$out/enhanced-c1_$on" "$out/stock-c1_$off"
+~~~
+
+每轮单独归档。再次测试后按日志指定本次的两个十位编号。输出的 Compare 页面只引用同一份 ZIP、相同脚本的本地截图，排除四张可变化的出生视角。两个进程均使用 DX11 档 3。stock 显式选择空包根，原版材质仍使用当前 DX11 渲染。看挂袍时注意烟雾与教学提示，商场暗墙只作手电近景，另看扶梯大厅。程序 ZIP 不含本地成品或原版游戏数据。
+
+退出测试进程后打开样板外层的 Play-C1.cmd。数字 1～4 选章节，E 选增强，B 选空包。R 从酒店开始一局增强合作战役，使用原生服务端事件输出，日志位置为 Game Root/left4dead2/c1-session-*.log。日志可能包含玩家名和本地信息，留在隔离目录。完成后对单份记录执行 `node scripts/c1-campaign-evidence.cjs "<日志路径>"`。要求三次交接、商场报警、终局开始、加油、车辆离场和胜利。缺少教学事件时报警证据可能不足。实际关警报、Director 与碰撞正常、画面连续仍需现场核对。快验脚本使用自由视角和强制切图，不计入战役通关。
+
+
 ### 固定视角画面对照
 
 沿用上面的隔离目录和 compatibility.nut。依次运行两个后端，每次退出后保留本轮截图。脚本固定相机，角色、粒子和手电筒仍随模拟变化。

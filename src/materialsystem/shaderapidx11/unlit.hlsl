@@ -21,6 +21,7 @@ cbuffer DrawConstants : register(b0)
     float addBaseTexture2, addSelf, particleFog;
     uint blendFrames;
     uint particleFlags;
+    row_major float4x4 decalModel;
 };
 
 Texture2D baseTexture : register(t0);
@@ -55,7 +56,7 @@ Interpolants UnlitVS(float3 position : POSITION, float4 uv : TEXCOORD0, float4 c
 {
     Interpolants output;
     output.position = mul(float4(position, 1.0), modelViewProjection);
-    output.worldPosition = position;
+    output.worldPosition = effect == 11 ? mul(float4(position, 1), decalModel).xyz : position;
     output.particle = particle;
     output.sequence = sequence;
     float4 coord = float4(uv.xy, 0, 1);
@@ -182,10 +183,19 @@ float4 EffectPS(Interpolants input) : SV_Target
         // layer can contribute even when the smoke layer has zero opacity.
         return result;
     }
-    else if (effect == 3) // DecalModulate: 50% grey is neutral for MOD2X.
+    else if (effect == 3 || effect == 11) // Spritecard MOD2X or DecalModulate
     {
         clip(texel.a - 0.001);
-        return float4(lerp(0.5.xxx, RawChannels(texel.rgb), input.color.a), 1);
+        float opacity = input.color.a;
+        if (effect == 11)
+        {
+            float radial = distance(input.worldPosition.xy, sceneEye.xy);
+            float fog = min(fogColorDensity.a, saturate((radial - fogRange.x) * fogRange.y));
+            if (fogRange.w > 0)
+                fog = 1 - SceneTransmission(input.worldPosition);
+            opacity *= DecalVisibility(fog);
+        }
+        return float4(lerp(0.5.xxx, RawChannels(texel.rgb), opacity), 1);
     }
     else if (effect == 4) // Projected non-deferred shadow. MOD2X supplies the factor 2.
     {

@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-**2026-12-14 · 通用引擎、离线工具和本地 PBR 包分开维护。** 1.3 已有双图基线，[2.8](dx11-acceptance.md)已验证局部功能。当前默认 DX11 旧光照（`-dx11quality 0`），DX9 仅手动对照。[C1 预览版并行计划](visual-upgrade.md#c1-预览版并行计划)已有同构建四图增强与空包对照，27 项均绘制。尚未完成正常游玩验收。3.7 先验收配套资源和旧 Mod，再切换默认值并分别核对无第三方包和已装本地成品时的无参数启动。先看[架构总览](architecture.md)和[下一步](#下一步)。
+**2026-12-14 · 通用引擎、离线工具和本地 PBR 包分开维护。** 1.3 已有双图基线，[2.8](dx11-acceptance.md)已验证局部功能。当前默认 DX11 旧光照（`-dx11quality 0`），DX9 仅手动对照。[C1 预览版并行计划](visual-upgrade.md#c1-预览版并行计划)已提供[四图本地预览和同机位对照](build.md#c1-本地预览与同机位对照)，27 项均绘制。尚未完成正常游玩验收。3.7 先验收配套资源和旧 Mod，再切换默认值并分别核对无第三方包和已装本地成品时的无参数启动。先看[架构总览](architecture.md)和[下一步](#下一步)。
 
 | 阶段 | 交接结论 |
 | --- | --- |
@@ -32,13 +32,20 @@
 
 ## 下一步
 
-1. **3.2**　按[C1 并行计划](visual-upgrade.md#c1-预览版并行计划)补商场地砖、主路线和终局检查。保留原人偶模板及雨棚碰撞行为。用[庭院候选](courtyard-surface.md#运动与同会话重载)复测雾中手电和转身回正。普通距离有收益、近景无过锐、运动无闪烁才冻结。
-2. **3.1 与 4.1**　复查[睡袋、金属架和烟灰缸](remix-alignment.md#双图画面对照)的主色、反射遮罩和 ORM，重选被烟雾遮挡的木墙机位。另验真实存档、订阅刷新及完整设备恢复。保持隔离目录。
+1. **3.2**　按[C1 并行计划](visual-upgrade.md#c1-预览版并行计划)补商场地砖、主路线和终局检查。保留原人偶模板及雨棚碰撞行为。用[庭院候选](courtyard-surface.md#转身回看贴花与浓雾)复核近景高频细节，保持自动曝光并核对运动。普通距离有收益、近景无过锐、运动无闪烁才冻结。
+2. **3.1 与 4.1**　复查[睡袋、金属架和烟灰缸](remix-alignment.md#双图画面对照)的主色、反射遮罩和 ORM，挂袍另选无烟雾遮挡的机位。原生合作服务器不支持多人 save/load，按支持的模式单独验存档，另验订阅刷新及完整设备恢复。保持隔离目录。
 3. **4.2**　按[容量与崩溃专项](mod-stability.md)验证实际高密度贴花、粒子控制流和重包跨图。真实订阅、联机和重 Mod 单独验收。
 
 ## 开发记录
 
 > 历史记录只说明当时的结果。旧双入口和全量重制方案已被替代。以[单入口 ZIP](architecture.md#压缩包里有什么)、[自制分级](visual-upgrade.md#高清资源选材)和[下一步](#下一步)为准。
+
+### 2026-12-14 · 街道和商场发光精灵、浓雾贴花
+
+- **修复**　DX11 接入原生 Sprite_DX9 加法混合与光晕。TransAdd 读场景深度，Glow 和 WorldGlow 使用客户端可见性。保留 HDR 比例和原顶点颜色选择。DecalModulate 独立计算雾中渐隐，未更改 Spritecard 的 MOD2X。没有扩展到双遍动画等其他旧模式。
+- **构建**　`xmake build -j 2 launcher_install` 后构建和运行 render_tests、runtime_tests，分别 43/43、34/34。`node --test --test-concurrency=1 tests/runtime/*.test.cjs` 73/73，`python -B -m unittest discover -s tests/resources -p 'test_*.py'` 16/16。布局 31 项。战役检查器拒绝 9aa7ba494d 的快验日志，尚无自然通关记录。
+- **实机**　`./scripts/prepare-c1-preview.ps1 -Run c1preview06 -Pack hall-v1` 后执行 `./scripts/check-c1-preview.ps1 -Run c1preview06 -Variant enhanced`，abfdffcf0d 四图 15 张、45 DDS、27 项均绘制，退出 0。街道和商场分别记录 glow_test02、light_glow03，未再报告跳绘。新增扶梯镜头确认能看到大厅。`./scripts/package-runtime.ps1 -Run c1persist06 -PrepareGame` 生成相同 ZIP 3c4eb348…，`./scripts/check-installed-runtime.ps1 -Run c1persist06 -Persistence` 两进程均退出 0，覆盖升级后 EMS 和配置可读。
+- **待验**　商场 carpet002 缺少匹配通道，保留原版。四图快验未证明灯光绝对强度、烟雾遮挡、近景锐度及实际战役可通关。多人合作不绕过引擎原生存取档限制。
 
 ### 2026-12-14 · 四图本地包和撤包对照
 

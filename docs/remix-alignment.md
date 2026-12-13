@@ -207,6 +207,14 @@ $dir='build/perf/install-c1preview03'
 node scripts/remix-evidence.cjs "$dir/Game Root/enhanced/packs/local" "$dir/enhanced-c1_7169f50022/console.log"
 ~~~
 
+### 商场地毯 carpet002 缺口
+
+按五组原版 VPK 优先级复读，`materials/buildings/carpet002.vmt` 位于本体 pak01_011.vpk，CRC32 为 `b58e7b69`。LightmappedGeneric 仅指定同名主色、carpet 表面类型和 l4d2 关键词。主色位于 pak01_007.vpk，CRC32 为 `e011ad7c`，VTF 7.4、512²、单帧 DXT1、10 级 mip、标志 0。以 left4dead2/pak01_dir.vpk 为来源按 VMT、VTF 顺序得到 `crc32:36e6d2c8`。五组中仅这一份 VMT 直接引用该主色，没有同 CRC 的其他 VTF。商场有 169 个世界面，酒店另有 4 个，中庭仅见材质表引用。
+
+用 [VTF 分级读取器](../scripts/remix-hashes.py)逐级计算压缩块哈希，顶级 XXH3-64 为 `A183A37153139AFA`，XXH64 为 `B3F6CD7E33630878`。全部 20 个结果均未命中固定提交 723bfb0 的 [86 个材质 ID](remix-identities.csv)。同法复核 carpet003、003b、004、005、005b 均能命中。上游[地毯通道](remix-dds.csv)只给 003 和 005 指定中心纹样法线与粗糙度，给 003b、004、005b 指定另一组。002 缺少两组中任一组的绑定依据。
+
+暂留原版，不沿用酒店地毯的主色、法线、粗糙度或兼容层常量。待取得可核验的 002 同源图层或原始制作用图，再检查纹样位置、方向、重复尺度和跨图效果。本次未生成单验包。
+
 ## 刷纹混凝土实机对照
 
 [离线样板脚本](../scripts/remix-floor.cjs)只处理已审查的 717B3F9174312EB4。先用上面的 --all 生成审计结果，再运行以下命令。重试时更换 sample-v1 及下方目录名。脚本核对固定提交、单层唯一命中、原版 VMT、主色 CRC、地图直接引用和 BSP 内嵌覆盖，再从本地 Git 对象提取 hq_world 和三张原始 DDS，按与批量工具相同的步骤重编码法线。输出只在 build/perf，不进入安装包。

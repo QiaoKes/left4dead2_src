@@ -15,6 +15,14 @@ float FogTransmission(float2 eyeDelta, float worldZ, float maxDensity, float4 ra
     return 1 - amount;
 }
 
+// DecalModulate uses the unsquared fog factor and fades to MOD2X neutral.
+// See stdshaders/decalmodulate_ps2x.fxc. Spritecard MOD2X is a separate path.
+float DecalVisibility(float fogFactor)
+{
+    float clear = 1 - saturate((fogFactor - 0.1) / 0.7);
+    return clear * clear * clear * clear;
+}
+
 float SceneTransmission(float3 worldPosition)
 {
     return FogTransmission(worldPosition.xy - sceneEye.xy, worldPosition.z, fogColorDensity.a, fogRange);

@@ -64,7 +64,8 @@ bool DrawOcclusionProxy( const UnlitDraw &draw, const Vertex *vertices, unsigned
 bool DrawUnlit( const Texture &texture, const UnlitDraw &draw, const Vertex *vertices,
                 unsigned vertexCount, const unsigned short *indices, unsigned indexCount )
 {
-    const bool modulate = draw.effect == UnlitEffect::Modulate || draw.effect == UnlitEffect::Shadow;
+    const bool modulate = draw.effect == UnlitEffect::Modulate || draw.effect == UnlitEffect::Shadow ||
+                          draw.effect == UnlitEffect::Decal;
     if ( !texture.Levels() || !BindState( draw.translucent, draw.depth, draw.clip, draw.additive, modulate ) ||
          !BindUnlit( Device(), Context(), draw ) )
         return false;

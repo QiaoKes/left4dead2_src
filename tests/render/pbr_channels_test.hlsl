@@ -51,4 +51,5 @@ void main()
     result[17] = projected.scene;
     result[18] = float4(projected.dynamicDiffuse, 0);
     result[19] = PackProjectedLighting(direct, bounce, distant).scene;
+    result[20] = float4(DecalVisibility(0.1), DecalVisibility(0.45), DecalVisibility(0.8), 0);
 }

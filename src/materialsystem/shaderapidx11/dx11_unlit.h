@@ -7,7 +7,7 @@ namespace DX11
 class Texture;
 struct Vertex;
 // Numeric IDs match EffectPS. The non-effect path keeps the small UI shaders.
-enum class UnlitEffect : unsigned { Plain, DualTexture, Particle, Modulate, Shadow, Refract, Water, SkyRGBS, Sky, Rope, FogBlocker, Count };
+enum class UnlitEffect : unsigned { Plain, DualTexture, Particle, Modulate, Shadow, Refract, Water, SkyRGBS, Sky, Rope, FogBlocker, Decal, Count };
 struct UVTransform
 {
     float rows[2][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 } };
@@ -42,6 +42,7 @@ struct UnlitDraw
     bool linearNormal = false;
     bool inverseFade = false;
     bool noFresnel = false;
+    const float *decalModel = nullptr;
 };
 bool DrawUnlit( const Texture &texture, const UnlitDraw &draw, const Vertex *vertices,
                 unsigned vertexCount, const unsigned short *indices, unsigned indexCount );

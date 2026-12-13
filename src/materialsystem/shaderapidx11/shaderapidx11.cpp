@@ -2,6 +2,7 @@
 // supplies the remaining legacy contracts until their native paths exist.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "const.h"
 #include "dx11_backend.h"
 #include "dx11_order.h"
 #include "dx11_scene.h"

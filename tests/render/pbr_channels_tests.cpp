@@ -73,7 +73,7 @@ TEST(DX11Pbr, LinearBcChannelsMatchSourceAxesOrmAndConstants)
         context->CSSetShaderResources(slot, 1, v.GetAddressOf());
     }
     D3D11_BUFFER_DESC buffer{};
-    constexpr unsigned rows = 20;
+    constexpr unsigned rows = 21;
     buffer.ByteWidth = rows * 4 * sizeof(float);
     buffer.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
     ComPtr<ID3D11Buffer> output, readback;
@@ -99,7 +99,8 @@ TEST(DX11Pbr, LinearBcChannelsMatchSourceAxesOrmAndConstants)
         {0.051269f, 0.215861f, 0.527115f}, {64.f/255, 128.f/255, 192.f/255},
         {0.6f, 0.2f, 0.7745967f}, {-0.6f, 0.2f, 0.7745967f}, {0.6f, -0.2f, 0.7745967f},
         {0, 0, 1}, {0, 0, 1},
-        {0.75f, 0, 0.64f}, {1, 0.5f, 0}, {3, 1.5f, 0.75f}, {3, 2, 1}, {0, 0, 0}
+        {0.75f, 0, 0.64f}, {1, 0.5f, 0}, {3, 1.5f, 0.75f}, {3, 2, 1}, {0, 0, 0},
+        {1, 0.0625f, 0}
     };
     for (unsigned row = 0; row < rows; ++row)
         for (int channel = 0; channel < 3; ++channel)
