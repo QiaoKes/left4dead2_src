@@ -2,7 +2,7 @@
 
 ## 范围与结果
 
-基准为 [Base Mod 723bfb0](https://github.com/xoxor4d/l4d2-rtx-base-mod/tree/723bfb0f129a76c2a916444cf6e56dc3e082d288/mods/l4d2rtx) 的完整 Git 树和隔离游戏的五个原版 VPK。基础审计确认数据身份、直接引用和文件结构。当前已离线生成 22 项原生 DX11 候选包，材质覆盖与实机画质需分别验收。未据此改写任何原版或旧 Mod。
+基准为 [Base Mod 723bfb0](https://github.com/xoxor4d/l4d2-rtx-base-mod/tree/723bfb0f129a76c2a916444cf6e56dc3e082d288/mods/l4d2rtx) 的完整 Git 树和隔离游戏的五个原版 VPK。基础审计确认数据身份、直接引用和文件结构。当前已离线生成 22 项主色替换和 8 项原版主色复用候选，分为两个原生 DX11 包，材质覆盖与实机画质需分别验收。未据此改写任何原版或旧 Mod。
 
 | 清单 | 读取方法 |
 | --- | --- |
@@ -37,25 +37,27 @@ python tests/resources/test_remix_hashes.py
 
 [批量脚本](../scripts/remix-batch.cjs)固定上述提交，按[审查清单](../scripts/remix-reviewed.json)绑定原版 VMT、VTF 和实际纹理依赖。复用单层导入器与 VPK 校验。只处理全局 Looks，排除 hq_props 的推车局部网格。允许 comp_world 在已有粗糙度或金属度图时提供同通道后备常量，原值留在审计中。仅烟灰缸允许空高度图与零位移。主色按 sRGB 采样，法线及其他数据图按线性采样。没有增加运行时 USD 解析或转换。
 
-先执行上节的全量审计。以下使用 Node 22.18、带 Pillow 的 Python 和 ispc_texcomp 1.0.1。每次使用全新名称。省略 Python 路径时只生成 15 项直拷包，涉及独立金属图的 7 项保留为 needs_orm_codec。
+先执行上节的全量审计。以下使用 Node 22.18、带 Pillow、NumPy 和 ispc_texcomp 1.0.1 的 Python。每次使用全新名称。必须指定实际的 Python 解释器，避免 Windows 商店占位程序。缺少编码器时不生成包，以免把半球八面体法线当成普通 XY 数据。
 
 ~~~powershell
 $env:PYTHONPATH="build/tools/courtyard-codec;build/perf/hash-libs"
 $py=(Get-Command python).Source
 node scripts/remix-batch.cjs sample-v1 $py
-node --test tests/runtime/remix-batch.test.cjs tests/runtime/remix-floor.test.cjs tests/runtime/import-pbr.test.cjs
+node --test tests/runtime/remix-batch.test.cjs tests/runtime/remix-floor.test.cjs tests/runtime/import-pbr.test.cjs tests/runtime/remix-evidence.test.cjs
 & $py tests/resources/test_remix_orm.py
+& $py tests/resources/test_remix_normal.py
+& $py tests/resources/test_remix_masks.py
+& $py scripts/remix-masks.py
 ~~~
 
-完整包的 22 项包括 14 个世界材质、8 个模型材质。111 张上游 DDS 中复用 60 张，46 张逐字节保留。另 14 张 BC4 由[离线工具](../scripts/remix-orm.py)保留每级原始 mip，按 R=255、G=粗糙度、B=金属度合为 7 张线性 BC7 ORM。没有额外 AO 数据。反解 77 级 mip，逐级逐通道的 8 位 RMSE 最大 8.28779，通过上限 10。去重后共 53 张 DDS、109,061,108 字节。v2 和 v3 两次生成的 materials.kv SHA-256 均为 72fce3e8453d22e8ec1f6c14746d70095c4dac56ad8d0cf6ba4321a65d3767b8。
+完整包的 22 项包括 14 个世界材质、8 个模型材质。111 张上游 DDS 中复用 60 张，30 张逐字节保留。16 张 BC5 按[半球八面体法线](pbr-materials.md#remix-半球八面体法线)离线转换为 XY，保留全部 180 级原始 mip 的尺寸和顺序，逐级角度 RMS 最大 1.97862°。另 14 张 BC4 由[离线工具](../scripts/remix-orm.py)保留每级原始 mip，按 R=255、G=粗糙度、B=金属度合为 7 张线性 BC7 ORM。没有额外 AO 数据。反解 77 级 mip，逐级逐通道的 8 位 RMSE 最大 8.28779，通过上限 10。去重后共 53 张 DDS、109,061,108 字节。此前 v2、v3 及 m2-stock 版本仍直拷 BC5，只供复核历史绑定。
 
-输出根目录为 build/perf/remix-batch-sample-v1。source 保留 Git 对象副本、映射和 orm-report.json。inventory.json 按 ID、原始 DDS 列出结论和原因，319 项赋值可定位到 ID，另 147 项单列在 localInputs。每个源 DDS 只统计一次，共享图片可同时有已使用与暂缓的引用。仅在输出复读、格式、尺寸、摘要和通道校验通过后，将 staging 改名为 local。local/materials.kv 和 local/report.json 供隔离验收。无自动挂载，未将外部资源纳入发布。
+输出根目录为 build/perf/remix-batch-sample-v1。source 保留 Git 对象副本、映射、normal-report.json 和 orm-report.json。inventory.json 按 ID、原始 DDS 列出结论和原因，319 项赋值可定位到 ID，另 147 项单列在 localInputs。每个源 DDS 只统计一次。references 逐条关联源层、行号、节点、目标包及输出文件，ORM 还标注 G 或 B。136 条引用中 72 条进入主色替换包，2 条进入原版主色包，62 条保留明确的暂缓原因。仅在输出复读、格式、尺寸、摘要和通道校验通过后，将 staging 改名为 local。local/materials.kv 和 local/report.json 供隔离验收。无自动挂载，未将外部资源纳入发布。
 
 ### 未迁移清单
 
 | 待办 | ID 数 | 尚未使用的 DDS 数 | 验收前置条件 |
 | --- | ---: | ---: | --- |
-| 原版主色复用 | 8 | 0 | 独立校验原版主色槽位，见下文 |
 | 反射遮罩、基础 Alpha 遮罩、栅栏透明、代理和 SSBump | 8 | 0 | 分别保留原遮罩、深度与裁切、代理更新和特殊法线语义 |
 | 感染者 | 18 | 17 | 保留皮肤、服装混合、面罩透射与实例变化 |
 | 水面与流图 | 14 | 1 | 保留流动、64 帧动画及透射，解决跨层参数冲突 |
@@ -63,11 +65,15 @@ node --test tests/runtime/remix-batch.test.cjs tests/runtime/remix-floor.test.cj
 | 共享主色、第二主色与含位移的混凝土 | 4 | 11 | 各 VMT 分别确认，共享贴图不得跨着色器套用 |
 | 窗玻璃与自发光 | 3 | 4 | 确认透射及自发光遮罩、强度与曝光 |
 | 推车网格及匿名节点 | 1 | 12 | 确认模型与子材质关系，含无全局 ID 的手电筒与推车袋 |
-| 合计 | 64 | 51 | 尚未交付 |
+| 合计 | 56 | 51 | 尚未交付 |
 
-[原版主色候选](../scripts/remix-stock.json)仅进入根目录的 stock-candidates.json。脚本核对唯一直接引用、原版 VPK 与有序依赖摘要、无标志单帧二维 DXT1，保留实际分辨率与 mip 数。carpet004 可共享已导入的法线和粗糙度，另七项只追加 comp_world 的标量。包括货架杂物、酒店窗框、挂袍、空调、屋顶管道、电箱和破损天花板模型。最后一项的模型 VMT 使用 tile/tile_ceiling_01c.vtf，不能从同名材质推断路径。没有复制、重编码原版主色或将这八项写入运行包。
+[反射遮罩检查](../scripts/remix-masks.py)只读五个原包，复核具备直接主色引用的道具 VMT，按 VPK CRC 检查后解码 mip 0。花盆、毛巾架、电梯按钮和屋顶风机的反射图分别有 18、81、386 和 482 种 RGB，三个 toilet VMT 共用 501 色反射图，酒店镜面主色 Alpha 有 120 种取值。均不能用统一的反射强度精确表达，暂缓追加这几项标量。已经导入的两种睡袋和电梯零件有独立 ORM，还需用原版遮罩对照细节，不能据存在 ORM 即判定效果相同。
 
-现有 ReadInputs 必须提供 albedo DDS，InitPbr 必须解析有效的 PBRBASECOLOR。下一步可设计显式的原版主色选项，与 albedo 互斥，仍需至少一项有意义的增强。在全部依赖摘要匹配并完成原 $basetexture 加载后，沿用其有效的单帧二维 sRGB 纹理。不得把缺失 DDS 自动解释为使用原版。需以独立材质包验证原版主色一致、粗糙度和法线可见，再测挂载优先级、贴图单独覆盖、材质重载、重进和撤包，过期摘要或不支持的通道应完整回退。
+### 原版主色复用
+
+[原版主色候选](../scripts/remix-stock.json)单独生成在 stock/local 下，挂载根目录为 stock，不影响根目录的 22 项替换包。stock-candidates.json 保留原版主色身份，source/stock-mapping.json 记录离线映射。脚本核对唯一直接引用、原版 VPK 与有序依赖摘要、无标志单帧二维 DXT1，保留实际分辨率与 mip 数。carpet004 可共享已导入的法线和粗糙度，另七项只追加 comp_world 的标量。包括货架杂物、酒店窗框、挂袍、空调、屋顶管道、电箱和破损天花板模型。最后一项的模型 VMT 使用 tile/tile_ceiling_01c.vtf，不能从同名材质推断路径。此包只包含两张 DDS 和清单、报告，未复制或重编码原版主色。
+
+显式 original_albedo=1 与 albedo 互斥，必须有来源摘要并提供法线、粗糙度、金属度、ORM 或 Detail 中的至少一项。在全部依赖摘要匹配并完成原 $basetexture 加载后，沿用其有效的单帧二维 sRGB 纹理。不得把缺失 DDS 自动解释为使用原版。需以独立材质包验证原版主色一致、粗糙度和法线可见，再测挂载优先级、贴图单独覆盖、材质重载、重进和撤包，过期摘要或不支持的通道应完整回退。
 
 ### 酒店实机选点
 
@@ -79,20 +85,84 @@ node --test tests/runtime/remix-batch.test.cjs tests/runtime/remix-floor.test.cj
 | 金属货架 | 2210 6280 2666 | 17 90 0 | carpet003b、shelves_metal |
 | 电梯井 | 2168 5784 2650 | 0 -90 0 | metal_door_02，面中心 2168 5712 2712 |
 | 走廊 | 1728 6560 2666 | 42 90 0 | carpet003 |
+| 大厅地毯 | 1180 5271 2666 | 45 90 0 | carpet004，摘要 crc32:c8041e2b，另可试 1490 5922 2666 或 564 5908 2666 |
+| 电梯木墙 | 1904 5826.6875 1194 | 0 180 0 | wood_int_09，面中心 1832 5826.6875 1256 |
+| 电梯内侧 | 1928 5834 1186 | 13 180 0 | elevator_rail001 的扶手，使用 elevator_parts001 |
+| 电梯面板 | 2244 5780 2458 | 0 -90 0 | elevator_buttons001 同样使用 elevator_parts001，区别于 props_equipment 的另一款按钮 |
+| 货架杂物 | 2117 6300 2666 | 22 90 0 | shelves_metal2 的 shelves_stuff |
+| 客房空调与挂袍 | 462 5941 2666 或 944 5760 2648 | 39 -90 0 或 10 0 0 | 分别对应 ac_wallunit 和 robe_hanging |
+| 屋顶电箱与管道 | 477 5893 2833 或 480 5805 2916 | 0 180 0 | 分别对应 fairgrounds_electric_box001 和 pipes_rooftop |
+
+后五行是备用机位，依据模型材质表、BSP 位置和视线采样选取，未逐一拍摄。不要将电梯模型原点当作扶手表面，西侧扶手距模型原点约 93 单位。
+
+[日志核验](../scripts/remix-evidence.cjs)检查指定包的来源摘要、上传时的 DDS 通道、内容 MD5、宽高和 mip 数，复读成品核对 SHA-256。只有选包之后的绘制才会核对通道标志、标量和模型或世界类型。输出按整个会话去重，不能证明某次截屏实际可见，也不能单凭日志验收画质。
+
+~~~powershell
+$pack='build/perf/remix-batch-sample-v1'
+./scripts/check-visual.ps1 -Scene remix_batch -Quality 3 -PbrPackRoot $pack -DdsExpected roughness
+./scripts/check-visual.ps1 -Scene remix_batch -Quality 3 -PbrPackRoot "$pack/stock" -DdsExpected original
+./scripts/check-visual.ps1 -Scene remix_batch -Quality 3
+# 复读本轮结果。新一轮使用实际的包和日志目录。
+node scripts/remix-evidence.cjs build/perf/remix-batch-m2-xy/local build/perf/remix_batch-vis_bc6a88438e/console.log
+node scripts/remix-evidence.cjs build/perf/remix-batch-m2-xy/stock/local build/perf/remix_batch-vis_4bb45ae1f7/console.log
+~~~
+
+旧 v3 隔离记录 59ccc85dfc 中 44 个通道文件已上传，19 项绑定，17 项绘制。木墙和电梯零件仅见绑定，金属架及两种睡袋未见绑定。修正法线编码、HDR 子块及机位后，m2-xy 的 bc6a88438e 已复读 53 份 DDS，22 项均绑定和绘制。4bb45ae1f7 的原版主色包复读 2 份 DDS，8 项均绑定和绘制，carpet004 在重载前后均命中 crc32:c8041e2b，绘制记录含 BC5、独立粗糙度与 5 级探针。两组均从酒店换到街道，每组采集 11 张，含同视角重载。两个包的法线、粗糙度有共享，不可将 53 与 2 相加作为去重总数。
+
+### 双图画面对照
+
+三组的 hashes.csv 一致。以 75a58323ef 无包截图作对照，逐一检查两包的 11 张同名图片。以下数值使用 1280×720 原始 JPEG，以 Pillow 转为 8 位 L 后按左上角为原点裁取矩形，右、下边界不含。只说明该镜头的亮度和局部纹理变化，不能代替运动或材质验收。
+
+| 截图 | 无包与候选差异 | 验收意见 |
+| --- | --- | --- |
+| hotel_props | 22 项包的蓝绿睡袋褶皱减弱。绿色睡袋 (938,236,1014,274) 水平相邻像素绝对差的均值从 1.42 降至 0.35，蓝色 (555,420,750,477) 从 1.63 降至 0.90 | 复核贴图、mip、原反射遮罩和手电响应，暂缓通过 |
+| hotel_shelves | 22 项包的中层板变暗，中心出现三角形明暗分界。右半块 (681,386,747,423) 平均灰度从 20.87 降至 15.58 | 换角度检查反射及切线，避开随机拾取物 |
+| hotel_metal | 手电照到的门面出现更集中的高光和划痕，外围更暗 | 可核对响应，仍须补斜视和自然光 |
+| hotel_original、hotel_original_reload | 8 项包保留 carpet004 格纹，重载前后无明显跳变。22 项包右侧烟灰缸偏亮偏青，重载后 (1172,160,1200,211) 平均灰度从 8.78 升到 29.97 | 不据此确认地毯法线收益，单查烟灰缸反射 |
+| street_brushed | 22 项包刷纹变细，中距磨损对比下降。(398,320,896,530) 平均灰度从 49.73 降到 44.32 | 近景与通常游玩距离分开验收 |
+
+hotel_wood 有动态烟雾，hotel_carpet 大部分被碎片和家具遮挡。street_probe 可看覆盖层边缘，中央垃圾堆遮住地面。street_probe_alt 近黑且有随机蓝光。street_plaster 的手电光斑位置和大小不一致，另有队友入镜。这些机位保留为诊断，不用于单独判定材质改善。三组都可见队友 HUD，须排除其对整帧差分的影响。
+
+### 四项道具主色对照
+
+[道具诊断脚本](../scripts/remix-props.cjs)从已经完成法线转换的同一批次选取两种睡袋、金属架、立式烟灰缸。两组都只挂这四项，周围地毯和衣物保持原样。第一组复用原主色，第二组保留替换主色。生成时核对全部原版依赖、XY 转换记录和输出 SHA-256，逐字节复读两组共有的四张 BC5 法线及四张 BC7 ORM。此处不增加已移植 ID 数量。
+
+~~~powershell
+node scripts/remix-props.cjs sample-v1 original
+node scripts/remix-props.cjs sample-v1 reference
+node --test tests/runtime/remix-props.test.cjs
+& $py tests/resources/test_remix_compare.py
+./scripts/check-visual.ps1 -Scene remix_batch -Quality 3 -PbrPackRoot build/perf/remix-props-sample-v1 -DdsExpected props
+./scripts/check-visual.ps1 -Scene remix_batch -Quality 3 -PbrPackRoot build/perf/remix-reference-sample-v1 -DdsExpected props
+& $py scripts/remix-compare.py 271ee0fe3d 145564b505
+~~~
+
+两组挂载根目录分别为 build/perf/remix-props-sample-v1、build/perf/remix-reference-sample-v1，重复运行需换用新批次名。核验用各自的 local 目录及对应 console.log 调用 remix-evidence.cjs。只有两组均命中四项，且只改变主色，才适合判断褶皱和反射变化是否与主色有关。
+
+本轮使用 m2-xy。271ee0fe3d 原主色、145564b505 替换主色分别上传 8、12 张 DDS，四项均已绑定和绘制，均有 IBL。两组的 hashes.csv 相同，与双图三组相比 engine.dll、client.dll 已变化，不能混为同构建。[区域测量](../scripts/remix-compare.py)复核模块摘要、退出状态、截图对应的眼位与角度，确认未改动的地毯区域均为平均灰度 25.08、水平相邻绝对差均值 2.46。
+
+| 道具 | 原主色 | 替换主色 | 结论 |
+| --- | ---: | ---: | --- |
+| 绿色睡袋横向差值 | 0.89 | 0.34 | 原主色保留了更多褶皱 |
+| 蓝色睡袋横向差值 | 1.42 | 0.91 | 原主色的缝线和暗部纹理更容易辨认 |
+| 货架右中层平均灰度 | 15.06 | 15.58 | 两张均有三角形明暗分界，单换主色无法解决 |
+| 烟灰缸局部平均灰度 | 15.26 | 29.97 | 换回原主色明显压低亮度，边缘仍偏青 |
+
+这四项继续保留为对照。下一轮优先以原主色复核睡袋与烟灰缸，货架另做法线和 ORM 分离，并检查探针与镜面反射，暂不批准批量替换。
 
 ## 刷纹混凝土实机对照
 
-[离线样板脚本](../scripts/remix-floor.cjs)只处理已审查的 717B3F9174312EB4。先用上面的 --all 生成审计结果，再运行以下命令。重试时更换 sample-v1 及下方目录名。脚本核对固定提交、单层唯一命中、原版 VMT、主色 CRC、地图直接引用和 BSP 内嵌覆盖，再从本地 Git 对象提取 hq_world 和三张原始 DDS。输出只在 build/perf，不进入安装包。
+[离线样板脚本](../scripts/remix-floor.cjs)只处理已审查的 717B3F9174312EB4。先用上面的 --all 生成审计结果，再运行以下命令。重试时更换 sample-v1 及下方目录名。脚本核对固定提交、单层唯一命中、原版 VMT、主色 CRC、地图直接引用和 BSP 内嵌覆盖，再从本地 Git 对象提取 hq_world 和三张原始 DDS，按与批量工具相同的步骤重编码法线。输出只在 build/perf，不进入安装包。
 
 ~~~powershell
-node scripts/remix-floor.cjs sample-v1
+node scripts/remix-floor.cjs sample-v1 $py
 $base='build/perf/remix-floor-sample-v1'
 ./scripts/check-visual.ps1 -Scene remix_floor -Quality 3 -PbrPackRoot "$base/valid" -DdsExpected roughness
 ./scripts/check-visual.ps1 -Scene remix_floor -Quality 3
 ./scripts/check-visual.ps1 -Scene remix_floor -Quality 3 -PbrPackRoot "$base/retry" -DdsExpected roughness -ExpectPackRetry
 ~~~
 
-隔离 Release，证据目录为 build/perf/remix_floor-vis_ 加下表后缀。场景使用 c1m2_streets 内高程 384 的地面，在相同曝光下检查普通视角、手电切换、材质重载和近景。最后一张 walk 的可见表面为带标线的路面，不能仅凭 BSP 同名面就把它当作该材质的画质证据。
+以下为重编码前的隔离 Release 记录，证据目录为 build/perf/remix_floor-vis_ 加下表后缀。场景使用 c1m2_streets 内高程 384 的地面，在相同曝光下检查普通视角、手电切换、材质重载和近景。最后一张 walk 的可见表面为带标线的路面，不能仅凭 BSP 同名面就把它当作该材质的画质证据。
 
 | 后缀 | 实际结果 |
 | --- | --- |
