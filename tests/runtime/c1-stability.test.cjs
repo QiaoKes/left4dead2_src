@@ -25,3 +25,10 @@ test('rejects partial visits, device loss, abnormal exits and incomplete shutdow
         assert.throws(()=>summarize(...args,false));
     }
 });
+
+test('a normal client exit does not hide rejected StudioRender geometry',()=>{
+    for (const error of ['Unable to apply decals to model', 'Unable to allocate decal mesh slots',
+        'Unable to project decal vertices', 'Unable to append decal geometry', 'Invalid decal mesh vertex count']) {
+        assert.throws(()=>summarize(log,stdout,error+' on example.mdl','0',false),/dropped a model decal/);
+    }
+});
