@@ -20,7 +20,7 @@
 | A1～A3 | 四件问题道具保留原版。55 项候选在两条路线全部绘制，空包恢复已核对。覆盖仅指这份清单，尚需正常路线检查画面 |
 | B1～B3 | 庭院 soft-v1、四件衣物、动态遮挡和 SMAA 双分辨率有实测。仍需核对运动高光、感染者、玻璃、探针和烟柱跨场景表现 |
 | C1～C3 | c1smaa14 的四图、旧 Mod 顺序、24 个模型实例和六处贴花已复验。原生合作拒绝存读，未验真实 .sav，正常换图交接待验 |
-| I1～I3 | c1smaa14 已完成 Ultra 四图增强、空包和补充路线对照。I2 缺正常合作通关，I3 等最终同构建复验和已知限制汇总后再定标签 |
+| I1～I3 | c1focus15 已完成 Ultra 四图增强、空包和补充路线对照。I2 缺正常合作通关，I3 等最终同构建复验和已知限制汇总后再定标签 |
 
 ### 已有验证范围
 
@@ -49,6 +49,12 @@
 4. **4.2**　按[容量与崩溃专项](mod-stability.md)继续验收单个高密度模型、蒙皮贴花、粒子控制流和重包跨图。真实订阅、联机和重 Mod 单独验收。
 
 ## 开发记录
+
+### 2026-12-14 · c1focus15 同构建四图与补充路线
+
+- scripts/check-c1-preview.ps1 -Run c1focus15 -Variant enhanced 和 stock 归档 ecb23f7692、861ae1670b，各 15 图、退出 0。scripts/compare-c1-preview.ps1 -Run c1focus15 -Enhanced ecb23f7692 -Stock 861ae1670b 生成 11 机位对照。商场扶梯左侧仍能辨认地砖缝，中心教学提示覆盖一部分地砖。node scripts/c1-stability.cjs 回读两目录，joint27 与 block size 16 各一条、模板成员各 44 条，缺失模板分别 6 与 13 条。未改变地图行为。
+- scripts/check-c1-tile-route.ps1 -Run c1focus15 归档 f9193a0b99。node scripts/c1-preview-audit.cjs build/perf/c1-materials-survivor01 build/perf/install-c1focus15/enhanced-c1_ecb23f7692 build/perf/install-c1focus15/tile_f9193a0b99 回读通过。20 机位无漂移，41 项快验和 24 项地砖重合 10 项，55 项均有绘制，50 张 DDS。烟柱 ef57215a3f 六模块与样板逐一匹配。下一步补同路线空包与窄面目检，正常合作另验。
+
 
 ### 2026-12-14 · 双分辨率焦点与脚本错误检查
 
