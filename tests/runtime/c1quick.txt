@@ -28,6 +28,18 @@ Test_Wait 2
 getpos
 jpeg c1_1_1 98
 Test_Wait 1
+setpos_exact 1904 5826.6875 1194
+setang_exact 0 180 0
+Test_Wait 2
+getpos
+jpeg c1_1_wood 98
+Test_Wait 1
+setpos_exact 944 5760 2648
+setang_exact 10 0 0
+Test_Wait 2
+getpos
+jpeg c1_1_robe 98
+Test_Wait 1
 changelevel c1m2_streets
 Test_WaitForCheckPoint FinishedMapLoad
 Test_Wait 4
@@ -81,6 +93,12 @@ setang_exact 8 -90 0
 Test_Wait 2
 getpos
 jpeg c1_3_1 98
+Test_Wait 1
+setpos_exact 2464 -160 36
+setang_exact 9 -90 0
+Test_Wait 2
+getpos
+jpeg c1_3_hall 98
 Test_Wait 1
 changelevel c1m4_atrium
 Test_WaitForCheckPoint FinishedMapLoad

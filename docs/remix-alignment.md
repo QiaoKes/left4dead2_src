@@ -151,6 +151,62 @@ node --test tests/runtime/remix-props.test.cjs
 
 这四项继续保留为对照。下一轮优先以原主色复核睡袋与烟灰缸，货架另做法线和 ORM 分离，并检查探针与镜面反射，暂不批准批量替换。
 
+## C1 四图组合包与覆盖
+
+[组合脚本](../scripts/c1-materials.cjs)从上述 m2-xy 的 22 项中保留 18 项，追加 stock 的 8 项和[庭院](courtyard-surface.md) channels-v1 的 bc4-half 一项。两个睡袋分别保留原版褶皱和缝线。金属架保留原版，待分开检查法线、ORM 和反射。立式烟灰缸保留原版，待消除偏青边缘。四项都移除全部增强通道。合计 16 个世界材质、11 个模型材质，去重后 45 张 DDS。
+
+前置输入为隔离开发树的五组 pak01 和四张 BSP。按前文完成全量审计与庭院 sample-v1 采集。以下前两行仅用于缺少对应输入的新工作区，已有同名输入时直接从第三行开始。预览包每次用新名称，脚本拒绝覆盖。
+
+~~~powershell
+node scripts/remix-batch.cjs m2-xy $py
+node scripts/courtyard-pack.cjs sample-v1 channels-v1
+node scripts/c1-materials.cjs sample-c1
+node --test tests/runtime/c1-materials.test.cjs tests/runtime/remix-evidence.test.cjs tests/runtime/import-pbr.test.cjs
+~~~
+
+输出到 build/perf/c1-materials-sample-c1。仅 local 供挂载。sources.json 记录输入报告摘要、材质取舍和清单 SHA-256。coverage.json 记录 BSP 与机位脚本摘要、逐图 VMT 链、纹理来源、CRC、尺寸和每项依赖复核。review.csv 按跨图射线命中数和面积排序，每图每根一行。对已有包且尚无报告的目录使用 `node scripts/c1-materials.cjs v2 --audit`，只补两份报告。此次 v2 和独立重建 a3-verify 的 coverage.json 字节相同。
+
+| 包 | materials.kv 的 SHA-256 | 探针处理 |
+| --- | --- | --- |
+| v1，复刻加 `--fixed` | `cea1e190eb6f01e45026e342c81c6eaf935395dcb8058d749401345b0190f7a4` | concrete_floor_02 固定街道探针，仅留对照 |
+| v2，默认 | `d2658f80a92cb85394dd067a8353f7d3256f0794c7b03902210296d29c784af9` | 去掉该行，交由当前地图选探针。街道有 214 个面，中庭也有 20 个面。两包 DDS 不变 |
+
+按本图内嵌 PAK 优先，再按 update、DLC3、DLC2、DLC1、本体查找。逐图重算所有 27 项有序依赖摘要，四图均匹配。以下按 BSP 材质字符串表去重，沿 Patch 找到非 tools 的 LightmappedGeneric 与 WorldVertexTransition，四图去重得 301 个根。直接引用只计世界模型上路径与清单完全相同且有面的项。未将派生 Patch、子模型或 11 个模型材质计入直接引用。
+
+| 地图 | 原引用 | 世界变体 | 世界根 | 包内直接引用项 | 直接引用面 / 候选世界面 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 酒店 | 227 | 205 | 108 | 15 | 4026 / 7997 |
+| 街道 | 224 | 195 | 150 | 8 | 926 / 4779 |
+| 商场 | 269 | 244 | 98 | 1 | 366 / 9549 |
+| 中庭 | 267 | 246 | 83 | 3 | 217 / 4325 |
+
+从[快验脚本](../tests/runtime/c1quick.txt)取固定机位，眼高估计为 62 单位，每处向世界凸面投射 17 × 9 条射线，取最近正面。主色均来自 left4dead2/pak01_dir.vpk。未模拟道具或子模型遮挡、位移曲面和透明混合。机位、面数和摘要只能筛选复核对象。
+
+商场 1 号贴墙，保留作近景。新增 hall 位于 (2464, -160, 36)，角度 (9, -90, 0)，朝底层长廊。执行 `node scripts/c1-materials.cjs hall-v1` 后，build/perf/c1-materials-hall-v1 下的报告包含该机位，清单与 v2 相同。下表商场按 0、1、hall 顺序列出射线命中条数，中庭按 0、1 顺序。
+
+| 图与根材质 | 变体 / 面 | 逐机位命中 | 主色尺寸、CRC32 | 保留原版原因 |
+| --- | ---: | ---: | --- | --- |
+| 商场 buildings/carpet002 | 1 / 169 | 79 / 0 / 0 | 512² e011ad7c | 先核对绒面方向、重复和暗部，不能套用 carpet003 |
+| 商场 plaster/plaster_int_18 | 1 / 529 | 34 / 0 / 18 | 512² 6c863b74 | 复核涂层色调和颗粒 |
+| 商场 concrete/concrete_ext_13 | 8 / 146 | 0 / 82 / 0 | 512² 06e3cc82 | 保留 SSBump 和地图变体 |
+| 商场 tile/tile_int_04 | 6 / 104 | 0 / 30 / 0 | 512² f5bbb522 | 保留 SSBump 和地图变体 |
+| 商场 props/metallockers003b | 1 / 530 | 0 / 25 / 0 | 256 × 512 860e344a | 先检查金属和漆面分区 |
+| 商场 tile/tile_mall_floor00 | 6 / 512 | 0 / 0 / 57 | 512² 3f5c0b39 | 同一主色跨图使用，需分别保留两图探针及 SSBump |
+| 商场 tile/tile_mall_walltrim00 | 11 / 387 | 0 / 0 / 18 | 256² f849a29a | 保留本图 Patch，另查共用主色的 cheap 版本 |
+| 中庭 tile/tile_mall_floor00 | 18 / 229 | 50 / 91 | 512² 3f5c0b39 | 保留 SSBump 和本图探针 |
+| 中庭 wood/mall_woodtrim00 | 20 / 176 | 2 / 21 | 512² 434d0e36 | 须逐一核对 Patch 的探针 |
+| 中庭 plaster/plaster_ext_02 | 1 / 176 | 4 / 11 | 512² eeab90f0 | VMT 存在复杂字段，需手工核对 |
+| 中庭 wood/wood_ext_05 | 1 / 53 | 3 / 3 | 512² a5a78ee4 | 先检查木纹比例和接缝 |
+
+已解析的世界纹理路径均能找到 VTF。商场两种玻璃的 17 个变体和中庭上述灰泥共 18 条复杂记录，详见 coverage.json 的 complex 字段。静态解析未验证条件键和嵌套字段的运行时效果。按[C1 并行计划](visual-upgrade.md#c1-预览版并行计划)，B1 验收前仅筛选并保留原版。
+
+复读 build/perf/install-c1preview03 的隔离记录，两组均有四图标记、C1_QUICK_END 和退出码 0，模块摘要相同。增强组 7169f50022 的 v2 清单上传 45 张 DDS，27 项均见绑定和绘制。空包组 231344c565 无 DX11_PBR 绘制。这次采集早于 hall，只说明分开启动的两组差异。仍需另验新增机位、运行中停用恢复及正常战役通行。
+
+~~~powershell
+$dir='build/perf/install-c1preview03'
+node scripts/remix-evidence.cjs "$dir/Game Root/enhanced/packs/local" "$dir/enhanced-c1_7169f50022/console.log"
+~~~
+
 ## 刷纹混凝土实机对照
 
 [离线样板脚本](../scripts/remix-floor.cjs)只处理已审查的 717B3F9174312EB4。先用上面的 --all 生成审计结果，再运行以下命令。重试时更换 sample-v1 及下方目录名。脚本核对固定提交、单层唯一命中、原版 VMT、主色 CRC、地图直接引用和 BSP 内嵌覆盖，再从本地 Git 对象提取 hq_world 和三张原始 DDS，按与批量工具相同的步骤重编码法线。输出只在 build/perf，不进入安装包。

@@ -1,0 +1,78 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {sourceDigest} = require('../../scripts/import-pbr.cjs');
+const {select,resolve,parseVmt,texturePaths,classify,viewRays,hitFace,main,review} =
+    require('../../scripts/c1-materials.cjs');
+
+test('preview keeps both sleeping bags, shelf and ashtray stock',()=>{
+    for (const material of ['models/props_equipment/sleeping_bag1','models/props_equipment/sleeping_bag2',
+        'models/props/cs_office/shelves_metal','models/props_urban/ashtray_stand001'])
+        assert.equal(select({material},'stage'),null);
+});
+
+test('only the known street probe can be removed and the input is preserved',()=>{
+    const material='concrete/concrete_floor_02',sha256='a'.repeat(64);
+    const dependencies=['vmt','vtf'].map(ext=>({path:'materials/'+material+'.'+ext,source:'stock',crc:'ab123456'}));
+    const values={source_digest:sourceDigest(material,dependencies),probe:'maps/c1m2_streets/c2432_5120_489',detail:sha256+'.dds'};
+    const row={material,dependencies,values,maps:{detail:{sha256}}};
+    assert.deepEqual(select(row,'stage').fields,{detail:'stage/'+values.detail});
+    assert.equal(select(row,'stage','fixed').fields.probe,'maps/c1m2_streets/c2432_5120_489');
+    assert.throws(()=>select(row,'stage','typo'));
+    for (const override of [{probe:'other'},{source_digest:'crc32:00000000'},{detail:'../bad.dds'},{unknown:'a.dds'}])
+        assert.throws(()=>select({...row,values:{...values,...override}},'stage'));
+    assert.throws(()=>select({...row,material:'other'},'stage'),/Unexpected map-specific/);
+    assert.throws(()=>main('../bad'),/Usage/);
+    assert.throws(()=>main('ok','--bad'),/Usage/);
+});
+
+test('Patch traces map overrides and inherits stock fields without mutating the parent',()=>{
+    const entry=(text,source='stock')=>({source,crc:'ab123456',material:parseVmt(Buffer.from(text))});
+    const stock=entry('LightmappedGeneric { "$baseTexture" "A\\B" "$envmap" "env_cubemap" }');
+    const files=new Map([
+        ['materials/base.vmt',stock],
+        ['materials/inner.vmt',entry('Patch { include "Materials\\base.vmt" insert { $bumpmap normal } }')],
+        ['materials/top.vmt',entry('Patch { include inner replace { $BaseTexture materials/new.vtf $detail absent } }','map')]
+    ]);
+    const result=resolve('materials/top.vmt',k=>files.get(k));
+    assert.equal(result.root,'materials/base.vmt');
+    assert.deepEqual(result.chain.map(d=>d.source),['map','stock','stock']);
+    assert.deepEqual(texturePaths(result.fields),[
+        {key:'$basetexture',path:'materials/new.vtf'},{key:'$bumpmap',path:'materials/normal.vtf'}]);
+    assert.equal(stock.material.fields.$basetexture,'a/b');
+    files.set('materials/base.vmt',entry('Patch { include top }'));
+    assert.throws(()=>resolve('materials/top.vmt',k=>files.get(k)),/Cyclic Patch/);
+    assert.equal(resolve('missing',()=>null).complex,true);
+    assert.equal(parseVmt(Buffer.from('LightmappedGeneric { a 1 a 2 }')).complex,true);
+});
+
+test('world classification distinguishes pack, unsupported channels and unused variants',()=>{
+    const row={world:true,faces:2,fields:{},chain:[{}],inputs:[]};
+    assert.equal(classify(row),'needs_art_review');
+    assert.equal(classify({...row,faces:0}),'no_world_faces');
+    assert.equal(classify({...row,world:false}),'outside_world_scope');
+    assert.equal(classify({...row,complex:true}),'review_source');
+    assert.equal(classify({...row,fields:{$ssbump:'1'}}),'ssbump');
+    assert.equal(classify({...row,chain:[{},{}]}),'map_patch');
+    assert.equal(classify(row,{match:false}),'digest_mismatch');
+    assert.equal(classify(row,{match:true}),'pack_candidate');
+});
+
+test('camera rays keep the nearest front face inside the polygon',()=>{
+    const view=viewRays([0,0,0,0,0,0]);
+    assert.equal(view.rays.length,153);
+    const rectangle=x=>[[x,-2,60],[x,-2,64],[x,2,64],[x,2,60]];
+    hitFace(view,[-1,0,0,-20],rectangle(20),'far');
+    hitFace(view,[-1,0,0,-10],rectangle(10),'near');
+    hitFace(view,[1,0,0,5],rectangle(5),'back');
+    hitFace(view,[-1,0,0,-30],rectangle(30),'farther');
+    assert.equal(view.rays[76].row,'near');
+    assert.equal(view.rays[0].row,undefined);
+});
+
+test('review aggregates references per map and keeps camera order',()=>{
+    const row={root:'a',world:true,faces:4,area:5,hits:[2,1],inputs:[],reason:'map_patch'};
+    const csv=review({roots:[{root:'a'}],scenarios:[{name:'map',poses:[{},{}],refs:[row,row]}]});
+    assert.match(csv,/"a","map","2","8","10","4\|2","map_patch"/);
+});

@@ -27,7 +27,7 @@ foreach ($folder in 'left4dead2','update','left4dead2_dlc3','left4dead2_dlc2','l
     foreach ($sub in 'cfg','scripts','resource','shaders','materials','models','sound','scenes','expressions','gfx','reslists','media','vgui','friends','servers','steam') {
         Copy-GameData "$folder/$sub" @('*') -Recursive
     }
-    Copy-GameData "$folder/maps" @('c1m1_hotel*','c1m2_streets*') -Recursive
+    Copy-GameData "$folder/maps" @('c1m1_hotel*','c1m2_streets*','c1m3_mall*','c1m4_atrium*') -Recursive
 }
 Set-Content -LiteralPath "$dest/steam_appid.txt" -Value '550' -Encoding ascii
 Write-Host "Prepared $dest"

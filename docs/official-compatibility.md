@@ -34,6 +34,12 @@
 
 扩展样板 `m5ext1` 十段日志中的挂载顺序和元数据数量均符合预期。清单截断、缺失、写入占用、包含指令、超过 4 MiB 均保留原来两项。换序后手动包排在 Workshop 样例之前，禁用和卸载后均为零项，重新启用后顺序恢复。两个源 VPK 摘要未变。该回归只验证菜单挂载顺序和元数据，换图后实际资源绑定需另验。
 
+#### 同进程切换与街道往返
+
+准备上述两个样例和 `build/perf/courtyard-packs/channels-v1/bc4-half/local/materials.kv`。用新编号依次执行 `./scripts/package-runtime.ps1 -Run c1swap2 -PrepareGame`、`./scripts/check-c1-addon-cycle.ps1 -Run c1swap2`。[切换脚本](../scripts/check-c1-addon-cycle.ps1)只在断开后改私有清单，再刷新挂载。街道经酒店返回时保持手动包优先。[日志检查](../scripts/c1-addon-evidence.cjs)逐段核对地图、挂载顺序、庭院同镜位截图、显式重载后的 VMT、VTF、实际胜出包、摘要和增强决策。
+
+样板 `c1swap1` 在同一进程加载六次地图，五次街道检查各记录两次相同的 VTF 胜出结果。初始与恢复时 Workshop 样例的 VTF 配合手动包的 VMT，摘要为 `22f2a58a`。换序后及跨图返回时两者都来自手动包，摘要为 `a6094c9b`。上述四段均拒绝旧增强。禁用两包后原版摘要 `ba497290` 命中本地增强。退出码为 0。该样板未覆盖真实订阅、存档读回或不执行材质重载时的自动更新。
+
 #### Patch 引用的额外 VTF 被单独替换
 
 先按[独立 DDS 对照](courtyard-surface.md#独立-dds-对照)准备 `sample-v1`。在 PowerShell 7 下运行[样例生成器](../tests/runtime/courtyard-overrides.cjs)。每次新建样例换一个名称，已有 `extra-v1` 时跳过首行。两次使用同一份增强清单，仅切换只读挂载根。
@@ -123,6 +129,22 @@ $p = 'build/perf/overrides-extra-v1'
 ## 离线回归
 
 `GameFiles.MapSpawnAddonsReadEachMountedCopyInOrder` 构造两个 VPK，分别加入同名脚本、字母排序更早的脚本和同前缀脚本。验证枚举只返回两份目标脚本，每条路径读到对应包的内容，普通相对路径读取仍遵守挂载优先级。`VScript.PreservesNativeUInt64WhenPushingToSquirrel` 从 C++ 传入第 40 位为 1 的整数，在脚本端右移后检查高位。两项随现有 GTest 运行，不需要启动 Steam。
+
+## C1 合作地图输入与连续换图
+
+执行 `node scripts/check-c1-sources.cjs "build/perf/install-c1quick01/Game Root"`。[只读检查](../scripts/check-c1-sources.cjs)针对该版原始目录，比较四张 BSP 的实体与合作补丁 `update/maps/*_l_0.lmp`，检查更新目录的 NAV 头和五个官方 VPK 索引中的指定条目。它不模拟其他模式、多层补丁、散装覆盖或脚本运行。
+
+- 酒店、街道、商场和中庭的 BSP / LMP 修订号依次为 12/1234、21/1234、21/21、2/2。[地图加载器](../src/engine/modelloader.cpp)按编号和 lump ID 选择补丁。四图 NAV 均为 16/14，尚未验证导航连通性。日志提到的 `mapspawn`、`anv_mapfixes` 和 `c1_3_trafficmessage_frequency` 有对应的编译脚本 `.nuc`，CRC32 依次为 `69bb128a`、`9a877e8a`、`6055d9a8`。
+- 街道的两份实体都将 `tanker_awning` 指向 `destruction_awning.mdl`。该模型来自 `left4dead2/pak01_010.vpk`，CRC32 为 `ca549ac0`。模型声明跟随 `joint27`，实际 16 根骨骼中没有该名称。保留原有[碰撞跟随逻辑](../src/game/server/physics_bone_follower.cpp)，未替换碰撞体。
+- 商场两份实体中，`@template_mannequin1` 的第三项均引用不存在的 `constraints_mannequin1`。男女两组 setup 模板都存在，各有 77 个生成器触发 ForceSpawn，且模板生成后会在一秒后删除自身。[生成器](../src/game/server/env_entity_maker.cpp)运行时按名称查询。后续查询失败有可能与删除时序有关，仍需运行时跟踪。
+
+执行 `node scripts/c1-stability.cjs build/perf/install-c1swap1 build/perf/install-c1preview03/enhanced-c1_7169f50022 build/perf/install-c1preview03/stock-c1_231344c565`。[换图诊断](../scripts/c1-stability.cjs)读取归档中的 ZIP 摘要，逐次检查退出码、DX11 关停统计、地图和截图标记，按进入地图到换图前的范围统计显存。检查点取标记之前最近一次可用的 DX11 采样，缺测保留为空。
+
+三次退出码均为 0。切换样板的五个街道检查点为 226、224、236、244、223 MiB，首末同序相差 −3 MiB。另一个 ZIP 样板先后启动增强和原版材质两次，各有 14 张图。增强预览的四图检查点为 325、308、266、278 MiB，原版为 243、252、229、231 MiB。短采样不能确认长期泄漏情况，还需重复高密度模型和贴花场景，并对照进程内存及资源计数。
+
+三份标准输出各出现一次 `running out of space: block size 16`。在样板 `bin64/vphysics.dll` 及本机 IVP 依赖 `havana/havok/hk_base/memory/memory.cpp` 中定位到该字符串。`hk_Memory::allocate_real` 在小块池剩余空间不足时先打印，再申请 8192 字节的额外池。默认构造时可用长度为零，首次分配也会进入这里，单条日志无法证明分配失败。
+
+增强版与原版材质分别跳过 5097 和 5248 次 `Sprite_DX9` 绘制，首条均在街道的 `sprites/glow_test02_rendermode_5`。[原着色器](../src/materialsystem/stdshaders/sprite_dx9.cpp)将 Sprite 映射为 Sprite_DX9，该样板的 [DX11 提交路径](../src/materialsystem/shaderapidx11/ui_submit.inl)只将 Sprite 和 Spritecard 归入粒子分支。需要修复后复核实际混合与遮挡。
 
 ## 独立目录双地图复测
 
