@@ -361,3 +361,56 @@ TEST(WorldPbr, ResolutionScalePreservesBspTiling)
     m[0] = -1;
     EXPECT_FALSE(DX11::IsWorldUvScale(m));
 }
+
+#include "materialsystem/dx11_profile.h"
+#include <map>
+#include <string>
+
+TEST(DX11Profile, RejectsTruncationExtraCommandsAndBrokenDependencies)
+{
+    DX11Quality::Settings q{};
+    for (const char *bad : {"v1 311111", "v1 311111\n+", "v2 311111\n", "v1 411111\n",
+                            "v1 301111\n", "v1 310111\n", "v1 31a111\n"})
+        EXPECT_FALSE(DX11Quality::Decode(bad, strlen(bad), q));
+    EXPECT_TRUE(DX11Quality::Decode("v1 311111\n", 10, q));
+    EXPECT_TRUE(q.ssr);
+}
+
+TEST(DX11Profile, ExplicitPresetReplacesProfileAndSwitchOverridesOneField)
+{
+    struct Args {
+        std::map<std::string,std::string> values;
+        bool FindParm(const char *name) { return values.count(name) != 0; }
+        void AppendParm(const char *name, const char *value) { values[name] = value; }
+    } args;
+    auto q = DX11Quality::Resolve(3,-1,-1);
+    args.values["-dx11quality"] = "0";
+    DX11Quality::ApplyProfile(args,q);
+    EXPECT_EQ(args.values.size(),1u);
+    args.values.clear();
+    args.values["-dx11pbr"] = "0";
+    DX11Quality::ApplyProfile(args,q);
+    EXPECT_EQ(args.values.size(),6u);
+    EXPECT_EQ(args.values["-dx11pbr"],"0");
+    EXPECT_EQ(args.values["-dx11quality"],"3");
+}
+
+TEST(DX11Profile, AtomicRoundTripAndInvalidUpdatePreservesPreviousFile)
+{
+    char tmp[MAX_PATH], root[MAX_PATH];
+    ASSERT_TRUE(GetTempPathA(MAX_PATH,tmp));
+    ASSERT_TRUE(GetTempFileNameA(tmp,"dxq",0,root));
+    ASSERT_TRUE(DeleteFileA(root));
+    ASSERT_TRUE(CreateDirectoryA(root,nullptr));
+    const std::string cfg = std::string(root) + "/cfg";
+    ASSERT_TRUE(CreateDirectoryA(cfg.c_str(),nullptr));
+    auto q = DX11Quality::Resolve(2,1,0,1,0,0);
+    EXPECT_TRUE(DX11Quality::SaveProfile(root,q));
+    q.ssr = true;
+    EXPECT_FALSE(DX11Quality::SaveProfile(root,q));
+    EXPECT_TRUE(DX11Quality::LoadProfile(root,q));
+    EXPECT_TRUE(q.pbr && q.gtao && !q.ibl && !q.ssgi && !q.ssr && q.preset == 2);
+    EXPECT_TRUE(DeleteFileA((cfg + "/dx11_quality.txt").c_str()));
+    EXPECT_TRUE(RemoveDirectoryA(cfg.c_str()));
+    EXPECT_TRUE(RemoveDirectoryA(root));
+}

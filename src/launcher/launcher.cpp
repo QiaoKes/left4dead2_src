@@ -90,6 +90,10 @@ int MessageBox( HWND hWnd, const char *message, const char *header, unsigned uTy
 #define RELAUNCH_FILE "/tmp/hl2_relaunch"
 #endif
 
+#ifdef _WIN64
+#include "materialsystem/dx11_profile.h"
+#endif
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -839,6 +843,14 @@ bool CSourceAppSystemGroup::Create()
 	}
 #endif
 
+#ifdef _WIN64
+	DX11Quality::Settings saved;
+	if ( !CommandLine()->FindParm( "-dx11quality" ) &&
+	     DX11Quality::LoadProfile( CommandLine()->ParmValue( "-game", "left4dead2" ), saved ) )
+	{
+		DX11Quality::ApplyProfile( *CommandLine(), saved );
+	}
+#endif
 	// Load up the appropriate shader DLL
 	// This has to be done before connection.
 #if defined( _WIN64 )
