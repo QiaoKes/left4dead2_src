@@ -77,6 +77,8 @@
 #include "tier2/tier2.h"
 #include "matchmaking/imatchframework.h"
 
+#include "precache_diagnostics.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 #ifdef CreateEvent
@@ -597,6 +599,7 @@ void SV_Shutdown( void )
 
 void CGameServer::Clear( void )
 {
+	g_ServerPrecacheDiagnostics.Finish( "server", GetMapName() );
 	m_pModelPrecacheTable = NULL;
 	m_pGenericPrecacheTable = NULL;
 	m_pSoundPrecacheTable = NULL;

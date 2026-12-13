@@ -3605,8 +3605,23 @@ FileHandle_t CBaseFileSystem::FindFile(
 				openInfo.m_pFileHandle->m_VPKHandle = fHandle;
 				openInfo.m_pFileHandle->m_type = FT_NORMAL;
 				openInfo.m_pFileHandle->m_nLength = fHandle.m_nFileSize;
-				openInfo.SetResolvedFilename( openInfo.m_AbsolutePath );
-		
+				// A relative VPK lookup has no loose-file absolute path. Report
+				// the store that actually won, without a second search by filename.
+				if ( ppszResolvedFilename )
+				{
+					char resolved[MAX_PATH * 2 + 2];
+					V_snprintf( resolved, sizeof( resolved ), "%s/%s", m_VPKFiles[i]->FullPathName(), pFileName );
+					openInfo.SetResolvedFilename( resolved );
+				}
+				static const char *trace = CommandLine()->ParmValue( "-tracevpk", "" );
+				if ( *trace && !V_stricmp( trace, pFileName ) )
+				{
+					Msg( "VPK_SOURCE file=%s winner=\"%s\"\n", pFileName, m_VPKFiles[i]->FullPathName() );
+					for ( int j = i + 1; j < m_VPKFiles.Count(); ++j )
+						if ( m_VPKFiles[j]->OpenFile( pFileName ) )
+							Msg( "VPK_SOURCE file=%s shadowed=\"%s\"\n", pFileName, m_VPKFiles[j]->FullPathName() );
+				}
+
 				// Remember what was returned by the Steam filesystem and track the CRC.
 				openInfo.m_bLoadedFromSteamCache = false;
 				openInfo.m_bSteamCacheOnly = false;

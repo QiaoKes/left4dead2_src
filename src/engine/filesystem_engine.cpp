@@ -9,6 +9,7 @@
 #undef PROTECTED_THINGS_ENABLE
 #include <windows.h>
 #endif
+#include "readonly_addons.h"
 #include "quakedef.h" // for max_ospath
 #include <stdlib.h>
 #include <assert.h>
@@ -658,7 +659,7 @@ struct SAddOnMetaData
 
 	// Data members
 
-	char	m_AddOnName[128];
+	char	m_AddOnName[MAX_PATH];
 	char	m_ContentName[128];
 	uint	m_iContentType;
 };
@@ -736,6 +737,7 @@ static void FileSystem_RemoveAllAddonSearchPaths( const char *pModPath )
 }
 
 //-----------------------------------------------------------------------------
+static bool IsReadOnlyMount( const char *path );
 static void CollectAddonsOfType( const char *pSearchPattern, const uint eType )
 {
 	// Now we're going to gather addons of the particular type
@@ -760,6 +762,9 @@ static void CollectAddonsOfType( const char *pSearchPattern, const uint eType )
 
 			char szContentName[MAX_PATH];
 			V_FileBase( vpkMapFiles[hh], szContentName, sizeof(szContentName) );
+
+			if ( CommandLine()->FindParm( "-readonlyaddons" ) && !IsReadOnlyMount( szAddonPath ) )
+				continue;
 
 			SAddOnMetaData addonData( szAddonPath, szContentName, eType );
 			int elemIdx = s_vecAddonMetadata.Find(addonData);
@@ -796,6 +801,39 @@ struct ResourceLocker
 	MaterialLock_t	m_MatLock;
 };
 
+static void ReloadAddonResources()
+{
+	// none of the below is needed on dedicated servers
+#if !defined( SWDS )
+	if ( host_initialized )
+	{
+		GetBaseLocalClient().ClearSounds();
+	}
+
+	wavedatacache->Flush();
+	S_ReloadAudioCaches();
+
+	// Depending on the game mode we need to reload the rosetta
+	extern IVEngineClient *engineClient;
+	if ( engineClient )
+	{
+		engineClient->ClientCmd_Unrestricted( "cl_engine_reload_rosetta" );
+		engineClient->ClientCmd_Unrestricted( "hud_reloadscheme" );
+	}
+
+	// Let the clients reload their particle definitions
+	extern IBaseClientDLL *g_ClientDLL;
+	if ( g_ClientDLL )
+	{
+		g_ClientDLL->ReloadClientParticleDefinitions();
+	}
+#endif
+
+	// Reload the materials and models..
+	g_pMaterialSystem->UncacheAllMaterials();
+	modelloader->Studio_ReloadModels( IModelLoader::RELOAD_EVERYTHING );
+}
+
 // Based on the game type and mode, we need to change the ordering of the addon VPK files.
 // In general, custom content comes first, then base game content, then custom campaigns.
 // If we're playing a custom campaign, that gets moved before the base content and after the custom content.
@@ -823,9 +861,6 @@ void FileSystem_ManageAddonsForActiveSession( bool bIsVanilla, const char *pMiss
 	// need to stay mounted for advertising purposes - tests show it may be reasonable to keep inactive content active on 
 	// clients as well, but that would be a significant change from shipped behavior and currently the only advantage 
 	// that offers is allowing a server operator to do a manual changelevel to a custom mission.)
-
-	// TODO: Compare vpk order before/after to determine if anything actually changed. May save a few seconds of load time.
-	bool bVpkLoadOrderChanged = true;
 
 	ResourceLocker crashPreventer;
 	CUtlSymbolTable activeAddons;
@@ -944,38 +979,117 @@ void FileSystem_ManageAddonsForActiveSession( bool bIsVanilla, const char *pMiss
 		}
 	}
 
-	if ( bVpkLoadOrderChanged )
+	ReloadAddonResources();
+}
+
+// This list owns only the external VPK mounts. Never add the source as a MOD
+// or GAME directory, and never pass it to the installer or Workshop cleanup.
+static CUtlVector<CUtlString> s_readOnlyMounts;
+
+static bool IsReadOnlyMount( const char *path )
+{
+	FOR_EACH_VEC( s_readOnlyMounts, i )
 	{
-		// none of the below is needed on dedicated servers
-#if !defined( SWDS )
-		if ( host_initialized )
-		{
-			GetBaseLocalClient().ClearSounds();
-		}
-
-		wavedatacache->Flush();
-		S_ReloadAudioCaches();
-
-		// Depending on the game mode we need to reload the rosetta
-		extern IVEngineClient *engineClient;
-		if ( engineClient )
-		{
-			engineClient->ClientCmd_Unrestricted( "cl_engine_reload_rosetta" );
-			engineClient->ClientCmd_Unrestricted( "hud_reloadscheme" );		
-		}
-
-		// Let the clients reload their particle definitions
-		extern IBaseClientDLL *g_ClientDLL;
-		if ( g_ClientDLL )
-		{
-			g_ClientDLL->ReloadClientParticleDefinitions();
-		}
-#endif
-
-		// Reload the materials and models..
-		g_pMaterialSystem->UncacheAllMaterials();
-		modelloader->Studio_ReloadModels( IModelLoader::RELOAD_EVERYTHING );
+		if ( !V_stricmp( s_readOnlyMounts[i], path ) )
+			return true;
 	}
+	return false;
+}
+
+static void UnmountReadOnlyAddons()
+{
+	FOR_EACH_VEC( s_readOnlyMounts, i )
+		g_pFileSystem->RemoveVPKFile( s_readOnlyMounts[i] );
+	s_readOnlyMounts.Purge();
+}
+
+static const char *MountReadOnlyVpk( const char *path )
+{
+	if ( IsReadOnlyMount( path ) ) return "duplicate";
+	if ( GetFileAttributesA( CFmtStr( "%s_dir.vpk", path ) ) != INVALID_FILE_ATTRIBUTES )
+		return "ambiguous_store";
+
+	// A writer in progress must finish before the next explicit refresh.
+	HANDLE file = CreateFileA( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+		FILE_ATTRIBUTE_NORMAL, NULL );
+	if ( file == INVALID_HANDLE_VALUE )
+	{
+		const DWORD error = GetLastError();
+		if ( error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ) return "missing";
+		if ( error == ERROR_SHARING_VIOLATION ) return "busy";
+		return "open_failed";
+	}
+
+	LARGE_INTEGER length;
+	DWORD bytes;
+	uint32_t header[3] = {};
+	const char *error = "read_failed";
+	if ( GetFileSizeEx( file, &length ) && ReadFile( file, header, sizeof( header ), &bytes, NULL ) )
+		error = bytes != sizeof( header ) ? "short_header" : ReadOnlyAddons::CheckHeader( header, length.QuadPart );
+	if ( !error )
+	{
+		CUtlVector<char> tree;
+		tree.SetCount( header[2] );
+		if ( !ReadFile( file, tree.Base(), header[2], &bytes, NULL ) || bytes != header[2] )
+			error = "read_failed";
+		else if ( !ReadOnlyAddons::IsCompleteTree( { tree.Base(), bytes }, length.QuadPart - sizeof( header ) - bytes ) )
+			error = "invalid_tree_or_payload";
+		else
+			g_pFileSystem->AddVPKFile( path, PATH_ADD_TO_TAIL );
+	}
+	CloseHandle( file );
+	return error;
+}
+
+static void MountReadOnlyAddons( char (&modPath)[MAX_PATH] )
+{
+	const char *root = CommandLine()->ParmValue( "-readonlyaddons", "" );
+	const DWORD length = GetFullPathNameA( root, sizeof( modPath ), modPath, NULL );
+	if ( !root[0] || root[1] != ':' || ( root[2] != '/' && root[2] != '\\' ) ||
+		!length || length + sizeof( ADDONLIST_FILENAME ) + 1 > sizeof( modPath ) )
+	{
+		Warning( "Addons: -readonlyaddons requires an absolute game directory.\n" );
+		return;
+	}
+	V_FixSlashes( modPath );
+	V_AppendSlash( modPath, sizeof( modPath ) );
+	char listPath[MAX_PATH];
+	V_snprintf( listPath, sizeof( listPath ), "%s%s", modPath, ADDONLIST_FILENAME );
+	KeyValues *list = ReadKeyValuesFile( listPath );
+	KeyValues::AutoDelete cleanup( list );
+	if ( !list || V_stricmp( list->GetName(), "AddonList" ) )
+	{
+		Warning( "Addons: cannot read local list %s.\n", listPath );
+		return;
+	}
+
+	int skipped = 0;
+	for ( KeyValues *entry = list->GetFirstValue(); entry; entry = entry->GetNextValue() )
+	{
+		if ( !entry->GetInt() )
+			continue;
+
+		const char *name = entry->GetName();
+		char path[MAX_PATH];
+		// CPackedStore also probes <path>_dir.vpk. Refuse ambiguous sources.
+		if ( !ReadOnlyAddons::IsVpkName( name ) ||
+			V_strlen( modPath ) + sizeof( "addons/" ) + V_strlen( name ) + sizeof( "_dir.vpk" ) > sizeof( path ) )
+		{
+			Warning( "Addons: unsupported local entry %s.\n", name );
+			++skipped;
+			continue;
+		}
+		V_snprintf( path, sizeof( path ), "%s%s%c%s", modPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, name );
+		V_FixSlashes( path );
+		if ( const char *reason = MountReadOnlyVpk( path ) )
+		{
+			Warning( "Addons: skipped VPK reason=%s path=\"%s\"\n", reason, path );
+			++skipped;
+			continue;
+		}
+		s_readOnlyMounts.AddToTail( CUtlString( path ) );
+	}
+	Msg( "Addons: read-only list %s, accepted=%d skipped=%d\n", listPath, s_readOnlyMounts.Count(), skipped );
 }
 
 //-----------------------------------------------------------------------------
@@ -990,21 +1104,39 @@ static void FileSystem_UpdateAddonSearchPaths( void )
 
 	s_vecAddonMetadata.Purge();
 
-	// Get the path to the mod dir
 	char modPath[MAX_PATH];
-	g_pFileSystem->GetSearchPath( "MOD", false, modPath, sizeof( modPath ) );
-
-	// It's possible that we have multiple MOD directories if there is DLC installed. If that's the case get the last one
-	// in the semi-colon delimited list
-	char *pSemi = V_strrchr( modPath, ';');
-	if ( pSemi )
+	const bool readOnly = CommandLine()->FindParm( "-readonlyaddons" ) != 0;
+	if ( readOnly )
 	{
-		V_strncpy( modPath, ++pSemi, MAX_PATH );
+		const bool hadMounts = s_readOnlyMounts.Count() != 0;
+		ResourceLocker lock;
+		UnmountReadOnlyAddons();
+		MountReadOnlyAddons( modPath );
+		if ( !s_readOnlyMounts.Count() )
+		{
+			// With no metadata, session management will not refresh cached resources.
+			if ( hadMounts )
+				ReloadAddonResources();
+			return;
+		}
 	}
+	else
+	{
+		// Get the path to the mod dir
+		g_pFileSystem->GetSearchPath( "MOD", false, modPath, sizeof( modPath ) );
 
-	FileSystem_RemoveAllAddonSearchPaths( modPath );
-	FileSystem_CopyStagedAddons( modPath );
-	FileSystem_MountAllAddonSearchPaths( modPath );
+		// It's possible that we have multiple MOD directories if there is DLC installed. If that's the case get the last one
+		// in the semi-colon delimited list
+		char *pSemi = V_strrchr( modPath, ';');
+		if ( pSemi )
+		{
+			V_strncpy( modPath, ++pSemi, MAX_PATH );
+		}
+
+		FileSystem_RemoveAllAddonSearchPaths( modPath );
+		FileSystem_CopyStagedAddons( modPath );
+		FileSystem_MountAllAddonSearchPaths( modPath );
+	}
 
 	// Collect all addons which contain missions and modes
 	CollectAddonsOfType( "missions/*.txt", ADDON_CONTENT_CAMPAIGN );
@@ -1021,7 +1153,7 @@ static void FileSystem_UpdateAddonSearchPaths( void )
 	FOR_EACH_VEC_BACK( loadedVPKs, i )
 	{
 		const char *pszAddonFullPath = loadedVPKs[i];
-		if ( V_stristr( pszAddonFullPath, addonSearchString ) )
+		if ( readOnly ? IsReadOnlyMount( pszAddonFullPath ) : V_stristr( pszAddonFullPath, addonSearchString ) != NULL )
 		{
 			SAddOnMetaData addonData( pszAddonFullPath );
 			if ( s_vecAddonMetadata.Find( addonData ) == s_vecAddonMetadata.InvalidIndex() )
@@ -1051,6 +1183,17 @@ CON_COMMAND_F( unload_all_addons, "Unloads all addons and addon search paths.", 
 	if ( GetBaseLocalClient().IsConnected() )
 		return;
 #endif
+
+	if ( CommandLine()->FindParm( "-readonlyaddons" ) )
+	{
+		if ( !s_readOnlyMounts.Count() )
+			return;
+		ResourceLocker lock;
+		s_vecAddonMetadata.Purge();
+		UnmountReadOnlyAddons();
+		ReloadAddonResources();
+		return;
+	}
 
 	// Get the path to the mod dir
 	char modPath[MAX_PATH];

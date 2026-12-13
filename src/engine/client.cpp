@@ -49,6 +49,8 @@
 #include "tier0/platform.h"
 #include "tier0/systeminformation.h"
 
+#include "precache_diagnostics.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -669,8 +671,12 @@ float CClientState::GetClientInterpAmount()
 //-----------------------------------------------------------------------------
 // Purpose: // Clear all the variables in the CClientState.
 //-----------------------------------------------------------------------------
+static PrecacheDiagnostics s_ClientPrecacheDiagnostics;
+
 void CClientState::Clear( void )
 {
+	if ( m_nSplitScreenSlot == 0 )
+		s_ClientPrecacheDiagnostics.Finish( "client", m_szLevelNameShort );
 	CBaseClientState::Clear();
 
 	m_pModelPrecacheTable = NULL;
@@ -802,6 +808,8 @@ model_t *CClientState::GetModel( int index )
 
 	m = modelloader->GetModelForName( name, IModelLoader::FMODELLOADER_CLIENT );
 	if ( !m )
+		s_ClientPrecacheDiagnostics.Record( s_ClientPrecacheDiagnostics.models, "client", m_szLevelNameShort, m_pModelPrecacheTable, name, "load_null" );
+	if ( !m )
 	{
 		const CPrecacheUserData *data = CL_GetPrecacheUserData( m_pModelPrecacheTable, index );
 		if ( data && ( data->flags & RES_FATALIFMISSING ) )
@@ -848,6 +856,8 @@ void CClientState::SetModel( int tableIndex )
 		return;
 	}
 
+	s_ClientPrecacheDiagnostics.Record( s_ClientPrecacheDiagnostics.models, "client", m_szLevelNameShort, m_pModelPrecacheTable,
+		m_pModelPrecacheTable->GetString( tableIndex ) );
 	CPrecacheItem *p = &model_precache[ tableIndex ];
 	const CPrecacheUserData *data = CL_GetPrecacheUserData( m_pModelPrecacheTable, tableIndex );
 
@@ -864,7 +874,10 @@ void CClientState::SetModel( int tableIndex )
 	if ( bLoadNow )
 	{
 		char const *name = m_pModelPrecacheTable->GetString( tableIndex );
-		p->SetModel( modelloader->GetModelForName( name, IModelLoader::FMODELLOADER_CLIENT ) );
+		auto *loaded = modelloader->GetModelForName( name, IModelLoader::FMODELLOADER_CLIENT );
+		if ( !loaded )
+			s_ClientPrecacheDiagnostics.Record( s_ClientPrecacheDiagnostics.models, "client", m_szLevelNameShort, m_pModelPrecacheTable, name, "load_null" );
+		p->SetModel( loaded );
 	}
 	else
 	{
@@ -993,6 +1006,8 @@ CSfxTable *CClientState::GetSound( int index )
 	}
 
 	s = S_PrecacheSound( name );
+	if ( !s )
+		s_ClientPrecacheDiagnostics.Record( s_ClientPrecacheDiagnostics.sounds, "client", m_szLevelNameShort, m_pSoundPrecacheTable, name, "load_null" );
 
 	p->SetSound( s );
 	return s;
@@ -1029,6 +1044,8 @@ void CClientState::SetSound( int tableIndex )
 		return;
 	}
 
+	s_ClientPrecacheDiagnostics.Record( s_ClientPrecacheDiagnostics.sounds, "client", m_szLevelNameShort, m_pSoundPrecacheTable,
+		m_pSoundPrecacheTable->GetString( tableIndex ) );
 	CPrecacheItem *p = &sound_precache[ tableIndex ];
 	const CPrecacheUserData *data = CL_GetPrecacheUserData( m_pSoundPrecacheTable, tableIndex );
 
@@ -1045,7 +1062,10 @@ void CClientState::SetSound( int tableIndex )
 	if ( bLoadNow )
 	{
 		char const *name = m_pSoundPrecacheTable->GetString( tableIndex );
-		p->SetSound( S_PrecacheSound( name ) );
+		auto *loaded = S_PrecacheSound( name );
+		if ( !loaded )
+			s_ClientPrecacheDiagnostics.Record( s_ClientPrecacheDiagnostics.sounds, "client", m_szLevelNameShort, m_pSoundPrecacheTable, name, "load_null" );
+		p->SetSound( loaded );
 	}
 	else
 	{

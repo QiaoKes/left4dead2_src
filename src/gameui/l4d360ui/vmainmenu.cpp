@@ -1181,7 +1181,7 @@ void MainMenu::OnOpen()
 
 #ifndef _X360
 	// Isolated test runs must not prompt for persistent cloud or file association choices.
-	if ( CommandLine()->FindParm( "-localbaseline" ) )
+	if ( CommandLine()->FindParm( "-localbaseline" ) || CommandLine()->FindParm( "-readonlyaddons" ) )
 		return;
 	bool bSteamCloudVisible = false;
 

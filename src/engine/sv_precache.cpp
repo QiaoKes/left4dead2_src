@@ -17,6 +17,8 @@
 #include "vgui_baseui_interface.h"
 #endif
 
+#include "precache_diagnostics.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -196,6 +198,8 @@ int CGameServer::PrecacheModel( char const *name, int flags, model_t *model /*=N
 		return -1;
 
 	int idx = m_pModelPrecacheTable->AddString( true, name );
+	g_ServerPrecacheDiagnostics.Record( g_ServerPrecacheDiagnostics.models, "server", GetMapName(), m_pModelPrecacheTable, name,
+		idx == INVALID_STRING_INDEX ? "add_failed" : nullptr );
 	if ( idx == INVALID_STRING_INDEX )
 	{
 		return -1;
@@ -330,6 +334,8 @@ int CGameServer::PrecacheSound( char const *name, int flags )
 	int soundPrecacheTableCount = m_pSoundPrecacheTable->GetNumStrings();
 
 	int idx = m_pSoundPrecacheTable->AddString( true, name );
+	g_ServerPrecacheDiagnostics.Record( g_ServerPrecacheDiagnostics.sounds, "server", GetMapName(), m_pSoundPrecacheTable, name,
+		idx == INVALID_STRING_INDEX ? "add_failed" : nullptr );
 	if ( idx == INVALID_STRING_INDEX )
 	{
 		return -1;

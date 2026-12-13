@@ -38,7 +38,7 @@ target("engine")
               "server_pch.cpp", "sv_ipratelimit.cpp", "sv_rcon.cpp", "sv_steamauth.cpp",
               "sv_uploaddata.cpp", "sv_uploadgamestats.cpp", "sv_main.cpp", "sv_client.cpp",
               "sv_ents_write.cpp", "sv_filter.cpp", "sv_framesnapshot.cpp", "sv_log.cpp",
-              "sv_master.cpp", "sv_packedentities.cpp", "sv_plugin.cpp", "sv_precache.cpp",
+              "sv_master.cpp", "sv_packedentities.cpp", "sv_plugin.cpp", "sv_precache.cpp", "precache_diagnostics.cpp",
               "sv_redirect.cpp", "sv_remoteaccess.cpp", "vengineserver_impl.cpp", "ccs.cpp",
               "baseautocompletefilelist.cpp", "baseserver.cpp", "bitbuf_errorhandler.cpp",
               "blackbox.cpp", "../public/blockingudpsocket.cpp", "../public/bsptreedata.cpp",

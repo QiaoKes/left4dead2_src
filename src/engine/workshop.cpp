@@ -214,7 +214,7 @@ bool CWorkshop::Connect( CreateInterfaceFn factory )
 InitReturnVal_t CWorkshop::Init()
 {
 #if !defined( DEDICATED )
-	if ( CommandLine()->FindParm( "-localbaseline" ) )
+	if ( CommandLine()->FindParm( "-localbaseline" ) || CommandLine()->FindParm( "-readonlyaddons" ) )
 		m_bSubscribedFileEnumerationCompleted = true;
 	else
 		QueryForSubscribedFiles();
@@ -258,7 +258,7 @@ IWorkshopManager *CWorkshop::WorkshopManager( void ) const
 //-----------------------------------------------------------------------------
 void CWorkshop::RunFrame( void )
 {
-	if ( CommandLine()->FindParm( "-localbaseline" ) )
+	if ( CommandLine()->FindParm( "-localbaseline" ) || CommandLine()->FindParm( "-readonlyaddons" ) )
 		return;
 	if ( m_bSubscribedToMatchmakingEvents == false )
 	{

@@ -231,7 +231,9 @@ CL4DBasePanel::CL4DBasePanel(): BaseClass(0, "CL4DBasePanel"),
 
 #if !defined( NO_STEAM )
 	m_bAddOnsCollected = false;
-	m_bAddOnsLoaded = false;
+	m_nNumDownloadsTotal = 0;
+	// Host initialization handles local mounts. No download completion is pending.
+	m_bAddOnsLoaded = CommandLine()->FindParm( "-readonlyaddons" ) != 0;
 	m_pCurrentAddOnDownload = NULL;
 	m_pWorkshopDownloadPanel = new CL4DWorkshopDownPanel( this, "WorkshopDownloadPanel" );
 #endif // !NO_STEAM
