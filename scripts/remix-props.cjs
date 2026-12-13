@@ -82,7 +82,8 @@ function prepare(run,mode='original') {
     fs.renameSync(stage,path.join(out,'local'));
     console.log(out,targets.length,mode);
 }
-function replay(mode,file) {
+function replay(mode,file,probe='1') {
+    assert(probe==='0' || probe==='1');
     const root=path.join(perf,'remix-'+variant(mode).folder+'-m2-xy','local');
     const batch=path.join(perf,'remix-batch-m2-xy');
     const read=f=>fs.readFileSync(path.join(root,f));
@@ -97,11 +98,11 @@ function replay(mode,file) {
     const report=require('./remix-evidence.cjs').inspect(fs.readFileSync(file,'utf8'),root,imported,read);
     assert.equal(report.drawn,4);
     assert.equal(report.uploads,variant(mode).uploads);
-    assert(report.rows.every(r=>r.ibl.includes(1)));
+    assert(report.rows.every(r=>probe==='1' ? r.ibl.includes(1) : r.ibl.length===1 && r.ibl[0]===0));
     return imported;
 }
 if (require.main===module) {
-    if (process.argv[2]==='--replay') console.log(JSON.stringify(replay(process.argv[3],process.argv[4])));
+    if (process.argv[2]==='--replay') console.log(JSON.stringify(replay(process.argv[3],process.argv[4],process.argv[5])));
     else prepare(process.argv[2],process.argv[3]);
 }
 module.exports={mapping,targets};

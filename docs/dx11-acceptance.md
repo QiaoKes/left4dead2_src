@@ -206,6 +206,19 @@ foreach ($pack in 'stock','world-1k-base','world-1k-pbr','world-2k-base','world-
 | 尸潮 2 | 9209 | 153.45 | 66.22 | 33.70 | 6.25 / 10.07 / 25.54 | 2.51 | 909 |
 | 尸潮 3 | 9303 | 154.88 | 61.95 | 36.33 | 6.10 / 11.73 / 24.07 | 2.84 | 942 |
 
+### 商场玻璃与感染者
+
+~~~powershell
+./scripts/check-visual.ps1 -Scene mall_glass -Quality 3
+python scripts/measure-mall-glass.py be377d5e74
+foreach ($mode in 'ultra','off','dx9') { ./scripts/check-infected.ps1 -Mode $mode }
+python scripts/measure-infected.py 8fe0ff72c1 58aad68723 79d2594512
+~~~
+
+[商场取景](../tests/runtime/mall_glass.txt)在两处橱窗拍正面、斜面和另一处正面，每处开、关、恢复世界透明层。九次准星查询均命中期望的 hotel_glass001 地图 Patch，原 VMT 来自 left4dead2/pak01_dir.vpk，DX11 纹理 256×256 四级 mip。固定曝光 1，档 3 Ultra，三组中心 96×96 的 RGB 开关平均绝对差分别为 8.517、9.151、7.974，恢复差为 0.531、0.494、0.496，旁侧门区均为 0。开关影响整个透明世界层，不能用这组画面单独评价玻璃反射强度。正面取景较暗，仍需正常路线看环境光。
+
+[感染者采集](../scripts/check-infected.ps1)沿用隔离目录的 [animation.nut](../tests/runtime/animation.nut)。依次跑 DX11 档 3、DX11 档 0、手动 DX9。八份模块及脚本摘要相同，各轮跟踪同一实体 17 次，前 8 次未燃烧，后 9 次燃烧，移除火焰粒子时仍能看到序列推进及位置变化。两轮 DX11 均记录调色板、伤口裁剪及蒙皮燃烧路径，回看 animation_burn_03 与 animation_fire 可见燃烧覆盖和粒子。跨轮实体、服装及动作随机，只核对路径和连续性，不作跨轮逐像素亮度比较。
+
 ## 画质余项和性能待办
 
 画质验收范围见[全战役画质计划](visual-upgrade.md)，当前任务见[下一步](progress.md#下一步)。以下 P0、P1 仅表示第五阶段内部的优化顺序，不触发本轮重测。

@@ -2,7 +2,7 @@
 # Run one isolated visual check. Screenshots are never performance samples.
 [CmdletBinding()]
 param(
-    [ValidateSet('smoke_fire','smoke_occlusion','smoke_roof','smaa_edges','smaa_motion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','survivor_motion','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
+    [ValidateSet('mall_glass','smoke_fire','smoke_occlusion','smoke_roof','smaa_edges','smaa_motion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','survivor_motion','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
     [string]$Scene='smoke_fire',
     [ValidateRange(0,3)][int]$Quality=3,
     [ValidateSet('stock','coverage','gray','legacy-props','world','world-gray','world-vtf',
@@ -15,6 +15,7 @@ param(
     [switch]$ParticleTrace,
     [switch]$SmokeOblique,
     [switch]$SmokeSweep,
+    [ValidateSet('off','probe','full','confidence')][string]$ShelfReflection,
     [switch]$SmokeLegacy,
     [ValidateSet('12','24')][string]$SmokeFade,
     [switch]$NoSoundPrecache,
@@ -63,6 +64,10 @@ if ($Scene -in 'smaa_edges','smaa_motion') {
     throw 'Use -Scene smaa_edges or smaa_motion or survivor_motion for the SMAA comparison.'
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
+if ($Scene -eq 'mall_glass') {
+    if ($Dx9 -or $Quality -ne 3 -or $Pack -ne 'stock' -or $Effect -ne 'preset' -or $Width -ne 1280 -or $Height -ne 720) { throw 'Use the isolated Ultra glass scene at 1280x720.' }
+    $flags+=' -nomouse -dx11order -dx11tracetexture glass/hotel_glass001 -tracevpk materials\glass\hotel_glass001.vmt'
+}
 if ($Scene -eq 'smoke_roof') {
     if ($Dx9 -or $Quality -ne 3 -or $Pack -ne 'stock' -or $Effect -ne 'preset' -or $Width -ne 1280 -or $Height -ne 720) { throw 'Use isolated Ultra rooftop smoke at 1280x720.' }
     $ParticleTrace=$true
@@ -108,6 +113,14 @@ if ($SurvivorPackRoot) {
     $flags+=' -pbrpackroot "'+$SurvivorPackRoot+'" -tracevpk materials\models\survivors\gambler\gambler_body.vtf'
 }
 if ($DdsExpected -in 'original','props' -and $Scene -ne 'remix_batch') { throw 'Original albedo requires the hotel batch.' }
+if ($ShelfReflection) {
+    if ($DdsExpected -ne 'props' -or $Quality -ne 3 -or $Width -ne 1280 -or $Height -ne 720 -or
+        (Split-Path -Leaf $PbrPackRoot) -ne 'remix-props-m2-xy') { throw 'Use the original m2-xy hotel props at Ultra 1280x720.' }
+    $probe=[int]($ShelfReflection -ne 'off')
+    $ssr=[int]($ShelfReflection -in 'full','confidence')
+    $flags+=" -dx11ibl $probe -dx11ssr $ssr"
+    if ($ShelfReflection -eq 'confidence') { $flags+=' -dx11scene 13' }
+}
 $sample=if ($DdsExpected -eq 'props') { 'models/props_equipment/sleeping_bag1' } elseif ($DdsExpected -eq 'original') { 'buildings/carpet004' } elseif ($Scene -in 'remix_floor','remix_batch') { 'concrete/concrete_floor_10' } else { 'concrete/concrete_floor_02' }
 if ($ExpectPackRetry -and (!$PbrPackRoot -or $DdsExpected -notin 'roughness','orm')) { throw 'Retry requires a valid lower-priority DDS fixture.' }
 if ($Scene -eq 'remix_floor' -and ($Pack -ne 'stock' -or $DdsExpected -in 'native','orm','flat','constant')) { throw 'Remix floor uses stock or a standalone roughness pack.' }
@@ -219,6 +232,15 @@ if ($Scene -eq 'smaa_motion') {
 }
 if ($DdsExpected -eq 'props') {
     $flags+=' -nomouse'
+    if ($ShelfReflection) {
+        $idx=0
+        $angles=foreach ($offset in -16,-8,0,8,16,8,0,-8,-16) {
+            $x=2210+$offset
+            "setpos_exact $x 6280 2666`nsetang_exact 17 90 0`nTest_Wait 0.6`ngetpos`njpeg shelf_$idx 100`nTest_Wait 0.2"
+            ++$idx
+        }
+        $source=$source.Replace('setpos_exact 2168 5784 2650',($angles -join "`n")+"`nsetpos_exact 2168 5784 2650")
+    }
     $source=($source -split 'echo REMIX_BATCH_STREETS')[0]+"echo REMIX_BATCH_END`ndisconnect`nTest_Wait 1`nquit`n"
 }
 if ($Scene -eq 'courtyard_light') {
@@ -622,6 +644,13 @@ try {
             if ($LASTEXITCODE -or $report.materials -ne 4 -or $report.drawn -ne 4 -or
                 $events -match '(?m)AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: ') {
                 throw 'Incomplete hotel prop diagnostic'
+            }
+            if ($ShelfReflection) {
+                $settings="DX11: quality=3 pbr=1 ibl=$probe gtao=1 ssgi=1 ssr=$ssr smaa=2"
+                if ($expected.Count -ne 16 -or !(Select-String -LiteralPath "$out/game.log" -SimpleMatch $settings -Quiet) -or
+                    @($report.rows | Where-Object { $probe -notin $_.ibl -or (!$probe -and 1 -in $_.ibl) }).Count) {
+                    throw 'Unexpected reflection settings or missing probe comparison'
+                }
             }
             if ((Split-Path -Leaf $PbrPackRoot) -match '^remix-(shelf-no-normal|shelf-no-orm)-m2-xy$') {
                 $mode=$Matches[1]

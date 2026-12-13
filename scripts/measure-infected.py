@@ -55,7 +55,9 @@ def capture(suffix, mode):
             'DX11: first Infected palette ', 'DX11: first instance wound cutout ',
             'DX11: first infected burn, skinned=1')):
         raise ValueError('Missing DX11 infected rendering path')
-    if ('DX11_SMAA mode=2 size=1280x720 passes=3' in log) != (mode == 'ultra'):
+    expected = {'ultra': {'DX11_SMAA mode=2 size=1280x720 passes=3'},
+                'off': {'DX11_SMAA mode=0 size=1280x720 passes=0'}, 'dx9': set()}
+    if set(re.findall(r'^DX11_SMAA .+$', log, re.M)) != expected[mode]:
         raise ValueError('Unexpected SMAA')
     frames = samples(log)
     for name in NAMES:

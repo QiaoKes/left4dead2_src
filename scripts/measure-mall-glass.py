@@ -98,12 +98,12 @@ def measure(run):
                 if image.size != (1280, 720):
                     raise ValueError('Unexpected resolution')
                 images.append(np.asarray(image.convert('RGB'), dtype=np.float32))
-        if max(float(image.mean()) for image in images) < 1 or max(float(image.std()) for image in images) < 1:
+        if any(image.mean() < 1 or image.std() < 1 for image in images):
             raise ValueError('Empty mall glass frame: ' + name)
         pane, door = region(images, 640), region(images, door_x)
         if min(pane['onOffMAE'], pane['offReturnMAE']) < 1 or pane['returnDriftMAE'] > 2:
             raise ValueError('Glass pane did not change and recover: ' + name)
-        if door['returnDriftMAE'] > 2:
+        if max(door[k] for k in ('onOffMAE', 'offReturnMAE', 'returnDriftMAE')) > 2:
             raise ValueError('Opaque control drifted: ' + name)
         views[name] = dict(expectedPatch='maps/c1m3_mall/glass/hotel_glass001_'+probe,
                            pane=pane, door=door)

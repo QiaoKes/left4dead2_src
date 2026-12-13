@@ -221,9 +221,29 @@ python scripts/measure-shelf-orm.py ee81d1e6fe a65b3f6824 8bf617a74a 08afe99298 
 
 [区域测量](../scripts/measure-shelf-orm.py)先比较重编码与原输入，后面三行各自对照重编码。粗糙度固定后主要是左邻变暗。金属度归零后暗带与左邻均变亮，暗带增幅更大。两个通道均影响亮度差。BC7 有损，三个目标通道的顶级解码范围分别为 247～255、126～132 和 0～2，其他通道也有轻微波动。原 R 已接近满值，此组不测试大范围遮蔽变化。保留原版货架，换角度确认探针反射变化后再评估局部材质。
 
+#### 货架探针与屏幕空间反射
+
+~~~powershell
+foreach ($mode in 'off','probe','full','confidence') {
+    ./scripts/check-visual.ps1 -Scene remix_batch -Quality 3 -DdsExpected props -PbrPackRoot build/perf/remix-props-m2-xy -ShelfReflection $mode
+}
+python scripts/measure-shelf-reflections.py 60e44f706c 07a5126fd2 a7301e83bb 6b5dc9af0c
+~~~
+
+固定原主色、BC5、ORM、曝光和手电，眼位从 (2194,6280,2728) 沿 X 每次移动 8 单位，到 2226 后原路返回。每轮 16 张图，含 9 张往返。对照相同位置的右侧搁板区域，三轮成图的往返最大平均灰差分别为 0.117、0.124、0.221。五个位置只开探针相较全关改变 1.06～1.43 级，补上 SSR 后相较只开探针改变 1.29～9.56 级。仅比较同一机位的区域，不将相邻机位视作同一组纹素。
+
+| 中间机位首次经过 | 斜带 | 左邻 |
+| --- | --- | --- |
+| 无 IBL 和 SSR | 6.375 | 5.567 |
+| 仅 IBL | 7.683 | 6.825 |
+| IBL 与 SSR | 7.758 | 17.333 |
+| SSR 置信度显示灰度 | 1.617 | 184.617 |
+
+按上文两条各 120 像素的取样带复查。斜带与左邻的反差主要来自左邻在 SSR 开启后变亮，斜带仍接近探针结果。[模式 13](../src/materialsystem/shaderapidx11/scene_composite.hlsl)显示的低置信度区域与斜撑轮廓对应，调试视图绕过 SMAA，显示灰度不代表线性置信度。该结果不足以断言反射射线错误。继续保留原版货架，不对全局反射作补偿。
+
 ## C1 四图组合包与覆盖
 
-[组合脚本](../scripts/c1-materials.cjs)从上述 m2-xy 的 22 项中保留 18 项，追加 stock 的 8 项和[庭院](courtyard-surface.md) channels-v1 的 bc4-half 一项。两个睡袋分别保留原版褶皱和缝线。金属架保留原版，待分开检查法线、ORM 和反射。立式烟灰缸保留原版，待消除偏青边缘。四项都移除全部增强通道。合计 16 个世界材质、11 个模型材质，去重后 45 张 DDS。
+[组合脚本](../scripts/c1-materials.cjs)从上述 m2-xy 的 22 项中保留 18 项，追加 stock 的 8 项和[庭院](courtyard-surface.md) channels-v1 的 bc4-half 一项。两个睡袋分别保留原版褶皱和缝线。金属架按[反射对照](#货架探针与屏幕空间反射)保留原版。立式烟灰缸保留原版，待消除偏青边缘。四项都移除全部增强通道。合计 16 个世界材质、11 个模型材质，去重后 45 张 DDS。
 
 前置输入为隔离开发树的五组 pak01 和四张 BSP。按前文完成全量审计与庭院 sample-v1 采集。以下前两行仅用于缺少对应输入的新工作区，已有同名输入时直接从第三行开始。预览包每次用新名称，脚本拒绝覆盖。
 
