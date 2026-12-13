@@ -1,0 +1,121 @@
+// Single-player fixture, same room and fixed exposure as smoke_fire.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 3
+sv_cheats 1
+unpause
+Test_Wait 1
+director_stop
+sb_stop 1
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+r_drawparticles 1
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 2270.051514 5111.726562 448.03125
+setang_exact 5 0 0
+// Keep the team and outlines behind the camera.
+script GetPlayerFromUserID(3).SetOrigin(Vector(2180,5080,452))
+script GetPlayerFromUserID(4).SetOrigin(Vector(2180,5120,452))
+script GetPlayerFromUserID(5).SetOrigin(Vector(2180,5160,452))
+Test_Wait 1
+getpos
+jpeg clear 100
+Test_Wait 0.2
+script printl("SCREEN_MODEL "+IsModelPrecached("models/props/cs_office/vending_machine.mdl"))
+script SpawnEntityFromTable("prop_dynamic_override",{targetname="smoke_screen",model="models/props/cs_office/vending_machine.mdl",origin=Vector(2360,5092,448),angles="0 90 0",solid=0})
+Test_Wait 0.5
+script printl("SCREEN_READY "+Entities.FindByName(null,"smoke_screen").GetModelName())
+Test_Wait 0.5
+getpos
+jpeg covered_clear 100
+Test_Wait 0.2
+script printl("PLUME_READY "+(SpawnEntityFromTable("info_particle_system",{targetname="moving_smoke",effect_name="smoke_medium_01",origin=Vector(2435,5100,452),start_active=1})!=null))
+script printl("FLAME_READY "+(SpawnEntityFromTable("info_particle_system",{targetname="moving_fire",effect_name="env_fire_medium",origin=Vector(2435,5070,452),start_active=1})!=null))
+Test_Wait 3
+getpos
+jpeg covered 100
+Test_Wait 0.2
+script Entities.FindByName(null,"smoke_screen").SetOrigin(Vector(2360,5076,448))
+Test_Wait 0.4
+getpos
+jpeg out_0 100
+Test_Wait 0.2
+script Entities.FindByName(null,"smoke_screen").SetOrigin(Vector(2360,5060,448))
+Test_Wait 0.4
+getpos
+jpeg out_1 100
+Test_Wait 0.2
+script Entities.FindByName(null,"smoke_screen").SetOrigin(Vector(2360,5044,448))
+Test_Wait 0.4
+getpos
+jpeg out_2 100
+Test_Wait 0.2
+script Entities.FindByName(null,"smoke_screen").SetOrigin(Vector(2360,5028,448))
+Test_Wait 0.4
+getpos
+jpeg out_3 100
+Test_Wait 0.2
+script Entities.FindByName(null,"smoke_screen").SetOrigin(Vector(2360,5012,448))
+Test_Wait 0.4
+getpos
+jpeg out_4 100
+Test_Wait 0.2
+Test_Wait 0.6
+getpos
+jpeg open 100
+Test_Wait 0.2
+script Entities.FindByName(null,"smoke_screen").SetOrigin(Vector(2360,5028,448))
+Test_Wait 0.4
+getpos
+jpeg back_0 100
+Test_Wait 0.2
+script Entities.FindByName(null,"smoke_screen").SetOrigin(Vector(2360,5044,448))
+Test_Wait 0.4
+getpos
+jpeg back_1 100
+Test_Wait 0.2
+script Entities.FindByName(null,"smoke_screen").SetOrigin(Vector(2360,5060,448))
+Test_Wait 0.4
+getpos
+jpeg back_2 100
+Test_Wait 0.2
+script Entities.FindByName(null,"smoke_screen").SetOrigin(Vector(2360,5076,448))
+Test_Wait 0.4
+getpos
+jpeg back_3 100
+Test_Wait 0.2
+script Entities.FindByName(null,"smoke_screen").SetOrigin(Vector(2360,5092,448))
+Test_Wait 0.4
+getpos
+jpeg back_4 100
+Test_Wait 0.2
+Test_Wait 0.6
+getpos
+jpeg covered_return 100
+Test_Wait 0.2
+ent_fire smoke_screen Kill
+Test_Wait 0.6
+getpos
+jpeg revealed 100
+Test_Wait 0.2
+r_drawparticles 0
+Test_Wait 0.6
+getpos
+jpeg cleared 100
+Test_Wait 0.2
+r_drawparticles 1
+Test_Wait 1
+getpos
+jpeg restored 100
+Test_Wait 0.2
+echo SMOKE_OCCLUSION_END
+disconnect
+Test_Wait 1
+quit

@@ -2,7 +2,7 @@
 # Run one isolated visual check. Screenshots are never performance samples.
 [CmdletBinding()]
 param(
-    [ValidateSet('smoke_fire','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
+    [ValidateSet('smoke_fire','smoke_occlusion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
     [string]$Scene='smoke_fire',
     [ValidateRange(0,3)][int]$Quality=3,
     [ValidateSet('stock','coverage','gray','legacy-props','world','world-gray','world-vtf',
@@ -44,6 +44,10 @@ $flags=switch ($Effect) {
     'off' { '-dx11pbr 0 -dx11gtao 0 -dx11ssgi 0' }
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
+if ($Scene -eq 'smoke_occlusion') {
+    if ($Pack -ne 'stock' -or $Effect -ne 'preset') { throw 'Use the stock smoke occlusion scene and preset.' }
+    $flags+=' -nomouse'
+}
 if ($SurvivorPackRoot) {
     if ($Scene -ne 'street_lighting' -or $Pack -ne 'stock' -or $Dx9 -or !$Quality -or $Effect -ne 'preset' -or
         $PbrPackRoot -or $DdsExpected -or $ReadOnlyFixture -or $ReferenceRoot) { throw 'Use the isolated DX11 street preset for survivor PBR.' }
@@ -227,6 +231,25 @@ try {
     $p.ExitCode | Set-Content "$out/exit.txt"
     if ($p.ExitCode -ne 0) { throw "Client exit $($p.ExitCode)" }
     if (!(Select-String -LiteralPath $log -SimpleMatch $end -Quiet)) { throw "Missing $end" }
+    if ($Scene -eq 'smoke_occlusion') {
+        $backend=if ($Dx9) { 'shaderapidx9.dll' } else { 'shaderapidx11.dll' }
+        if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch "ShaderAPI: connected $backend" -Quiet)) { throw 'Unexpected backend' }
+        $lines=Get-Content -LiteralPath $log
+        if ($lines -match 'AN ERROR HAS OCCURRED|^Unknown command: |DX11: cannot upload texture' -or
+            !($lines -match '^SCREEN_READY models/props/cs_office/vending_machine\.mdl\s*$') -or
+            !($lines -match '^PLUME_READY true\s*$') -or !($lines -match '^FLAME_READY true\s*$')) { throw 'Incomplete smoke fixture' }
+        if (!$Dx9 -and !($lines -match '^DX11: first particle depth fade ')) { throw 'Missing particle depth fade' }
+        $poses=@($lines -match '^setpos .*;setang ')
+        if ($poses.Count -ne $expected.Count) { throw 'Missing smoke camera' }
+        $target=2270.051514,5111.726562,510.03125,5,0,0
+        foreach ($pose in $poses) {
+            $actual=[double[]](($pose -replace '^setpos |;setang','').Trim() -split '\s+')
+            if ($actual.Count -ne 6) { throw 'Invalid smoke camera' }
+            foreach ($i in 0..5) {
+                if ([math]::Abs($target[$i]-$actual[$i]) -gt .01) { throw "Unsettled smoke camera $pose" }
+            }
+        }
+    }
     if ($Scene -eq 'street_lighting') {
         $backend=if ($Dx9) { 'shaderapidx9.dll' } else { 'shaderapidx11.dll' }
         if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch "ShaderAPI: connected $backend" -Quiet)) { throw 'Unexpected backend' }

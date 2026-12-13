@@ -1,0 +1,112 @@
+"""Measure plume and fire visibility, screen traversal and recovery. No pixel equality across runs."""
+import csv
+import json
+from pathlib import Path
+import re
+import sys
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = (ROOT / 'tests/runtime/smoke_occlusion.txt').read_text(encoding='ascii')
+NAMES = re.findall(r'^jpeg (\w+) 100$', SOURCE, re.M)
+FIRE = (728, 315, 810, 445)
+PLUME = (570, 145, 700, 225)
+CEILING = (400, 90, 900, 220)
+
+
+def ceiling_step(image):
+    # Diagnostic only. The DX9 reference also cuts through the upper plume.
+    delta = np.diff(image[..., 0]-image[..., 2], axis=0)
+    return int((delta > 10).sum(axis=1).max())
+
+
+def metrics(crops):
+    def delta(a, b):
+        return float(np.abs(crops[a][0] - crops[b][0]).mean())
+
+    def coverage(image):
+        r, g, b = np.moveaxis(image, -1, 0)
+        return float(((r > 120) & (r-b > 70) & (g > 44)).mean())
+
+    hot = {k: round(coverage(v[0]), 4) for k, v in crops.items()}
+    opens = ['out_4', 'open', 'revealed', 'restored']
+    blocked = ['covered', 'back_4', 'covered_return']
+    visible = min(hot[k] for k in opens)
+    leak = max(hot[k]-hot['covered_clear'] for k in blocked)
+    cover_delta = max(delta(k, 'covered_clear') for k in blocked)
+    plume = float(np.abs(crops['revealed'][1] - crops['cleared'][1]).mean())
+    if visible < .35 or hot['clear'] > .05:
+        raise ValueError(f'Fire missing or control contaminated: {hot}')
+    if hot['covered_clear'] > .05 or leak > .05 or cover_delta > 12:
+        raise ValueError(f'Covered fire remained visible: {leak}, {cover_delta}')
+    if (max(hot['out_0'], hot['back_3']) > .05 or
+            not all(.10 < hot[k] < .65 for k in ('out_1', 'back_2')) or
+            min(hot['out_2'], hot['back_1']) < .35):
+        raise ValueError(f'Expected a partial reveal in both directions: {hot}')
+    if hot['cleared'] > .05 or delta('clear', 'cleared') > 12:
+        raise ValueError('Unexpected residual after disabling particles')
+    if plume < 2:
+        raise ValueError('No overhead plume response')
+    ceiling = {k: ceiling_step(crops[k][2]) for k in ('clear', 'restored', 'cleared')}
+    return dict(warmFraction=hot, maxCoveredDelta=round(cover_delta, 3), ceilingRowPixels=ceiling,
+                residual=round(delta('clear', 'cleared'), 3), plumeDelta=round(plume, 3))
+
+
+def capture(run):
+    if not re.fullmatch(r'[a-f0-9]{10}', run):
+        raise ValueError('Expected ten-digit capture suffix')
+    folder = ROOT / 'build/perf' / ('smoke_occlusion-vis_'+run)
+
+    def read(name):
+        return (folder / name).read_text(encoding='utf-8-sig', errors='replace')
+
+    args = read('args.txt')
+    quality = re.search(r'-dx11quality ([0-3])\b', args)
+    backend = 'shaderapidx9.dll' if '-shaderapi shaderapidx9.dll' in args else 'shaderapidx11.dll'
+    if (not quality or '-vpk ' in args or '-pbrpackroot ' in args or '-nomouse' not in args or
+            f'-testscript vis_{run}.txt' not in args or
+            'ShaderAPI: connected '+backend not in read('game.log') or read('exit.txt').strip() != '0'):
+        raise ValueError('Expected isolated stock preset and a clean exit')
+    if read('scenario.txt').replace('jpeg vis_'+run+'_', 'jpeg ').strip() != SOURCE.strip():
+        raise ValueError('Changed scenario or capture order')
+    log = read('console.log')
+    markers = ['SCREEN_READY models/props/cs_office/vending_machine.mdl', 'PLUME_READY true',
+               'FLAME_READY true', 'SMOKE_OCCLUSION_END']
+    if (any(marker not in log for marker in markers) or 'AN ERROR HAS OCCURRED' in log or
+            re.search(r'^(Unknown command: |DX11: cannot upload texture)', log, re.M) or
+            (backend == 'shaderapidx11.dll' and 'DX11: first particle depth fade ' not in log)):
+        raise ValueError('Incomplete smoke fixture')
+    poses = re.findall(r'^setpos (.+);setang (.+)$', log, re.M)
+    if len(poses) != len(NAMES):
+        raise ValueError('Incomplete camera record')
+    frames = {}
+    for k, (pos, ang) in zip(NAMES, poses):
+        actual = list(map(float, (pos+' '+ang).split()))
+        if len(actual) != 6 or not np.allclose(actual, [2270.051514, 5111.726562, 510.03125, 5, 0, 0], atol=.01, rtol=0):
+            raise ValueError('Camera moved: '+k)
+        with Image.open(folder / (k+'.jpg')) as im:
+            if im.size != (1280, 720) or im.mode != 'RGB':
+                raise ValueError('Unexpected screenshot layout')
+            frames[k] = tuple(np.asarray(im.crop(box), dtype=np.float32) for box in (FIRE, PLUME, CEILING))
+    hashes = {Path(row['Path']).name: row['Hash'] for row in csv.DictReader(read('hashes.csv').splitlines())}
+    if len(hashes) != 6 or not all(re.fullmatch('[0-9A-Fa-f]{64}', h) for h in hashes.values()):
+        raise ValueError('Incomplete module hashes')
+    return dict(run=run, backend=backend, quality=int(quality[1]), **metrics(frames)), hashes
+
+
+def main(runs):
+    if not runs:
+        raise ValueError('Supply one or more smoke_occlusion capture suffixes')
+    reference = None
+    for run in runs:
+        result, hashes = capture(run)
+        if reference and reference != hashes:
+            raise ValueError('Mismatched staged build')
+        reference = hashes
+        print(json.dumps(result))
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

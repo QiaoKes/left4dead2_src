@@ -17,6 +17,26 @@ pwsh -File scripts/check-visual.ps1 -Scene street_lighting -Quality 0 -Dx9
 - **日照下的角色**　9d1e0d8f35 的 palm_east 和 palm_street 可见裤腿和上衣出现大片镜面亮斑。临时绘制日志中 Coach、Rochelle 身体的 normal=0、base=0，切线有效，Phong 增益仍为 1.4 和 2.5，边缘参数为 30。缺少法线 alpha 时着色器使用了全白遮罩。现按 mat_phong 和实际绑定判断，普通模型没有法线且未选主色 alpha 时跳过这项高光。感染者独立分支、曝光和手电强度未改。诊断打印已移除。
 - **复验边界**　survivors_a/b 对照手电切换，palm_east 和 palm_street 对照太阳直射。仅覆盖本机低着色配置下的原版场景。未验证高档材质、特殊 Mod 或截图中的感染者残骸。
 
+## 街道烟火运动遮挡
+
+[18 帧短场景](../tests/runtime/smoke_occlusion.txt)沿用 `smoke_fire` 的街道室内机位，固定曝光为 1，将两组原版粒子放在同一视野内。先拍空景与仅有遮挡物的对照，再让无碰撞售货机横向移出、移回各五步。最后移除遮挡物，关闭并恢复粒子。使用原版资源，售货机在这个测试中由脚本生成，实测有一次 `Late precache`。这不代表原战役出现了额外预缓存。
+
+~~~powershell
+pwsh -File scripts/check-visual.ps1 -Scene smoke_occlusion -Quality 3
+pwsh -File scripts/check-visual.ps1 -Scene smoke_occlusion -Quality 0 -Dx9
+python tests/runtime/smoke_occlusion_test.py
+python scripts/measure-smoke-occlusion.py 57c6b9c9e5 bee288b4be
+~~~
+
+[复读工具](../scripts/measure-smoke-occlusion.py)需要 Pillow 和 NumPy。输入 `build/perf/smoke_occlusion-vis_<后缀>/` 的后缀。核对脚本、相机、退出码、后端和六个模块摘要，DX11 还须记录粒子深度淡化。1280×720 图中取火焰区 (728,315) 至 (810,445)，统计 R > 120、R−B > 70、G > 44 的暖色像素比例。两次部分遮挡须落在 10%～65% 之间，完全移开、移除和重新开启后均至少 35%。遮挡差是完全遮挡时相对仅有售货机一帧的最大 RGB 平均绝对差，关粒子残差相对空景，两者上限均为 12。烟区取 (570,145) 至 (700,225)，关粒子前后平均绝对差至少为 2。阈值只适用于该机位，粒子随机运动不作逐像素比较。
+
+| 后端与后缀 | 出程部分可见 | 全开 | 回程部分可见 | 遮挡差 | 关粒子残差 | 烟区变化 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| DX11 档 3 `57c6b9c9e5` | 38.59% | 95.60% | 39.10% | 0.330 | 0.100 | 30.855 |
+| 手动 DX9 `bee288b4be` | 39.73% | 95.06% | 39.52% | 0.464 | 0.270 | 23.202 |
+
+两轮退出码均为 0，各 18 张图，完全遮挡后火焰区暖色比例均归零。两端恢复图中烟柱与天花板相交处仍可见水平截边。在 (400,90) 至 (900,220) 内，按相邻行 R−B 上升超过 10 的像素计数，恢复帧最大单行分别为 225 和 141，空景与关粒子时均为 0。这个读数仅定位截边，不能凭一次随机采样比较严重程度。后续还需检查烟柱深度淡化、连续运动和逆光。
+
 ## 六轮交付
 
 | 轮次 | 实机与构建证据 | 验收范围 |
