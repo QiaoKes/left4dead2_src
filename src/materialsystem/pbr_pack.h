@@ -83,7 +83,18 @@ bool VisitTextureSources( KeyValues &vmt, int count, TextureAt textureAt, Visit 
         const char *value = field->GetString();
         if ( !*value ) return !required;
         if ( !V_stricmp( key, "$envmap" ) && !V_stricmp( value, "env_cubemap" ) ) return true;
-        return visit( value );
+        if ( !visit( value ) ) return false;
+        // The same BSP Patch resolves to an HDR cube on an HDR device.
+        // Pin both resources so switching HDR cannot silently change the source.
+        if ( !V_stricmp( key, "$envmap" ) && vmt.GetInt( "$ssbump" ) &&
+             ( !V_strnicmp( value, "maps/", 5 ) || !V_strnicmp( value, "maps\\", 5 ) ) )
+        {
+            char hdr[MAX_PATH];
+            if ( V_strlen( value ) + 5 > sizeof( hdr ) ) return false;
+            V_snprintf( hdr, sizeof( hdr ), "%s.hdr", value );
+            return visit( hdr );
+        }
+        return true;
     };
     for ( const auto *key : prefix )
         if ( !emit( key, key == prefix[0] ) ) return false;

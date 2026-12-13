@@ -65,7 +65,7 @@ float3 PbrResponse(PbrSurface s, float3 L)
     return (1 - F) * s.diffuse + F * (piD * visibility);
 }
 
-float3 PbrIndirect(PbrSurface s, float3 baked, float3 ambient, out IndirectLighting terms)
+float3 PbrIndirect(PbrSurface s, float3 baked, float3 ambient, float3 reflectionMask, out IndirectLighting terms)
 {
     float3 specularWeight = s.F0;
     float3 specular = 0;
@@ -78,7 +78,7 @@ float3 PbrIndirect(PbrSurface s, float3 baked, float3 ambient, out IndirectLight
         float lod = s.roughness * (max(levels, 1u) - 1);
         probe = pbrEnvironment.SampleLevel(pbrEnvironmentSampler, reflect(-s.V, s.N), lod).rgb;
         float2 ab = pbrBrdf.SampleLevel(pbrBrdfSampler, float2(s.NoV, s.roughness), 0);
-        specularWeight = saturate(s.F0 * ab.x + ab.y);
+        specularWeight = saturate(s.F0 * ab.x + ab.y) * reflectionMask;
         specular = probe * pbrEnvScale * specularWeight;
     }
     terms = SplitIndirectLighting(s.diffuse, ambient, specularWeight, probe, (pbrFlags & 4) ? pbrEnvScale : 0);

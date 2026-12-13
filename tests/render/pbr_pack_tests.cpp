@@ -200,3 +200,20 @@ TEST( PbrPack, RejectsBrokenOrAmbiguousChannels )
     EXPECT_FALSE( ReadInputs( *entry, true, result ) );
 }
 }
+
+TEST( PbrPack, MapSsBumpPinsBothReflectionSources )
+{
+    KeyValues::AutoDelete vmt( "LightmappedGeneric" );
+    vmt->SetString( "$basetexture", "stock/tile" );
+    vmt->SetString( "$envmap", "maps/hall/c0_0_0" );
+    auto textureAt = []( int ) { return "$envmap"; };
+    std::vector<std::string> seen;
+    auto record = [&]( const char *value ) { seen.emplace_back( value ); return true; };
+    ASSERT_TRUE( VisitTextureSources( *vmt, 1, textureAt, record ) );
+    EXPECT_EQ( seen.size(), 2u );
+    seen.clear();
+    vmt->SetInt( "$ssbump", 1 );
+    ASSERT_TRUE( VisitTextureSources( *vmt, 1, textureAt, record ) );
+    EXPECT_EQ( seen, ( std::vector<std::string>{ "stock/tile", "maps/hall/c0_0_0", "maps/hall/c0_0_0.hdr" } ) );
+    EXPECT_FALSE( VisitTextureSources( *vmt, 1, textureAt, []( const char *s ) { return !strstr( s, ".hdr" ); } ) );
+}

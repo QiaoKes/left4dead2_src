@@ -198,7 +198,7 @@ node --test tests/runtime/c1-materials.test.cjs tests/runtime/remix-evidence.tes
 | 中庭 plaster/plaster_ext_02 | 1 / 176 | 4 / 11 | 512² eeab90f0 | VMT 存在复杂字段，需手工核对 |
 | 中庭 wood/wood_ext_05 | 1 / 53 | 3 / 3 | 512² a5a78ee4 | 先检查木纹比例和接缝 |
 
-已解析的世界纹理路径均能找到 VTF。商场两种玻璃的 17 个变体和中庭上述灰泥共 18 条复杂记录，详见 coverage.json 的 complex 字段。静态解析未验证条件键和嵌套字段的运行时效果。按[C1 并行计划](visual-upgrade.md#c1-预览版并行计划)，B1 验收前仅筛选并保留原版。
+已解析的世界纹理路径均能找到 VTF。商场两种玻璃的 17 个变体和中庭上述灰泥共 18 条复杂记录，详见 coverage.json 的 complex 字段。静态解析未验证条件键和嵌套字段的运行时效果。按[C1 并行计划](visual-upgrade.md#c1-预览版并行计划)，B1 验收前不批量扩包。下述地砖只做独立试验。
 
 复读 build/perf/install-c1preview03 的隔离记录，两组均有四图标记、C1_QUICK_END 和退出码 0，模块摘要相同。增强组 7169f50022 的 v2 清单上传 45 张 DDS，27 项均见绑定和绘制。空包组 231344c565 无 DX11_PBR 绘制。这次采集早于 hall，只说明分开启动的两组差异。仍需另验新增机位、运行中停用恢复及正常战役通行。
 
@@ -214,6 +214,79 @@ node scripts/remix-evidence.cjs "$dir/Game Root/enhanced/packs/local" "$dir/enha
 用 [VTF 分级读取器](../scripts/remix-hashes.py)逐级计算压缩块哈希，顶级 XXH3-64 为 `A183A37153139AFA`，XXH64 为 `B3F6CD7E33630878`。全部 20 个结果均未命中固定提交 723bfb0 的 [86 个材质 ID](remix-identities.csv)。同法复核 carpet003、003b、004、005、005b 均能命中。上游[地毯通道](remix-dds.csv)只给 003 和 005 指定中心纹样法线与粗糙度，给 003b、004、005b 指定另一组。002 缺少两组中任一组的绑定依据。
 
 暂留原版，不沿用酒店地毯的主色、法线、粗糙度或兼容层常量。待取得可核验的 002 同源图层或原始制作用图，再检查纹样位置、方向、重复尺度和跨图效果。本次未生成单验包。
+
+### 商场与中庭地砖的独立试验
+
+[地砖工具](../scripts/c1-tile.cjs)只处理两张已核对 SHA-256 的 BSP。商场 6 个 Patch 共 512 个面，中庭 18 个 Patch 共 229 个面。按完整的 `maps/<地图>/tile/tile_mall_floor00_<坐标>` 名字生成 24 条记录。没有为根 VMT 或共用主色的 cheap 版本注册替换。v2 预览包仍保持原来的 27 项。
+
+按以下顺序逐项计算来源摘要。每个地图内嵌文件均以 `maps/<地图>.bsp` 为来源，三个原版依赖均取 left4dead2/pak01_dir.vpk。
+
+| 顺序 | 文件 | 校验依据 |
+| --- | --- | --- |
+| 1 | 本图内嵌的坐标 Patch VMT | 直接引用名、Patch CRC 与本图路径 |
+| 2 | tile/tile_mall_floor00.vmt | CRC32 2c5047e1，LightmappedGeneric |
+| 3 | tile/tile_mall_floor00.vtf | CRC32 3f5c0b39，原版 DXT1 主色 |
+| 4 | tile/tile_mall_floor00_height-ssbump.vtf | CRC32 9fa6cd60，DXT5、标志 0x08002000，保留原版定向光权重和反射遮罩 |
+| 5 | maps/本图/c坐标.vtf | 24 个 LDR 探针均为 32²、6 级、CRC32 c01abb64 |
+| 6 | maps/本图/c坐标.hdr.vtf | 24 个 HDR 探针均为 32²、6 级、格式 24，CRC32 各异 |
+
+[LoadCubeMap](../src/materialsystem/shadersystem.cpp)按 HDR 模式选择同名 .hdr.vtf。只校验 LDR 会漏掉独立覆盖 HDR 的情况。对具体 maps/ 探针，[纹理依赖遍历](../src/materialsystem/pbr_pack.h)在原 LDR 后追加 HDR。两者均需匹配。商场 hall 的 3734_-707_8 使用 HDR dbb1a61a，六项摘要 `crc32:f84f490f`。中庭两机位对应 -4462_-3711_65，HDR 21bd9ae1，摘要 `crc32:22ca9cb3`。
+
+[离线法线提取](../scripts/c1-tile-normal.py)按 [ShadeWorld](../src/materialsystem/shaderapidx11/world.hlsl) 把原版 SSBump 的 RGB 权重乘以三个基向量并归一化，只将切线方向 XY 编码为 BC5。保留 512² 到 1² 的全部 10 级，逐级反解 BC5，与该级原始权重得到的单位方向比较。顶级角度 RMS 为 0.28044°，最差级为 0.55723°，最大单像素误差 1.558593°。这只衡量方向编码误差，不能证明滤波或实机观感一致。原 alpha 顶级取值覆盖 0 至 255，继续作为反射遮罩乘原 tint 0.125。包仅声明 original_albedo 和 normal，保留原主色，不提供外部探针、推测粗糙度图或金属度图。粗糙度 0.5 和金属度 0 为引擎默认值，未做物理标定。
+
+沿用上文的 Node、Python、xxhash、Pillow、NumPy 和 ispc_texcomp 环境。每次指定新名称。hdr01 与 hdr02 分别重建，audit.json 字节相同。独立挂载根为 build/perf/c1-tile-hdr01，清单 SHA-256 为 `d727afa66d6501f716a122514e5ff103fabf23de14d25e546bd9ed8495f4e0e3`，唯一一张 DDS 为 `280d9072101d88e9e1d3c06680c37babea2af7487e21798dbf9c1ca0a0caa2e7`。早期 pilot01 只含五项依赖，留作不匹配对照。
+
+~~~powershell
+node scripts/c1-tile.cjs hdr01 $py
+& $py tests/resources/test_c1_tile_normal.py
+node --test tests/runtime/c1-tile.test.cjs tests/runtime/c1-materials.test.cjs tests/runtime/remix-evidence.test.cjs tests/runtime/import-pbr.test.cjs
+~~~
+
+带 -tracevpk 和 -dx11stats 实机采集后，把实际挂载的 local 与对应 console.log 传给 `node scripts/c1-tile.cjs --match $local $log`。检查器重读 BSP、清单和 DDS，按序比较六条 PBR_SOURCE、PBR_DIGEST 和 PBR_PACK，并要求两个重点 Patch 都有 DX11_PBR 绘制记录。整段日志中的绘制次数不能换算为画面覆盖率。
+
+首次隔离记录 build/perf/tile_2557931f 使用 hdr01，双图 7 张截图，退出码 0。逐条复核 24 × 6 条来源及 24 个摘要全部匹配，单张 BC5 仅上传一次。24 项均绑定后报 unsupported_material，增强绘制为 0，检查器拒绝通过。商场 hall 可见扶梯左侧和前景地砖。中庭 0 号被展车遮挡较多，优先复核 1 号左下方地砖。
+
+诊断组 d58215fe 显示原 SSBump 尚未成为纹理。补齐加载后，ce71f026 双图结束并退出 0。以下命令核对 24 项六条来源与绑定、1 张上传和 10 项实际绘制，其中商场 4 项、中庭 6 项。两处重点均记录 BC5、IBL、5 级探针和 16 倍 HDR 比例。其余 14 项只确认绑定。
+
+~~~powershell
+node scripts/c1-tile.cjs --match build/perf/c1-tile-hdr01/local build/perf/tile_ce71f026/console.log
+~~~
+
+与首次回退组对照，1280 × 720 截图中商场 hall 扶梯左侧 (325,474) 至 (572,619) 的平均灰度为 149.02 和 148.88，中庭 1 号左下 (223,535) 至 (428,594) 为 58.06 和 58.08。按 Pillow 的 L 灰度取左上含、右下不含的矩形。地砖缝线仍可辨认，未见成片过亮。两次模块摘要不同，仅用于排查明显异常，仍需同构建开关包与移动视角验收。
+
+### 51 项组合包与逐图判据
+
+默认命令仍产生原来的 27 项和 45 张 DDS，`--tile hdr01` 在末尾追加 24 个地砖 Patch，去重后为 46 张 DDS。`--surface` 可独立替换庭院样板，输入为 build/perf/courtyard-packs 下对应版本的 soft/local。三种组合都去掉固定街道探针。`--fixed` 只供 27 项旧版对照，不能与两项扩展同时使用。
+
+~~~powershell
+node scripts/c1-materials.cjs tile01 --tile hdr01
+node scripts/c1-materials.cjs tile-soft01 --tile hdr01 --surface soft-v1
+node scripts/c1-materials.cjs tile-soft02 --tile hdr01 --surface soft-v2
+~~~
+
+| 输出名称 | materials.kv 的 SHA-256 |
+| --- | --- |
+| tile01 | `88ba07b7f98556e9c2922de8aabd26fafad770f92bb57e1942c053c2647cd9f3` |
+| tile-soft01 | `7e657696c821fab6e72b987b62045a575b9162521f1cebba3b0bce5c1dfa32d7` |
+| tile-soft02 | `80fc21bf78b49e87031c9339f7edbcf3982c1165de9ec19672a823fad1ff4973` |
+
+每图只复核全局 27 项及本图 Patch。coverage.json 将其他地图的条目单列为 otherMaps，不记为缺失。本图 Patch 须有实际世界面、两级 VMT 链、原版主色、SSBump 和同坐标两种探针。review.csv 将这些路径标为 pack_patch。以下数值来自三个组合包的离线复验。新增 Patch 跨图仅对应一个世界根。
+
+| 图 | 已核摘要 / 其他地图 | 直接引用根 / 变体 | 其中地砖面 | 直接引用面 / 候选世界面 |
+| --- | ---: | ---: | ---: | ---: |
+| 酒店 | 27 / 24 | 15 / 15 | 0 | 4026 / 7997 |
+| 街道 | 27 / 24 | 8 / 8 | 0 | 926 / 4779 |
+| 商场 | 33 / 18 | 2 / 7 | 512 | 878 / 9549 |
+| 中庭 | 45 / 6 | 4 / 21 | 229 | 446 / 4325 |
+
+快验后执行 `node scripts/c1-materials.cjs --match $local $log`，路径必须对应实际挂载目录与该次日志。默认版要求 27 项均绑定、绘制并上传 45 张 DDS。扩展版要求 51 项均绑定、46 张 DDS 上传、原 27 项全部绘制、24 个 Patch 的六项来源和摘要全部匹配、商场 hall 与中庭两个重点材质均实际绘制，拒绝地砖回退。其余未绘制的已绑定 Patch 逐项列在 boundOnly，不假定固定机位能覆盖整张地图。
+
+隔离目录 install-c1preview07 挂载 tile-soft01 的 0f824f5f86 组已完成四图，15 张截图，退出码 0。复读 46 张 DDS 上传，51 项均绑定，37 项见绘制。24 个 Patch 全部通过来源核对，商场 4 项和中庭 6 项绘制均有 IBL，另 14 项仅绑定。
+
+~~~powershell
+$dir='build/perf/install-c1preview07'
+node scripts/c1-materials.cjs --match "$dir/Game Root/enhanced/packs/local" "$dir/enhanced-c1_0f824f5f86/console.log"
+~~~
 
 ## 刷纹混凝土实机对照
 

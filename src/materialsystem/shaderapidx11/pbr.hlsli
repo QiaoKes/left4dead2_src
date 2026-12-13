@@ -25,7 +25,7 @@ SceneLightingOutput ShadePbrModel(ModelVaryings input)
                          n2.y * ambientCube[s.N.y < 0 ? 3 : 2].rgb +
                          n2.z * ambientCube[s.N.z < 0 ? 5 : 4].rgb;
         IndirectLighting terms;
-        float3 rgb = PbrIndirect(s, input.baked, ambient, terms);
+        float3 rgb = PbrIndirect(s, input.baked, ambient, 1.0.xxx, terms);
         for (uint i = 0; i < lightCount; ++i)
         {
             float3 L;

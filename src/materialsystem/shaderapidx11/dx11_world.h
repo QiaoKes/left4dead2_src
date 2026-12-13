@@ -34,6 +34,7 @@ struct WorldDraw
     const Texture *detail = nullptr;
     float detailTintBlend[4] = { 1, 1, 1, 1 };
     float detailScale = 4.f;
+    float reflectionTint[3] = { 1, 1, 1 };
     float envTint[3] = { 1, 1, 1 };
     float fresnel = 1.f, ssBumpScale = 1.f;
     bool ssBump = false, linearBump = false, linearBump2 = false;

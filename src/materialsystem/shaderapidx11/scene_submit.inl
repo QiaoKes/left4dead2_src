@@ -264,7 +264,8 @@ void UISubmitWorld( IMaterial *material, bool staticWorld, const DX11::WorldVert
         }
     }
     if ( DX11Quality::Pbr() && !s_projectorDepthPass && !draw.translucent && !draw.alphaTest &&
-         singleLayer && detailReady && !draw.ssBump && !draw.vertexAlpha )
+         singleLayer && detailReady && !draw.vertexAlpha &&
+         ( !UIFloat( material, "$ssbump", 0 ) || ( draw.ssBump && !draw.linearBump ) ) )
         ScenePbrMaterial( material, draw.pbr );
     if ( auto *env = UIParameter( material, "$envmap" ); !draw.projector.Active() && env && env->IsTexture() )
     {
@@ -292,6 +293,9 @@ void UISubmitWorld( IMaterial *material, bool staticWorld, const DX11::WorldVert
     }
     if ( draw.pbr.base && !draw.projector.Active() && DX11Quality::Ibl() )
     {
+        if ( draw.ssBump )
+            if ( auto *tint = UIParameter( material, "$envmaptint" ); tint && tint->GetType() == MATERIAL_VAR_TYPE_VECTOR )
+                tint->GetVecValue( draw.reflectionTint, 3 );
         // Explicit overrides win. Never borrow the mutable local cube of a previous prop.
         auto *probe = UIParameter( material, "$pbrprobe" );
         // GetTextureValue resolves env_cubemap to the mutable render-context

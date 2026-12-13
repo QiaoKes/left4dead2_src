@@ -39,7 +39,7 @@ struct alignas( 16 ) WorldConstants
     float bumpTransform[2][4];
     float envTint[3], fresnel;
     float detailTintBlend[4];
-    float detailScale, padding[3];
+    float detailScale, reflectionTint[3];
 };
 static_assert( sizeof( WorldConstants ) == 272 + sizeof( ProjectorData ) );
 
@@ -122,6 +122,7 @@ bool DrawLightmapped( const Texture &base, const Texture &lightmap, const WorldD
         std::memcpy( data.model, draw.model, sizeof( data.model ) );
     std::memcpy( data.bumpTransform, draw.bumpTransform, sizeof( data.bumpTransform ) );
     std::memcpy( data.envTint, draw.envTint, sizeof( data.envTint ) );
+    std::memcpy( data.reflectionTint, draw.reflectionTint, sizeof( data.reflectionTint ) );
     data.fresnel = draw.fresnel;
     data.ssBumpScale = draw.ssBumpScale;
     // Slots 8..13 and their presence flags mirror WorldPS. A missing optional

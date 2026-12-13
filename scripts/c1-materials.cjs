@@ -17,11 +17,24 @@ const json = file=>JSON.parse(fs.readFileSync(file));
 const write = (file,value)=>fs.writeFileSync(file,JSON.stringify(value,null,2)+'\n',{flag:'wx'});
 const manifests = {
     fixed:'cea1e190eb6f01e45026e342c81c6eaf935395dcb8058d749401345b0190f7a4',
-    bsp:'d2658f80a92cb85394dd067a8353f7d3256f0794c7b03902210296d29c784af9'
+    bsp:'d2658f80a92cb85394dd067a8353f7d3256f0794c7b03902210296d29c784af9',
+    'bsp-tile':'88ba07b7f98556e9c2922de8aabd26fafad770f92bb57e1942c053c2647cd9f3',
+    'soft-v1':'2d3456690cd97490903d15529ba61b033d2c1307781a19e0dee9aa60ea12b80d',
+    'soft-v1-tile':'7e657696c821fab6e72b987b62045a575b9162521f1cebba3b0bce5c1dfa32d7',
+    'soft-v2':'187e87829d037697e0ace9110cf996943bd5ecccb4ac77657c0380945c01039d',
+    'soft-v2-tile':'80fc21bf78b49e87031c9339f7edbcf3982c1165de9ec19672a823fad1ff4973'
 };
 
+function variant({probeMode,tile,surface}) {
+    assert(['bsp','fixed'].includes(probeMode));
+    assert(tile===undefined || /^[a-z0-9][a-z0-9-]{0,35}$/.test(tile));
+    assert(surface===undefined || ['soft-v1','soft-v2'].includes(surface));
+    assert(probeMode==='bsp'||(!surface&&!tile),'Fixed probe is a historical comparison only');
+    return (surface||probeMode)+(tile?'-tile':'');
+}
+
 function select(row,folder,mode='bsp') {
-    assert(Object.hasOwn(manifests,mode),'Unknown probe mode');
+    assert(['bsp','fixed'].includes(mode),'Unknown probe mode');
     const {material,dependencies,values,maps:images}=row;
     if (excluded.includes(material)) return null;
     const {source_digest,...fields}=values;
@@ -39,23 +52,31 @@ function select(row,folder,mode='bsp') {
     return {material,dependencies,fields};
 }
 
-function prepare(root,mode) {
-    const inputs=['remix-batch-m2-xy/local','remix-batch-m2-xy/stock/local','courtyard-packs/channels-v1/bc4-half/local'];
+function prepare(root,options) {
+    const {probeMode:mode,surface,tile}=options;
+    const key=variant(options);
+    const inputs=['remix-batch-m2-xy/local','remix-batch-m2-xy/stock/local',
+        surface?'courtyard-packs/'+surface+'/soft/local':'courtyard-packs/channels-v1/bc4-half/local'];
+    if (tile) inputs.push('c1-tile-'+tile+'/local');
     const materials=[], sources=[];
     for (const [i,folder] of inputs.entries()) {
         const file=path.join(perf,folder,'report.json');
         const {revision,imported,skipped}=json(file);
         assert.deepEqual(skipped,[]);
-        assert.equal(imported.length,[22,8,1][i]);
+        assert.equal(imported.length,[22,8,1,24][i]);
+        if (i===3) {
+            assert.equal(revision,'stock-c1-tile-ssbump-v2');
+            assert.equal(sha(fs.readFileSync(path.join(perf,folder,'materials.kv'))),require('./c1-tile.cjs').manifestHash);
+        }
         const selected=imported.map(row=>select(row,folder,mode)).filter(Boolean);
-        assert.equal(selected.length,[18,8,1][i]);
+        assert.equal(selected.length,[18,8,1,24][i]);
         sources.push({folder,revision,sha256:sha(fs.readFileSync(file)),materials:selected.map(r=>r.material)});
         materials.push(...selected);
     }
     const stage=path.join(root,'staging');
-    const result=build(perf,{revision:'c1quick01-'+mode,materials},stage);
+    const result=build(perf,{revision:'c1quick01-'+key,materials},stage);
     assert.deepEqual(result.skipped,[]);
-    assert.equal(result.imported.length,27);
+    assert.equal(result.imported.length,tile?51:27);
     const files=new Set();
     for (const {values,maps:images} of result.imported) {
         for (const [key,info] of Object.entries(images)) {
@@ -64,10 +85,10 @@ function prepare(root,mode) {
             files.add(file);
         }
     }
-    assert.equal(files.size,45);
+    assert.equal(files.size,tile?46:45);
     const digest=sha(fs.readFileSync(path.join(stage,'materials.kv')));
-    assert.equal(digest,manifests[mode],'Changed C1 candidate selection or DDS');
-    write(path.join(root,'sources.json'),{manifest:digest,probeMode:mode,sources,excluded});
+    assert.equal(digest,manifests[key],'Changed C1 candidate selection or DDS');
+    write(path.join(root,'sources.json'),{manifest:digest,...options,sources,excluded});
     fs.renameSync(stage,path.join(root,'local'));
     console.log(root,result.imported.length,'materials',files.size,'DDS',digest);
     return result.imported;
@@ -275,7 +296,7 @@ function inspectMap(name,vmts,poses) {
 function classify(row,selected) {
     if (!row.world) return 'outside_world_scope';
     if (!row.faces) return 'no_world_faces';
-    if (selected) return selected.match?'pack_candidate':'digest_mismatch';
+    if (selected) return selected.match?(row.chain.length>1?'pack_patch':'pack_candidate'):'digest_mismatch';
     const f=row.fields;
     if (row.shader==='worldvertextransition' || f.$basetexture2) return 'terrain_blend';
     if (f.$decal || f.$translucent || f.$alphatest || f.$selfillum) return 'special_surface';
@@ -290,14 +311,13 @@ function verify(root) {
     const local=path.join(root,'local');
     for (const dir of [root,local]) assert.equal(fs.realpathSync(dir),dir);
     const sources=json(path.join(root,'sources.json'));
-    const {manifest,probeMode}=sources;
-    assert(Object.hasOwn(manifests,probeMode));
-    assert.equal(manifest,manifests[probeMode]);
+    const {manifest,tile}=sources;
+    assert.equal(manifest,manifests[variant(sources)]);
     const kv=fs.readFileSync(path.join(local,'materials.kv'));
     assert.equal(sha(kv),manifest);
     const {imported,skipped}=json(path.join(local,'report.json'));
     assert.deepEqual(skipped,[]);
-    assert.equal(imported.length,27);
+    assert.equal(imported.length,tile?51:27);
     assert.deepEqual(sources.sources.flatMap(s=>s.materials),imported.map(r=>r.material));
     assert.deepEqual(sources.excluded,excluded);
     const parsed=parseVmt(kv);
@@ -314,8 +334,17 @@ function verify(root) {
             files.add(file);
         }
     }
-    assert.equal(files.size,45);
+    assert.equal(files.size,tile?46:45);
     return {sources,imported};
+}
+
+function scopeRows(imported,name) {
+    const eligible=[],otherMaps=[];
+    for (const row of imported) {
+        if (!row.material.startsWith('maps/') || row.material.startsWith('maps/'+name+'/')) eligible.push(row);
+        else otherMaps.push(row.material);
+    }
+    return {eligible,otherMaps};
 }
 
 function audit(root) {
@@ -346,13 +375,20 @@ function audit(root) {
             rootInfo.faces+=row.faces;rootInfo.area+=row.area;rootInfo.variants++;
             roots.set(row.root,rootInfo);
         }
-        const selected=imported.map(({material,dependencies,values})=>{
+        const {eligible,otherMaps}=scopeRows(imported,name);
+        const selected=eligible.map(({material,dependencies,values})=>{
             const actual=dependencies.map(({path:key})=>{
                 const entry=lookup(key);
                 return {path:key,source:entry?.source,crc:entry?.crc};
             });
             const match=actual.every(d=>d.crc)&&sourceDigest(material,actual)===values.source_digest;
             const ref=refs.find(r=>r.file===dependencies[0].path);
+            if (material.startsWith('maps/')) {
+                assert(ref?.world && ref.chain.length===2 && ref.faces>0,'Missing Patch '+material);
+                assert.deepEqual(dependencies.map(d=>d.path),[...ref.chain,...ref.inputs].map(d=>d.path)
+                    .concat('materials/'+ref.fields.$envmap+'.hdr.vtf'));
+                ref.inputs.push({key:'$envmap_hdr',path:dependencies[5].path,...lookup(dependencies[5].path)});
+            }
             return {material,match,dependencies:actual,direct:!!ref,faces:ref?.faces||0};
         });
         for (const row of refs) {
@@ -367,10 +403,17 @@ function audit(root) {
         const world=refs.filter(r=>r.world);
         assert(selected.every(r=>r.match),'Changed pack dependencies on '+name);
         assert(world.every(r=>r.inputs.every(i=>!i.missing && i.width && i.height)),name);
-        const direct=world.filter(r=>r.reason==='pack_candidate');
+        const direct=world.filter(r=>r.reason==='pack_candidate'||r.reason==='pack_patch');
+        const patches=direct.filter(r=>r.reason==='pack_patch');
         const faces=rows=>rows.reduce((n,r)=>n+r.faces,0);
         scenario.summary={refs:refs.length,variants:world.length,roots:new Set(world.map(r=>r.root)).size,
             faces:faces(world),direct:direct.length,directFaces:faces(direct),complex:world.filter(r=>r.complex).length};
+        if (sources.tile) {
+            scenario.otherMaps=otherMaps;
+            Object.assign(scenario.summary,{eligible:eligible.length,otherMaps:otherMaps.length,
+                patchVariants:patches.length,patchFaces:faces(patches),directRoots:new Set(direct.map(r=>r.root)).size});
+            assert.equal(patches.length,({c1m3_mall:6,c1m4_atrium:18})[name]||0);
+        }
         console.log(name,scenario.summary);
     }
     assert.equal(roots.size,301,'Review C1 stock denominator');
@@ -395,19 +438,71 @@ function review(report) {
     return rows.map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n')+'\r\n';
 }
 
+function options(flags) {
+    const result={probeMode:'bsp'};
+    if (flags.length===1 && flags[0]==='--fixed') result.probeMode='fixed';
+    else for (let i=0;i<flags.length;i+=2) {
+        const key=flags[i].slice(2);
+        assert(['--tile','--surface'].includes(flags[i]) && !Object.hasOwn(result,key) && flags[i+1],
+            'Usage: node scripts/c1-materials.cjs run-name [--tile hdr01] [--surface soft-v2]');
+        result[key]=flags[i+1];
+    }
+    variant(result);
+    return result;
+}
+
+function checkBindings(log,imported,report) {
+    const tiles=imported.filter(r=>r.material.startsWith('maps/'));
+    assert([0,24].includes(tiles.length));
+    assert.equal(imported.length,27+tiles.length);
+    assert.equal(report.selected,imported.length);
+    assert.equal(report.uploads,tiles.length?46:45);
+    const regular=report.rows.filter(r=>!r.material.startsWith('maps/'));
+    assert.equal(regular.length,27);
+    for (const row of regular) assert.equal(row.status,'drawn',row.material);
+    if (tiles.length) {
+        report.verifiedPatches=require('./c1-tile.cjs').verifySources(log,tiles,report.rows);
+        report.boundOnly=report.rows.filter(r=>r.status==='bound').map(r=>r.material);
+    }
+    return report;
+}
+
+function match(local,file) {
+    const root=fs.realpathSync(local);
+    const manifest=sha(fs.readFileSync(path.join(root,'materials.kv')));
+    const key=Object.keys(manifests).find(k=>manifests[k]===manifest);
+    assert(key,'Unreviewed C1 preview manifest');
+    const {imported,skipped,revision}=json(path.join(root,'report.json'));
+    assert.deepEqual(skipped,[]);
+    assert.equal(revision,'c1quick01-'+key);
+    const fields=parseVmt(fs.readFileSync(path.join(root,'materials.kv'))).fields;
+    for (const row of imported) {
+        assert.deepEqual({...fields[row.material]},Object.fromEntries(Object.entries(row.values).map(([k,v])=>[k,String(v)])));
+        assert.equal(row.values.source_digest,sourceDigest(row.material,row.dependencies));
+    }
+    const log=fs.readFileSync(file,'utf8');
+    const report=require('./remix-evidence.cjs').inspect(log,root,imported,name=>fs.readFileSync(path.join(root,name)));
+    return checkBindings(log,imported,report);
+}
+
 function main(run,...flags) {
-    assert(/^[a-z0-9][a-z0-9-]{0,35}$/.test(run||'') && flags.length<=1 &&
-        (!flags.length||['--audit','--fixed'].includes(flags[0])),'Usage: node scripts/c1-materials.cjs run-name [--audit|--fixed]');
+    if (run==='--match') {
+        assert.equal(flags.length,2,'Usage: node scripts/c1-materials.cjs --match local console.log');
+        console.log(JSON.stringify(match(...flags),null,2));
+        return;
+    }
+    assert(/^[a-z0-9][a-z0-9-]{0,35}$/.test(run||''),'Usage: node scripts/c1-materials.cjs run-name');
     assert.equal(fs.realpathSync(perf),perf);
     const root=path.join(perf,'c1-materials-'+run);
-    if (flags[0]!=='--audit') {
+    if (!(flags.length===1 && flags[0]==='--audit')) {
+        const config=options(flags);
         fs.mkdirSync(root);
-        prepare(root,flags[0]==='--fixed'?'fixed':'bsp');
+        prepare(root,config);
     }
     const report=audit(root);
     write(path.join(root,'coverage.json'),report);
     fs.writeFileSync(path.join(root,'review.csv'),review(report),{flag:'wx'});
     console.log(root,report.roots.length,'world roots');
 }
+module.exports={select,audit,resolve,parseVmt,texturePaths,viewRays,hitFace,classify,main,review,inspectMap,stock,options,scopeRows,checkBindings};
 if (require.main===module) main(...process.argv.slice(2));
-module.exports={select,audit,resolve,parseVmt,texturePaths,viewRays,hitFace,classify,main,review};

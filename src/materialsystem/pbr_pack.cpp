@@ -270,7 +270,20 @@ Detail *Apply( IMaterialInternal *material, KeyValues &vmt, CUtlVector<FileNameH
         if ( !entry ) reason = "duplicate";
         else if ( V_stricmp( entry->GetString( "source_digest" ), digest ) ) reason = "source_mismatch";
         else if ( !ReadInputs( *entry, world, input ) ) reason = "invalid_inputs";
-        else if ( !Bind( material, pack, input, pending ) ) reason = "unavailable_channel";
+        else
+        {
+            if ( world && vmt.GetInt( "$ssbump" ) )
+            {
+                // Resolve the exact per-face Patch cube even when DX9 removed
+                // the legacy ENVMAP. Both LDR and HDR sources were hashed above.
+                const char *cube = vmt.GetString( "$envmap", "" );
+                if ( !input.originalAlbedo || !input.normal || input.probe ||
+                     V_strnicmp( cube, "maps/", 5 ) || !Relative( cube ) )
+                    reason = "unsupported_ssbump";
+                else input.probe = cube;
+            }
+            if ( !reason && !Bind( material, pack, input, pending ) ) reason = "unavailable_channel";
+        }
         if ( reason )
         {
             Warning( "PBR_PACK material=%s root=%s reason=%s\n", name, pack.root, reason );

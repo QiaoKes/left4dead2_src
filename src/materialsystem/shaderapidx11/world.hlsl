@@ -19,6 +19,7 @@ cbuffer WorldConstants : register(b0)
     float fresnel;
     float4 detailTintBlend;
     float detailScale;
+    float3 reflectionTint;
 };
 
 Texture2D baseTexture : register(t0);
@@ -222,18 +223,21 @@ SceneLightingOutput ShadePbrWorld(WorldInterpolants input)
     else
     {
         // A new normal map cannot add directional pages to a flat BSP face.
+        bool ssBump = (flags & 64) != 0;
+        float4 source = float4(0, 0, 0, 1);
+        if (ssBump) source = bump.Sample(bumpSampler, input.bumpBlend.xy);
         float3 baked;
         if ((pbrFlags & 1) && (flags & 4) && input.bumpBlend.z > 0)
         {
-            float3 weights = saturate(mul(basis, local));
-            weights *= weights;
-            weights /= max(dot(weights, 1.0.xxx), 1e-6);
+            float3 lobes = ssBump ? RawWorldChannels(source.rgb) : mul(basis, local);
+            float3 weights = PbrBakedWeights(lobes, ssBump, ssBumpScale);
             baked = DirectionalLightmap(input.lightmapUV, float2(input.bumpBlend.z, 0), weights);
         }
         else
             baked = lightmapTexture.SampleLevel(lightmapSampler, input.lightmapUV, 0).rgb;
         IndirectLighting terms;
-        float3 rgb = PbrIndirect(s, baked * lightmapScale, 0, terms);
+        float3 mask = ssBump ? PbrReflectionMask(reflectionTint, source.a) : 1.0.xxx;
+        float3 rgb = PbrIndirect(s, baked * lightmapScale, 0, mask, terms);
         float4 scene = float4(min(SceneFog(rgb, input.worldPosition), 65504.0), 1);
         float transmission = SceneTransmission(input.worldPosition);
         output = PackSceneLighting(scene, PackSceneSurface(s.N, s.roughness, 4), 0, terms, s.ao,

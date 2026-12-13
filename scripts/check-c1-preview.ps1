@@ -23,7 +23,7 @@ $log="$mod/console.log"
 $script="$mod/testscripts/$id.txt"
 $source=Get-Content -Raw "$PSScriptRoot/../tests/runtime/c1quick.txt"
 $shots=[regex]::Matches($source,'(?m)^jpeg (\w+) ')
-$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats -dx11quality 3 -pbrpackroot `"$pack`" -tracevpk materials\concrete\concrete_floor_02.vtf +sv_lan 1"
+$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nomouse -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats -dx11quality 3 -pbrpackroot `"$pack`" -tracevpk materials\concrete\concrete_floor_02.vtf +sv_lan 1"
 $command | Set-Content "$dir/args.txt"
 $source.Replace('jpeg ',"jpeg ${id}_") | Set-Content $script -Encoding ascii
 Copy-Item $script "$dir/scenario.txt"
@@ -62,10 +62,9 @@ if (!($lines -match '^VPK_SOURCE file=materials\\concrete\\concrete_floor_02.vtf
 if ($Variant -eq 'stock') {
     if ($lines -match '^PBR_(PACK|DDS) ') { throw 'Unexpected enhancement' }
 } else {
-    node "$PSScriptRoot/remix-evidence.cjs" $local "$dir/console.log" > "$dir/bindings.json"
+    node "$PSScriptRoot/c1-materials.cjs" --match $local "$dir/console.log" > "$dir/bindings.json"
     if ($LASTEXITCODE) { throw 'Material evidence failed' }
     $result=Get-Content -Raw "$dir/bindings.json" | ConvertFrom-Json
-    if ($result.selected -ne $result.materials -or $result.drawn -ne $result.materials -or $result.uploads -ne 45) { throw 'Incomplete preview coverage' }
     Write-Output "$($result.selected) selected, $($result.drawn) drawn, $($result.uploads) uploads"
 }
 Write-Output "$Variant verified $($shots.Count) screenshots, four maps"

@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {sourceDigest} = require('../../scripts/import-pbr.cjs');
-const {select,resolve,parseVmt,texturePaths,classify,viewRays,hitFace,main,review} =
+const {select,resolve,parseVmt,texturePaths,classify,viewRays,hitFace,main,review,options,scopeRows,checkBindings} =
     require('../../scripts/c1-materials.cjs');
 
 test('preview keeps both sleeping bags, shelf and ashtray stock',()=>{
@@ -75,4 +75,35 @@ test('review aggregates references per map and keeps camera order',()=>{
     const row={root:'a',world:true,faces:4,area:5,hits:[2,1],inputs:[],reason:'map_patch'};
     const csv=review({roots:[{root:'a'}],scenarios:[{name:'map',poses:[{},{}],refs:[row,row]}]});
     assert.match(csv,/"a","map","2","8","10","4\|2","map_patch"/);
+});
+
+test('tile and surface variants are independent and reject ambiguous paths',()=>{
+    assert.deepEqual(options([]),{probeMode:'bsp'});
+    assert.deepEqual(options(['--fixed']),{probeMode:'fixed'});
+    for (const surface of ['soft-v1','soft-v2']) {
+        const expected={probeMode:'bsp',tile:'hdr01',surface};
+        assert.deepEqual(options(['--tile','hdr01','--surface',surface]),expected);
+        assert.deepEqual(options(['--surface',surface,'--tile','hdr01']),expected);
+    }
+    for (const flags of [['--tile'],['--tile','../hdr01'],['--tile','hdr01','--tile','hdr02'],
+        ['--surface','unknown'],['--fixed','--tile','hdr01'],['--tile','--surface']])
+        assert.throws(()=>options(flags));
+});
+
+test('unrelated BSP patches are excluded without treating them as failed dependencies',()=>{
+    const material='maps/c1m3_mall/tile/tile_mall_floor00_3734_-707_8';
+    const rows=[{material:'tile/tile_mall_floor00'},{material},{material:'maps/c1m4_atrium/tile/other'}];
+    assert.deepEqual(scopeRows(rows,'c1m3_mall'),{eligible:rows.slice(0,2),otherMaps:[rows[2].material]});
+    assert.deepEqual(scopeRows(rows,'c1m1_hotel'),{eligible:[rows[0]],otherMaps:[material,rows[2].material]});
+    assert.equal(classify({world:true,faces:15,chain:[{},{}]},{match:true}),'pack_patch');
+});
+
+test('base preview still requires all 27 draws and 45 distinct uploads',()=>{
+    const rows=Array.from({length:27},(_,i)=>({material:'stock/'+i,status:'drawn'}));
+    const report={selected:27,uploads:45,rows};
+    assert.equal(checkBindings('',rows,report),report);
+    assert.throws(()=>checkBindings('',rows,{...report,uploads:46}));
+    assert.throws(()=>checkBindings('',rows,{...report,selected:26}));
+    rows[0].status='bound';
+    assert.throws(()=>checkBindings('',rows,report));
 });

@@ -179,10 +179,22 @@ END_SHADER_PARAMS
 									  params[DETAILSCALE]->GetFloatValue(), params[DETAILBLENDFACTOR]->GetFloatValue() ) )
 				return false;
 		}
+		// Keep the original directional weights and reflection mask. Only
+		// accept an independently validated, pack-provided BC5 tangent normal.
+		if ( params[SSBUMP]->GetIntValue() )
+		{
+			auto *bump = params[BUMPMAP]->IsTexture() ? params[BUMPMAP]->GetTextureValue() : nullptr;
+			auto *normal = params[PBRNORMAL]->IsTexture() ? params[PBRNORMAL]->GetTextureValue() : nullptr;
+			if ( !params[DX11ORIGINALALBEDO]->GetIntValue() || !normal || normal->GetImageFormat() != IMAGE_FORMAT_ATI2N ||
+				 !bump || bump->IsError() || bump->GetImageFormat() != IMAGE_FORMAT_DXT5 || bump->GetNumAnimationFrames() != 1 ||
+				 !IS_FLAG_SET( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK ) || params[ENVMAPMASK]->IsDefined() ||
+				 !params[BASETEXTURETRANSFORM]->MatrixIsIdentity() || !( bump->GetFlags() & TEXTUREFLAGS_SSBUMP ) )
+				return false;
+		}
 		return !IS_FLAG_SET( MATERIAL_VAR_SELFILLUM ) && !IS_FLAG_SET( MATERIAL_VAR_VERTEXALPHA ) &&
 			!params[BASETEXTURE2]->IsDefined() && !params[BUMPMAP2]->IsDefined() && !params[BUMPMASK]->IsDefined() &&
 			!params[BLENDMODULATETEXTURE]->IsDefined() && !params[LIGHTWARPTEXTURE]->IsDefined() &&
-			!params[SSBUMP]->GetIntValue() && !params[SEAMLESS_SCALE]->GetFloatValue() && !params[PARALLAXMAP]->GetIntValue() &&
+			!params[SEAMLESS_SCALE]->GetFloatValue() && !params[PARALLAXMAP]->GetIntValue() &&
 			!params[SOFTEDGES]->GetIntValue() && !params[OUTLINE]->GetIntValue() && !params[BLENDTINTBYBASEALPHA]->GetIntValue();
 	}
 
@@ -206,6 +218,13 @@ END_SHADER_PARAMS
 	{
 		SetupVars( s_info );
 		InitLightmappedGeneric_DX9( this, params, s_info );
+#if defined( _WIN64 )
+		// A legacy low-detail configuration can leave the authored SSBump as
+		// a string. PBR needs its lobe weights and alpha even on flat BSP pages.
+		if ( params[DX11ORIGINALALBEDO]->GetIntValue() && params[SSBUMP]->GetIntValue() &&
+			 params[PBRNORMAL]->IsTexture() && params[BUMPMAP]->GetType() == MATERIAL_VAR_TYPE_STRING )
+			LoadBumpMap( BUMPMAP );
+#endif
 		InitPbr( params, false );
 #if defined( _WIN64 )
 		// The legacy shader may clear ENVMAP when mat_specular is disabled.

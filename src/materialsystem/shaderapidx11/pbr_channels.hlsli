@@ -9,6 +9,20 @@ float3 PbrDecodeNormal(float3 encoded, uint flags)
     return n;
 }
 
+// SSBump stores three directional lightmap weights, not an encoded XYZ normal.
+float3 PbrBakedWeights(float3 lobes, bool ssBump, float scale)
+{
+    if (ssBump) return lobes * scale;
+    float3 weights = saturate(lobes);
+    weights *= weights;
+    return weights / max(dot(weights, 1.0.xxx), 1e-6);
+}
+
+float3 PbrReflectionMask(float3 tint, float alpha)
+{
+    return saturate(tint * alpha);
+}
+
 float3 PbrDecodeOrm(float3 data, uint flags, float roughness, float metallic)
 {
     if (flags & 2)

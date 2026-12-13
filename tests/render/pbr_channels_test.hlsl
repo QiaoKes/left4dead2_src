@@ -51,5 +51,8 @@ void main()
     result[17] = projected.scene;
     result[18] = float4(projected.dynamicDiffuse, 0);
     result[19] = PackProjectedLighting(direct, bounce, distant).scene;
+    result[21] = float4(PbrBakedWeights(float3(0.2, 0.4, 0.8), true, 0.5), 0);
+    result[22] = float4(PbrBakedWeights(float3(-1, 0.5, 1), false, 0.5), 0);
+    result[23] = float4(PbrReflectionMask(float3(0, 0.125, 1), 0.4), 0);
     result[20] = float4(DecalVisibility(0.1), DecalVisibility(0.45), DecalVisibility(0.8), 0);
 }
