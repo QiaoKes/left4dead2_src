@@ -1,6 +1,27 @@
 # Shared by the disposable ZIP fixture and the pre-launch gate.
+function Get-RuntimeFixtureRoot([string]$OutputDirectory) {
+    # Use numeric characters so Windows PowerShell 5.1 can read ASCII scripts.
+    $localized = Join-Path $OutputDirectory (([string][char]0x6e38) + [char]0x620f + ' Game Root')
+    $plain = Join-Path $OutputDirectory 'Game Root'
+    $roots = @($localized,$plain | Where-Object { [IO.Directory]::Exists($_) })
+    if ($roots.Count -ne 1) { throw 'Expected exactly one isolated game directory' }
+    foreach ($path in $OutputDirectory,$roots[0]) {
+        if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Linked installation directory: $path"
+        }
+    }
+    return $roots[0]
+}
+
+function Assert-RuntimeDestination([string]$Relative) {
+    if ($Relative -cnotmatch '\A(left4dead2[.]exe|(?:left4dead2/)?bin64/[a-zA-Z0-9_]+[.]dll)\z') {
+        throw "Unexpected runtime destination: $Relative"
+    }
+}
+
 function Assert-RuntimeFiles($Root, $Files, $Sentinels) {
     foreach ($file in $Files) {
+        Assert-RuntimeDestination $file.path
         $path = "$Root/$($file.path)"
         if (![IO.File]::Exists($path)) { throw "Missing installed file $($file.path)" }
         if ((Get-FileHash -LiteralPath $path).Hash -ne $file.sha256) { throw "Changed installed file $($file.path)" }

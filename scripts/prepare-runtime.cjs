@@ -41,7 +41,17 @@ function populate(src, dest) {
     }
 }
 
-function prepare(run, withGame) {
+// Read-only x86 fixtures stay outside the archive and are never hard-linked.
+function legacyDLL(image, name) {
+    const pe = image.length >= 64 ? image.readUInt32LE(60) : 0;
+    if (pe < 64 || pe + 26 > image.length || image.readUInt16LE(0) !== 0x5a4d ||
+        image.readUInt32LE(pe) !== 0x4550 || image.readUInt16LE(pe + 4) !== 0x14c ||
+        image.readUInt16LE(pe + 24) !== 0x10b || !(image.readUInt16LE(pe + 22) & 0x2000))
+        throw Error('Expected a legacy x86 DLL: '+name);
+    return image;
+}
+
+function prepare(run, withGame, legacyRoot, chineseRoot) {
     assert(/^[a-z0-9][a-z0-9-]{0,39}$/.test(run || ''), 'Invalid isolation run name');
     const out = path.join(root,'build/perf','install-'+run);
     for (const dir of [stage,game]) assert.equal(fs.realpathSync(dir),dir);
@@ -53,7 +63,7 @@ function prepare(run, withGame) {
     fs.mkdirSync(out);
     fs.writeFileSync(path.join(out,'install.json'), JSON.stringify(installed,null,2));
     if (withGame) {
-        const dest = path.join(out,'Game Root');
+        const dest = path.join(out,chineseRoot ? '游戏 Game Root' : 'Game Root');
         fs.mkdirSync(dest);
         for (const dir of ['left4dead2','left4dead2_dlc1','left4dead2_dlc2','left4dead2_dlc3','update','hl2','platform']) {
             const src=path.join(game,dir);
@@ -68,7 +78,11 @@ function prepare(run, withGame) {
             'left4dead2/ems/fixture.txt','enhanced/packs/local/keep.txt']) {
             const f=path.join(dest,name);
             fs.mkdirSync(path.dirname(f),{recursive:true});
-            const data=Buffer.from('Inert installation fixture: '+name);
+            const legacy = legacyRoot && name.endsWith('.dll') && path.join(legacyRoot,name);
+            // The root proxy is optional on an unmodified game installation.
+            const data=legacy && (name !== 'dxgi.dll' || fs.existsSync(legacy))
+                ? legacyDLL(fs.readFileSync(legacy),name)
+                : Buffer.from('Inert installation fixture: '+name);
             fs.writeFileSync(f,data,{flag:'wx'});
             sentinels[name]=sha(data);
         }
@@ -76,5 +90,8 @@ function prepare(run, withGame) {
     }
     return out;
 }
-if (require.main === module) console.log(prepare(process.argv[2],process.argv[3]==='--game'));
-module.exports={installManifest};
+if (require.main === module) {
+    const chineseRoot = process.argv[3] === '--game-zh';
+    console.log(prepare(process.argv[2],chineseRoot || process.argv[3]==='--game',process.argv[4],chineseRoot));
+}
+module.exports={installManifest, legacyDLL};

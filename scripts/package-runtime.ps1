@@ -1,12 +1,21 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run,
-    [switch]$PrepareGame
+    [switch]$PrepareGame,
+    [switch]$ChineseRoot,
+    [string]$LegacyRoot
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/runtime-files.ps1"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $stage = Join-Path $PSScriptRoot '../build/windows/x64/release'
 $options = @()
-if ($PrepareGame) { $options += '--game' }
+if ($ChineseRoot -and !$PrepareGame) { throw 'Chinese root requires -PrepareGame' }
+if ($ChineseRoot) { $options += '--game-zh' }
+elseif ($PrepareGame) { $options += '--game' }
+if ($LegacyRoot) {
+    if (!$PrepareGame) { throw 'Legacy DLL fixtures require -PrepareGame' }
+    $options += (Resolve-Path -LiteralPath $LegacyRoot).ProviderPath
+}
 $out = & node "$PSScriptRoot/prepare-runtime.cjs" $Run @options
 if ($LASTEXITCODE -ne 0) { throw 'Runtime preflight failed' }
 $files = (Get-Content -Raw -LiteralPath "$out/install.json" | ConvertFrom-Json).files
@@ -15,8 +24,9 @@ function Get-StagedSource([string]$RelativePath) {
     # The manifest is generated from the build tree, but keep the packager
     # defensive if a hand-edited install.json is supplied.  A path escape
     # must never make an arbitrary file part of the shipping ZIP.
+    Assert-RuntimeDestination $RelativePath
     $relative = if ($RelativePath -ceq 'left4dead2.exe') { 'launcher_install.exe' }
-                else { Join-Path 'game' ($RelativePath.Replace('/', '\').Replace('bin64', 'bin')) }
+                else { Join-Path 'game' ($RelativePath.Replace('bin64/', 'bin/')) }
     $source = [IO.Path]::GetFullPath((Join-Path $stageRoot $relative))
     $prefix = $stageRoot.TrimEnd('\') + '\'
     if ($source -ne $stageRoot.TrimEnd('\') -and !$source.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
@@ -50,8 +60,7 @@ try {
     }
     if ($remaining.Count) { throw "Missing ZIP entries $($remaining.Keys)" }
     if ($PrepareGame) {
-        . "$PSScriptRoot/runtime-files.ps1"
-        $root = "$out/Game Root"
+        $root = Get-RuntimeFixtureRoot $out
         $sentinels = Get-Content -Raw -LiteralPath "$out/sentinels.json" | ConvertFrom-Json
         $config = "$root/left4dead2/cfg/config.cfg"
         $configHash = if (Test-Path -LiteralPath $config) { (Get-FileHash -LiteralPath $config).Hash }

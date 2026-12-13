@@ -85,6 +85,24 @@ int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdL
 	}
 
 #if defined(L4D2_INSTALL_LAYOUT)
+    // The isolated installer exercises exactly the same checks as WinMain,
+    // then exits without loading the launcher or starting a game.
+    const bool checkOnly = lpCmdLine && !std::strcmp( lpCmdLine, "-checkinstall" );
+    const auto missing = RuntimePaths::MissingInstalledModule( *root, []( const auto& file ) {
+        const DWORD attr = GetFileAttributesW( file.c_str() );
+        return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+    } );
+    if ( missing )
+    {
+        if ( !checkOnly )
+        {
+            const std::wstring message = L"Missing or inaccessible x64 module: " + missing->native();
+            MessageBoxW( nullptr, message.c_str(), L"Launcher Error", MB_OK );
+        }
+        return ERROR_MOD_NOT_FOUND;
+    }
+    if ( checkOnly ) return 0;
+
     // Exclude the application root, CWD and PATH from implicit DLL searches.
     // Engine dependencies of game DLLs live in the engine directory.
     if ( !SetDefaultDllDirectories( LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS ) ||

@@ -74,4 +74,20 @@ inline std::optional<fs::path> Module(const fs::path& root, std::wstring_view na
             return root / (tree == Tree::Stage ? Layout::StageGameBin : Layout::GameBin) / file;
     return root / (tree == Tree::Stage ? Layout::StageEngineBin : Layout::EngineBin) / file;
 }
+
+// Check only modules common to every local game launch. Renderer selection
+// and optional services still belong to the engine. Never search legacy bin.
+template <typename IsFile>
+inline std::optional<fs::path> MissingInstalledModule(const fs::path& root, IsFile isFile)
+{
+    for (const auto* name : {L"launcher.dll", L"tier0.dll", L"vstdlib.dll", L"steam_api64.dll",
+                             L"filesystem_stdio.dll", L"engine.dll", L"client.dll", L"server.dll",
+                             L"matchmaking.dll"})
+    {
+        const auto file = Module(root, name);
+        if (!file) return fs::path(name);
+        if (!isFile(*file)) return file;
+    }
+    return std::nullopt;
+}
 } // namespace RuntimePaths

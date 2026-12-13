@@ -1,0 +1,16 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m1_hotel coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 2
+script_execute installed_ems
+script VerifyInstalledEMS(false)
+exec installed_persistence.cfg
+Test_Wait 2
+disconnect
+Test_Wait 1
+quit

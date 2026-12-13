@@ -75,4 +75,19 @@ TEST(RuntimePaths, InstallationPinsBundledNamesAndLeavesOtherModulesAlone)
     for (const auto* other : {"", "serverbrowser.dll", "plugin", "engine2.dll", "client.dll.bak", "bin/"})
         EXPECT_EQ(BundledModule(other, names), nullptr);
 }
+
+TEST(RuntimePaths, MissingInstalledModuleNeverAcceptsLegacyCopies)
+{
+    const fs::path root = L"Z:/\u6e38\u620f/Shared Library";
+    const auto engine = root / "bin64/engine.dll";
+    const auto client = root / "left4dead2/bin64/client.dll";
+    for (const auto& missing : {engine, client})
+    {
+        // Every other path, including both legacy bin directories, exists.
+        EXPECT_EQ(MissingInstalledModule(root, [&](const auto& file) { return file != missing; }), missing);
+    }
+    EXPECT_FALSE(MissingInstalledModule(root, [&](const fs::path& file) {
+        return file.parent_path() == root / "bin64" || file.parent_path() == root / "left4dead2/bin64";
+    }));
+}
 } // namespace

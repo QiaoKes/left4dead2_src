@@ -1110,7 +1110,7 @@ static bool CreateAndValidateFileLocation( char (&pDest)[maxLenInChars], const c
 {
 	// establish the ems directory
 	char szFullEMSPath[MAX_PATH];
-	g_pFullFileSystem->CreateDirHierarchy( "ems" );
+	g_pFullFileSystem->CreateDirHierarchy( "ems", "DEFAULT_WRITE_PATH" );
 	V_MakeAbsolutePath( szFullEMSPath, sizeof( szFullEMSPath ), "ems" );
 
 	// Get the filepath, clean it up, and make it a subdir of /ems/
@@ -1146,22 +1146,23 @@ static bool Script_StringToFile( const char *pszFileName, const char *pszTmp )
 	// Now create the directory tree
 	char szPath[MAX_PATH];
 	V_ExtractFilePath( szFilePath, szPath, sizeof( szPath ) );
-	g_pFullFileSystem->CreateDirHierarchy( szPath );
+	g_pFullFileSystem->CreateDirHierarchy( szPath, "DEFAULT_WRITE_PATH" );
 
-	FileHandle_t hFile = g_pFullFileSystem->Open( szFilePath, "wt", "DEFAULT_WRITE_PATH" );  // is this failing and not allowing a rewrite?
-	if (hFile == INVALID_HANDLE_VALUE || hFile == null )
+	FileHandle_t hFile = g_pFullFileSystem->Open( szFilePath, "wt", "DEFAULT_WRITE_PATH" );
+	if ( hFile == FILESYSTEM_INVALID_HANDLE || hFile == INVALID_HANDLE_VALUE )
 	{
-		Warning("Couldn't open %s (as %x) to write out the table\n", szFilePath, pszFileName );
+		Warning( "Couldn't open %s to write script data\n", szFilePath );
 		return false;
 	}
-//	int rval = 
-	g_pFullFileSystem->Write( pszTmp, V_strlen(pszTmp)+1, hFile );
-//	DevMsg("Think we wrote to %s rval is %d and size is %d\n", pszFileName, rval, V_strlen(pszTmp)+1 );
+	// Preserve the existing trailing NUL in saved EMS files.
+	const int bytes = V_strlen( pszTmp ) + 1;
+	const int written = g_pFullFileSystem->Write( pszTmp, bytes, hFile );
 	g_pFullFileSystem->Close( hFile );
-	return true;
+	return written == bytes;
 }
 
-static char fileReadBuf[16384];
+static constexpr int kMaxScriptFileBytes = 16384;
+static char fileReadBuf[kMaxScriptFileBytes + 1];
 static const char *Script_FileToString( const char *pszFileName )
 {
 	char szFilePath[MAX_PATH];
@@ -1174,16 +1175,18 @@ static const char *Script_FileToString( const char *pszFileName )
 
 	g_pFullFileSystem->Seek( hFile, 0, FILESYSTEM_SEEK_TAIL );
 	uint iFLen = g_pFullFileSystem->Tell( hFile );
-	if ( iFLen > sizeof(fileReadBuf) )
+	if ( iFLen > kMaxScriptFileBytes )
 	{
-		Warning("File %s (from %s) is len %d too long for a ScriptFileRead\n", szFilePath, pszFileName, iFLen );
+		g_pFullFileSystem->Close( hFile );
+		Warning( "File %s (from %s) is len %u too long for a ScriptFileRead\n", szFilePath, pszFileName, iFLen );
 		return null;
 	}
 	g_pFullFileSystem->Seek( hFile, 0, FILESYSTEM_SEEK_HEAD );
-	uint rval = g_pFullFileSystem->Read( fileReadBuf, iFLen, hFile);
-	fileReadBuf[ rval ] = 0;  // null terminate the thing we just read!
+	const int bytesRead = g_pFullFileSystem->Read( fileReadBuf, iFLen, hFile );
 	g_pFullFileSystem->Close( hFile );
-//	DevMsg("Think we loaded, rval was %d and iflen was %d for file %s\n", rval, iFLen, pszFileName );
+	if ( bytesRead < 0 || bytesRead > kMaxScriptFileBytes )
+		return null;
+	fileReadBuf[bytesRead] = 0;
 	return fileReadBuf;
 }
 

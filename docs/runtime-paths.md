@@ -25,7 +25,7 @@
 - 入口和启动器均从 GetModuleFileNameW 解析进程映像根，使用 LoadLibraryExW 加载 launcher.dll，首批依赖搜索限定于该 DLL 所在目录和 System32。开发入口仍更新进程 PATH。安装入口用 SetDefaultDllDirectories 和 AddDllDirectory 注册系统及引擎目录，启动器不将游戏根加入 DLL 搜索。安装入口下 `EXECUTABLE_PATH` 和 `GAMEBIN` 分别固定到两处 bin64。旧窄字符接口不能无损表示路径或缓冲区不足时报告错误。中文路径能否运行还取决于系统代码页，不能由宽字符解析测试推断完整兼容。
 - runtime_tests 对每次显式加载回读 GetModuleFileNameW，比较实际目录。启动器另按入口的加载参数核对 tier0、vstdlib、steam_api64 的实际来源。目标按归属从指定 bin64 解析自带模块，保留系统组件、Steam 及运行库各自合法来源和原有安全检查。
 - [文件系统加载](../src/filesystem/basefilesystem.cpp)在指定路径失败后会按裸文件名重试。自带模块禁用这条回退。必需模块缺失、位数错误或来源不符时停止启动，记录模块、预期路径和失败原因。入口执行前的失败由装配检查和启动测试捕获。
-- 本机只读检查发现游戏根目录有 x86 `dxgi.dll`，当前 `shaderapidx11.dll` 导入同名依赖。隔离样板在两处旧 bin 和根目录放入与模块同名的无效文件，实机脚本检查 DXGI 和 D3D11 是否来自 System32。占位文件不代表真实 x86 模块或第三方代理。不得通过批量删除旧 DLL 解决。
+- 本机只读检查发现游戏根目录有 x86 `dxgi.dll`，当前 `shaderapidx11.dll` 导入同名依赖。隔离样板默认放置无效占位文件。指定 `-LegacyRoot` 后从原安装只读复制旧 bin 的 launcher、engine 和游戏 bin 的 client、server，根目录有 dxgi.dll 时也单独复制。复制前核对 PE32、x86 和 DLL 标志。这些副本只放在测试目录，不进 ZIP。实机脚本检查 DXGI 和 D3D11 是否来自 System32。不得通过批量删除旧 DLL 解决。
 
 ## 清单和缓存的边界
 
@@ -41,7 +41,7 @@
 
 已有数据直接读写，不导入、不镜像、不按 Workshop ID 增加目录。安装和升级不能覆盖用户数据。游戏正常保存与只读挂载分别验证。
 
-- [服务端 VScript](../src/game/server/vscript_server.cpp) 的 `StringToFile` 和 `FileToString` 使用 `DEFAULT_WRITE_PATH` 下的 `ems/`。本地主机传入 `MyMod/settings.txt` 时，建目录、写入和读回应落在 `left4dead2/ems/MyMod/settings.txt`。核对未显式传入同一 ID 的建目录调用，保留原路径限制。远程服脚本由服务器保存。[导演表](../src/game/server/terror/director_challenge.cpp)沿用原生命周期，不能代替 EMS 测试。
+- [服务端 VScript](../src/game/server/vscript_server.cpp) 的 `StringToFile` 和 `FileToString` 使用 `DEFAULT_WRITE_PATH` 下的 `ems/`。本地主机传入 `MyMod/settings.txt` 时，建目录、写入和读回应落在 `left4dead2/ems/MyMod/settings.txt`。建目录和打开文件均显式指定同一 Path ID，保留原路径限制及尾随空字符。读取保留 16 KiB 上限，另留终止符位置，超限时关闭句柄。远程服脚本由服务器保存。[导演表](../src/game/server/terror/director_challenge.cpp)沿用原生命周期，不能代替 EMS 测试。
 - [配置](../src/engine/host.cpp)与[存档](../src/engine/host_saverestore.cpp)沿用 `cfg/`、`save/`，核对已有数据、异步写入、重命名及重启读回。目录不可写时报告失败，避免误写到当前工作目录。直接操作物理目录的原生扩展和外部工具单独验证，x86 DLL 不能直接加载。
 - [Workshop 同步与挂载](official-compatibility.md#只读接入顺序)分开处理。挂载、索引和增强工具不得改写源包。只有正常订阅流程按授权更新相应订阅文件。开发参数 `-readonlyaddons` 仅用于隔离读取对照，不决定模块路径或正式同步策略。
 
@@ -56,12 +56,19 @@ xmake build -j 2 launcher_install
 node --test tests/runtime/check-runtime-layout.test.cjs
 node scripts/check-runtime-layout.cjs release
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-runtime.ps1 -Run sample01 -PrepareGame
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-installed-runtime.ps1 -Run sample01
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-install-entry.ps1 -Run sample01
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-installed-runtime.ps1 -Run sample01 -Persistence
 ~~~
 
-[打包脚本](../scripts/package-runtime.ps1)在 `build/perf/install-sample01/` 新建 `install.json`、`runtime.zip` 和摘要。ZIP 只包含安装版 `left4dead2.exe` 和两处 bin64 的 30 个 DLL。逐项回读 ZIP 并核对名称、大小和 SHA-256。省略 `-PrepareGame` 时只制作样包。使用该参数时，[隔离样板](../scripts/prepare-runtime.cjs)从本仓库开发树准备 `Game Root/`，仅 VPK、WAV、VCD 共享只读资源硬链接。配置和缓存单独复制。安装、模拟缺失及损坏 client.dll、覆盖升级均在这个新目录内完成。[启动前校验](../scripts/runtime-files.ps1)拒绝两种残缺样板，不启动坏包。检查覆盖后文件摘要及配置、存档、EMS、本地增强与旧 DLL 占位保留情况。
+[打包脚本](../scripts/package-runtime.ps1)在 `build/perf/install-sample01/` 新建 `install.json`、`runtime.zip` 和摘要。ZIP 只包含安装版 `left4dead2.exe` 和两处 bin64 的 30 个 DLL。逐项回读 ZIP 并核对名称、大小和 SHA-256。省略 `-PrepareGame` 时只制作样包。使用该参数时，[隔离样板](../scripts/prepare-runtime.cjs)从本仓库开发树准备 `Game Root/`，仅 VPK、WAV、VCD 共享只读资源硬链接。配置和缓存单独复制。安装、模拟缺失及损坏 client.dll、覆盖升级均在这个新目录内完成。[启动前校验](../scripts/runtime-files.ps1)拒绝两种残缺样板，不启动坏包。检查覆盖后文件摘要及配置、存档、EMS、本地增强与旧 DLL 保留情况。实测旧 DLL 时在打包命令末尾加 `-LegacyRoot 'D:\SteamLibrary\steamapps\common\Left 4 Dead 2'`，按本机实际目录替换。另起一次打包时可加 `-ChineseRoot`，改用“游戏 Game Root”。验收脚本自动识别目录，若同时存在两套根目录则拒绝启动。
 
-[运行测试](../scripts/check-installed-runtime.ps1)从游戏根之外启动一次街道地图，每 500 毫秒抽样核对已加载的随包模块及 DXGI、D3D11 来源，写入 `modules.json`。检查地图脚本完成标记、五张截图、进程退出码和运行后文件摘要。抽样无法覆盖短暂加载的全部模块，截图存在也不能代替画质审阅。缺失 DLL 的启动器自身报错、真实 x86 代理、中文路径、运行后再升级与重启读回仍需单独验证。
+[入口检查](../scripts/check-install-entry.ps1)在另一份仅含程序的“游戏 Root”目录逐次构造缺失 x64 engine、缺失 x64 client 和完整安装，保留旧目录同名文件。安装入口启动前只按指定路径检查通用必需 DLL，单独传入 `-checkinstall` 时在同一检查后立即退出，预期分别为 126、126、0。该项只验证宽字符路径与文件存在性，DLL 位数、内容及运行时依赖分别由装配检查和实机验证。
+
+[运行测试](../scripts/check-installed-runtime.ps1)从游戏根之外启动一次街道地图，每 500 毫秒抽样核对已加载的随包模块及 DXGI、D3D11 来源，写入 `modules.json`。检查地图脚本完成标记、五张截图、进程退出码和运行后文件摘要。抽样无法覆盖短暂加载的全部模块，截图存在也不能代替画质审阅。
+
+带 `-Persistence` 时，街道地图用[本地主机脚本](../tests/runtime/installed_ems.nut)读取已有 EMS 文本、恰好 16 KiB 的未终止文本并拒绝 16 KiB 加一字节的文件，再写入子目录并核对落盘内容。退出后重新解压同一 ZIP，比对游戏写出的配置和 EMS 摘要，第二个进程在[酒店](../tests/runtime/installed_restart.txt)只读打开该 EMS 并执行已有配置片段。两次使用不同日志，必须分别出现 `EMS_WRITE_PASS`、`EMS_RESTART_PASS` 和 `INSTALLED_CFG_PASS`。
+
+2026-12-13 的 `m6legacy1` 在两处旧 bin 四个真实 x86 游戏 DLL 及根目录 x86 DXGI 共存时跑完以上两次游戏，均返回 0。街道留下五张截图，酒店读回通过。另用 `m6zh1` 装配含中文路径的样板，回读 31 项，入口检查实测 126、126、0。启动检查脚本直接指定单个参数，避免 Windows PowerShell 5.1 的 `Start-Process` 给原始命令行追加空格。这些结果仅覆盖对应的离线样板，未验证完整中文目录实机、真实存档读写和订阅同步。
 
 从空暂存目录按[目标树](architecture.md#压缩包里有什么)装配，检查必需依赖、PE 架构、重复或越界路径和大小写冲突。回读 ZIP 与构建清单逐项对照。只允许根入口、两处 bin64 和随包增强文件。禁止打包旧 bin、外部制作工具、第三方材质、用户成品、配置、存档、脚本数据、插件列表、源包、缓存与日志。
 

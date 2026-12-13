@@ -73,3 +73,51 @@ test('substitutes only the registered installation entry and checks all bundled 
     exe.writeUInt16LE(0x14c, 68);
     assert.throws(() => installManifest(manifest, read, exe), /Invalid x64 PE/);
 });
+
+test('legacy coexistence requires x86 PE32 DLLs, separate from AMD64 installed files', () => {
+    const {legacyDLL} = require('../../scripts/prepare-runtime.cjs');
+    const {read} = fixture();
+    const dll = read('bin/launcher.dll');
+    const check = () => legacyDLL(dll,'launcher.dll');
+    assert.throws(check, /legacy x86 DLL/);
+    dll.writeUInt16LE(0x14c,68);
+    assert.throws(check, /legacy x86 DLL/);
+    dll.writeUInt16LE(0x10b,88);
+    assert.equal(check(),dll);
+    dll.writeUInt16LE(2,86);
+    assert.throws(check, /legacy x86 DLL/);
+    assert.throws(() => legacyDLL(Buffer.alloc(20),'engine.dll'), /legacy x86 DLL/);
+});
+
+test('PowerShell installation gate accepts only program destinations and one fixture root',
+    {skip: process.platform !== 'win32'}, () => {
+        const {execFileSync} = require('node:child_process');
+        const fs = require('node:fs');
+        const path = require('node:path');
+        const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'l4d2-layout-'));
+        try {
+            fs.mkdirSync(path.join(dir, '游戏 Game Root'));
+            execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `
+                $ErrorActionPreference = 'Stop'
+                . ./scripts/runtime-files.ps1
+                $fixture = Get-RuntimeFixtureRoot $env:TEST_INSTALL_ROOT
+                if (!(Test-Path -LiteralPath $fixture)) { throw 'Missing Unicode fixture' }
+                [void][IO.Directory]::CreateDirectory("$env:TEST_INSTALL_ROOT/Game Root")
+                try { Get-RuntimeFixtureRoot $env:TEST_INSTALL_ROOT; throw 'Accepted ambiguous root' }
+                catch { if ($_.Exception.Message -notlike 'Expected exactly one*') { throw } }
+                foreach ($file in 'left4dead2.exe','bin64/D3DX9_43.dll','left4dead2/bin64/client.dll') {
+                    Assert-RuntimeDestination $file
+                }
+                foreach ($file in 'bin64/../../other.dll','cfg/config.cfg','bin64/a:b.dll',
+                    'left4dead2/bin64/../server.dll',('bin64/a.dll' + [char]10)) {
+                    try { Assert-RuntimeDestination $file; throw 'Accepted invalid destination' }
+                    catch { if ($_.Exception.Message -notlike 'Unexpected runtime destination*') { throw } }
+                }
+                exit 0
+            `], {cwd:path.resolve(__dirname,'../..'), env:{...process.env, TEST_INSTALL_ROOT:dir}, windowsHide:true});
+        } finally {
+            fs.rmdirSync(path.join(dir, '游戏 Game Root'));
+            if (fs.existsSync(path.join(dir, 'Game Root'))) fs.rmdirSync(path.join(dir, 'Game Root'));
+            fs.rmdirSync(dir);
+        }
+    });
