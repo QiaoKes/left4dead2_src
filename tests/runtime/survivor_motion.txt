@@ -1,0 +1,37 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 2
+director_stop
+sb_stop 1
+ent_remove_all infected
+god 1
+r_drawviewmodel 0
+cl_drawhud 0
+r_drawparticles 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 2300 4890 444
+setang_exact 6 -90 0
+Test_Wait 2
+script ::cloth <- []
+script foreach(i,n in ["coach","gambler","mechanic","producer"]) cloth.append(SpawnEntityFromTable("prop_dynamic_override",{targetname="fabric",model="models/survivors/survivor_"+n+".mdl",origin=Vector(2390-i*60,4770,448),angles="0 90 0",solid=0,DefaultAnim="Walk_FirstAidKit"}))
+Test_Wait 1
+ent_fire fabric SetPlaybackRate 0
+Test_Wait 0.5
+script ::SetPose <- function(c){foreach(a in cloth) NetProps.SetPropFloat(a,"m_flCycle",c)}
+script ::ReadPose <- function(){foreach(a in cloth) printl("CLOTH "+a.GetModelName()+" "+a.GetSequenceName(a.GetSequence())+" "+NetProps.GetPropFloat(a,"m_flCycle"))}
+// POSES
+r_drawparticles 1
+mat_force_tonemap_scale 0
+cl_drawhud 1
+echo SURVIVOR_MOTION_END
+disconnect
+Test_Wait 1
+quit

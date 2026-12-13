@@ -2,7 +2,7 @@
 # Run one isolated visual check. Screenshots are never performance samples.
 [CmdletBinding()]
 param(
-    [ValidateSet('smoke_fire','smoke_occlusion','smaa_edges','smaa_motion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
+    [ValidateSet('smoke_fire','smoke_occlusion','smaa_edges','smaa_motion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','survivor_motion','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
     [string]$Scene='smoke_fire',
     [ValidateRange(0,3)][int]$Quality=3,
     [ValidateSet('stock','coverage','gray','legacy-props','world','world-gray','world-vtf',
@@ -74,7 +74,7 @@ if ($Scene -eq 'smoke_occlusion') {
     $flags+=' -nomouse'
 }
 if ($SurvivorPackRoot) {
-    if ($Scene -ne 'street_lighting' -or $Pack -ne 'stock' -or $Dx9 -or !$Quality -or $Effect -ne 'preset' -or
+    if ($Scene -notin 'street_lighting','survivor_motion' -or $Pack -ne 'stock' -or $Dx9 -or !$Quality -or $Effect -ne 'preset' -or
         $PbrPackRoot -or $DdsExpected -or $ReadOnlyFixture -or $ReferenceRoot) { throw 'Use the isolated DX11 street preset for survivor PBR.' }
     $SurvivorPackRoot=(Resolve-Path -LiteralPath $SurvivorPackRoot).Path
     $survivorBc5=(Get-FileHash -LiteralPath "$SurvivorPackRoot/local/materials.kv").Hash -ne 'D5178242B2A2070F947432C8E014457114BBDDE4CEA9430C184A1CFD2B3FE073'
@@ -132,6 +132,18 @@ if ($NoSoundPrecache) {
 $id='vis_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $out=(New-Item -ItemType Directory "$root/build/perf/$Scene-$id").FullName
 $source=Get-Content -LiteralPath "$root/tests/runtime/$Scene.txt" -Raw
+if ($Scene -eq 'survivor_motion') {
+    if (!$SurvivorPackRoot -or $Quality -ne 3) { throw 'Supply a reviewed clothing pack and DX11 preset 3.' }
+    $flags+=' -nomouse'
+    $poses=foreach ($light in 'ambient','lit','return') {
+        if ($light -ne 'ambient') { "impulse 100`nTest_Wait 1" }
+        foreach ($i in 0..7) {
+            $cycle=($i/8.0).ToString('0.000',[cultureinfo]::InvariantCulture)
+            "script SetPose($cycle)`nTest_Wait 0.35`nscript ReadPose()`ngetpos`njpeg cloth_${light}_$i 100`nTest_Wait 0.15"
+        }
+    }
+    $source=$source.Replace('// POSES',($poses -join "`n"))
+}
 if ($Scene -eq 'smaa_motion') {
     # The rendered sequence is archived in scenario.txt. Pair each outward
     # angle with its return sample, independent of local frame rate.
