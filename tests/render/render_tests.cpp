@@ -315,6 +315,7 @@ TEST(DX11Quality, ScreenEffectsRespectPresetAndOverrides)
         EXPECT_EQ(q.gtao, level >= 2);
         EXPECT_EQ(q.ssgi, level >= 2);
         EXPECT_EQ(q.ssr, level == 3);
+        EXPECT_EQ(q.smaa, level < 2 ? 0 : (level == 2 ? 1 : 2));
     }
     const auto legacyGi = DX11Quality::Resolve(0, 0, 0, 0, 1, 1);
     EXPECT_FALSE(legacyGi.gtao);
@@ -324,6 +325,15 @@ TEST(DX11Quality, ScreenEffectsRespectPresetAndOverrides)
     EXPECT_TRUE(reflection.ssr);
     EXPECT_FALSE(reflection.ssgi);
     EXPECT_FALSE(DX11Quality::Resolve(3, 1, 0, -1, -1, 1).ssr);
+}
+
+TEST(DX11Quality, SmaaIsIndependentOfLightingAndUnknownValuesDisableIt)
+{
+    for (int mode : {0, 1, 2})
+        for (int preset : {0, 1, 2, 3})
+            EXPECT_EQ(DX11Quality::Resolve(preset, 0, 0, 0, 0, 0, mode).smaa, mode);
+    for (int invalid : {-2, 3, 100})
+        EXPECT_EQ(DX11Quality::Resolve(3, -1, -1, -1, -1, -1, invalid).smaa, 0);
 }
 
 #include "materialsystem/dx11_world_uv.h"
@@ -369,11 +379,20 @@ TEST(WorldPbr, ResolutionScalePreservesBspTiling)
 TEST(DX11Profile, RejectsTruncationExtraCommandsAndBrokenDependencies)
 {
     DX11Quality::Settings q{};
-    for (const char *bad : {"v1 311111", "v1 311111\n+", "v2 311111\n", "v1 411111\n",
+    EXPECT_FALSE(DX11Quality::Decode(nullptr, 0, q));
+    for (const char *bad : {"", "v", "v1 311111", "v1 311111\n+", "v2 311111\n", "v2 3111111\n+", "v1 411111\n",
+                            "v1 3111112\n", "v2 3111113\n", "v2 311111X\n", "v2 3111121\n", "v2 3011112\n",
                             "v1 301111\n", "v1 310111\n", "v1 31a111\n"})
         EXPECT_FALSE(DX11Quality::Decode(bad, strlen(bad), q));
     EXPECT_TRUE(DX11Quality::Decode("v1 311111\n", 10, q));
     EXPECT_TRUE(q.ssr);
+    EXPECT_EQ(q.smaa, 2);
+    EXPECT_TRUE(DX11Quality::Decode("v2 3111112\n", 11, q));
+    EXPECT_EQ(q.smaa, 2);
+    EXPECT_TRUE(DX11Quality::Decode("v1 211110\n", 10, q));
+    EXPECT_EQ(q.smaa, 1);
+    EXPECT_TRUE(DX11Quality::Decode("v2 2111100\n", 11, q));
+    EXPECT_EQ(q.smaa, 0);
 }
 
 TEST(DX11Profile, ExplicitPresetReplacesProfileAndSwitchOverridesOneField)
@@ -390,9 +409,15 @@ TEST(DX11Profile, ExplicitPresetReplacesProfileAndSwitchOverridesOneField)
     args.values.clear();
     args.values["-dx11pbr"] = "0";
     DX11Quality::ApplyProfile(args,q);
-    EXPECT_EQ(args.values.size(),6u);
+    EXPECT_EQ(args.values.size(),7u);
     EXPECT_EQ(args.values["-dx11pbr"],"0");
     EXPECT_EQ(args.values["-dx11quality"],"3");
+    EXPECT_EQ(args.values["-dx11smaa"],"2");
+    args.values.clear();
+    args.values["-dx11smaa"] = "0";
+    DX11Quality::ApplyProfile(args,q);
+    EXPECT_EQ(args.values["-dx11smaa"],"0");
+    EXPECT_EQ(args.values["-dx11ssr"],"1");
 }
 
 TEST(DX11Profile, AtomicRoundTripAndInvalidUpdatePreservesPreviousFile)
@@ -404,12 +429,23 @@ TEST(DX11Profile, AtomicRoundTripAndInvalidUpdatePreservesPreviousFile)
     ASSERT_TRUE(CreateDirectoryA(root,nullptr));
     const std::string cfg = std::string(root) + "/cfg";
     ASSERT_TRUE(CreateDirectoryA(cfg.c_str(),nullptr));
-    auto q = DX11Quality::Resolve(2,1,0,1,0,0);
+    auto q = DX11Quality::Resolve(2,1,0,1,0,0,2);
     EXPECT_TRUE(DX11Quality::SaveProfile(root,q));
+    q.smaa = 3;
+    EXPECT_FALSE(DX11Quality::SaveProfile(root,q));
+    q.smaa = 1;
     q.ssr = true;
     EXPECT_FALSE(DX11Quality::SaveProfile(root,q));
     EXPECT_TRUE(DX11Quality::LoadProfile(root,q));
-    EXPECT_TRUE(q.pbr && q.gtao && !q.ibl && !q.ssgi && !q.ssr && q.preset == 2);
+    EXPECT_TRUE(q.pbr && q.gtao && !q.ibl && !q.ssgi && !q.ssr && q.preset == 2 && q.smaa == 2);
+    const auto file = cfg + "/dx11_quality.txt";
+    HANDLE lock = CreateFileA(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    ASSERT_NE(lock, INVALID_HANDLE_VALUE);
+    q.smaa = 0;
+    EXPECT_FALSE(DX11Quality::SaveProfile(root,q));
+    EXPECT_TRUE(CloseHandle(lock));
+    ASSERT_TRUE(DX11Quality::LoadProfile(root,q));
+    EXPECT_EQ(q.smaa,2);
     EXPECT_TRUE(DeleteFileA((cfg + "/dx11_quality.txt").c_str()));
     EXPECT_TRUE(RemoveDirectoryA(cfg.c_str()));
     EXPECT_TRUE(RemoveDirectoryA(root));
