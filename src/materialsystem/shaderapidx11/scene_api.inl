@@ -31,6 +31,8 @@
         s_flashlight = state;
         s_flashlightProjection = projection;
         s_flashlightDepth = depth;
+        static ConVarRef brightness( "r_flashlightbrightness", true );
+        s_flashlightScale = GetHDREnabled() ? ( brightness.IsValid() ? brightness.GetFloat() : 0.25f ) : 2.f;
     }
 
     const FlashlightState_t &GetFlashlightState( VMatrix &projection ) const override
@@ -46,10 +48,17 @@
         return GetFlashlightState( projection );
     }
 
+    bool SupportsShadowDepthTextures() const override { return true; }
+    // INTZ is Source's tag for a PC depth target. Storage is native R24G8.
+    ImageFormat GetShadowDepthTextureFormat() const override { return IMAGE_FORMAT_NV_INTZ; }
+    ImageFormat GetNullTextureFormat() const override { return IMAGE_FORMAT_BGRA8888; }
+    float GetShadowDepthBias() const override { return 0.002f; }
+    float GetShadowSlopeScaleDepthBias() const override { return 8.f; }
+
     void GetFlashlightShaderInfo( bool *shadows, bool *uber ) const override
     {
         if ( shadows )
-            *shadows = false; // No sampled projector depth at support level 90.
+            *shadows = SceneProjectorDepth() != nullptr;
         if ( uber )
             *uber = false;
     }

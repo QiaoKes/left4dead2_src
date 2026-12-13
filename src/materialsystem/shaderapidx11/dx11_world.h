@@ -15,8 +15,9 @@ struct WorldVertex
     float uv[2];
     float lightmapUV[2];
     unsigned color = 0xffffffffu;
+    float bumpUV[2]{}; // Source TEXCOORD2.x is the distance between adjacent lightmap lobes.
 };
-static_assert( sizeof( WorldVertex ) == 32 );
+static_assert( sizeof( WorldVertex ) == 40 );
 
 struct WorldDraw
 {
@@ -25,6 +26,13 @@ struct WorldDraw
     const float *model = nullptr;
     float tint[4] = { 1, 1, 1, 1 };
     float baseTransform[2][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 } };
+    float bumpTransform[2][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 } };
+    const Texture *second = nullptr, *bump = nullptr, *bump2 = nullptr, *blend = nullptr;
+    const Texture *environment = nullptr, *mask = nullptr;
+    float envTint[3] = { 1, 1, 1 };
+    float fresnel = 1.f, ssBumpScale = 1.f;
+    bool ssBump = false, linearBump = false, linearBump2 = false;
+    bool baseAlphaMask = false, normalAlphaMask = false, vertexAlpha = false;
     // DX9 CHardwareConfig::GetLightMapScaleFactor, LDR GammaToLinearFullRange(2).
     float lightmapScale = 4.59479342f;
     bool alphaTest = false;

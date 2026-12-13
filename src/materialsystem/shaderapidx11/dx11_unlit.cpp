@@ -3,6 +3,11 @@
 #include "dx11_texture.h"
 #include "dx11_mesh.h"
 #include "dx11_shader.h"
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <d3d11.h>
+#include <wrl/client.h>
 #include "filesystem.h"
 #include "bitmap/tgawriter.h"
 #include "materialsystem/imaterial.h"
@@ -12,6 +17,24 @@
 
 namespace DX11
 {
+static Microsoft::WRL::ComPtr<ID3D11BlendState> proxyMask;
+
+bool DrawOcclusionProxy( const UnlitDraw &draw, const Vertex *vertices, unsigned vertexCount,
+                         const unsigned short *indices, unsigned indexCount )
+{
+    if ( !proxyMask )
+    {
+        D3D11_BLEND_DESC desc{}; // Zero write mask, including destination alpha.
+        if ( FAILED( Device()->CreateBlendState( &desc, &proxyMask ) ) )
+            return false;
+    }
+    if ( !BindState( false, draw.depth, draw.clip ) || !BindUnlit( Device(), Context(), draw ) )
+        return false;
+    Context()->OMSetBlendState( proxyMask.Get(), nullptr, ~0u );
+    Context()->PSSetShader( nullptr, nullptr, 0 );
+    return DrawIndexed( Device(), Context(), vertices, vertexCount, indices, indexCount );
+}
+
 bool DrawUnlit( const Texture &texture, const UnlitDraw &draw, const Vertex *vertices,
                 unsigned vertexCount, const unsigned short *indices, unsigned indexCount )
 {
@@ -21,7 +44,7 @@ bool DrawUnlit( const Texture &texture, const UnlitDraw &draw, const Vertex *ver
         return false;
     texture.Bind( Context(), 0 );
     if ( draw.secondary )
-        draw.secondary->Bind( Context(), 1 );
+        draw.secondary->Bind( Context(), draw.secondary->IsCube() ? 4 : 1 );
     return DrawIndexed( Device(), Context(), vertices, vertexCount, indices, indexCount );
 }
 
@@ -132,6 +155,7 @@ MaterialPreview preview;
 IShaderPreview *Preview() { return &preview; }
 void ReleasePreview()
 {
+    proxyMask.Reset();
     preview.backdrop.texture.Reset();
     preview.logo.texture.Reset();
 }

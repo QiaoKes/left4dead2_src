@@ -28,11 +28,14 @@ struct alignas( 16 ) WorldConstants
     float baseTransform[2][4];
     float lightmapScale;
     float alphaReference;
-    float padding[2];
+    unsigned flags;
+    float ssBumpScale;
     float model[16];
     ProjectorData projector;
+    float bumpTransform[2][4];
+    float envTint[3], fresnel;
 };
-static_assert( sizeof( WorldConstants ) == 304 );
+static_assert( sizeof( WorldConstants ) == 240 + sizeof( ProjectorData ) );
 
 struct WorldPipeline
 {
@@ -65,6 +68,7 @@ bool CreateWorld( ID3D11Device *device )
         { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof( WorldVertex, position ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof( WorldVertex, uv ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof( WorldVertex, lightmapUV ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 2, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof( WorldVertex, bumpUV ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof( WorldVertex, color ), D3D11_INPUT_PER_VERTEX_DATA, 0 }
     };
     if ( Failed( "CreateInputLayout", device->CreateInputLayout(
@@ -104,11 +108,30 @@ bool DrawLightmapped( const Texture &base, const Texture &lightmap, const WorldD
     std::memcpy( data.mvp, draw.mvp, sizeof( data.mvp ) );
     std::memcpy( data.tint, draw.tint, sizeof( data.tint ) );
     std::memcpy( data.baseTransform, draw.baseTransform, sizeof( data.baseTransform ) );
+    if ( draw.model )
+        std::memcpy( data.model, draw.model, sizeof( data.model ) );
+    std::memcpy( data.bumpTransform, draw.bumpTransform, sizeof( data.bumpTransform ) );
+    std::memcpy( data.envTint, draw.envTint, sizeof( data.envTint ) );
+    data.fresnel = draw.fresnel;
+    data.ssBumpScale = draw.ssBumpScale;
+    // Slots 8..13 and their presence flags mirror WorldPS. A missing optional
+    // texture never reads a view left over from a preceding draw.
+    const Texture *layers[] = { draw.environment, draw.second, draw.bump, draw.bump2, draw.blend, draw.mask };
+    for ( unsigned i = 0; i < ARRAYSIZE( layers ); ++i )
+    {
+        if ( layers[i] )
+        {
+            layers[i]->Bind( context, 8 + i );
+            data.flags |= 1u << i;
+        }
+    }
+    data.flags |= ( draw.ssBump ? 64u : 0u ) | ( draw.linearBump ? 128u : 0u ) |
+                  ( draw.linearBump2 ? 256u : 0u ) | ( draw.baseAlphaMask ? 512u : 0u ) |
+                  ( draw.normalAlphaMask ? 1024u : 0u ) | ( draw.vertexAlpha ? 2048u : 0u );
     if ( projected )
     {
         if ( !draw.model || !draw.projector.cookie )
             return false;
-        std::memcpy( data.model, draw.model, sizeof( data.model ) );
         draw.projector.cookie->Bind( context, 6 );
         data.projector = draw.projector.data;
     }

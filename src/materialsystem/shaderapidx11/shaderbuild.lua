@@ -15,8 +15,11 @@ rule("dx11.sm5")
             local input = path.join(target:scriptdir(), source)
             local header = path.join(target:autogendir(), entry .. ".inc")
             local deps = {input, path.join(target:scriptdir(), "shaderbuild.lua"), fxc.program}
-            if source == "world.hlsl" or source == "model.hlsl" then
+            if source == "unlit.hlsl" then
+                table.insert(deps, path.join(target:scriptdir(), "fog.hlsli"))
+            elseif source == "world.hlsl" or source == "model.hlsl" then
                 table.insert(deps, path.join(target:scriptdir(), "flashlight.hlsli"))
+                table.insert(deps, path.join(target:scriptdir(), "fog.hlsli"))
             end
             depend.on_changed(function ()
                 os.vrunv(fxc.program, {"/nologo", "/WX", "/O3", "/Ges", "/T", profile,
@@ -25,8 +28,11 @@ rule("dx11.sm5")
                   values = {entry, profile}, dependfile = target:dependfile(header),
                   changed = not os.isfile(header)})
         end
+        compile("glow.hlsl", "GlowPS", "ps_5_0")
+        compile("clear.hlsl", "ClearVS", "vs_5_0")
+        compile("clear.hlsl", "ClearPS", "ps_5_0")
         compile("post.hlsl", "PostVS", "vs_5_0")
-        for _, entry in ipairs({"PostCopyPS", "PostReducePS", "PostExposurePS", "PostBloomPS", "PostBlurPS", "PostCompositePS"}) do
+        for _, entry in ipairs({"PostCopyPS", "PostLuminancePS", "PostReducePS", "PostExposurePS", "PostBloomPS", "PostBlurPS", "PostCompositePS"}) do
             compile("post.hlsl", entry, "ps_5_0")
         end
         compile("unlit.hlsl", "EffectPS", "ps_5_0")

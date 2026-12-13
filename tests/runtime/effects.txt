@@ -1,0 +1,68 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m1_hotel coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+script_execute compatibility
+Test_Wait 14
+cl_drawhud 1
+noclip
+Test_Wait 1
+setpos_exact 518 5632 2912
+setang_exact 9 -25 0
+Test_Wait 2
+setpos_exact 518 5632 2912
+setang_exact 9 -25 0
+Test_Wait 2
+getpos
+echo EFFECTS_HOTEL_HUD
+jpeg effects_hotel_hud 97
+Test_Wait 1
+cl_drawhud 0
+Test_Wait 0.5
+jpeg effects_hotel_nohud 97
+Test_Wait 0.5
+cl_drawhud 1
+changelevel c1m2_streets
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
+sv_cheats 1
+unpause
+script_execute compatibility
+Test_Wait 2
+director_stop
+sb_stop 1
+god 1
+noclip
+setpos_exact 2270.051514 5111.726562 448.03125
+setang_exact 3 0 0
+Test_Wait 3
+getpos
+echo EFFECTS_STREETS_LIGHT_A
+jpeg effects_streets_a 97
+Test_Wait 1
+impulse 100
+Test_Wait 2
+echo EFFECTS_STREETS_LIGHT_B
+jpeg effects_streets_b 97
+Test_Wait 1
+script GetListenServerHost().HitWithVomit()
+Test_Wait 0.5
+script printl(GetListenServerHost().IsIT())
+echo EFFECTS_BOOMER_EARLY
+jpeg effects_boomer_early 97
+Test_Wait 2
+getpos
+jpeg effects_boomer_active 97
+Test_Wait 18
+script printl(GetListenServerHost().IsIT())
+getpos
+jpeg effects_boomer_recovery 97
+Test_Wait 1
+echo EFFECTS_CAPTURE_END
+disconnect
+Test_Wait 1
+quit

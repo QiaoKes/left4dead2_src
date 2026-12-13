@@ -2,7 +2,7 @@ Test_Wait 6
 Test_SendKey \r
 Test_Wait 2
 map c1m1_hotel coop
-Test_Wait 23
+Test_Wait 30
 sv_cheats 1
 script_execute compatibility
 unpause
@@ -19,7 +19,7 @@ getpos
 jpeg render_roof 97
 Test_Wait 1
 changelevel c1m2_streets
-Test_Wait 18
+Test_Wait 30
 sv_cheats 1
 script_execute compatibility
 unpause

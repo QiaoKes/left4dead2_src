@@ -1,0 +1,86 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_Wait 30
+sv_cheats 1
+unpause
+Test_Wait 2
+director_stop
+sb_stop 1
+sb_dont_shoot 1
+god 1
+noclip
+setpos_exact 2270.051514 5111.726562 448.03125
+setang_exact 9 0 0
+Test_Wait 1
+getpos
+jpeg animation_control 97
+Test_Wait 0.25
+z_spawn_const_pos 2440 5112 452
+z_spawn common wound 0
+z_spawn_const_pos
+Test_Wait 0.1
+script_execute animation
+Test_RunFrame
+script AnimationSample(0)
+jpeg animation_pose_00 97
+Test_RunFrame
+script AnimationSample(1)
+jpeg animation_pose_01 97
+Test_RunFrame
+script AnimationSample(2)
+jpeg animation_pose_02 97
+Test_RunFrame
+script AnimationSample(3)
+jpeg animation_pose_03 97
+Test_RunFrame
+script AnimationSample(4)
+jpeg animation_pose_04 97
+Test_RunFrame
+script AnimationSample(5)
+jpeg animation_pose_05 97
+Test_RunFrame
+script AnimationSample(6)
+jpeg animation_pose_06 97
+Test_RunFrame
+script AnimationSample(7)
+jpeg animation_pose_07 97
+Test_RunFrame
+script AnimationBurn()
+// Isolate the animated material before recording the full effect.
+r_drawparticles 0
+Test_Wait 0.2
+script AnimationSample(8)
+jpeg animation_burn_00 97
+Test_Wait 0.08
+script AnimationSample(9)
+jpeg animation_burn_01 97
+Test_Wait 0.08
+script AnimationSample(10)
+jpeg animation_burn_02 97
+Test_Wait 0.08
+script AnimationSample(11)
+jpeg animation_burn_03 97
+Test_Wait 0.08
+script AnimationSample(12)
+jpeg animation_burn_04 97
+Test_Wait 0.08
+script AnimationSample(13)
+jpeg animation_burn_05 97
+Test_Wait 0.08
+script AnimationSample(14)
+jpeg animation_burn_06 97
+Test_Wait 0.08
+script AnimationSample(15)
+jpeg animation_burn_07 97
+Test_RunFrame
+r_drawparticles 1
+Test_Wait 0.2
+script AnimationSample(16)
+jpeg animation_fire 97
+Test_Wait 1
+echo ANIMATION_CAPTURE_END
+disconnect
+Test_Wait 1
+quit

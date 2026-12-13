@@ -11,8 +11,9 @@ struct ProjectorData
     float originRange[4]{};
     float attenuation[4]{};
     float colorEnabled[4]{};
+    float shadow[4]{}; // resolution, filter radius in texels, bias, minimum visibility
 };
-static_assert( sizeof( ProjectorData ) == 112 );
+static_assert( sizeof( ProjectorData ) == 128 );
 
 struct Projector
 {

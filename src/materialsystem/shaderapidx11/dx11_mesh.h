@@ -24,7 +24,7 @@ bool DrawIndexed( ID3D11Device *device, ID3D11DeviceContext *context,
 enum class IndexFormat { UInt16, UInt32 };
 bool DrawTriangles( ID3D11Device *device, ID3D11DeviceContext *context,
                     const void *vertices, unsigned vertexCount, unsigned stride,
-                    const void *indices, unsigned indexCount, IndexFormat format );
+                    const void *indices, unsigned indexCount, IndexFormat format, unsigned instances = 1 );
 
 // One owner per static Source stream. Modification invalidates the GPU copy.
 struct StaticStream
@@ -51,5 +51,8 @@ struct MeshScope
 };
 
 // Single immediate context. Release before replacing its device.
+void CountFullscreenDraw();
+void CountTextureUpload( unsigned long long bytes );
+void ReportSubmissions();
 void ReleaseMeshes();
 }

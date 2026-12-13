@@ -62,7 +62,14 @@ struct Stream
 
 Stream vertexStream, indexStream;
 const MeshScope *active = nullptr;
-unsigned long long cacheHits, uploadedBytes;
+unsigned long long cacheHits, uploadedBytes, rigidBatches, rigidInstances;
+struct Submissions
+{
+    unsigned long long indexed, fullscreen, dynamicBytes, textureBytes;
+    unsigned long long staticStart, hitStart, batchStart, instanceStart;
+    unsigned frames;
+};
+Submissions stats{};
 
 bool BindStream( ID3D11Device *device, ID3D11DeviceContext *context, UINT bind, Stream &ring,
                  StaticStream *cache, const void *data, UINT bytes, ID3D11Buffer *&buffer, UINT &offset )
@@ -100,6 +107,7 @@ bool BindStream( ID3D11Device *device, ID3D11DeviceContext *context, UINT bind, 
     if ( !ring.Append( device, context, bind, data, bytes, offset ) )
         return false;
     buffer = ring.buffer.Get();
+    stats.dynamicBytes += bytes;
     return true;
 }
 }
@@ -123,7 +131,7 @@ MeshScope::~MeshScope() { active = previous; }
 
 bool DrawTriangles( ID3D11Device *device, ID3D11DeviceContext *context,
                     const void *vertices, unsigned vertexCount, unsigned stride,
-                    const void *indices, unsigned indexCount, IndexFormat format )
+                    const void *indices, unsigned indexCount, IndexFormat format, unsigned instances )
 {
     constexpr UINT maxBytes = D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_C_TERM * 1024u * 1024u;
     const UINT indexSize = format == IndexFormat::UInt16 ? 2 : 4;
@@ -144,7 +152,18 @@ bool DrawTriangles( ID3D11Device *device, ID3D11DeviceContext *context,
     context->IASetIndexBuffer( ib, indexSize == 2 ? DXGI_FORMAT_R16_UINT
                                                                       : DXGI_FORMAT_R32_UINT, indexOffset );
     context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
-    context->DrawIndexed( indexCount, 0, 0 );
+    ++stats.indexed;
+    if ( instances > 1 )
+    {
+        ++rigidBatches;
+        rigidInstances += instances;
+        context->DrawIndexedInstanced( indexCount, instances, 0, 0, 0 );
+        static bool reported = false;
+        if ( !reported ) Msg( "DX11: first rigid batch %u instances, %u indices\n", instances, indexCount );
+        reported = true;
+    }
+    else
+        context->DrawIndexed( indexCount, 0, 0 );
     return true;
 }
 
@@ -156,11 +175,27 @@ bool DrawIndexed( ID3D11Device *device, ID3D11DeviceContext *context,
                           indices, indexCount, IndexFormat::UInt16 );
 }
 
+void CountFullscreenDraw() { ++stats.fullscreen; }
+void CountTextureUpload( unsigned long long bytes ) { stats.textureBytes += bytes; }
+
+void ReportSubmissions()
+{
+    if ( ++stats.frames < 300 ) return;
+    Msg( "PERF_SUBMIT frames=300 draws=%llu fullscreen=%llu instanced=%llu instances=%llu static_bytes=%llu dynamic_bytes=%llu texture_bytes=%llu cache_hits=%llu\n",
+         stats.indexed + stats.fullscreen, stats.fullscreen, rigidBatches - stats.batchStart, rigidInstances - stats.instanceStart,
+         uploadedBytes - stats.staticStart, stats.dynamicBytes, stats.textureBytes, cacheHits - stats.hitStart );
+    stats = { 0, 0, 0, 0, uploadedBytes, cacheHits, rigidBatches, rigidInstances, 0 };
+}
+
 void ReleaseMeshes()
 {
     if ( uploadedBytes )
         Msg( "DX11: static uploads %llu bytes, stream cache hits %llu\n", uploadedBytes, cacheHits );
+    if ( rigidBatches )
+        Msg( "DX11: rigid instances %llu in %llu draws\n", rigidInstances, rigidBatches );
+    rigidBatches = rigidInstances = 0;
     uploadedBytes = cacheHits = 0;
+    stats = {};
     vertexStream = {};
     indexStream = {};
 }

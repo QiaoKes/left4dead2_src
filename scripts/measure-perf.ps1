@@ -1,0 +1,462 @@
+#requires -Version 7.0
+[CmdletBinding(DefaultParameterSetName='Capture')]
+param(
+    [Parameter(ParameterSetName='Capture')][ValidateSet('roof','room','horde')][string]$Scene='roof',
+    [Parameter(ParameterSetName='Capture')][string]$Stage='build/windows/x64/release/game',
+    [ValidateRange(320,16384)][int]$Width=2560, [ValidateRange(240,16384)][int]$Height=1440,
+    [ValidateRange(1,600)][int]$Warmup=30, [ValidateRange(3,600)][int]$Seconds=60,
+    [string]$ExtraArgs='', [string]$PresentMon=$env:PRESENTMON_EXE,
+    [Parameter(ParameterSetName='Capture')][switch]$PrepareOnly,
+    [Parameter(ParameterSetName='Capture')][switch]$AllowBackgroundDiagnostic,
+    [Parameter(ParameterSetName='Capture')][switch]$VProf,
+    [Parameter(Mandatory,ParameterSetName='Compare')][string]$Baseline,
+    [Parameter(Mandatory,ParameterSetName='Compare')][string]$Candidate,
+    [Parameter(Mandatory,ParameterSetName='Summary')][string]$Summarize,
+    [Parameter(Mandatory,ParameterSetName='Summary')][int]$ProcessId,
+    [long]$BeginQpc=0, [long]$EndQpc=[long]::MaxValue,
+    [string]$OutputDir
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$root = Split-Path $PSScriptRoot
+$frequency = [Diagnostics.Stopwatch]::Frequency
+function Write-JsonFile($Value, $Path) { ConvertTo-Json -InputObject $Value -Depth 7 | Set-Content -LiteralPath $Path -Encoding utf8 }
+function Get-TraceLoss([string]$Messages) {
+    $lost = 0L
+    foreach ($m in [regex]::Matches($Messages,'(?i)([\d,]+)\s+(?:ETW\s+)?(?:events?|buffers?)\s+(?:were |was )?lost')) {
+        $lost += [long]$m.Groups[1].Value.Replace(',','')
+    }
+    return $lost
+}
+function Get-GameDiagnostics($Console, $Memory, $Markers, $Directory) {
+    $detail = [ordered]@{ VProfRequested=[bool]$VProf; GpuRequested=($ExtraArgs -match '(?:^|\s)-dx11gputime(?:\s|$)') }
+    if ($VProf) {
+        $report = [regex]::Match($Console,'(?s)BEGIN VPROF REPORT.*?END VPROF REPORT')
+        if ($report.Success) { $report.Value | Set-Content -LiteralPath "$Directory/vprof.txt" }
+        if (!$Console.Contains('VProf enabled.') -or !$Console.Contains('VProf reset.') -or !$Console.Contains('VProf disabled.')) {
+            $detail.VProfFailure = 'Missing VProf enable, reset or disable acknowledgement'
+        } elseif (!$report.Success -or $report.Value.Contains('No samples')) {
+            $detail.VProfFailure = 'VProf did not produce a complete report with samples'
+        }
+    }
+    $samples = @($Memory | Where-Object { $_.Qpc -ge $Markers.BEGIN -and $_.Qpc -lt $Markers.END })
+    if ($samples.Count) {
+        $detail.PeakWorkingSetMiB = ($samples | Measure-Object WorkingSetMiB -Maximum).Maximum
+        $detail.PeakPrivateMiB = ($samples | Measure-Object PrivateMiB -Maximum).Maximum
+    }
+    $previous = 0L
+    $blocks = @(foreach ($record in [regex]::Matches($Console,'PERF_GPU qpc=[^\r\n]+')) {
+        $values = [ordered]@{}
+        foreach ($field in [regex]::Matches($record.Value,'(\w+)=([.\d]+)')) {
+            $values[$field.Groups[1].Value] = [double]$field.Groups[2].Value
+        }
+        # The first block ending inside the window can include warmup frames.
+        $values.InWindow = $previous -ge $Markers.BEGIN -and $values.qpc -lt $Markers.END
+        $previous = [long]$values.qpc
+        [pscustomobject]$values
+    })
+    if ($blocks.Count) { $blocks | Export-Csv -LiteralPath "$Directory/gpu.csv" }
+    $full = @($blocks | Where-Object InWindow)
+    if ($full.Count) {
+        $detail.GpuSamples = ($full | Measure-Object samples -Sum).Sum
+        foreach ($key in 'frame_ms','scene_ms','shadow_ms','post_ms','other_ms') {
+            $sum = 0.0
+            foreach ($block in $full) { $sum += $block.$key * $block.samples }
+            $detail[$key] = [math]::Round($sum / $detail.GpuSamples, 5)
+        }
+    } elseif ($detail.GpuRequested) { $detail.GpuFailure = 'No complete GPU timing blocks in sample window' }
+    # The shutdown summary can be emitted after the engine closes console.log.
+    $shutdown = [IO.File]::ReadAllText("$Directory/game.log")
+    if (($Console + "`n" + $shutdown) -match 'PERF_GPU_END valid=(\d+) busy=(\d+) invalid=(\d+) skipped=(\d+)') {
+        $detail.GpuRunTotals = [ordered]@{ Valid=[long]$Matches[1]; Busy=[long]$Matches[2]; Invalid=[long]$Matches[3]; Skipped=[long]$Matches[4] }
+    }
+    $submissions = @(foreach ($record in [regex]::Matches($Console,'PERF_SUBMIT [^\r\n]+')) {
+        $row = [ordered]@{}
+        foreach ($field in [regex]::Matches($record.Value,'(\w+)=(\d+)')) {
+            $row[$field.Groups[1].Value] = [long]$field.Groups[2].Value
+        }
+        [pscustomobject]$row
+    })
+    if ($submissions.Count) { $submissions | Export-Csv -LiteralPath "$Directory/submissions.csv" }
+    $lastBlock = 0L
+    $cpu = @(foreach ($record in [regex]::Matches($Console,'PERF_CPU(?:_SLOW)? frame=[^\r\n]+')) {
+        $row = [ordered]@{ Slow=$record.Value.StartsWith('PERF_CPU_SLOW') }
+        foreach ($field in [regex]::Matches($record.Value,'(\w+)=([.\d]+)')) {
+            $row[$field.Groups[1].Value] = [double]$field.Groups[2].Value
+        }
+        $row.InWindow = $row.qpc -lt $Markers.END -and $(if ($row.Slow) { $row.qpc -ge $Markers.BEGIN } else { $lastBlock -ge $Markers.BEGIN })
+        if (!$row.Slow) { $lastBlock = [long]$row.qpc }
+        [pscustomobject]$row
+    })
+    if ($cpu.Count) {
+        $cpu | Where-Object Slow | Export-Csv -LiteralPath "$Directory/cpu-slow.csv"
+        $cpu | Where-Object { !$_.Slow } | Export-Csv -LiteralPath "$Directory/cpu.csv"
+        $fullCpu = @($cpu | Where-Object { $_.InWindow -and !$_.Slow })
+        if ($fullCpu.Count) {
+            $detail.CpuSamples = ($fullCpu | Measure-Object samples -Sum).Sum
+            foreach ($key in 'client_ms','server_ms','render_ms','join_ms','cldll_ms','sound_ms','input_ms') {
+                $detail[$key] = [math]::Round(($fullCpu | Measure-Object $key -Average).Average, 5)
+            }
+        }
+    }
+    Write-JsonFile $detail "$Directory/diagnostics.json"
+    return $detail
+}
+function Add-FrameContext($Result, $Segment, $Directory) {
+    # A periodic engine marker supplies context only. Its frame number does
+    # not necessarily identify the submitted image or its simulation tick.
+    $records = @([regex]::Matches($Segment,'PERF_FRAME [^\r\n]+') | ForEach-Object {
+        $fields = @{}
+        foreach ($match in [regex]::Matches($_.Value,'(\w+)=([^\s]+)')) {
+            $fields[$match.Groups[1].Value] = $match.Groups[2].Value
+        }
+        if ($fields.qpc -and $fields.frequency -and $fields.frame -and $fields.tick) {
+            [pscustomobject]@{ Frame=[long]$fields.frame; Tick=[long]$fields.tick; Qpc=[long]$fields.qpc
+                Frequency=[long]$fields.frequency; ThreadMode=$fields['thread_mode'] }
+        }
+    } | Sort-Object Qpc)
+    $Result.EngineFrameMarkers = $records.Count
+    if (!$records.Count) { return }
+    $records | Export-Csv -LiteralPath "$Directory/engine-frames.csv"
+    $Result.ThreadModes = @($records | Select-Object -ExpandProperty ThreadMode -Unique)
+    $cursor = -1
+    $contexts = @(foreach ($row in (Import-Csv -LiteralPath "$Directory/slow.csv" | Sort-Object { [long]$_.QPCTime })) {
+        $qpc = [long]$row.QPCTime
+        while ($cursor+1 -lt $records.Count -and $records[$cursor+1].Qpc -le $qpc) { ++$cursor }
+        $context = [ordered]@{ PresentQpc=$qpc; Ms=[double]$row.msBetweenPresents; MarkerQpc=$null; MarkerFrame=$null; MarkerTick=$null; MarkerAgeMs=$null }
+        if ($cursor -ge 0) {
+            $r = $records[$cursor]
+            $context.MarkerQpc = $r.Qpc; $context.MarkerFrame = $r.Frame; $context.MarkerTick = $r.Tick
+            $context.MarkerAgeMs = 1000.0 * ($qpc-$r.Qpc) / $r.Frequency
+        }
+        if ($qpc -eq $Result.MaxQpc) { $Result.MaxFrameContext = $context }
+        [pscustomobject]$context
+    })
+    $contexts | Export-Csv -LiteralPath "$Directory/slow-context.csv"
+}
+function Get-PerfSummary($Path, [int]$Target, [long]$Start, [long]$End, $Directory) {
+    $rows = @(Import-Csv -LiteralPath $Path)
+    if (!$rows.Count) { throw 'Empty PresentMon CSV' }
+    foreach ($name in 'ProcessID','SwapChainAddress','msBetweenPresents','QPCTime','PresentMode','SyncInterval','Dropped') {
+        if ($name -notin $rows[0].PSObject.Properties.Name) { throw "Missing PresentMon v1 column $name" }
+    }
+    $chains = @($rows | Where-Object { [int]$_.ProcessID -eq $Target -and [long]$_.QPCTime -ge $Start -and [long]$_.QPCTime -lt $End } |
+        Group-Object SwapChainAddress | Sort-Object Count -Descending)
+    if (!$chains.Count -or !$chains[0].Name) { throw "No presents for PID $Target in sample window" }
+    if ($chains.Count -gt 1 -and $chains[1].Count -eq $chains[0].Count) { throw 'Ambiguous main swap chain' }
+    $main = $chains[0].Group
+    $times = [Collections.Generic.List[double]]::new()
+    $slow = [Collections.Generic.List[object]]::new()
+    $maxRow = $null; $sum = 0.0; $dropped = 0; $over16 = 0; $over33 = 0
+    # Only intervals with both endpoints in this window are comparable.
+    for ($i=1; $i -lt $main.Count; ++$i) {
+        $r = $main[$i]; $ms = [double]$r.msBetweenPresents
+        if (![double]::IsFinite($ms) -or $ms -le 0 -or [long]$r.QPCTime -le [long]$main[$i-1].QPCTime) { throw "Invalid frame at main-chain row $i" }
+        if ($ms -gt 16.67) { ++$over16; $slow.Add($r) }
+        if ($ms -gt 33.33) { ++$over33 }
+        if ([int]$r.Dropped) { ++$dropped }
+        if (!$maxRow -or $ms -gt [double]$maxRow.msBetweenPresents) { $maxRow = $r }
+        $times.Add($ms); $sum += $ms
+    }
+    $n = $times.Count
+    if (!$n) { throw 'No complete intervals on the main swap chain' }
+    $times.Sort()
+    $low1 = [int][math]::Ceiling($n / 100.0); $low01 = [int][math]::Ceiling($n / 1000.0)
+    function Get-LowFps([int]$Count) {
+        $total = 0.0
+        for ($j=$n-$Count; $j -lt $n; ++$j) { $total += $times[$j] }
+        [math]::Round(1000.0 * $Count / $total, 3)
+    }
+    if (!$slow.Contains($maxRow)) { $slow.Add($maxRow) }
+    $slow | Export-Csv -LiteralPath "$Directory/slow.csv"
+    $main | Export-Csv -LiteralPath "$Directory/main-chain.csv"
+    [ordered]@{
+        ProcessId=$Target; Chain=$chains[0].Name; Chains=@($chains | Select-Object Name,Count)
+        Modes=@($main | Group-Object PresentMode,SyncInterval | Select-Object Name,Count)
+        SyncIntervals=@($main | Select-Object -ExpandProperty SyncInterval -Unique)
+        Samples=$n; Dropped=$dropped; DurationSeconds=$sum/1000.0; FirstQpc=[long]$main[0].QPCTime; LastQpc=[long]$main[-1].QPCTime
+        AverageFps=[math]::Round(1000.0*$n/$sum,3); Low1Fps=Get-LowFps $low1; Low01Fps=Get-LowFps $low01
+        Low1Count=$low1; Low01Count=$low01; P50ms=$times[[math]::Ceiling($n*0.5)-1]; P99ms=$times[[math]::Ceiling($n*0.99)-1]
+        P999ms=$times[[math]::Ceiling($n*0.999)-1]; MaxMs=$times[-1]; MaxQpc=[long]$maxRow.QPCTime
+        Over16ms=$over16; Over33ms=$over33; Over16PerMinute=60000.0*$over16/$sum; Over33PerMinute=60000.0*$over33/$sum
+    }
+}
+if (!$OutputDir) { $OutputDir = Join-Path $root "build/perf/$(Get-Date -Format yyyyMMdd-HHmmss-fff)-$Scene" }
+$out = (New-Item -Path $OutputDir -ItemType Directory -Force).FullName
+if ($PSCmdlet.ParameterSetName -eq 'Compare') {
+    $runs = @(foreach ($dir in $Baseline,$Candidate) {
+        $run = Get-Content -Raw -LiteralPath "$dir/run.json" | ConvertFrom-Json -AsHashtable
+        $summary = Get-Content -Raw -LiteralPath "$dir/summary.json" | ConvertFrom-Json -AsHashtable
+        if (!$run.Valid -or !$summary.Valid -or $run.VProf -or $run.BackgroundDiagnostic) { throw "Invalid or diagnostic run: $dir" }
+        [pscustomobject]@{ Run=$run; Data=$summary }
+    })
+    $a,$b = $runs
+    if ($a.Run.Scene -ne $b.Run.Scene -or $a.Run.Seconds -ne $b.Run.Seconds -or $a.Run.Warmup -ne $b.Run.Warmup -or
+        $a.Data.SwapChain -ne $b.Data.SwapChain -or ($a.Data.ThreadModes -join ',') -ne ($b.Data.ThreadModes -join ',')) {
+        throw 'Mismatch in scene, duration, warmup, swap chain or material thread mode'
+    }
+    $metrics = @('AverageFps','Low1Fps','Low01Fps','P50ms','P99ms','P999ms','MaxMs','Over16PerMinute','Over33PerMinute')
+    foreach ($metric in 'PeakWorkingSetMiB','PeakPrivateMiB','frame_ms','scene_ms','shadow_ms','post_ms','other_ms') {
+        if ($a.Data['Diagnostics'] -and $b.Data['Diagnostics'] -and $a.Data.Diagnostics.Contains($metric) -and $b.Data.Diagnostics.Contains($metric)) {
+            $metrics += $metric
+            $a.Data[$metric] = $a.Data.Diagnostics[$metric]
+            $b.Data[$metric] = $b.Data.Diagnostics[$metric]
+        }
+    }
+    $comparison = foreach ($metric in $metrics) {
+        $before = $a.Data[$metric]; $after = $b.Data[$metric]
+        [pscustomobject]@{ Metric=$metric; Baseline=$before; Candidate=$after; Delta=$after-$before
+            Percent=if ($before) { [math]::Round(100*($after-$before)/$before,3) } else { $null } }
+    }
+    $comparison | Export-Csv -LiteralPath "$out/comparison.csv"
+    Write-JsonFile ([ordered]@{ Baseline=$Baseline; Candidate=$Candidate; Scene=$a.Run.Scene; Metrics=$comparison }) "$out/comparison.json"
+    return $comparison
+}
+if (!$Summarize -and (Test-Path -LiteralPath "$out/run.json")) { throw 'Select a fresh capture directory to preserve previous evidence' }
+if ($Summarize) {
+    $result = Get-PerfSummary $Summarize $ProcessId $BeginQpc $EndQpc $out
+    Write-JsonFile $result "$out/summary.json"
+    return [pscustomobject]$result
+}
+$stage = (Resolve-Path -LiteralPath $Stage).Path
+$exe = (Resolve-Path -LiteralPath "$stage/left4dead2.exe").Path
+$gameDir = "$stage/left4dead2"
+if (!(Test-Path -LiteralPath "$stage/bin/shaderapidx11.dll") -or !(Test-Path -LiteralPath "$gameDir/testscripts")) { throw 'Expected isolated DX11 stage' }
+if (!$PrepareOnly -and (Get-Process -Name left4dead2 -ErrorAction SilentlyContinue)) { throw 'Close the running game before sampling' }
+$map = if ($Scene -eq 'room') { 'c1m2_streets' } else { 'c1m1_hotel' }
+$position = if ($Scene -eq 'room') { '2270.051514 5111.726562 448.03125' } else { '518 5632 2912' }
+$angle = if ($Scene -eq 'room') { '3 0 0' } else { '9 -25 0' }
+$camera = "setpos_exact $position`nsetang_exact $angle"
+# The first campaign map keeps control of the camera during its opening shot.
+# Short diagnostic runs must still wait until the survivor owns the view.
+if ($map -eq 'c1m1_hotel' -and $Warmup -lt 20) {
+    Write-Host 'Allowing 20 seconds for the hotel introduction before positioning the camera.'
+    $Warmup = 20
+}
+$setup = "god 1`nnoclip`nTest_Wait 1`n$camera"
+$route = [Collections.Generic.List[string]]::new()
+for ($i=0; $i -lt $Seconds; $i+=5) {
+    $phase = [int](($i / 5) % 6)
+    $delay = [math]::Min(5,$Seconds-$i)
+    if ($Scene -eq 'horde') {
+        if (!$i) { $route.Add('director_force_panic_event') }
+        if ($i % 15 -eq 0) { $route.Add('z_spawn mob') }
+        $route.Add('script PerfLoad()')
+    } else {
+        if ($phase -eq 0) {
+            $route.Add($camera)
+            $route.Add("+forward`nTest_Wait 0.2`n-forward")
+            $delay -= 0.2
+        }
+        if ($phase -eq 1 -or $phase -eq 4) { $route.Add('impulse 100') }
+        if ($phase -eq 2) { $route.Add('setang_exact 8 45 0') }
+        if ($phase -eq 3) { $route.Add('setang_exact 4 -60 0') }
+        if ($phase -eq 5) { $route.Add($camera) }
+    }
+    $route.Add("Test_Wait $delay")
+}
+$id = [guid]::NewGuid().ToString('N').Substring(0,10)
+$session = "L4D2_$id"
+$template = Get-Content -Raw -LiteralPath "$root/tests/runtime/perf_route.txt"
+$vStart = if ($VProf) { "vprof_on`nTest_RunFrame`nTest_RunFrame`nvprof_reset`nTest_RunFrame`nTest_RunFrame" } else { '' }
+$vStop = if ($VProf) { "vprof_generate_report`nTest_RunFrame`nTest_RunFrame`nvprof_off`nTest_RunFrame`nTest_RunFrame" } else { '' }
+$template = $template.Replace('@VPROF_START@',$vStart).Replace('@VPROF_STOP@',$vStop)
+$template.Replace('@MAP@',$map).Replace('@WARMUP@',"$Warmup").Replace('@SETUP@',$setup).Replace('@CAMERA@',$camera).Replace('@ROUTE@',($route -join "`n")).Replace('echo PERF_',"echo $id PERF_") | Set-Content -Encoding ascii -LiteralPath "$out/perf.txt"
+Copy-Item -LiteralPath "$root/tests/runtime/perf_load.nut" -Destination $out
+if ($PrepareOnly) { return $out }
+if (!$PresentMon) { $PresentMon = "$root/build/tools/PresentMon.exe" }
+$PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path
+if ($ExtraArgs -match '(?i)(^|\s)-perfbackground(\s|$)') { throw 'Use -AllowBackgroundDiagnostic to mark background runs' }
+if ($ExtraArgs -match '(?i)(^|\s)[+-]vprof') { throw 'Use -VProf to mark diagnostic runs' }
+if (!('PerfForeground' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class PerfForeground {
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    public static uint Owner() {
+        uint process;
+        GetWindowThreadProcessId(GetForegroundWindow(), out process);
+        return process;
+    }
+}
+'@
+}
+$background = if ($AllowBackgroundDiagnostic) { '-perfbackground' } else { '' }
+$gameArgs = "-game left4dead2 -localbaseline -insecure -windowed -noborder -w $Width -h $Height -mat_vsync 0 -novid -nojoy -nobreakpad -testscript perf_$id.txt -condebug -conclearlog -perfmonitor $background +sv_lan 1 $ExtraArgs"
+$meta = [ordered]@{ Scene=$Scene; Map=$map; Stage=$stage; Command=$gameArgs; Warmup=$Warmup; Seconds=$Seconds; Frequency=$frequency; StartUtc=[datetime]::UtcNow; Commit=(git -C $root rev-parse HEAD); Tool=(Get-Item -LiteralPath $PresentMon).VersionInfo.FileVersion }
+if (!$meta.Tool) { $meta.Tool = [string](& $PresentMon --help 2>&1 | Select-Object -First 1) }
+if (Test-Path -LiteralPath "$gameDir/steam.inf") { Copy-Item -LiteralPath "$gameDir/steam.inf" -Destination $out }
+git -C $root status --short | Set-Content "$out/worktree.txt"
+Get-FileHash -LiteralPath $exe,"$stage/bin/engine.dll","$stage/bin/shaderapidx11.dll",$PresentMon | Export-Csv "$out/hashes.csv"
+$log = "$gameDir/console.log"; $cfg = "$gameDir/cfg/config.cfg"; $scriptPath = "$gameDir/testscripts/perf_$id.txt"
+$nut = "$gameDir/scripts/vscripts/perf_load.nut"
+if (Test-Path -LiteralPath $cfg) { Copy-Item -LiteralPath $cfg -Destination "$out/config-before.cfg" }
+if (Test-Path -LiteralPath $nut) { Copy-Item -LiteralPath $nut -Destination "$out/previous.nut" }
+$game = $null; $pm = $null; $markers = [ordered]@{}
+$focus = [Collections.Generic.List[object]]::new()
+$memory = [Collections.Generic.List[object]]::new()
+$nextMemory = 0L
+$nextPoll = 0L
+$reader = $null; $tail = ''
+$meta.BackgroundDiagnostic = [bool]$AllowBackgroundDiagnostic
+$meta.VProf = [bool]$VProf
+$meta.Valid = $false
+try {
+    # -conclearlog can target the update search path instead of this log.
+    if (Test-Path -LiteralPath $log) { Move-Item -LiteralPath $log -Destination "$out/console-before.log" }
+    Copy-Item -LiteralPath "$out/perf.txt" -Destination $scriptPath
+    Copy-Item -LiteralPath "$out/perf_load.nut" -Destination $nut -Force
+    Write-Host "Evidence: $out"
+    $game = Start-Process -FilePath $exe -WorkingDirectory $stage -ArgumentList $gameArgs -PassThru -RedirectStandardOutput "$out/game.log" -RedirectStandardError "$out/game.err"
+    if ($game.Path -ne $exe) { throw 'Unexpected game executable' }
+    $meta.ProcessId = $game.Id
+    # The CLI cannot always receive process-exit events without elevation.
+    # Start two seconds before the sample, then allow the trace to drain.
+    $pmArgs = "--process_id $($game.Id) --session_name $session --qpc_time --v1_metrics --no_console_stats --timed $($Seconds+5) --terminate_after_timed --output_file `"$out/frames.csv`""
+    $meta.PresentMonArgs = $pmArgs
+    $deadline = [datetime]::UtcNow.AddSeconds($Warmup+$Seconds+150)
+    while (!$game.WaitForExit(35)) {
+        if ([datetime]::UtcNow -gt $deadline) { throw 'Game timed out' }
+        if ($pm -and $pm.HasExited -and !$markers.Contains('END')) { throw "PresentMon exited early ($($pm.ExitCode)), see pm.err" }
+        $now = [Diagnostics.Stopwatch]::GetTimestamp()
+        if ($now -ge $nextMemory) {
+            $nextMemory = $now + $frequency
+            $game.Refresh()
+            if (!$game.HasExited) {
+                $memory.Add([pscustomobject]@{ Qpc=$now; WorkingSetMiB=$game.WorkingSet64 / 1MB; PrivateMiB=$game.PrivateMemorySize64 / 1MB })
+            }
+        }
+        if ($now -ge $nextPoll) {
+            $nextPoll = $now + [long]($frequency / 5)
+            if (!$AllowBackgroundDiagnostic -and !$meta.Contains('ActivationAttempt') -and !$markers.Contains('BEGIN')) {
+                $game.Refresh()
+                if ($game.MainWindowHandle -ne [IntPtr]::Zero) {
+                    $meta.ActivationAttempt = [PerfForeground]::SetForegroundWindow($game.MainWindowHandle)
+                }
+            }
+            $owner = [PerfForeground]::Owner()
+            $focus.Add([pscustomobject]@{ Qpc=$now; OwnerPid=$owner; Foreground=($owner -eq $game.Id) })
+        }
+        if ($markers.Count -eq 3) { continue }
+        if (!$reader) {
+            if (!(Test-Path -LiteralPath $log)) { continue }
+            try {
+                $stream = [IO.File]::Open($log, 'Open', 'Read', [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+                $reader = [IO.StreamReader]::new($stream)
+            } catch [IO.IOException] { continue }
+        }
+        $tail += $reader.ReadToEnd()
+        foreach ($key in 'WARM','BEGIN','END') {
+            if (!$markers.Contains($key) -and $tail.Contains("$id PERF_$key")) {
+                $markers[$key] = [Diagnostics.Stopwatch]::GetTimestamp()
+                Write-Host "PERF_$key $($markers[$key])"
+                if ($key -eq 'WARM') {
+                    $pm = Start-Process -FilePath $PresentMon -ArgumentList $pmArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput "$out/pm.log" -RedirectStandardError "$out/pm.err"
+                }
+            }
+        }
+        if ($tail.Length -gt 128) { $tail = $tail.Substring($tail.Length-128) }
+    }
+    $meta.GameExit = $game.ExitCode
+    $console = [IO.File]::ReadAllText($log)
+    if ($markers.Contains('BEGIN') -and $markers.Contains('END')) {
+        $meta.Diagnostics = Get-GameDiagnostics $console $memory $markers $out
+    }
+    if (!$pm) { throw 'Game exited before the warmup checkpoint' }
+    if (!$pm.WaitForExit(12000)) { throw 'PresentMon did not finish after game exit' }
+    $pm.WaitForExit() # Flush asynchronous stdout and stderr redirection.
+    $meta.PresentMonExit = $pm.ExitCode
+    if ($meta.GameExit -ne 0 -or $meta.PresentMonExit -ne 0) { throw 'Abnormal game or PresentMon exit' }
+    $meta.LostEvents = Get-TraceLoss ([IO.File]::ReadAllText("$out/pm.err") + "`n" + [IO.File]::ReadAllText("$out/pm.log"))
+    $meta.HasCsv = (Test-Path -LiteralPath "$out/frames.csv" -PathType Leaf) -and (Get-Item -LiteralPath "$out/frames.csv").Length -gt 0
+    if ($meta.LostEvents -or !$meta.HasCsv) {
+        throw "Incomplete PresentMon trace. Lost ETW events/buffers=$($meta.LostEvents), nonempty CSV=$($meta.HasCsv). See pm.err."
+    }
+    if (!$console.Contains("PERF_READY $map") -or $markers.Count -ne 3) { throw 'Missing map or timing checkpoint' }
+    $span = ($markers.END - $markers.BEGIN) / $frequency
+    if ([math]::Abs($span-$Seconds) -gt 1.0) { throw "Unexpected sample length $span s" }
+    $result = Get-PerfSummary "$out/frames.csv" $game.Id $markers.BEGIN $markers.END $out
+    $observations = @($focus | Where-Object { $_.Qpc -ge $markers.BEGIN -and $_.Qpc -lt $markers.END })
+    $segment = $console.Substring($console.IndexOf("$id PERF_BEGIN")).Split("$id PERF_END")[0]
+    $result.FocusPolls = $observations.Count
+    $result.LostFocusPolls = @($observations | Where-Object { !$_.Foreground }).Count
+    $engineFocus = [regex]::Matches($segment, 'PERF_FOCUS [^\r\n]+')
+    $result.EngineFocusSamples = $engineFocus.Count
+    $result.EngineFocusLosses = @($engineFocus | Where-Object { $_.Value -match '\b(?:active=0|foreground=0|minimized=1|waits=[1-9])' }).Count
+    $result.BackgroundEnabled = @($engineFocus | Where-Object { $_.Value -match '\bbackground=1\b' }).Count
+    $result.FpsLimit300 = @($engineFocus | Where-Object { $_.Value -match '\bfps_max=300(?:\.0+)?(?:\s|$)' }).Count
+    $result.BackgroundDiagnostic = [bool]$AllowBackgroundDiagnostic
+    $result.VProf = [bool]$VProf
+    $result.Diagnostics = $meta.Diagnostics
+    $result.Valid = $false
+    $poses = [regex]::Matches($console, '(?m)^setpos ([-.\d]+) ([-.\d]+) ([-.\d]+);setang ([-.\d]+) ([-.\d]+) ([-.\d]+)')
+    $result.Poses = @($poses | ForEach-Object { $_.Value })
+    $expected = [double[]](($position + ' ' + $angle) -split ' ')
+    $expected[2] += 62 # getpos returns the eye, setpos_exact takes the player origin.
+    $result.CameraAligned = $poses.Count -ge 2
+    if ($poses.Count) {
+        for ($j=0; $j -lt 6; ++$j) {
+            if ([math]::Abs([double]$poses[0].Groups[$j+1].Value - $expected[$j]) -gt 1) { $result.CameraAligned = $false }
+        }
+    }
+    $result.SwapChain = [regex]::Match([IO.File]::ReadAllText("$out/game.log"), 'swap chain \d+x\d+, vsync \d').Value
+    Add-FrameContext $result $segment $out
+    Write-JsonFile $result "$out/summary.json"
+    if ([math]::Abs($result.DurationSeconds-$span) -gt 0.5) { throw 'Main swap chain does not cover the sample' }
+    if ($AllowBackgroundDiagnostic -and (!$engineFocus.Count -or $result.BackgroundEnabled -ne $engineFocus.Count)) {
+        throw 'Background diagnostics unavailable. Rebuild engine.dll with Xmake --perf_background=y and restage the client.'
+    }
+    if (!$engineFocus.Count) { throw 'No PERF_FOCUS samples. Rebuild and restage engine.dll with -perfmonitor support.' }
+    if ($result.FpsLimit300 -ne $engineFocus.Count) { throw 'Engine did not confirm fps_max=300 throughout the sample' }
+    if (!$AllowBackgroundDiagnostic -and $result.BackgroundEnabled) { throw 'Background mode unexpectedly active in a foreground run' }
+    if (!$AllowBackgroundDiagnostic -and ($result.SyncIntervals.Count -ne 1 -or $result.SyncIntervals[0] -ne '0')) {
+        throw 'Expected SyncInterval=0 on every main-chain Present'
+    }
+    if ($result.SwapChain -ne "swap chain ${Width}x${Height}, vsync 0") { throw 'Unexpected DX11 swap chain resolution or sync mode' }
+    if (!$result.CameraAligned) { throw 'Starting view differs from the reference camera. Inspect getpos and increase -Warmup.' }
+    if ($Scene -eq 'horde') {
+        $loads = @([regex]::Matches($console,'PERF_LOAD frame=(\d+) playerTick=(\d+) time=([\d.]+) alive=(\d+) entities=(\d+) survivors=(\d+)') | ForEach-Object {
+            [pscustomobject]@{ Frame=[int]$_.Groups[1].Value; PlayerTick=[int]$_.Groups[2].Value; ServerSeconds=[double]$_.Groups[3].Value; Alive=[int]$_.Groups[4].Value; Entities=[int]$_.Groups[5].Value; Survivors=[int]$_.Groups[6].Value }
+        })
+        $loads | Export-Csv "$out/load.csv"
+        if ($loads.Count -lt [math]::Ceiling($Seconds/5.0) -or ($loads | Measure-Object Alive -Maximum).Maximum -lt 10) { throw 'Missing or insufficient live horde load' }
+        $result.HordeAlive = $loads | Measure-Object Alive -Minimum -Maximum -Average | Select-Object Minimum,Maximum,Average
+    }
+    $focused = $observations.Count -gt 0 -and !$result.LostFocusPolls -and !$result.EngineFocusLosses
+    $meta.Valid = $result.Valid = $focused -and !$AllowBackgroundDiagnostic -and !$VProf -and !$meta.Diagnostics.Contains('GpuFailure')
+    Write-JsonFile $result "$out/summary.json"
+    if (!$focused -and !$AllowBackgroundDiagnostic) { throw 'Focus lost during sampling. Raw capture retained, invalid for comparison.' }
+    if ($meta.Diagnostics.Contains('VProfFailure')) { throw $meta.Diagnostics.VProfFailure }
+    if ($meta.Diagnostics.Contains('GpuFailure')) { throw $meta.Diagnostics.GpuFailure }
+    [pscustomobject]$result
+} catch {
+    $meta.Failure = $_.Exception.Message
+    throw
+} finally {
+    if ($reader) { $reader.Dispose() }
+    if ($pm -and (!$pm.HasExited -or $meta.Contains('Failure'))) {
+        # Never touch the default PresentMon session or another profiler.
+        # Stop the unique logger before killing its consumer so ETW can drain.
+        & logman.exe query $session -ets *> "$out/session-query.log"
+        if ($LASTEXITCODE -eq 0) {
+            & logman.exe stop $session -ets *> "$out/session-stop.log"
+            $meta.TraceStopExit = $LASTEXITCODE
+            if ($LASTEXITCODE) { Write-Warning "Failed to stop ETW session $session. See session-stop.log" }
+            if (!$pm.HasExited) { $null = $pm.WaitForExit(3000) }
+        }
+    }
+    foreach ($p in $game,$pm) { if ($p -and !$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
+    $meta.Markers = $markers; $meta.EndUtc = [datetime]::UtcNow
+    $focus | Export-Csv -LiteralPath "$out/focus.csv"
+    $memory | Export-Csv -LiteralPath "$out/memory.csv"
+    Write-JsonFile $meta "$out/run.json"
+    if (Test-Path -LiteralPath $log) { Copy-Item -LiteralPath $log -Destination "$out/console.log" }
+    if (Test-Path -LiteralPath $cfg) { Copy-Item -LiteralPath $cfg -Destination "$out/config-after.cfg" }
+    if (Test-Path -LiteralPath "$out/config-before.cfg") { Copy-Item -LiteralPath "$out/config-before.cfg" -Destination $cfg -Force }
+    if (Test-Path -LiteralPath "$out/previous.nut") { Copy-Item -LiteralPath "$out/previous.nut" -Destination $nut -Force }
+    elseif (Test-Path -LiteralPath $nut) { Remove-Item -LiteralPath $nut }
+    if (Test-Path -LiteralPath $scriptPath) { Remove-Item -LiteralPath $scriptPath }
+}

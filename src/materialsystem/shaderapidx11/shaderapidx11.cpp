@@ -3,11 +3,16 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "dx11_backend.h"
+#include "dx11_order.h"
+#include "dx11_timing.h"
 #include "dx11_unlit.h"
+#include "dx11_post.h"
 #include "dx11_mesh.h"
 #include "dx11_world.h"
 #include "dx11_model.h"
 #include "texture_group_names.h"
+#include "mathlib/vector4d.h"
+#include "../../common/infectedwoundrenderdata.h"
 #include "dx11_texture.h"
 #include "mathlib/vmatrix.h"
 #include "materialsystem/imaterialvar.h"
@@ -28,9 +33,75 @@ CUtlVector<ShaderModeChangeCallbackFunc_t> s_modeCallbacks;
 ShaderViewport_t s_viewport;
 int s_width, s_height;
 #include "ui_state.inl"
+#include "environment.inl"
 #include "ui_texture.inl"
+ShaderAPITextureHandle_t s_lookupHandle = INVALID_SHADERAPI_TEXTURE_HANDLE;
+IMaterialVar *UIParameter( IMaterial *material, const char *name );
+const DX11::Texture *UITextureParameter( IMaterial *material, IMaterialVar *base, const char *frameName );
 bool UIProcessPost( IMaterial *material )
 {
+    auto value = [material]( const char *name, float fallback = 0.f ) {
+        bool found = false;
+        auto *v = material->FindVar( name, &found, false );
+        return found && v->IsDefined() ? v->GetFloatValue() : fallback;
+    };
+    const char *name = material->GetName();
+    if ( !V_strnicmp( name, "dev/glow_", 9 ) || !V_stricmp( name, "dev/halo_add_to_screen" ) )
+    {
+        using Pass = DX11::GlowPass;
+        Pass pass;
+        if ( !V_stricmp( name, "dev/glow_downsample" ) ) pass = Pass::Downsample;
+        else if ( !V_stricmp( name, "dev/glow_blur_x" ) ) pass = Pass::Horizontal;
+        else if ( !V_stricmp( name, "dev/glow_blur_y" ) ) pass = Pass::Vertical;
+        else if ( !V_stricmp( name, "dev/halo_add_to_screen" ) ) pass = Pass::Composite;
+        else return false;
+        const auto *source = UITextureParameter( material, UIParameter( material, "$basetexture" ), "$frame" );
+        const float scale = pass == Pass::Composite ? value( "$c0_x", 1 ) :
+                            pass == Pass::Vertical ? value( "$bloomamount", 1 ) : 1;
+        const float exponent = pass == Pass::Composite ? value( "$c0_y", 0.8f ) : value( "$bloomexp", 1 );
+        const bool ok = source && DX11::DrawGlow( *source, pass, scale, exponent );
+        static bool logged[4][2]{};
+        if ( !logged[int( pass )][ok] )
+        {
+            Msg( "DX11: glow pass %s submitted=%d\n", name, ok );
+            logged[int( pass )][ok] = true;
+        }
+        return true;
+    }
+    if ( !V_stricmp( material->GetName(), "dev/lumcompare" ) )
+    {
+        if ( DX11::IsMainTarget() && !CommandLine()->FindParm( "-dx11nopost" ) )
+        {
+            static ConVarRef width( "mat_exposure_center_region_x", true );
+            static ConVarRef height( "mat_exposure_center_region_y", true );
+            DX11::MeasureLuminance( value( "$c0_x" ), value( "$c0_y", 1.f ),
+                width.IsValid() ? width.GetFloat() : 0.9f, height.IsValid() ? height.GetFloat() : 0.85f );
+        }
+        return true;
+    }
+    if ( !V_stricmp( material->GetName(), "dev/blurfiltery_nohdr_clear" ) )
+    {
+        // Source draws Boomer particles into SmallFB0 immediately after this
+        // pass. DX11 computes its blurred luminance separately at resolve.
+        constexpr float neutral[4]{ 0.5f, 0.5f, 0, 0 };
+        if ( !DX11::IsMainTarget() )
+            DX11::Clear( true, false, false, neutral );
+        return true;
+    }
+    if ( !V_stricmp( material->GetShaderName(), "MotionBlur_dx9" ) )
+    {
+        if ( DX11::IsMainTarget() && !CommandLine()->FindParm( "-dx11nopost" ) )
+        {
+            auto *motion = UIParameter( material, "$motionblurinternal" );
+            auto *viewport = UIParameter( material, "$motionblurviewportinternal" );
+            static ConVarRef limit( "mat_motion_blur_percent_of_screen_max", true );
+            if ( motion && viewport && motion->GetType() == MATERIAL_VAR_TYPE_VECTOR &&
+                 viewport->GetType() == MATERIAL_VAR_TYPE_VECTOR )
+                DX11::SetMotionBlur( motion->GetVecValue(), viewport->GetVecValue(),
+                                     limit.IsValid() ? limit.GetFloat() * 0.01f : 0.04f );
+        }
+        return true;
+    }
     if ( V_stricmp( material->GetShaderName(), "Engine_Post_dx9" ) )
         return false;
     if ( !DX11::IsMainTarget() )
@@ -44,6 +115,72 @@ bool UIProcessPost( IMaterial *material )
     const float materialAmount = bloom ? ( found ? scale->GetFloatValue() : 1.f ) : 0.f;
     const float amount = clamp( CommandLine()->ParmValue( "-dx11bloom", materialAmount ), 0.f, 8.f );
     const bool effects = !CommandLine()->FindParm( "-dx11nopost" );
+    DX11::PostParams params{};
+    if ( effects && value( "$vomitenable" ) )
+    {
+        auto *buffer = UITextureParameter( material, UIParameter( material, "$basetexture" ), "$frame" );
+        if ( buffer && buffer->Target() )
+        {
+            params.vomit = buffer;
+            static bool reported = false;
+            if ( !reported ) { Msg( "DX11: Boomer overlay bound\n" ); reported = true; }
+            auto *first = UIParameter( material, "$vomitcolor1" );
+            auto *second = UIParameter( material, "$vomitcolor2" );
+            if ( first && first->GetType() == MATERIAL_VAR_TYPE_VECTOR ) first->GetVecValue( params.vomitColor1, 3 );
+            if ( second && second->GetType() == MATERIAL_VAR_TYPE_VECTOR ) second->GetVecValue( params.vomitColor2, 3 );
+            params.vomitColor1[3] = value( "$vomitrefractscale", 0.15f );
+        }
+    }
+    if ( effects && value( "$allowlocalcontrast", 1 ) && value( "$localcontrastenable" ) )
+    {
+        params.contrast[0] = value( "$localcontrastscale", 1 );
+        params.contrast[1] = value( "$localcontrastedgescale" );
+        params.contrast[2] = value( "$localcontrastvignettestart", 0.7f );
+        params.contrast[3] = value( "$localcontrastvignetteend", 1 );
+        if ( value( "$blurredvignetteenable" ) )
+            params.blurredVignette = value( "$blurredvignettescale" );
+    }
+    if ( effects && value( "$allowvignette", 1 ) && value( "$vignetteenable" ) )
+    {
+        params.vignette = UITextureParameter( material, UIParameter( material, "$internal_vignettetexture" ), "$frame" );
+        params.topVignette = value( "$topvignettescale", 1 );
+    }
+    if ( effects && value( "$allownoise", 1 ) && value( "$noiseenable" ) )
+    {
+        params.noise = UITextureParameter( material, UIParameter( material, "$noisetexture" ), "$frame" );
+        params.grain = value( "$noisescale", 1 );
+        static ConVarRef grain( "mat_grain_scale_override", true );
+        if ( grain.IsValid() && grain.GetFloat() != -1 )
+            params.grain *= grain.GetFloat();
+    }
+    const int mode = static_cast<int>( value( "$fade" ) );
+    auto *fade = material->FindVar( "$fadecolor", &found, false );
+    if ( mode && found && fade->GetType() == MATERIAL_VAR_TYPE_VECTOR )
+        fade->GetVecValue( params.fade, 4 );
+    params.modulate = mode == 2;
+    params.fadeBlack = value( "$fadetoblackscale" );
+    const bool desaturate = value( "$desaturateenable" ) != 0;
+    if ( desaturate )
+        params.desaturation = value( "$desaturation" );
+    ShaderColorCorrectionInfo_t info{};
+    if ( effects && !desaturate && g_pShaderUtil )
+        g_pShaderUtil->GetCurrentColorCorrection( &info );
+    if ( info.m_bIsEnabled )
+    {
+        for ( int i = 0; i < MIN( info.m_nLookupCount, 4 ); ++i )
+        {
+            s_lookupHandle = INVALID_SHADERAPI_TEXTURE_HANDLE;
+            g_pShaderUtil->BindStandardTexture( SHADER_SAMPLER7,
+                static_cast<StandardTextureId_t>( TEXTURE_COLOR_CORRECTION_VOLUME_0 + i ) );
+            const auto *record = UIRecord( s_lookupHandle );
+            if ( record && record->correction.slices == ~0u )
+            {
+                params.lookups[i] = record->correction.view;
+                params.weights[i] = info.m_pLookupWeights[i];
+            }
+        }
+    }
+    DX11::SetPostParams( params );
     if ( !DX11::FinishScene( effects, amount ) )
         Error( "DX11: scene resolve failed.\n" );
     static bool reported = false;
@@ -138,6 +275,9 @@ public:
 
     void Shutdown() override
     {
+        s_fog = {};
+        ApplyStencil( {} );
+        s_lightmap = s_localEnvCube = s_lookupHandle = INVALID_SHADERAPI_TEXTURE_HANDLE;
         UIReleaseTextures();
         UIReleaseMeshResources();
         DX11::Shutdown();
@@ -225,11 +365,15 @@ public:
         const auto &mode = info.m_DisplayMode;
         if ( DX11::Ready() )
         {
+            s_fog = {};
+            ApplyStencil( {} );
+            s_lightmap = s_localEnvCube = s_lookupHandle = INVALID_SHADERAPI_TEXTURE_HANDLE;
             UIReleaseTextures();
             UIReleaseMeshResources();
         }
         const bool explicitAdapter = CommandLine()->FindParm( "-adapter" ) || adapter != 0;
-        if ( !DX11::Init( window, explicitAdapter ? adapter : -1, mode.m_nWidth, mode.m_nHeight, info.m_bWaitForVSync ) )
+        const bool vsync = CommandLine()->ParmValue( "-mat_vsync", int( info.m_bWaitForVSync ) ) != 0;
+        if ( !DX11::Init( window, explicitAdapter ? adapter : -1, mode.m_nWidth, mode.m_nHeight, vsync ) )
             return nullptr;
         s_adapter = DX11::CurrentAdapter();
         UpdateSurfaceSize();
@@ -277,8 +421,11 @@ CShaderDeviceMgrDX11 s_manager;
 class CShaderAPIDX11 final : public CShaderAPIEmpty
 {
 public:
+    void SetPIXMarker( uint32 color, const char *name ) override { DX11::OrderMarker( color, name ); }
 #include "ui_state_api.inl"
 #include "scene_api.inl"
+#include "environment_api.inl"
+#include "post_api.inl"
 #include "ui_texture_api.inl"
 
     IMesh *GetDynamicMesh( IMaterial *material, int, bool, IMesh *vertices, IMesh *indices ) override
@@ -293,10 +440,17 @@ public:
     }
 
     void Bind( IMaterial *material ) override { UIBindMaterial( material ); }
+    void SetStandardTextureHandle( StandardTextureId_t id, ShaderAPITextureHandle_t handle ) override
+    {
+        if ( id == TEXTURE_LOCAL_ENV_CUBEMAP )
+            s_localEnvCube = handle;
+    }
     void BindTexture( Sampler_t sampler, ShaderAPITextureHandle_t handle ) override
     {
         if ( sampler == SHADER_SAMPLER1 )
             s_lightmap = handle;
+        else if ( sampler == SHADER_SAMPLER7 )
+            s_lookupHandle = handle;
     }
     void SetNumBoneWeights( int weights ) override { s_boneWeights = weights; }
     int GetCurrentNumBones() const override { return s_boneWeights; }
@@ -323,6 +477,9 @@ public:
         DX11::BindTarget( target ? &target->texture : nullptr, z ? &z->texture : nullptr,
                           depth != SHADER_RENDERTARGET_NONE );
         s_target = color;
+        s_projectorDepthPass = z && z->format == IMAGE_FORMAT_NV_INTZ;
+        DX11::GpuStage( s_projectorDepthPass ? DX11::Stage::Shadow :
+                        DX11::IsMainTarget() ? DX11::Stage::Scene : DX11::Stage::Other );
     }
 
     HDRType_t GetHardwareHDRType() const override { return HDR_TYPE_INTEGER; }
@@ -342,16 +499,35 @@ public:
     void ReadPixels( Rect_t *src, Rect_t *dst, unsigned char *data, ImageFormat format, int stride ) override
     {
         const int w = DX11::Width(), h = DX11::Height();
-        if ( !data || !src || !dst || src->x < 0 || src->y < 0 || src->width <= 0 || src->height <= 0 ||
-             src->x > w - src->width || src->y > h - src->height || dst->width != src->width ||
-             dst->height != src->height || dst->x < 0 || dst->y < 0 )
-            return;
+        if ( !data || !src || !dst || w <= 0 || h <= 0 || src->x < 0 || src->y < 0 ||
+             src->width <= 0 || src->height <= 0 || dst->width != src->width || dst->height != src->height ||
+             dst->x < 0 || dst->y < 0 || stride <= 0 ) return;
+        const int bytes = ImageLoader::SizeInBytes( format );
+        if ( bytes <= 0 || dst->x > stride / bytes - dst->width ) return;
+        const bool oversized = src->x > w - src->width || src->y > h - src->height;
+        // Engine screenshots can retain the configured size after a window resize.
+        // Only resample origin-aligned full frame requests. Never clamp arbitrary subrects.
+        if ( oversized && ( src->x || src->y || dst->x || dst->y || src->width < w || src->height < h ||
+             src->width > 16384 || src->height > 16384 ) ) return;
         CUtlVector<unsigned char> pixels;
         pixels.SetCount( w * h * 4 );
-        if ( DX11::ReadBackBGRA( pixels.Base(), w * 4 ) )
-            ImageLoader::ConvertImageFormat( pixels.Base() + 4 * ( src->y * w + src->x ), IMAGE_FORMAT_BGRA8888,
-                data + dst->y * stride + dst->x * ImageLoader::SizeInBytes( format ), format,
-                src->width, src->height, w * 4, stride );
+        if ( !DX11::ReadBackBGRA( pixels.Base(), w * 4 ) ) return;
+        if ( oversized )
+        {
+            CUtlVector<unsigned char> row;
+            row.SetCount( dst->width * 4 );
+            for ( int y = 0; y < dst->height; ++y )
+            {
+                auto *input = pixels.Base() + ( y * h / dst->height ) * w * 4;
+                for ( int x = 0; x < dst->width; ++x )
+                    memcpy( row.Base() + 4*x, input + 4*( x * w / dst->width ), 4 );
+                ImageLoader::ConvertImageFormat( row.Base(), IMAGE_FORMAT_BGRA8888,
+                    data + size_t( y ) * stride, format, dst->width, 1, dst->width * 4, stride );
+            }
+            return;
+        }
+        ImageLoader::ConvertImageFormat( pixels.Base() + 4 * ( src->y * w + src->x ), IMAGE_FORMAT_BGRA8888,
+            data + size_t( dst->y ) * stride + dst->x * bytes, format, src->width, src->height, w * 4, stride );
     }
 
     bool SetMode( void *window, int adapter, const ShaderDeviceInfo_t &info ) override

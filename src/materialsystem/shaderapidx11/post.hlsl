@@ -3,6 +3,14 @@
 Texture2D<float4> source : register(t0);
 Texture2D<float> exposure : register(t1);
 Texture2D<float4> bloom : register(t2);
+Texture2D<float4> vomitMap : register(t5);
+Texture2D<float4> grainMap : register(t6);
+Texture2D<float4> vignetteMap : register(t7);
+SamplerState grainSampler : register(s6);
+Texture3D<float4> correction0 : register(t8);
+Texture3D<float4> correction1 : register(t9);
+Texture3D<float4> correction2 : register(t10);
+Texture3D<float4> correction3 : register(t11);
 SamplerState linearClamp : register(s0);
 
 cbuffer PostSettings : register(b0)
@@ -11,7 +19,13 @@ cbuffer PostSettings : register(b0)
     float deltaTime;
     float bloomScale;
     float exposureScale;
-    float3 padding;
+    float desaturation, fadeModulate, fadeBlack;
+    float4 lookupWeights, fadeColor;
+    float4 contrast;
+    float blurredVignette, topVignette, grain, noiseTime;
+    float4 motion, motionViewport;
+    float motionLimit, motionSamples;
+    float4 vomitColor1, vomitColor2;
 };
 
 struct PostVertex
@@ -45,6 +59,16 @@ float3 Downsample(float2 uv, float2 offset)
                  + source.SampleLevel(linearClamp, uv + float2(offset.x, -offset.y), 0).rgb);
 }
 
+// One histogram bucket is scheduled by the client each frame. The query
+// counts survivors of this test without writing the scene or depth.
+void PostLuminancePS(PostVertex v)
+{
+    clip(float2(deltaTime, bloomScale) - abs(v.uv * 2.0 - 1.0));
+    float3 color = saturate(source.Load(int3(v.position.xy, 0)).rgb * exposureScale);
+    float lum = dot(color, float3(0.2125, 0.7154, 0.0721));
+    clip(float2(lum - blurStep.x, blurStep.y - lum));
+}
+
 float PostReducePS(PostVertex v) : SV_Target
 {
     float3 rgb = Downsample(v.uv, 0.25 * float2(ddx(v.uv.x), ddy(v.uv.y)));
@@ -63,29 +87,60 @@ float PostExposurePS() : SV_Target
     return lerp(previous, target, 1.0 - exp(-deltaTime * rate));
 }
 
+float3 ToDisplay(float3 rgb)
+{
+    rgb = saturate(rgb);
+    return rgb <= 0.0031308 ? rgb * 12.92 : 1.055 * pow(rgb, 1.0 / 2.4) - 0.055;
+}
+
 float4 PostBloomPS(PostVertex v) : SV_Target
 {
     float3 rgb = Downsample(v.uv, 0.25 * float2(ddx(v.uv.x), ddy(v.uv.y)));
     rgb *= exposure.Load(int3(0, 0, 0)) * exposureScale;
     float luminance = dot(rgb, luminanceWeights);
-    return float4(rgb * saturate(1.0 - 0.8 / max(luminance, 0.001)), 0);
+    // TERROR needs the blurred display luminance even when bloom is disabled.
+    return float4(rgb * saturate(1.0 - 0.8 / max(luminance, 0.001)),
+                  dot(ToDisplay(rgb), float3(0.299, 0.587, 0.114)));
 }
 
 float4 PostBlurPS(PostVertex v) : SV_Target
 {
     // Nine-tap separable Gaussian, pairing neighboring taps with linear filtering.
-    float3 color = source.SampleLevel(linearClamp, v.uv, 0).rgb * 0.22702703;
-    color += 0.31621622 * (source.SampleLevel(linearClamp, v.uv + blurStep * 1.38461538, 0).rgb
-                         + source.SampleLevel(linearClamp, v.uv - blurStep * 1.38461538, 0).rgb);
-    color += 0.07027027 * (source.SampleLevel(linearClamp, v.uv + blurStep * 3.23076923, 0).rgb
-                         + source.SampleLevel(linearClamp, v.uv - blurStep * 3.23076923, 0).rgb);
-    return float4(color, 0);
+    float4 color = source.SampleLevel(linearClamp, v.uv, 0) * 0.22702703;
+    color += 0.31621622 * (source.SampleLevel(linearClamp, v.uv + blurStep * 1.38461538, 0)
+                         + source.SampleLevel(linearClamp, v.uv - blurStep * 1.38461538, 0));
+    color += 0.07027027 * (source.SampleLevel(linearClamp, v.uv + blurStep * 3.23076923, 0)
+                         + source.SampleLevel(linearClamp, v.uv - blurStep * 3.23076923, 0));
+    return color;
+}
+
+float3 MotionColor(float2 uv, float3 color)
+{
+    if (motionSamples < 1 || any(uv < motionViewport.xy) || any(uv > motionViewport.wz))
+        return color;
+    float2 radial = uv * 2 - 1;
+    float2 offset = motion.xy * float2(1, -1) - radial * dot(radial, radial) * abs(motion.z)
+                  + float2(radial.y, -radial.x) * motion.w;
+    offset *= min(1.0, motionLimit / max(length(offset), 1e-7));
+    offset = (clamp(uv + offset, motionViewport.xy, motionViewport.wz) - uv) / motionSamples;
+    [loop] for (int i = 1; i <= (int)motionSamples; ++i)
+        color += source.SampleLevel(linearClamp, uv + offset * i, 0).rgb;
+    return color / (motionSamples + 1);
 }
 
 float4 PostCompositePS(PostVertex v) : SV_Target
 {
-    float4 scene = source.Load(int3(v.position.xy, 0));
-    float3 rgb = max(scene.rgb, 0) * (exposure.Load(int3(0, 0, 0)) * exposureScale);
+    float2 uv = v.uv;
+    float vomit = 0;
+    if (vomitColor2.a > 0)
+    {
+        float3 mask = vomitMap.SampleLevel(linearClamp, uv, 0).rgb;
+        vomit = saturate(mask.b);
+        if (vomit > 0)
+            uv = saturate(uv + (mask.rg - 0.5) * vomitColor1.a);
+    }
+    float4 scene = vomit > 0 ? source.SampleLevel(linearClamp, uv, 0) : source.Load(int3(v.position.xy, 0));
+    float3 rgb = max(MotionColor(uv, scene.rgb), 0) * (exposure.Load(int3(0, 0, 0)) * exposureScale);
     if (bloomScale > 0)
         rgb += bloom.SampleLevel(linearClamp, v.uv, 0).rgb * bloomScale;
 
@@ -94,5 +149,57 @@ float4 PostCompositePS(PostVertex v) : SV_Target
     float peak = max(rgb.r, max(rgb.g, rgb.b));
     float excess = max(peak - 0.65, 0);
     float compressed = 0.65 + excess / (1.0 + excess / 0.35);
-    return float4(rgb * min(1.0, compressed / max(peak, 0.0001)), scene.a);
+    rgb *= min(1.0, compressed / max(peak, 0.0001));
+    // Source correction volumes store display-encoded values. Decode once
+    // after grading so the sRGB output view performs the only final encode.
+    bool localContrast = any(contrast.xy != 0) || blurredVignette != 0;
+    if (any(lookupWeights > 0) || fadeColor.a > 0 || desaturation > 0 || fadeBlack > 0 ||
+        localContrast || topVignette != 0 || grain > 0 || vomit > 0)
+    {
+        rgb = ToDisplay(rgb);
+        if (vomit > 0)
+        {
+            float3 tint = lerp(vomitColor1.rgb, vomitColor2.rgb, vomit);
+            rgb *= lerp(1.0.xxx, tint, vomit);
+            rgb = lerp(rgb, tint * bloom.SampleLevel(linearClamp, v.uv, 0).a, vomit);
+        }
+        if (localContrast)
+        {
+            float blurred = bloom.SampleLevel(linearClamp, v.uv, 0).a;
+            float radius = length(v.uv * 2 - 1);
+            float edge = smoothstep(contrast.z, max(contrast.z + 1e-5, contrast.w), radius);
+            float strength = lerp(contrast.x, contrast.y, edge);
+            float delta = dot(rgb, float3(0.299, 0.587, 0.114)) - blurred;
+            rgb += max(strength * delta, strength >= 0 ? 0.0 : -1.0);
+            rgb = lerp(rgb, blurred.xxx, edge * blurredVignette);
+        }
+        rgb = lerp(rgb, lerp(fadeColor.rgb, rgb * fadeColor.rgb, fadeModulate), saturate(fadeColor.a));
+        float3 coord = saturate(rgb) * (31.0 / 32.0) + 0.5 / 32.0;
+        if (desaturation > 0)
+            rgb = lerp(rgb, dot(rgb, float3(0.3, 0.59, 0.11)).xxx, saturate(desaturation));
+        else
+        {
+            rgb *= saturate(1.0 - dot(lookupWeights, 1.0.xxxx));
+            if (lookupWeights.x > 0) rgb += correction0.SampleLevel(linearClamp, coord, 0).rgb * lookupWeights.x;
+            if (lookupWeights.y > 0) rgb += correction1.SampleLevel(linearClamp, coord, 0).rgb * lookupWeights.y;
+            if (lookupWeights.z > 0) rgb += correction2.SampleLevel(linearClamp, coord, 0).rgb * lookupWeights.z;
+            if (lookupWeights.w > 0) rgb += correction3.SampleLevel(linearClamp, coord, 0).rgb * lookupWeights.w;
+        }
+        if (topVignette != 0)
+        {
+            float mask = vignetteMap.SampleLevel(linearClamp, v.uv * (31.0 / 32.0) + 0.5 / 32.0, 0).r;
+            rgb *= lerp(1, saturate(mask * 0.55 + 0.46), topVignette);
+        }
+        if (grain > 0)
+        {
+            float2 coordNoise = float2(grainMap.SampleLevel(grainSampler, v.uv * 10 + noiseTime, 0).g,
+                                      grainMap.SampleLevel(grainSampler, v.uv.yx * 20 - noiseTime, 0).g);
+            float noise = grainMap.SampleLevel(grainSampler, coordNoise, 0).g;
+            float dark = 1 - saturate(dot(rgb, luminanceWeights));
+            rgb += (noise * 0.3 - 0.15) * grain * (0.2 + 0.8 * pow(dark, 12));
+        }
+        rgb *= 1.0 - saturate(fadeBlack);
+        rgb = rgb <= 0.04045 ? rgb / 12.92 : pow(saturate((rgb + 0.055) / 1.055), 2.4);
+    }
+    return float4(rgb, scene.a);
 }

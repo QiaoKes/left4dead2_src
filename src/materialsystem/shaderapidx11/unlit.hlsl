@@ -1,3 +1,4 @@
+#include "fog.hlsli"
 cbuffer DrawConstants : register(b0)
 {
     row_major float4x4 modelViewProjection;
@@ -11,6 +12,12 @@ cbuffer DrawConstants : register(b0)
     float4 reflection;
     float2 projectionZ;
     uint linearNormal;
+    uint inverseFade;
+    float4 waterFog;
+    float waterFogStart, reflectBlend;
+    uint noFresnel, secondaryKind;
+    float waterLightScale;
+    float4 flow, flowScroll;
 };
 
 Texture2D baseTexture : register(t0);
@@ -20,26 +27,36 @@ SamplerState secondarySampler : register(s1);
 Texture2D sceneColor : register(t2);
 SamplerState sceneSampler : register(s2);
 Texture2D<float> sceneDepth : register(t3);
+Texture2D flowMap : register(t6);
+SamplerState flowSampler : register(s6);
+Texture2D flowNoise : register(t7);
+SamplerState noiseSampler : register(s7);
+Texture2D waterLightmap : register(t5);
+SamplerState waterLightSampler : register(s5);
+TextureCube waterCube : register(t4);
+SamplerState waterCubeSampler : register(s4);
 
 struct Interpolants
 {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
     float2 uv2 : TEXCOORD1;
+    float3 worldPosition : TEXCOORD2;
     float4 color : COLOR0;
 };
 
-Interpolants UnlitVS(float3 position : POSITION, float2 uv : TEXCOORD0, float4 color : COLOR0)
+Interpolants UnlitVS(float3 position : POSITION, float4 uv : TEXCOORD0, float4 color : COLOR0)
 {
     Interpolants output;
     output.position = mul(float4(position, 1.0), modelViewProjection);
-    float4 coord = float4(uv, 0, 1);
+    output.worldPosition = position;
+    float4 coord = float4(uv.xy, 0, 1);
     output.uv = float2(dot(baseU, coord), dot(baseV, coord));
-    output.uv2 = float2(dot(secondaryU, coord), dot(secondaryV, coord));
+    output.uv2 = effect == 6 ? uv.zw : float2(dot(secondaryU, coord), dot(secondaryV, coord));
     // VGUI supplies display-encoded Color4ub values. Decode before
     // interpolation and leave glyph coverage and vertex alpha linear.
     float3 rgb = color.rgb <= 0.04045 ? color.rgb / 12.92 : pow(saturate((color.rgb + 0.055) / 1.055), 2.4);
-    output.color = float4(rgb, color.a) * linearTint;
+    output.color = float4(effect == 9 ? color.rgb : rgb, color.a) * linearTint;
     return output;
 }
 
@@ -76,6 +93,8 @@ float3 SkyTexel(int2 coord, int2 last)
 
 float4 EffectPS(Interpolants input) : SV_Target
 {
+    if (effect == 10) // dev/black_cheap seals the underwater fog far plane.
+        return float4(SceneFog(0.0.xxx, input.worldPosition), 1);
     if (effect == 7) // Sky RGBScale must be decoded before bilinear filtering.
     {
         uint width, height;
@@ -97,7 +116,8 @@ float4 EffectPS(Interpolants input) : SV_Target
     else if (effect == 2 && featherDistance > 0) // SpriteCard
     {
         float depth = sceneDepth.Load(int3(input.position.xy, 0));
-        result.a *= saturate((EyeDistance(depth) - EyeDistance(input.position.z)) / featherDistance);
+        float fade = saturate((EyeDistance(depth) - EyeDistance(input.position.z)) / featherDistance);
+        result.a *= inverseFade ? 1 - fade : fade;
     }
     else if (effect == 3) // DecalModulate: 50% grey is neutral for MOD2X.
     {
@@ -115,15 +135,84 @@ float4 EffectPS(Interpolants input) : SV_Target
         sceneColor.GetDimensions(w, h);
         float2 screenUV = input.position.xy / float2(w, h);
         float2 normal = 2 * (linearNormal ? texel.rg : RawChannels(texel.rgb).rg) - 1;
-        float2 shift = normal * refractAmount * texel.a;
-        float3 background = sceneColor.Sample(sceneSampler, saturate(screenUV + shift)).rgb;
-        result = float4(background * input.color.rgb, input.color.a);
-        if (effect == 6 && reflection.a > 0)
+        // Two half-cycle-offset samples keep the current continuous at each wrap.
+        if (effect == 6 && flowScroll.x > 0)
         {
-            float2 reflectedUV = saturate(float2(screenUV.x, 1 - screenUV.y) - shift);
-            float3 reflected = secondaryTexture.Sample(secondarySampler, reflectedUV).rgb;
-            result.rgb = lerp(result.rgb, reflected * reflection.rgb, saturate(reflection.a));
+            float2 world = input.worldPosition.xy * float2(1, -1);
+            float2 direction = 2 * RawChannels(flowMap.Sample(flowSampler, input.uv * flow.x).rgb).rg - 1;
+            float noise = flowScroll.w ? RawChannels(flowNoise.Sample(noiseSampler, world * flowScroll.z).rgb).g : 0;
+            float2 phase = (flow.w + noise) / (2 * flowScroll.x) + float2(0, 0.5);
+            float2 shifts = floor(phase) * 0.311 + float2(0, 0.5);
+            float2 offset = frac(phase) * flowScroll.y;
+            float2 coord = world * flow.y;
+            float3 a = baseTexture.Sample(baseSampler, coord + shifts.x + offset.x * direction).rgb;
+            float3 b = baseTexture.Sample(baseSampler, coord + shifts.y + offset.y * direction).rgb;
+            float2 n = lerp(linearNormal ? a.xy : RawChannels(a).xy, linearNormal ? b.xy : RawChannels(b).xy,
+                            abs(2 * frac(phase.x) - 1));
+            normal = (2 * n - 1) * ((dot(direction, direction) + 0.1) * flow.z);
+            texel.a = 1;
         }
+        float2 distortion = normal * texel.a;
+        bool shoreline = effect == 6 && waterFog.a > 0 && projectionZ.y != 0;
+        if (effect == 6)
+        {
+            distortion = float2(dot(secondaryU.xy, distortion), dot(secondaryV.xy, distortion));
+            if (shoreline)
+            {
+                float distance = EyeDistance(sceneDepth.Load(int3(input.position.xy, 0))) - EyeDistance(input.position.z);
+                distortion *= saturate((distance - waterFogStart) * waterFog.a);
+            }
+        }
+        float2 uv = saturate(screenUV + distortion * refractAmount);
+        float thickness = 0;
+        if (projectionZ.y != 0)
+        {
+            int2 coord = min(int2(uv * float2(w,h)), int2(w-1,h-1));
+            float surface = EyeDistance(input.position.z);
+            thickness = EyeDistance(sceneDepth.Load(int3(coord, 0))) - surface;
+            if (thickness < 0 || (shoreline && (thickness - waterFogStart) * waterFog.a < 0.05))
+            {
+                uv = screenUV;
+                thickness = max(0, EyeDistance(sceneDepth.Load(int3(input.position.xy, 0))) - surface);
+            }
+        }
+        float3 background = sceneColor.SampleLevel(sceneSampler, uv, 0).rgb;
+        result = float4(background * input.color.rgb, input.color.a);
+        if (effect == 6)
+        {
+            float3 fog = waterFog.rgb;
+            if (waterLightScale > 0)
+                fog *= waterLightmap.SampleLevel(waterLightSampler, input.uv2, 0).rgb * waterLightScale;
+            float fogDepth = saturate((thickness - waterFogStart) * waterFog.a);
+            if (shoreline)
+                result.rgb = lerp(background, result.rgb, saturate(3.5 * fogDepth));
+            result.rgb = lerp(result.rgb, fog, fogDepth);
+            if (secondaryKind != 0)
+            {
+                float3 view = normalize(sceneEye.xyz - input.worldPosition);
+                float3 N = normalize(float3(normal, sqrt(saturate(1 - dot(normal, normal)))));
+                float fresnel = noFresnel ? 1 : pow(1 - saturate(abs(dot(view, N))), 4);
+                float2 reflectedUV = saturate(float2(screenUV.x, 1 - screenUV.y) + distortion * reflection.a);
+                float3 reflected;
+                if (secondaryKind == 2)
+                    reflected = waterCube.Sample(waterCubeSampler, reflect(-view, N)).rgb;
+                else
+                    reflected = secondaryTexture.Sample(secondarySampler, reflectedUV).rgb;
+                if (shoreline)
+                    fresnel *= saturate(2 * fogDepth) * saturate((fogDepth - 0.05) * 20);
+                result.rgb += reflected * reflection.rgb * saturate(fresnel * reflectBlend);
+            }
+            result.rgb = SceneFog(result.rgb, input.worldPosition);
+        }
+    }
+    else if (effect == 9)
+    {
+        if (secondaryKind == 1)
+        {
+            float light = RawChannels(secondaryTexture.Sample(secondarySampler, input.uv).rgb).b;
+            result.rgb *= light * light;
+        }
+        result.rgb = SceneFog(result.rgb, input.worldPosition);
     }
     clip(result.a - alphaReference);
     return result;

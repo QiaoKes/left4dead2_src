@@ -19,8 +19,23 @@ struct ModelVertex
     float weights[2] = { 1, 0 };
     unsigned char bones[4] = {};
     unsigned color = ~0u; // RGBA8, linear modulation
+    float tangent[4] = {}; // Studio tangent S and handedness.
 };
-static_assert( sizeof( ModelVertex ) == 48 );
+static_assert( sizeof( ModelVertex ) == 64 );
+
+struct WoundProjection
+{
+    float center[4], side[4], up[4], forward[4], uvScaleBias[4], atlas[4];
+};
+
+struct ModelSurface
+{
+    float phong[4] = { 1, 1, 1, 0 }; // tint and boost
+    float exponents[4] = { 5, 5, 5, 5 };
+    float fresnel[4] = { 0, 0.5f, 1, 1 };
+    float options[4]{}; // normal encoding, base alpha mask, burn strength, wound threshold
+    WoundProjection wounds[2]{};
+};
 
 struct ModelDraw
 {
@@ -37,9 +52,13 @@ struct ModelDraw
     float tint[4] = { 1, 1, 1, 1 };
     const Texture *gradient = nullptr;
     const Texture *detail = nullptr;
+    const Texture *normal = nullptr, *wound = nullptr, *burn = nullptr;
+    ModelSurface surface;
     float sheetGradient[4]{};
     float bloodColor[4] = { 1, 0, 0, 0 };
     float maskDetail[4] = { 0, 1, 4, 0 };
+    unsigned instances = 1;
+    bool glow = false, ignoreDepth = false;
     bool halfLambert = false;
     bool translucent = false;
     bool alphaTest = false;

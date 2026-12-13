@@ -82,6 +82,12 @@ static char *GetBaseDir( const char *pszBuffer )
 #ifdef WIN32
 int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow )
 {
+#if defined( _WIN64 )
+	// Video modes use physical pixels. Prevent Windows from stretching the
+	// borderless game window beyond the desktop at non-100% display scales.
+	SetProcessDPIAware();
+#endif
+
 	// Must add 'bin' to the path....
 	const char* pPath = getenv("PATH");
 

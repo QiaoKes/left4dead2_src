@@ -1,5 +1,5 @@
     bool CanDownloadTextures() const override { return DX11::Ready(); }
-    int MaxTextureDepth() const override { return 1; }
+    int MaxTextureDepth() const override { return 32; }
 
     ImageFormat GetNearestSupportedFormat( ImageFormat format, bool = true ) const override
     {
@@ -13,6 +13,7 @@
             return INVALID_SHADERAPI_TEXTURE_HANDLE;
         auto *entry = new UITextureRecord;
         entry->width = width;
+        entry->depth = depth;
         entry->height = height;
         entry->format = format;
         entry->levels = levels > 0 ? levels : ImageLoader::GetNumMipMapLevels( width, height );
@@ -43,6 +44,9 @@
     {
         if ( auto *entry = UIRecord( handle ) )
         {
+            if ( s_lightmap == handle ) s_lightmap = INVALID_SHADERAPI_TEXTURE_HANDLE;
+            if ( s_localEnvCube == handle ) s_localEnvCube = INVALID_SHADERAPI_TEXTURE_HANDLE;
+            if ( s_lookupHandle == handle ) s_lookupHandle = INVALID_SHADERAPI_TEXTURE_HANDLE;
             if ( s_modifyTexture == handle )
                 s_modifyTexture = INVALID_SHADERAPI_TEXTURE_HANDLE;
             if ( s_lightmapLock.handle == handle )
@@ -54,7 +58,11 @@
     }
 
     bool IsTexture( ShaderAPITextureHandle_t handle ) override { return UIRecord( handle ) != nullptr; }
-    bool IsTextureResident( ShaderAPITextureHandle_t handle ) override { return UITexture( handle ) != nullptr; }
+    bool IsTextureResident( ShaderAPITextureHandle_t handle ) override
+    {
+        const auto *record = UIRecord( handle );
+        return record && ( record->depth > 1 ? record->correction.slices == ~0u : UITexture( handle ) != nullptr );
+    }
     void ModifyTexture( ShaderAPITextureHandle_t handle ) override { s_modifyTexture = handle; }
 
     bool TexLock( int level, int face, int x, int y, int width, int height, CPixelWriter &writer ) override
@@ -67,15 +75,15 @@
     void TexImage2D( int level, int face, ImageFormat, int z, int width, int height,
                      ImageFormat format, bool tiled, void *pixels ) override
     {
-        if ( !face && !z && !tiled )
-            UIWriteTexture( level, 0, 0, width, height, format, 0, pixels );
+        if ( !tiled && !UIWriteVolume( level, face, 0, 0, z, width, height, format, 0, pixels ) && !z )
+            UIWriteTexture( face, level, 0, 0, width, height, format, 0, pixels );
     }
 
     void TexSubImage2D( int level, int face, int x, int y, int z, int width, int height,
                         ImageFormat format, int stride, bool tiled, void *pixels ) override
     {
-        if ( !face && !z && !tiled )
-            UIWriteTexture( level, x, y, width, height, format, stride, pixels );
+        if ( !tiled && !UIWriteVolume( level, face, x, y, z, width, height, format, stride, pixels ) && !z )
+            UIWriteTexture( face, level, x, y, width, height, format, stride, pixels );
     }
 
     void TexWrap( ShaderTexCoordComponent_t coord, ShaderTexWrapMode_t mode ) override

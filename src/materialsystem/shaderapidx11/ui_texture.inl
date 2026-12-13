@@ -3,6 +3,8 @@
 struct UITextureRecord
 {
     DX11::Texture texture;
+    DX11::ColorVolume correction;
+    int depth = 1;
     // CMatLightmaps can lock a whole page, then rewrite only selected faces.
     // Allocate a persistent shadow only for pages using CPixelWriter.
     CUtlVector<unsigned char> page;
@@ -82,22 +84,43 @@ void UnlockLightmapPage()
         Warning( "DX11: cannot upload lightmap page handle %d\n", lock.handle );
 }
 
-void UIWriteTexture( int level, int x, int y, int width, int height, ImageFormat format,
+void UIWriteTexture( int face, int level, int x, int y, int width, int height, ImageFormat format,
                      int stride, const void *pixels )
 {
     auto *entry = UIRecord( s_modifyTexture );
-    if ( !entry || !pixels || ( entry->flags & ( TEXTURE_CREATE_CUBEMAP | TEXTURE_CREATE_DEPTHBUFFER |
+    if ( !entry || !pixels || ( entry->flags & ( TEXTURE_CREATE_DEPTHBUFFER |
                                                  TEXTURE_CREATE_RENDERTARGET ) ) )
+        return;
+    const bool cube = ( entry->flags & TEXTURE_CREATE_CUBEMAP ) != 0;
+    if ( unsigned( face ) >= ( cube ? 6u : 1u ) )
         return;
     auto &texture = entry->texture;
     if ( !texture.Levels() )
         texture.CreateMutable( DX11::Device(), entry->width, entry->height, entry->levels,
-                               format, true, entry->samplerFlags );
+                               format, true, entry->samplerFlags, cube );
     if ( !texture.UpdateMip( DX11::Context(), level, x, y, width, height, format,
-                             static_cast<const unsigned char *>( pixels ), stride ) && !entry->warned )
+                             static_cast<const unsigned char *>( pixels ), stride, face ) && !entry->warned )
     {
         entry->warned = true;
         Warning( "DX11: cannot upload texture %d, %dx%d mip %d format %d\n",
                  s_modifyTexture, width, height, level, format );
     }
+}
+
+// The legacy texture API transports 3D LUTs through successive TexImage2D calls.
+bool UIWriteVolume( int level, int face, int x, int y, int z, int width, int height,
+                    ImageFormat format, int pitch, const void *pixels )
+{
+    auto *entry = UIRecord( s_modifyTexture );
+    if ( !entry || entry->depth <= 1 )
+        return false;
+    if ( level || face || x || y || entry->depth != 32 || width != 32 || height != 32 ||
+         ( format != IMAGE_FORMAT_BGRX8888 && format != IMAGE_FORMAT_BGRA8888 && format != IMAGE_FORMAT_RGBA8888 ) ||
+         !entry->correction.Upload( z, pixels, pitch, format != IMAGE_FORMAT_RGBA8888 ) )
+    {
+        if ( !entry->warned )
+            Warning( "DX11: unsupported volume %dx%dx%d, format=%d\n", width, height, entry->depth, format );
+        entry->warned = true;
+    }
+    return true;
 }

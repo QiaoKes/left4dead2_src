@@ -4,7 +4,7 @@
 
 ## 来源和取舍
 
-对照共同基线 `c6e36f8`、[WOA 1f95502](https://github.com/stephen-cusi/left4dead2_src/commit/1f95502c9fff172142a6ab2b7be8c6f8131df305)、[Mac-Port f09f0c2](https://github.com/smounives/l4d2_mac-port/commit/f09f0c2bb764faf9fbd0f3baa508720c8812ed84) 和本仓库 `78e3977`。仅复用适合 Windows x64 的实现，沿用 Xmake、原生 DX9、IVP 及 Steamworks。无需手动检出两个参考仓库。IVP 和 VPhysics 仍由[准备脚本](../src/ivp/prepare-physics.ps1)从固定的 WOA 提交取得。兼容性专项随相关改动推进，不阻塞 DX11 首帧。
+对照共同基线 `c6e36f8`、[WOA 1f95502](https://github.com/stephen-cusi/left4dead2_src/commit/1f95502c9fff172142a6ab2b7be8c6f8131df305)、[Mac-Port f09f0c2](https://github.com/smounives/l4d2_mac-port/commit/f09f0c2bb764faf9fbd0f3baa508720c8812ed84) 和本仓库 `78e3977`。仅复用适合 Windows x64 的实现，沿用 Xmake、IVP 及 Steamworks，当前默认 DX11，手动选择 DX9 作对照。无需手动检出两个参考仓库。IVP 和 VPhysics 仍由[准备脚本](../src/ivp/prepare-physics.ps1)从固定的 WOA 提交取得。1.4 随相关改动验证，[第四阶段](roadmap.md#第四阶段--兼容性与发布)汇总发布结果。以下离线步骤只覆盖本地脚本和场景，真实订阅、好友大厅与原版服务器需单独验证。
 
 | 来源 | 已接入 | 尚需验证或暂缓 |
 | --- | --- | --- |
@@ -53,4 +53,4 @@ Select-String -Path "$mod/console.log" -Pattern 'COMPAT_|AN ERROR|CALLSTACK|Fail
 
 上述命令显式指定 DX9，供迁移期复现原基线。2.4 验证默认 DX11 时移除 `-shaderapi shaderapidx9.dll`，核对实际加载的后端。检查本轮日志依次出现 `COMPAT_PASS c1m1_hotel` 和 `COMPAT_PASS c1m2_streets`、两张新截图以及退出码 0。脚本检查全局注册、地图名、玩家模型和生命值、响应条件、实体输出及导航查询。超时、脚本异常或缺少任一检查点均需排查。固定等待时间可能受机器负载影响。
 
-同名脚本复测时，仅在独立目录的 `update` 和 `left4dead2` 下分别新建 `scripts/vscripts/mapspawn_addon.nut`，写入不同的 `printl` 标记。每张地图应按上述顺序各打印一次。已有文件时停止并换干净目录，结束后只移除自行新建的探针。此项覆盖散装文件，真实订阅包留到 1.4。
+同名脚本复测时，仅在独立目录的 `update` 和 `left4dead2` 下分别新建 `scripts/vscripts/mapspawn_addon.nut`，写入不同的 `printl` 标记。每张地图应按上述顺序各打印一次。已有文件时停止并换干净目录，结束后只移除自行新建的探针。此项覆盖散装文件，显式 VPK 覆盖另见[构建与测试](build.md#固定视角画面对照)。两者均不能证明常规插件扫描和 Workshop 订阅可用。

@@ -16,6 +16,7 @@
 #include "splinecard_vs20.inc"
 
 #include "tier0/icommandline.h" //command line
+#include "tier1/interface.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -148,7 +149,14 @@ BEGIN_VS_SHADER_FLAGS( Spritecard, "Help for Spritecard", SHADER_NOT_EDITABLE )
 		{
 			params[ DEPTHBLEND ]->SetIntValue( GetDefaultDepthFeatheringValue() );
 		}
-		if ( !g_pHardwareConfig->SupportsPixelShaders_2_b() )
+		// The native DX11 path exposes legacy level 90 for material selection,
+		// but performs depth feathering in its own SM5 pixel shader.
+		bool depthCapable = g_pHardwareConfig->SupportsPixelShaders_2_b();
+#if defined( _WIN64 )
+		static const bool nativeDX11 = Sys_GetFactory( "shaderapidx11.dll" ) != nullptr;
+		depthCapable = depthCapable || nativeDX11;
+#endif
+		if ( !depthCapable )
 		{
 			params[ DEPTHBLEND ]->SetIntValue( 0 );
 		}

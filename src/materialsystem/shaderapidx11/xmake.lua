@@ -9,5 +9,5 @@ target("shaderapidx11")
     add_deps("tier0", "tier1", "tier2", "mathlib", "vstdlib", "bitmap", "vtf")
     add_syslinks("d3d11", "dxgi", "user32")
     add_files("dx11_post.cpp", "dx11_world.cpp", "dx11_model.cpp", "dx11_unlit.cpp", "dx11_texture.cpp",
-              "dx11_backend.cpp", "dx11_mesh.cpp", "dx11_shader.cpp", "shaderapidx11.cpp")
+              "dx11_backend.cpp", "dx11_timing.cpp", "dx11_mesh.cpp", "dx11_shader.cpp", "shaderapidx11.cpp")
 target_end()

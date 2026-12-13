@@ -1,0 +1,36 @@
+// This template is expanded into the isolated stage by measure-perf.ps1.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+mat_queue_mode -1
+map @MAP@ coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 3
+sv_cheats 1
+unpause
+z_difficulty Normal
+Test_Wait 2
+script_execute perf_load
+script PerfReady()
+Test_Wait @WARMUP@
+@SETUP@
+Test_Wait 2
+@CAMERA@
+Test_Wait 1
+getpos
+mat_queue_mode
+mat_configcurrent
+z_difficulty
+status
+echo PERF_WARM
+Test_Wait 2
+@VPROF_START@
+echo PERF_BEGIN
+@ROUTE@
+echo PERF_END
+@VPROF_STOP@
+getpos
+Test_Wait 1
+disconnect
+Test_Wait 1
+quit

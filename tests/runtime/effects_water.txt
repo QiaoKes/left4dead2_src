@@ -1,0 +1,33 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+r_waterforceexpensive 1
+map c3m2_swamp coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+script_execute compatibility
+Test_Wait 14
+noclip
+Test_Wait 1
+setpos_exact -8192 7104 40
+setang_exact 12 270 0
+Test_Wait 3
+r_waterforceexpensive
+getpos
+echo EFFECTS_WATER_SHORE
+jpeg effects_water_shore 97
+Test_Wait 1
+jpeg effects_water_motion 97
+Test_Wait 1
+setang_exact 12 300 0
+Test_Wait 2
+getpos
+echo EFFECTS_WATER_ROTATED
+jpeg effects_water_rotated 97
+Test_Wait 1
+echo EFFECTS_WATER_END
+disconnect
+Test_Wait 1
+quit

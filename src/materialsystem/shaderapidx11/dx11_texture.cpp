@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "dx11_texture.h"
+#include "dx11_mesh.h"
 #include "vtf/vtf.h"
 #include "tier0/dbg.h"
 
@@ -38,6 +39,8 @@ Layout GetLayout( ImageFormat format, bool srgb )
         return { srgb ? DXGI_FORMAT_BC3_UNORM_SRGB : DXGI_FORMAT_BC3_UNORM, 16, 4 };
     case IMAGE_FORMAT_ATI1N: return { DXGI_FORMAT_BC4_UNORM, 8, 4 };
     case IMAGE_FORMAT_ATI2N: return { DXGI_FORMAT_BC5_UNORM, 16, 4 };
+    case IMAGE_FORMAT_UV88: return { DXGI_FORMAT_R8G8_SNORM, 2 };
+    case IMAGE_FORMAT_UVWQ8888: return { DXGI_FORMAT_R8G8B8A8_SNORM, 4 };
     case IMAGE_FORMAT_RGBA8888: return { rgba, 4 };
     case IMAGE_FORMAT_BGRA8888:
         return { srgb ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_B8G8R8A8_UNORM, 4 };
@@ -72,13 +75,14 @@ D3D11_TEXTURE_ADDRESS_MODE Address( int flags, int clamp )
 }
 
 bool Texture::Create( ID3D11Device *device, int width, int height, int levels, ImageFormat format,
-                      bool srgb, int flags, const D3D11_SUBRESOURCE_DATA *data )
+                      bool srgb, int flags, const D3D11_SUBRESOURCE_DATA *data, bool cube )
 {
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = width;
     desc.Height = height;
     desc.MipLevels = levels;
-    desc.ArraySize = 1;
+    desc.ArraySize = cube ? 6 : 1;
+    desc.MiscFlags = cube ? D3D11_RESOURCE_MISC_TEXTURECUBE : 0;
     desc.Format = GetLayout( format, srgb ).format;
     desc.SampleDesc.Count = 1;
     desc.Usage = data ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT;
@@ -101,6 +105,7 @@ bool Texture::Create( ID3D11Device *device, int width, int height, int levels, I
     m_width = width;
     m_height = height;
     m_levels = levels;
+    m_cube = cube;
     m_mutableFormat = data ? IMAGE_FORMAT_UNKNOWN : format;
     if ( !SetSampler( device, flags ) )
     {
@@ -130,6 +135,7 @@ bool Texture::Upload( ID3D11Device *device, IVTFTexture *vtf, bool srgb, int fra
     }
 
     D3D11_SUBRESOURCE_DATA data[D3D11_REQ_MIP_LEVELS]{};
+    unsigned long long uploaded = 0;
     std::vector<unsigned char> expanded[D3D11_REQ_MIP_LEVELS];
     for ( int mip = 0; mip < levels; ++mip )
     {
@@ -153,8 +159,11 @@ bool Texture::Upload( ID3D11Device *device, IVTFTexture *vtf, bool srgb, int fra
                   size_t( vtf->ComputeMipSize( mip ) ) )
             return false;
         data[mip] = { pixels, pitch, 0 };
+        uploaded += size_t( pitch ) * ( ( h + layout.block - 1 ) / layout.block );
     }
-    return Create( device, width, height, levels, format, srgb, vtf->Flags(), data );
+    if ( !Create( device, width, height, levels, format, srgb, vtf->Flags(), data ) ) return false;
+    CountTextureUpload( uploaded );
+    return true;
 }
 
 bool Texture::SetSampler( ID3D11Device *device, int flags )
@@ -196,20 +205,20 @@ bool Texture::SetSampler( ID3D11Device *device, int flags )
 }
 
 bool Texture::CreateMutable( ID3D11Device *device, int width, int height, int levels,
-                             ImageFormat format, bool srgb, int flags )
+                             ImageFormat format, bool srgb, int flags, bool cube )
 {
-    if ( !device || width <= 0 || height <= 0 ||
+    if ( ( cube && width != height ) || !device || width <= 0 || height <= 0 ||
          width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
          levels < 1 || levels > ImageLoader::GetNumMipMapLevels( width, height ) ||
          GetLayout( format, srgb ).format == DXGI_FORMAT_UNKNOWN )
         return false;
-    return Create( device, width, height, levels, format, srgb, flags, nullptr );
+    return Create( device, width, height, levels, format, srgb, flags, nullptr, cube );
 }
 
 bool Texture::UpdateMip( ID3D11DeviceContext *context, int level, int x, int y, int width, int height,
-                         ImageFormat format, const unsigned char *pixels, int pitch )
+                         ImageFormat format, const unsigned char *pixels, int pitch, int face )
 {
-    if ( !context || !pixels || m_mutableFormat == IMAGE_FORMAT_UNKNOWN ||
+    if ( unsigned( face ) >= ( m_cube ? 6u : 1u ) || !context || !pixels || m_mutableFormat == IMAGE_FORMAT_UNKNOWN ||
          level < 0 || level >= m_levels || x < 0 || y < 0 || width <= 0 || height <= 0 || pitch < 0 )
         return false;
     const int w = std::max( 1, m_width >> level ), h = std::max( 1, m_height >> level );
@@ -247,7 +256,9 @@ bool Texture::UpdateMip( ID3D11DeviceContext *context, int level, int x, int y, 
     ComPtr<ID3D11Resource> resource;
     m_view->GetResource( &resource );
     const D3D11_BOX box{ UINT( x ), UINT( y ), 0, UINT( x + width ), UINT( y + height ), 1 };
-    context->UpdateSubresource( resource.Get(), level, full ? nullptr : &box, pixels, pitch, 0 );
+    context->UpdateSubresource( resource.Get(), D3D11CalcSubresource( level, face, m_levels ), full ? nullptr : &box, pixels, pitch, 0 );
+    CountTextureUpload( static_cast<unsigned long long>( ( width + dst.block - 1 ) / dst.block ) *
+                        ( ( height + dst.block - 1 ) / dst.block ) * dst.bytes );
     return true;
 }
 
@@ -305,11 +316,28 @@ bool Texture::CreateDepth( ID3D11Device *device, int width, int height )
     desc.Width = width;
     desc.Height = height;
     desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-    desc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
-    desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    desc.Format = DXGI_FORMAT_R24G8_TYPELESS;
+    desc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
     ComPtr<ID3D11Texture2D> texture;
-    return SUCCEEDED( device->CreateTexture2D( &desc, nullptr, &texture ) ) &&
-           SUCCEEDED( device->CreateDepthStencilView( texture.Get(), nullptr, &m_depth ) );
+    ComPtr<ID3D11DepthStencilView> depth;
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};
+    dsv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    dsv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+    srv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+    srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    srv.Texture2D.MipLevels = 1;
+    if ( FAILED( device->CreateTexture2D( &desc, nullptr, &texture ) ) ||
+         FAILED( device->CreateDepthStencilView( texture.Get(), &dsv, &depth ) ) ||
+         FAILED( device->CreateShaderResourceView( texture.Get(), &srv, &m_depthView ) ) )
+        return false;
+    m_depth = depth.Detach();
+    return true;
+}
+
+void Texture::BindDepth( ID3D11DeviceContext *context, unsigned slot ) const
+{
+    context->PSSetShaderResources( slot, 1, &m_depthView );
 }
 
 void Texture::Reset()
@@ -318,6 +346,9 @@ void Texture::Reset()
         m_target->Release();
     if ( m_depth )
         m_depth->Release();
+    if ( m_depthView )
+        m_depthView->Release();
+    m_depthView = nullptr;
     m_target = nullptr;
     m_depth = nullptr;
     if ( m_view )
@@ -325,6 +356,7 @@ void Texture::Reset()
     if ( m_sampler )
         m_sampler->Release();
     m_levels = 0;
+    m_cube = false;
     m_view = nullptr;
     m_sampler = nullptr;
     m_mutableFormat = IMAGE_FORMAT_UNKNOWN;

@@ -102,6 +102,17 @@ foreach ($backend in 'dx9','dx11') {
 
 检查两图的 COMPAT_PASS 和 getpos 输出。酒店视点约为 (518, 5632, 2974)，街道约为 (2270, 5112, 510)。街道应有 mat_fullbright 0。DX11 可单独加 `-dx11nopost` 关闭曝光和色调映射，或用 `-dx11bloom 1` 检查 Bloom。两者同时传入时关闭后处理。正式对照不加这些参数。FP16 仅用于引擎内部，最终输出仍为 SDR。
 
+脚本为两次加载各预留 30 秒。若仍在加载时执行了定位命令，或第二张图仍打印酒店坐标，该次对照无效。两图均须核对实际画面和退出码。高画质专项在两个后端使用相同的 `-noborder +gpu_level 3 +gpu_mem_level 2 +mat_bumpmap 1 +mat_specular 1 +r_flashlightdepthtexture 1`。这些参数只用于复测，不改玩家默认设置。
+
+当前脚本比较 DX9 和 DX11 旧材质。按改动选取酒店屋顶、街道室内或沼泽水面，涉及换图和资源释放时跑完整双地图。PBR、GI 开关和分阶段 GPU 计时尚未实现，后续沿用相同镜头和日志，见[测试策略](roadmap.md#测试框架与执行时机)。
+
+**性能采样另跑。** 上面的命令固定了 720p 和同步单线程材质模式，还会读回截图、切换地图。测量四档光照时沿用 300 FPS 上限，按[采样流程](performance.md#可复现的采样流程)在 1440p 采集稳定游玩时段，分开记录应用提交和显示间隔。外部分析工具不参与游戏构建或发布装配。
+
+DX11 诊断开关可单独使用。
+
+- `-dx11stats` 每 300 次 Present 输出帧间隔中位数和 P99，通过 DXGI 查询当前进程本地显存用量（MiB，查询不可用为 -1）。间隔包含模拟、垂直同步及加载等待，不能用来计算单项 GPU 开销或剩余预算。退出时按 Shader 汇总跳过的绘制。静态上传字节和刚性实例合批次数为整次运行累计值。
+- `-dx11poststats` 每秒打印主视图曝光、直方图、LUT 权重、局部对比度、暗角、噪点及运动模糊样本数。主场景绘制后客户端会把曝光重置为 1，DX11 使用绘制时保存的值。调试时临时设置 `mat_force_tonemap_scale 2` 可检查曝光是否传递，随后恢复为 0。强制曝光截图不参与正式对照。
+
 `-localbaseline` 跳过常规插件扫描。测试本地 VPK 时可给 `-dx11snapshot` 加 `-vpk <包基名>`，在包内用 `materials/vgui/left4dead2logo.vmt` 引用不同的原版 VTF。对照移除参数前后日志中实际加载的纹理路径。此项只覆盖显式挂载，Workshop 需要另测。
 
 ## DX11 材质预览
@@ -177,7 +188,7 @@ xmake test -v
 xmake run tier0_tests --gtest_filter=Tier0.AtomicOperationsCross32BitBoundary
 ```
 
-将模式替换为 `debug` 即可验证调试版本。配置命令的 `-c` 清除旧配置，构建时的 `-r` 强制重编译。日常迭代可省去这两个选项。需要逐个查看全部用例时运行 `xmake run tier0_tests`。Xmake 汇总中的一个测试项对应一个 GTest 可执行程序，实际用例数看 GTest 输出。
+将模式替换为 `debug` 即可验证调试版本。配置命令的 `-c` 清除旧配置，构建时的 `-r` 强制重编译。日常迭代可省去这两个选项。`xmake test -v` 可能触发其他目标重编译。小改动优先构建并运行受影响的测试目标，直接运行已有测试程序前确认它和相关 DLL 已更新。需要逐个查看全部用例时运行 `xmake run tier0_tests`。Xmake 汇总中的一个测试项对应一个 GTest 可执行程序，实际用例数看 GTest 输出。
 
 [测试配置](../tests/xmake.lua) 固定 GoogleTest v1.17.0，通过 Xrepo 的原生 Xmake 配方构建，使用 `gtest_main`。测试程序链接本仓库生成的 DLL 导入库。新增用例时优先扩展对应模块的测试，使用标准 GTest 断言和筛选参数。
 

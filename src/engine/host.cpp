@@ -210,6 +210,7 @@ enum
 	FRAME_SEGMENT_SOUND,
 	FRAME_SEGMENT_CLDLL,
 	FRAME_SEGMENT_CMD_EXECUTE,
+	FRAME_SEGMENT_SERVER_JOIN,
 
 	NUM_FRAME_SEGMENTS,
 };
@@ -2394,6 +2395,38 @@ void CFrameTimer::MarkFrame()
 	float fs_cldll = (deltas[FRAME_SEGMENT_CLDLL])*1000.0;
 	float fs_exec = (deltas[FRAME_SEGMENT_CMD_EXECUTE])*1000.0;
 
+#if defined( _WIN32 ) && !defined( _X360 ) && !defined( DEDICATED )
+	// Reuse Source's existing segment timers. Server work can overlap rendering.
+	static const bool reportCpu = CommandLine()->FindParm( "-perfcpu" ) != 0;
+	if ( reportCpu && !sv.IsDedicated() )
+	{
+		static double total[NUM_FRAME_SEGMENTS]{};
+		static int frames = 0;
+		for ( int i = 0; i < NUM_FRAME_SEGMENTS; ++i ) total[i] += deltas[i];
+		++frames;
+		const bool slow = frametime >= 0.008;
+		if ( slow || frames == 120 )
+		{
+			LARGE_INTEGER qpc;
+			QueryPerformanceCounter( &qpc );
+			if ( slow )
+				Msg( "PERF_CPU_SLOW frame=%d tick=%d qpc=%lld interval_ms=%.4f client_ms=%.4f server_ms=%.4f render_ms=%.4f join_ms=%.4f cldll_ms=%.4f sound_ms=%.4f input_ms=%.4f\n",
+					host_framecount, host_tickcount, qpc.QuadPart, frametime * 1000, fs_client, fs_server,
+					fs_render, deltas[FRAME_SEGMENT_SERVER_JOIN] * 1000, fs_cldll, fs_sound, fs_input );
+			if ( frames == 120 )
+			{
+				const double scale = 1000.0 / frames;
+				Msg( "PERF_CPU frame=%d tick=%d qpc=%lld samples=%d client_ms=%.4f server_ms=%.4f render_ms=%.4f join_ms=%.4f cldll_ms=%.4f sound_ms=%.4f input_ms=%.4f\n",
+					host_framecount, host_tickcount, qpc.QuadPart, frames, total[FRAME_SEGMENT_CLIENT] * scale,
+					total[FRAME_SEGMENT_SERVER] * scale, total[FRAME_SEGMENT_RENDER] * scale,
+					total[FRAME_SEGMENT_SERVER_JOIN] * scale, total[FRAME_SEGMENT_CLDLL] * scale,
+					total[FRAME_SEGMENT_SOUND] * scale, total[FRAME_SEGMENT_INPUT] * scale );
+				for ( double &value : total ) value = 0;
+				frames = 0;
+			}
+		}
+	}
+#endif
 	m_flLastServerTime = fs_server;
 
 	ResetDeltas();
@@ -2832,6 +2865,7 @@ void Host_FinishAsyncServer()
 	if ( g_pAsyncServerJob )
 	{
 		VPROF_BUDGET( "WaitForAsyncServer", "AsyncServer" );
+		g_HostTimes.StartFrameSegment( FRAME_SEGMENT_SERVER_JOIN );
 		if ( Host_IsSinglePlayerGame() )
 		{
 			// This should change to a YieldWait if the server starts wanting to parallel process. If
@@ -2844,6 +2878,7 @@ void Host_FinishAsyncServer()
 		{
 			g_pAsyncServerJob->WaitForFinishAndRelease();
 		}
+		g_HostTimes.EndFrameSegment( FRAME_SEGMENT_SERVER_JOIN );
 		g_pAsyncServerJob = NULL;
 		SV_FrameExecuteThreadDeferred();
 	}

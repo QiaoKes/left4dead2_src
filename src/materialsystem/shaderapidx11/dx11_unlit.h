@@ -7,7 +7,7 @@ namespace DX11
 class Texture;
 struct Vertex;
 // Numeric IDs match EffectPS. The non-effect path keeps the small UI shaders.
-enum class UnlitEffect : unsigned { Plain, DualTexture, Particle, Modulate, Shadow, Refract, Water, SkyRGBS, Sky, Count };
+enum class UnlitEffect : unsigned { Plain, DualTexture, Particle, Modulate, Shadow, Refract, Water, SkyRGBS, Sky, Rope, FogBlocker, Count };
 struct UVTransform
 {
     float rows[2][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 } };
@@ -28,13 +28,22 @@ struct UnlitDraw
     UVTransform baseUV, secondaryUV;
     float refractAmount = 0;
     float reflectAmount = 0;
+    float reflectBlend = 1;
     float reflectTint[3] = { 1, 1, 1 };
+    float waterFog[4] = {}; // linear color, reciprocal range
+    float waterFogStart = 0, waterLightScale = 0;
+    float flow[4]{}; // reciprocal world/normal UV scales, strength, elapsed time
+    float flowScroll[4]{}; // interval, scroll distance, noise scale, noise present
     float featherDistance = 0;
     float projectionZ[2] = {};
     bool linearNormal = false;
+    bool inverseFade = false;
+    bool noFresnel = false;
 };
 bool DrawUnlit( const Texture &texture, const UnlitDraw &draw, const Vertex *vertices,
                 unsigned vertexCount, const unsigned short *indices, unsigned indexCount );
+bool DrawOcclusionProxy( const UnlitDraw &draw, const Vertex *vertices, unsigned vertexCount,
+                         const unsigned short *indices, unsigned indexCount );
 
 IShaderPreview *Preview();
 void ReleasePreview();

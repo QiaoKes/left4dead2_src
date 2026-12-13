@@ -4,10 +4,27 @@ struct ProjectorData
     float4 originRange;
     float4 attenuation;
     float4 colorEnabled;
+    float4 shadow;
 };
 
 Texture2D projectedTexture : register(t6);
+Texture2D<float> projectorDepth : register(t14);
 SamplerState projectedSampler : register(s6);
+
+float ProjectorVisibility(float3 uvz, float4 shadow)
+{
+    if (shadow.x <= 0)
+        return 1;
+    float2 center = uvz.xy * shadow.x;
+    float visibility = 0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+    [unroll] for (int x = -1; x <= 1; ++x)
+    {
+        int2 pixel = int2(clamp(center + float2(x, y) * shadow.y, 0, shadow.x - 1));
+        visibility += step(uvz.z - shadow.z, projectorDepth.Load(int3(pixel, 0)));
+    }
+    return visibility / 9;
+}
 
 float3 ProjectedLight(ProjectorData light, float3 position, float3 normal)
 {
@@ -22,5 +39,7 @@ float3 ProjectedLight(ProjectorData light, float3 position, float3 normal)
     float fade = saturate((1.0 - sqrt(d2) / light.originRange.w) * 2.5);
     float diffuse = saturate(dot(normal, delta * invDistance));
     float3 color = projectedTexture.SampleLevel(projectedSampler, uvz.xy, 0).rgb;
-    return color * light.colorEnabled.rgb * (falloff * fade * diffuse);
+    float occlusion = ProjectorVisibility(uvz, light.shadow);
+    float visibility = lerp(occlusion, 1, light.shadow.w * (1 - falloff));
+    return color * light.colorEnabled.rgb * (falloff * fade * diffuse * visibility);
 }

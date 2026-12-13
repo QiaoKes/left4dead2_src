@@ -35,8 +35,10 @@ struct alignas( 16 ) ModelConstants
     float alphaRef;
     float sheetGradient[4], bloodColor[4], maskDetail[4];
     ProjectorData projector;
+    ModelSurface surface;
 };
-static_assert( sizeof( ModelConstants ) == 736 && offsetof( ModelConstants, lightCount ) == 560 );
+static_assert( sizeof( ModelSurface ) == 256 && offsetof( ModelConstants, lightCount ) == 560 );
+static_assert( offsetof( ModelConstants, surface ) == 624 + sizeof( ProjectorData ) );
 
 struct ModelPipeline
 {
@@ -45,6 +47,7 @@ struct ModelPipeline
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11InputLayout> layout[2];
     ComPtr<ID3D11Buffer> constants, palette;
+    bool reportedShadowWound = false, reportedBurn = false;
 };
 
 ModelPipeline pipeline;
@@ -76,7 +79,8 @@ bool CreatePipeline( ID3D11Device *device )
         { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof( ModelVertex, color ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "COLOR", 1, DXGI_FORMAT_R8G8B8A8_UNORM, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "COLOR", 2, DXGI_FORMAT_R8G8B8A8_UNORM, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "COLOR", 3, DXGI_FORMAT_R8G8B8A8_UNORM, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 }
+        { "COLOR", 3, DXGI_FORMAT_R8G8B8A8_UNORM, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TANGENT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof( ModelVertex, tangent ), D3D11_INPUT_PER_VERTEX_DATA, 0 }
     };
     if ( Failed( "CreateInputLayout", device->CreateInputLayout(
              elements, ARRAYSIZE( elements ), g_ModelVS, sizeof( g_ModelVS ), &next.layout[0] ) ) )
@@ -175,9 +179,12 @@ bool DrawModel( const Texture &base, const ModelDraw &draw, const ModelVertex *v
     auto *context = Context();
     if ( pipeline.owner != device && !CreatePipeline( device ) )
         return false;
-    if ( draw.skinned && ( draw.instanceBones || paletteDirty ) )
+    if ( !draw.instances || draw.instances > ModelBoneLimit ||
+         ( draw.instances > 1 && ( draw.skinned || !draw.instanceBones ) ) ) return false;
+    if ( draw.instances > 1 || ( draw.skinned && ( draw.instanceBones || paletteDirty ) ) )
     {
-        if ( !Upload( context, pipeline.palette.Get(), draw.instanceBones ? draw.instanceBones : bones, sizeof( bones ) ) )
+        if ( !Upload( context, pipeline.palette.Get(), draw.instanceBones ? draw.instanceBones : bones,
+                      draw.instances > 1 ? draw.instances * sizeof( bones[0] ) : sizeof( bones ) ) )
             return false;
         paletteDirty = draw.instanceBones != nullptr;
     }
@@ -214,6 +221,13 @@ bool DrawModel( const Texture &base, const ModelDraw &draw, const ModelVertex *v
     std::memcpy( params.viewProjection, draw.viewProjection, sizeof( params.viewProjection ) );
     std::memcpy( params.tint, draw.tint, sizeof( params.tint ) );
     params.projector = draw.projector.data;
+    params.surface = draw.surface;
+    if ( draw.normal )
+        draw.normal->Bind( context, 7 );
+    if ( draw.wound )
+        draw.wound->Bind( context, 8 );
+    if ( draw.burn )
+        draw.burn->Bind( context, 9 );
     if ( draw.projector.cookie )
         draw.projector.cookie->Bind( context, 6 );
     std::memcpy( params.sheetGradient, draw.sheetGradient, sizeof( params.sheetGradient ) );
@@ -223,11 +237,12 @@ bool DrawModel( const Texture &base, const ModelDraw &draw, const ModelVertex *v
         draw.gradient->Bind( context, 5 );
     if ( draw.detail )
         draw.detail->Bind( context, 4 );
-    params.skinned = draw.skinned;
-    params.halfLambert = draw.halfLambert;
+    params.skinned = draw.instances > 1 ? 2u : unsigned( draw.skinned );
+    params.halfLambert = draw.glow ? 2u : unsigned( draw.halfLambert );
     params.alphaRef = draw.alphaTest ? draw.alphaRef : -1.f;
     if ( !Upload( context, pipeline.constants.Get(), &params, sizeof( params ) ) ||
-         !BindState( draw.translucent, draw.projector.Active() || draw.translucent ? DepthMode::ReadOnly : DepthMode::ReadWrite,
+         !BindState( draw.translucent, draw.ignoreDepth ? DepthMode::Disabled :
+                     draw.projector.Active() || draw.translucent ? DepthMode::ReadOnly : DepthMode::ReadWrite,
                      nullptr, draw.projector.Active() ) )
         return false;
 
@@ -239,7 +254,19 @@ bool DrawModel( const Texture &base, const ModelDraw &draw, const ModelVertex *v
     context->VSSetConstantBuffers( 0, 2, buffers );
     context->PSSetConstantBuffers( 0, 1, buffers );
     base.Bind( context, 0 );
-    return DrawTriangles( device, context, vertices, vertexCount, sizeof( ModelVertex ), indices, indexCount, format );
+    if ( !DrawTriangles( device, context, vertices, vertexCount, sizeof( ModelVertex ), indices, indexCount, format, draw.instances ) )
+        return false;
+    if ( !pipeline.reportedShadowWound && draw.wound && draw.surface.options[0] < 0 && draw.surface.options[3] > 0 )
+    {
+        Msg( "DX11: first wound shadow cutout, skinned=%d threshold=%.3f\n", draw.skinned, draw.surface.options[3] );
+        pipeline.reportedShadowWound = true;
+    }
+    if ( !pipeline.reportedBurn && draw.burn && draw.gradient && draw.surface.options[2] > 0 && !draw.projector.Active() )
+    {
+        Msg( "DX11: first infected burn, skinned=%d strength=%.4f\n", draw.skinned, draw.surface.options[2] );
+        pipeline.reportedBurn = true;
+    }
+    return true;
 }
 
 void ReleaseModels()

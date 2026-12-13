@@ -16,7 +16,14 @@ enum class MeshLayout { UI, World, Model };
 
 MeshLayout MaterialLayout( IMaterial *material )
 {
+    if ( material && !V_stricmp( material->GetName(), "dev/glow_color" ) )
+        return MeshLayout::Model;
     const char *shader = material ? material->GetShaderName() : "";
+    // StudioRender names its overrides __DepthWrite[alpha][nocull][sway].
+    // The world renderer uses the same shader with only the first two bits.
+    if ( s_projectorDepthPass && !V_stricmp( shader, "DepthWrite" ) &&
+         !V_strnicmp( material->GetName(), "__DepthWrite", 12 ) && V_strlen( material->GetName() ) == 15 )
+        return MeshLayout::Model;
     if ( !V_stricmp( shader, "LightmappedGeneric" ) || !V_stricmp( shader, "LightmappedGeneric_DX9" ) ||
          !V_stricmp( shader, "WorldVertexTransition" ) || !V_stricmp( shader, "WorldVertexTransition_DX9" ) )
         return MeshLayout::World;
@@ -45,6 +52,46 @@ unsigned MeshColor( unsigned c )
     // Source's PC Color4ub writes BGRA. The DX11 layout uses RGBA8.
     return ( c & 0xff00ff00u ) | ( ( c & 0xffu ) << 16 ) | ( ( c >> 16 ) & 0xffu );
 #endif
+}
+
+// Only SplineRope supplies four float4 control streams. Expand its dynamic
+// ribbons once per lock so ordinary UI vertices keep their compact stride.
+struct RopeControls { float point[4][4]; };
+
+void ExpandRope( DX11::Vertex *vertices, const RopeControls *controls, int count )
+{
+    float eye[3];
+    SceneCamera( eye );
+    const auto &view = s_uiTransform.current[MATERIAL_VIEW];
+    const auto &proj = s_uiTransform.current[MATERIAL_PROJECTION];
+    static ConVarRef diameter( "rope_min_pixel_diameter", true );
+    const float minimum = ( diameter.IsValid() ? diameter.GetFloat() : 2.f ) /
+        MAX( 1.f, s_viewport.m_nWidth * fabsf( proj[0][0] ) );
+    for ( int i = 0; i < count; ++i )
+    {
+        auto &v = vertices[i];
+        const auto &p = controls[i].point;
+        const float t = v.position[0], side = v.position[2];
+        v.uv[0] = 1.f - side;
+        v.uv[1] = v.position[1];
+        float pos[4], tangent[4];
+        for ( int j = 0; j < 4; ++j )
+        {
+            const float a = p[2][j] - p[0][j];
+            const float b = 2*p[0][j] - 5*p[1][j] + 4*p[2][j] - p[3][j];
+            const float c = -p[0][j] + 3*p[1][j] - 3*p[2][j] + p[3][j];
+            pos[j] = p[1][j] + 0.5f*t*( a + t*( b + t*c ) );
+            tangent[j] = a + t*( 2*b + 3*t*c );
+        }
+        const Vector ray( pos[0] - eye[0], pos[1] - eye[1], pos[2] - eye[2] );
+        Vector offset;
+        CrossProduct( ray, Vector( tangent[0], tangent[1], tangent[2] ), offset );
+        VectorNormalize( offset );
+        const float z = ray.x*view[0][2] + ray.y*view[1][2] + ray.z*view[2][2];
+        const float width = MAX( pos[3], minimum * fabsf( z * proj[2][3] + proj[3][3] ) );
+        for ( int j = 0; j < 3; ++j )
+            v.position[j] = pos[j] + offset[j] * width * ( side - 0.5f );
+    }
 }
 
 class CUIMesh final : public CEmptyMesh
@@ -79,7 +126,7 @@ public:
             return m_lighting;
         VertexFormat_t format = VERTEX_POSITION | VERTEX_COLOR | VERTEX_TEXCOORD_SIZE( 0, 2 );
         if ( m_vertexSource->m_layout == MeshLayout::World )
-            format |= VERTEX_TEXCOORD_SIZE( 1, 2 );
+            format |= VERTEX_TEXCOORD_SIZE( 1, 2 ) | VERTEX_TEXCOORD_SIZE( 2, 2 );
         if ( m_vertexSource->m_layout == MeshLayout::Model )
             format |= VERTEX_NORMAL | VERTEX_BONE_INDEX | VERTEX_BONEWEIGHT( 2 ) | VERTEX_USERDATA_SIZE( 4 );
         return format;
@@ -94,7 +141,7 @@ public:
         desc.m_pSpecular = reinterpret_cast<unsigned char *>( desc.m_pNormal );
         desc.m_CompressionType = VERTEX_COMPRESSION_NONE;
         m_gpuVertices.Reset();
-        m_gpuIndices.Reset();
+        InvalidateIndices();
         m_vertexCount = m_indexCount = 0;
         // StaticPropColorMeshCallback copies a whole VHV stream in one write.
         // The normal/specular zero-stride sinks cannot hold that payload.
@@ -130,6 +177,16 @@ public:
                 for ( int i = 0; i < vertices; ++i )
                     m_vertices[i] = { {}, {}, ~0u };
                 SetBasicStreams( desc, m_vertices[0] );
+                m_rope.RemoveAll();
+                if ( m_material && !V_stricmp( m_material->GetShaderName(), "SplineRope" ) )
+                {
+                    m_rope.SetCount( vertices );
+                    for ( int stream = 0; stream < 4; ++stream )
+                    {
+                        desc.m_pTexCoord[stream] = m_rope[0].point[stream];
+                        desc.m_VertexSize_TexCoord[stream] = sizeof( RopeControls );
+                    }
+                }
                 break;
             case MeshLayout::World:
                 m_world.SetCount( vertices );
@@ -137,6 +194,8 @@ public:
                     m_world[i] = {};
                 SetBasicStreams( desc, m_world[0] );
                 desc.m_pTexCoord[1] = m_world[0].lightmapUV;
+                desc.m_pTexCoord[2] = m_world[0].bumpUV;
+                desc.m_VertexSize_TexCoord[2] = sizeof( DX11::WorldVertex );
                 desc.m_VertexSize_TexCoord[1] = sizeof( DX11::WorldVertex );
                 break;
             case MeshLayout::Model:
@@ -180,6 +239,8 @@ public:
         {
             for ( int i = 0; i < vertices; ++i )
                 m_vertices[i].color = MeshColor( m_vertices[i].color );
+            if ( vertices <= m_rope.Count() )
+                ExpandRope( m_vertices.Base(), m_rope.Base(), vertices );
         }
         else if ( m_layout == MeshLayout::World && vertices <= m_world.Count() )
         {
@@ -195,6 +256,7 @@ public:
                 auto &dst = m_model[i];
                 memcpy( dst.position, src.position, sizeof( dst.position ) );
                 memcpy( dst.normal, src.normal, sizeof( dst.normal ) );
+                memcpy( dst.tangent, src.tangent, sizeof( dst.tangent ) );
                 memcpy( dst.uv, src.uv, sizeof( dst.uv ) );
                 memcpy( dst.weights, src.weights, sizeof( dst.weights ) );
                 memcpy( dst.bones, src.bones, sizeof( dst.bones ) );
@@ -226,7 +288,7 @@ public:
         if ( vertices > 0 )
             m_gpuVertices.Reset();
         if ( indices > 0 )
-            m_gpuIndices.Reset();
+            InvalidateIndices();
         if ( indices > 0 && index >= 0 && indices <= m_indexCount - index )
         {
             desc.m_pIndices = m_indices.Base() + index;
@@ -257,11 +319,15 @@ public:
         case MeshLayout::World:
             SetBasicStreams( desc, m_world[vertex] );
             desc.m_pTexCoord[1] = m_world[vertex].lightmapUV;
+            desc.m_pTexCoord[2] = m_world[vertex].bumpUV;
+            desc.m_VertexSize_TexCoord[2] = sizeof( DX11::WorldVertex );
             desc.m_VertexSize_TexCoord[1] = sizeof( DX11::WorldVertex );
             break;
         case MeshLayout::Model:
             SetBasicStreams( desc, m_model[vertex] );
             desc.m_pNormal = m_model[vertex].normal;
+            desc.m_pUserData = m_model[vertex].tangent;
+            desc.m_VertexSize_UserData = sizeof( DX11::ModelVertex );
             desc.m_pBoneWeight = m_model[vertex].weights;
             desc.m_pBoneMatrixIndex = m_model[vertex].bones;
             desc.m_VertexSize_Normal = desc.m_VertexSize_BoneWeight =
@@ -297,7 +363,10 @@ public:
         float saved[4];
         memcpy( saved, s_meshModulation, sizeof( saved ) );
         memcpy( s_meshModulation, instance.m_DiffuseModulation.Base(), sizeof( saved ) );
+        const auto savedStencil = s_stencil;
+        if ( instance.m_pStencilState ) ApplyStencil( *instance.m_pStencilState );
         strip.Submit( instance.m_nIndexOffset, instance.m_nIndexCount );
+        if ( instance.m_pStencilState ) ApplyStencil( savedStencil );
         memcpy( s_meshModulation, saved, sizeof( saved ) );
         return true;
     }
@@ -369,6 +438,14 @@ private:
             desc.m_VertexSize_TexCoord[0] = desc.m_ActualVertexSize = sizeof( T );
     }
 
+    struct IndexRange { int first, count; unsigned low, high; };
+    IndexRange m_ranges[8]{};
+    void InvalidateIndices()
+    {
+        m_gpuIndices.Reset();
+        for ( auto &range : m_ranges ) range.count = 0;
+    }
+
     void Submit( int first, int count )
     {
         if ( first == -1 )
@@ -379,14 +456,19 @@ private:
         if ( first < 0 || count <= 0 || count > IndexCount() - first || !VertexCount() )
             return;
         const auto *indices = m_indexSource->m_indices.Base() + first;
-        unsigned low = 65535, high = 0;
-        for ( int i = 0; i < count; ++i )
+        auto &range = m_indexSource->m_ranges[( unsigned( first ) / 3 ) % 8];
+        if ( m_indexSource->IsDynamic() || range.first != first || range.count != count )
         {
-            if ( indices[i] >= VertexCount() )
-                return;
-            low = MIN( low, indices[i] );
-            high = MAX( high, indices[i] );
+            range = { first, count, 65535, 0 };
+            for ( int i = 0; i < count; ++i )
+            {
+                range.low = MIN( range.low, indices[i] );
+                range.high = MAX( range.high, indices[i] );
+            }
         }
+        unsigned low = range.low, high = range.high;
+        // A shared index buffer may be submitted with a different vertex stream.
+        if ( high >= unsigned( VertexCount() ) ) return;
 
         // CMeshBuilder already triangulates MATERIAL_QUADS and MATERIAL_POLYGON.
         if ( m_type == MATERIAL_TRIANGLE_STRIP && count >= 3 )
@@ -447,6 +529,7 @@ private:
             ib->base = m_indexSource->m_indices.Base();
             ib->size = IndexCount() * sizeof( unsigned short );
         }
+        if ( layout != MeshLayout::UI ) BindEnvironment( material );
         DX11::MeshScope scope( vb, ib );
         if ( vb || ib )
             low = 0;
@@ -529,6 +612,7 @@ private:
     int m_vertexCount = 0, m_indexCount = 0, m_modifyCount = 0;
     DX11::StaticStream m_gpuVertices, m_gpuIndices;
     CUtlVector<DX11::Vertex> m_vertices, m_lineVertices, m_effects;
+    CUtlVector<RopeControls> m_rope;
     CUtlVector<DX11::WorldVertex> m_world;
     CUtlVector<DX11::ModelVertex> m_model;
     CUtlVector<StudioInput, CUtlMemoryAligned<StudioInput, 16>> m_studio;

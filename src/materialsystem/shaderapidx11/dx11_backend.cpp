@@ -1,4 +1,5 @@
 #include "dx11_backend.h"
+#include "dx11_timing.h"
 #include "dx11_mesh.h"
 #include "dx11_shader.h"
 #include "dx11_unlit.h"
@@ -10,8 +11,16 @@
 #define NOMINMAX
 #include <windows.h>
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <dxgi1_5.h>
+#include "dx11_order.h"
+#include <algorithm>
+#include "tier0/icommandline.h"
 #include <wrl/client.h>
+#include <unordered_map>
+#include "PostVS.inc"
+#include "GlowPS.inc"
+#include "ClearVS.inc"
+#include "ClearPS.inc"
 #include "tier0/dbg.h"
 #include "dx11_texture.h"
 
@@ -30,10 +39,15 @@ struct Snapshot
 
 struct Renderer
 {
+    ComPtr<IDXGIAdapter3> statsAdapter;
+    LARGE_INTEGER previous{}, frequency{};
+    double intervals[300]{};
+    unsigned samples = 0;
     HWND window = nullptr;
     int adapter = -1;
     int width = 0, height = 0;
     bool vsync = false;
+    UINT chainFlags = 0;
     bool firstFrame = true;
     bool resolved = false;
     bool mainTarget = false;
@@ -45,7 +59,16 @@ struct Renderer
     ComPtr<ID3D11RenderTargetView> color;
     ComPtr<ID3D11DepthStencilView> depth;
     ComPtr<ID3D11BlendState> alpha, additive, modulate;
-    ComPtr<ID3D11DepthStencilState> depthStates[3];
+    Environment environment{};
+    Stencil stencil{};
+    ComPtr<ID3D11Buffer> environmentBuffer, clearBuffer;
+    ComPtr<ID3D11VertexShader> glowVS;
+    ComPtr<ID3D11PixelShader> glowPS;
+    ComPtr<ID3D11Buffer> glowBuffer;
+    ComPtr<ID3D11VertexShader> clearVS;
+    ComPtr<ID3D11PixelShader> clearPS;
+    ComPtr<ID3D11BlendState> clearMask[4];
+    std::unordered_map<unsigned long long, ComPtr<ID3D11DepthStencilState>> depthStates;
     ComPtr<ID3D11RasterizerState> raster[2];
 };
 Renderer renderer;
@@ -246,6 +269,11 @@ bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
     if ( FAILED( hr ) )
         return Failure( "D3D11CreateDevice (requires FL 11_0)", hr );
 
+    if ( CommandLine()->FindParm( "-dx11stats" ) )
+    {
+        adapters.selected.As( &renderer.statsAdapter );
+        QueryPerformanceFrequency( &renderer.frequency );
+    }
     renderer.window = window;
     renderer.adapter = adapters.index;
     renderer.vsync = vsync;
@@ -257,6 +285,12 @@ bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.BufferCount = 2;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    ComPtr<IDXGIFactory5> factory5;
+    BOOL tearing = FALSE;
+    if ( !vsync && SUCCEEDED( adapters.factory.As( &factory5 ) ) &&
+         SUCCEEDED( factory5->CheckFeatureSupport( DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof( tearing ) ) ) && tearing )
+        desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+    renderer.chainFlags = desc.Flags;
     hr = adapters.factory->CreateSwapChainForHwnd( renderer.device.Get(), window, &desc, nullptr, nullptr, &renderer.chain );
     if ( FAILED( hr ) )
     {
@@ -272,6 +306,7 @@ bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
     }
     Msg( "DX11: feature level 11_%d, swap chain %dx%d, vsync %d\n",
          featureLevel == D3D_FEATURE_LEVEL_11_1 ? 1 : 0, Width(), Height(), int( vsync ) );
+    StartGpuTiming();
     return true;
 }
 
@@ -306,13 +341,30 @@ bool BindState( bool translucent, DepthMode depth, const ClipRect *clip, bool ad
         if ( FAILED( hr ) )
             return Failure( "CreateBlendState", hr );
     }
-    auto &ds = renderer.depthStates[static_cast<unsigned>( depth )];
+    const auto &st = renderer.stencil;
+    // Reference is dynamic. Cache only the immutable test, masks and operations.
+    unsigned long long key = static_cast<unsigned>( depth );
+    if ( st.enabled )
+    {
+        key |= 4ull | ( 1ull * st.fail << 3 ) | ( 1ull * st.zFail << 7 ) | ( 1ull * st.pass << 11 ) |
+               ( 1ull * st.compare << 15 ) | ( 1ull * st.readMask << 19 ) | ( 1ull * st.writeMask << 27 );
+    }
+    auto &ds = renderer.depthStates[key];
     if ( !ds )
     {
         D3D11_DEPTH_STENCIL_DESC desc{};
         desc.DepthEnable = depth != DepthMode::Disabled;
-        desc.DepthWriteMask = depth == DepthMode::ReadWrite ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
-        desc.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+        desc.DepthWriteMask = ( depth == DepthMode::ReadWrite || depth == DepthMode::Clear ) ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+        desc.DepthFunc = depth == DepthMode::Clear ? D3D11_COMPARISON_ALWAYS : D3D11_COMPARISON_LESS_EQUAL;
+        if ( st.enabled )
+        {
+            desc.StencilEnable = TRUE;
+            desc.StencilReadMask = st.readMask;
+            desc.StencilWriteMask = st.writeMask;
+            desc.FrontFace = { D3D11_STENCIL_OP( st.fail ), D3D11_STENCIL_OP( st.zFail ),
+                               D3D11_STENCIL_OP( st.pass ), D3D11_COMPARISON_FUNC( st.compare ) };
+            desc.BackFace = desc.FrontFace;
+        }
         hr = Device()->CreateDepthStencilState( &desc, &ds );
         if ( FAILED( hr ) )
             return Failure( "CreateDepthStencilState", hr );
@@ -330,7 +382,7 @@ bool BindState( bool translucent, DepthMode depth, const ClipRect *clip, bool ad
             return Failure( "CreateRasterizerState", hr );
     }
     Context()->OMSetBlendState( ( translucent || additive || modulate ) ? blend.Get() : nullptr, nullptr, ~0u );
-    Context()->OMSetDepthStencilState( ds.Get(), 0 );
+    Context()->OMSetDepthStencilState( ds.Get(), st.reference );
     Context()->RSSetState( rs.Get() );
     if ( clip )
     {
@@ -338,6 +390,86 @@ bool BindState( bool translucent, DepthMode depth, const ClipRect *clip, bool ad
         Context()->RSSetScissorRects( 1, &rect );
     }
     return true;
+}
+
+void SetStencil( Stencil state ) { renderer.stencil = state; }
+
+static bool MakeConstants( unsigned size, ID3D11Buffer **out )
+{
+    D3D11_BUFFER_DESC desc{};
+    desc.ByteWidth = size;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    return SUCCEEDED( Device()->CreateBuffer( &desc, nullptr, out ) );
+}
+
+void BindEnvironment( const Environment &env )
+{
+    if ( !Ready() ) return;
+    if ( !renderer.environmentBuffer || memcmp( &env, &renderer.environment, sizeof( env ) ) )
+    {
+        if ( !renderer.environmentBuffer && !MakeConstants( sizeof( env ), &renderer.environmentBuffer ) )
+            Error( "DX11: failed to allocate scene constants.\n" );
+        renderer.environment = env;
+        Context()->UpdateSubresource( renderer.environmentBuffer.Get(), 0, nullptr, &env, 0, 0 );
+        Context()->PSSetConstantBuffers( 3, 1, renderer.environmentBuffer.GetAddressOf() );
+        Context()->VSSetConstantBuffers( 3, 1, renderer.environmentBuffer.GetAddressOf() );
+    }
+}
+
+bool DrawGlow( const Texture &source, GlowPass pass, float strength, float exponent )
+{
+    if ( !Ready() || !source.Target() ) return false;
+    if ( !renderer.glowVS && FAILED( Device()->CreateVertexShader( g_PostVS, sizeof( g_PostVS ), nullptr, &renderer.glowVS ) ) )
+        return false;
+    if ( !renderer.glowPS && FAILED( Device()->CreatePixelShader( g_GlowPS, sizeof( g_GlowPS ), nullptr, &renderer.glowPS ) ) )
+        return false;
+    if ( !renderer.glowBuffer && !MakeConstants( 16, &renderer.glowBuffer ) ) return false;
+    if ( !BindState( false, DepthMode::Disabled, nullptr, pass == GlowPass::Composite ) ) return false;
+    auto *ctx = Context();
+    const float params[4]{ float( pass ), strength, exponent, 0 };
+    ctx->UpdateSubresource( renderer.glowBuffer.Get(), 0, nullptr, params, 0, 0 );
+    ctx->IASetInputLayout( nullptr );
+    ctx->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    ctx->VSSetShader( renderer.glowVS.Get(), nullptr, 0 );
+    ctx->PSSetShader( renderer.glowPS.Get(), nullptr, 0 );
+    ctx->PSSetConstantBuffers( 0, 1, renderer.glowBuffer.GetAddressOf() );
+    source.Bind( ctx, 0 );
+    ctx->Draw( 3, 0 );
+    CountFullscreenDraw();
+    ID3D11ShaderResourceView *empty = nullptr;
+    ctx->PSSetShaderResources( 0, 1, &empty );
+    return true;
+}
+
+void MaskedClear( const float rgba[4], bool color, bool alpha, bool depth, const ClipRect *clip )
+{
+    if ( !Ready() ) return;
+    if ( !renderer.clearVS && FAILED( Device()->CreateVertexShader( g_ClearVS, sizeof( g_ClearVS ), nullptr, &renderer.clearVS ) ) )
+        Error( "DX11: failed to create clear VS.\n" );
+    if ( !renderer.clearPS && FAILED( Device()->CreatePixelShader( g_ClearPS, sizeof( g_ClearPS ), nullptr, &renderer.clearPS ) ) )
+        Error( "DX11: failed to create clear PS.\n" );
+    if ( !renderer.clearBuffer && !MakeConstants( 16, &renderer.clearBuffer ) )
+        Error( "DX11: failed to allocate clear constants.\n" );
+    auto &mask = renderer.clearMask[color + 2 * alpha];
+    if ( !mask )
+    {
+        D3D11_BLEND_DESC desc{};
+        desc.RenderTarget[0].RenderTargetWriteMask = ( color ? 7 : 0 ) | ( alpha ? 8 : 0 );
+        if ( FAILED( Device()->CreateBlendState( &desc, &mask ) ) ) Error( "DX11: clear mask failed.\n" );
+    }
+    if ( !BindState( false, depth ? DepthMode::Clear : DepthMode::Disabled, clip ) )
+        Error( "DX11: clear state failed.\n" );
+    auto *ctx = Context();
+    ctx->UpdateSubresource( renderer.clearBuffer.Get(), 0, nullptr, rgba, 0, 0 );
+    ctx->OMSetBlendState( mask.Get(), nullptr, ~0u );
+    ctx->IASetInputLayout( nullptr );
+    ctx->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    ctx->VSSetShader( renderer.clearVS.Get(), nullptr, 0 );
+    ctx->PSSetShader( renderer.clearPS.Get(), nullptr, 0 );
+    ctx->PSSetConstantBuffers( 0, 1, renderer.clearBuffer.GetAddressOf() );
+    ctx->Draw( 3, 0 );
+    CountFullscreenDraw();
 }
 
 bool Ready() { return renderer.color && renderer.depth; }
@@ -357,7 +489,27 @@ void Shutdown()
 {
     if ( renderer.context )
     {
+        ReleaseGpuTiming();
         renderer.context->ClearState();
+        // Retire the final frame before tearing down the flip chain and its resources.
+        // Never block device removal or wait during ordinary Present calls.
+        ComPtr<ID3D11Query> fence;
+        const D3D11_QUERY_DESC desc{ D3D11_QUERY_EVENT, 0 };
+        if ( SUCCEEDED( Device()->CreateQuery( &desc, &fence ) ) )
+        {
+            Context()->End( fence.Get() );
+            Context()->Flush();
+            const ULONGLONG start = GetTickCount64();
+            while ( Context()->GetData( fence.Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH ) == S_FALSE )
+            {
+                if ( GetTickCount64() - start >= 1000 )
+                {
+                    Warning( "DX11: timed out retiring the last frame.\n" );
+                    break;
+                }
+                Sleep( 1 );
+            }
+        }
         ReleasePost();
         ReleasePreview();
         DX11::ReleaseMeshes();
@@ -380,13 +532,16 @@ bool Resize( int width, int height )
     // A minimized window has no drawable area. Retain the current buffers.
     if ( !width || !height || ( width == Width() && height == Height() ) )
         return true;
+    ReleaseGpuTiming();
     renderer.context->OMSetRenderTargets( 0, nullptr, nullptr );
+    ID3D11ShaderResourceView *empty[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT]{};
+    Context()->PSSetShaderResources( 0, ARRAYSIZE( empty ), empty );
     ReleasePost();
     renderer.sceneCopy = {};
     renderer.depthCopy = {};
     renderer.depth.Reset();
     renderer.color.Reset();
-    HRESULT hr = renderer.chain->ResizeBuffers( 0, width, height, DXGI_FORMAT_UNKNOWN, 0 );
+    HRESULT hr = renderer.chain->ResizeBuffers( 0, width, height, DXGI_FORMAT_UNKNOWN, renderer.chainFlags );
     if ( FAILED( hr ) || !CreateViews() )
     {
         if ( FAILED( hr ) )
@@ -395,6 +550,7 @@ bool Resize( int width, int height )
         return false;
     }
     Msg( "DX11: resized to %dx%d\n", Width(), Height() );
+    StartGpuTiming();
     return true;
 }
 
@@ -405,7 +561,7 @@ void BindTarget( const Texture *color, const Texture *depth, bool useDepth )
     renderer.mainTarget = !color && !depth;
     ID3D11RenderTargetView *target = color ? color->Target() : renderer.resolved ? renderer.color.Get() : SceneTarget();
     ID3D11DepthStencilView *z = depth ? depth->Depth() : renderer.depth.Get();
-    if ( color )
+    if ( color || depth )
     {
         // Unbind the sampled views before switching a texture to output.
         ID3D11ShaderResourceView *empty[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT]{};
@@ -421,6 +577,8 @@ void Clear( bool color, bool depth, bool stencil, const float rgba[4], float dep
     ComPtr<ID3D11RenderTargetView> target;
     ComPtr<ID3D11DepthStencilView> depthView;
     Context()->OMGetRenderTargets( 1, &target, &depthView );
+    if ( renderer.mainTarget && ( color || depth ) ) renderer.sceneCopy.current = false;
+    if ( depth && depthView.Get() == renderer.depth.Get() ) renderer.depthCopy.current = false;
     if ( color && rgba && target )
         Context()->ClearRenderTargetView( target.Get(), rgba );
     const UINT flags = ( depth ? D3D11_CLEAR_DEPTH : 0 ) | ( stencil ? D3D11_CLEAR_STENCIL : 0 );
@@ -490,9 +648,16 @@ bool FinishScene( bool effects, float bloomScale )
 {
     if ( renderer.resolved )
         return true;
-    if ( !Ready() || !ResolvePost( renderer.color.Get(), effects, bloomScale ) )
+    const auto stencil = renderer.stencil;
+    renderer.stencil = {};
+    GpuStage( Stage::Post );
+    const bool ok = Ready() && ResolvePost( renderer.color.Get(), effects, bloomScale );
+    GpuStage( Stage::Other );
+    renderer.stencil = stencil;
+    if ( !ok )
         return false;
     renderer.resolved = true;
+    OrderEvent( "resolve" );
     BindTarget( nullptr, nullptr, true );
     return true;
 }
@@ -526,6 +691,25 @@ bool ReadBackBGRA( unsigned char *pixels, unsigned pitch )
     return true;
 }
 
+// Present intervals include simulation, loading and vsync. Never wait for the GPU here.
+static void RecordInterval()
+{
+    LARGE_INTEGER now;
+    QueryPerformanceCounter( &now );
+    if ( renderer.previous.QuadPart )
+        renderer.intervals[renderer.samples++] = 1000.0 * ( now.QuadPart - renderer.previous.QuadPart ) / renderer.frequency.QuadPart;
+    renderer.previous = now;
+    if ( renderer.samples != ARRAYSIZE( renderer.intervals ) ) return;
+    auto *ms = renderer.intervals;
+    std::sort( ms, ms + renderer.samples );
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    const bool available = renderer.statsAdapter && SUCCEEDED( renderer.statsAdapter->QueryVideoMemoryInfo(
+        0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info ) );
+    Msg( "DX11: 300 Present intervals p50=%.2f p99=%.2f ms, local VRAM=%lld MiB (-1 unavailable)\n",
+         ( ms[149] + ms[150] ) * 0.5, ms[296], available ? static_cast<long long>( info.CurrentUsage >> 20 ) : -1LL );
+    renderer.samples = 0;
+}
+
 bool Present()
 {
     if ( !Ready() )
@@ -538,13 +722,17 @@ bool Present()
 
     if ( !FinishScene( false ) )
         return false;
-    const HRESULT hr = renderer.chain->Present( renderer.vsync ? 1 : 0, 0 );
+    const UINT flags = ( renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+    OrderEvent( "present" );
+    EndGpuTiming();
+    const HRESULT hr = renderer.chain->Present( renderer.vsync ? 1 : 0, flags );
     if ( FAILED( hr ) )
     {
         Failure( "Present", hr );
         Shutdown();
         return false;
     }
+    if ( renderer.frequency.QuadPart ) { RecordInterval(); ReportSubmissions(); }
     if ( renderer.firstFrame && hr == S_OK )
     {
         Msg( "DX11: first Present succeeded (%dx%d)\n", Width(), Height() );
@@ -557,6 +745,7 @@ bool Present()
         return Resize( client.right, client.bottom );
     // Flip-discard leaves the next image undefined. Until every sky and
     // background shader is available, uncovered pixels must not trail.
+    BeginGpuTiming();
     BindTarget( nullptr, nullptr, true );
     constexpr float black[] = { 0, 0, 0, 1 };
     Clear( true, true, true, black );

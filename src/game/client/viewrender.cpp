@@ -84,6 +84,34 @@ static void testfreezeframe_f( void )
 }
 static ConCommand test_freezeframe( "test_freezeframe", testfreezeframe_f, "Test the freeze frame code.", FCVAR_CHEAT );
 
+// Send sampled boundaries through the same material queue as geometry. The
+// marker's color carries the client frame number without allocating strings.
+static int s_orderFrame = -1;
+static void TraceRenderOrder( const char *stage )
+{
+	if ( s_orderFrame < 0 || s_orderFrame != gpGlobals->framecount )
+		return;
+	CMatRenderContextPtr context( materials );
+	context->SetPIXMarker( (unsigned long)s_orderFrame, stage );
+}
+
+static void SampleRenderOrder()
+{
+	static const bool enabled = CommandLine()->FindParm( "-dx11order" ) != 0;
+	if ( !enabled || s_orderFrame == gpGlobals->framecount || !engine->IsInGame() )
+		return;
+	static char lastLevel[MAX_PATH] = {};
+	const char *level = engine->GetLevelNameShort();
+	if ( !level || !level[0] )
+		return;
+	if ( s_orderFrame >= 0 && gpGlobals->framecount >= s_orderFrame &&
+	     gpGlobals->framecount - s_orderFrame < 600 && !V_stricmp( level, lastLevel ) )
+		return;
+	V_strncpy( lastLevel, level, sizeof( lastLevel ) );
+	s_orderFrame = gpGlobals->framecount;
+	TraceRenderOrder( "DX11_ORDER:frame" );
+}
+
 //-----------------------------------------------------------------------------
 
 static ConVar r_visocclusion( "r_visocclusion", "0", FCVAR_CHEAT );
@@ -2651,6 +2679,7 @@ void PositionHudPanels( CUtlVector< vgui::VPANEL > &list, const CViewSetup &view
 // This renders the entire 3D view.
 void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewSetup, int nClearFlags, int whatToDraw )
 {
+	SampleRenderOrder();
 	m_UnderWaterOverlayMaterial.Shutdown();					// underwater view will set
 
 
@@ -2919,6 +2948,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		GetClientMode()->PreRenderViewModels( &view );
 
 		// Now actually draw the viewmodel
+		TraceRenderOrder( "DX11_ORDER:viewmodels" );
 		DrawViewModels( view, whatToDraw & RENDERVIEW_DRAWVIEWMODEL );
 
 		DrawUnderwaterOverlay();
@@ -2981,6 +3011,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 				{
 					bFlashlightIsOn = pLocal->IsEffectActive( EF_DIMLIGHT );
 				}
+				TraceRenderOrder( "DX11_ORDER:engine_post" );
 				DoEnginePostProcessing( view.x, view.y, view.width, view.height, bFlashlightIsOn );
 			}
 			pRenderContext.SafeRelease();
@@ -3138,6 +3169,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 
 		if ( whatToDraw & RENDERVIEW_DRAWHUD )
 		{
+			TraceRenderOrder( "DX11_ORDER:hud" );
 			VPROF_BUDGET( "VGui_DrawHud", VPROF_BUDGETGROUP_OTHER_VGUI );
             tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "VGui_DrawHud" );
 
@@ -5535,6 +5567,7 @@ void CSkyboxView::DrawInternal( view_id_t iSkyBoxViewID, bool bInvokePreAndPostR
 
 	// Store off view origin and angles
 	SetupCurrentView( origin, angles, iSkyBoxViewID );
+	TraceRenderOrder( "DX11_ORDER:view.skybox" );
 
 #if defined( _X360 )
 	CMatRenderContextPtr pRenderContext( materials );
@@ -5571,6 +5604,7 @@ void CSkyboxView::DrawInternal( view_id_t iSkyBoxViewID, bool bInvokePreAndPostR
 	CGlowOverlay::UpdateSkyOverlays( zFar, m_bCacheFullSceneState );
 
 	PixelVisibility_EndCurrentView();
+	TraceRenderOrder( "DX11_ORDER:view.end" );
 
 	// restore old area bits
 	*areabits = savebits;
@@ -5967,6 +6001,7 @@ void CShadowDepthView::Draw()
 	engine->Sound_ExtraUpdate();	// Make sure sound doesn't stutter
 
 	m_DrawFlags = m_pMainView->GetBaseDrawFlags() | DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER | DF_SHADOW_DEPTH_MAP;	// Don't draw water surface...
+	TraceRenderOrder( "DX11_ORDER:view.shadow" );
 
 	{
 		VPROF_BUDGET( "DrawWorld", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
@@ -5985,6 +6020,7 @@ void CShadowDepthView::Draw()
 	modelrender->ForcedMaterialOverride( 0 );
 
 	m_DrawFlags = 0;
+	TraceRenderOrder( "DX11_ORDER:view.end" );
 
 	pRenderContext.GetFrom( materials );
 
@@ -6372,6 +6408,11 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 
 	Begin360ZPass();
 	m_DrawFlags |= DF_SKIP_WORLD_DECALS_AND_OVERLAYS;
+	TraceRenderOrder( viewID == VIEW_REFLECTION || ( m_DrawFlags & DF_RENDER_REFLECTION ) ? "DX11_ORDER:view.reflection" :
+	                  viewID == VIEW_REFRACTION || ( m_DrawFlags & DF_RENDER_REFRACTION ) ? "DX11_ORDER:view.refraction" :
+	                  viewID == VIEW_MONITOR ? "DX11_ORDER:view.monitor" :
+	                  viewID == VIEW_MAIN && !m_bDrawWorldNormal && ( m_DrawFlags & DF_DRAW_ENTITITES ) ?
+	                  "DX11_ORDER:view.main" : "DX11_ORDER:view.other" );
 	DrawWorld( waterZAdjust );
 	m_DrawFlags &= ~DF_SKIP_WORLD_DECALS_AND_OVERLAYS;
 
@@ -6394,9 +6435,11 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 	m_DrawFlags |= DF_SKIP_WORLD;
 	DrawWorld( waterZAdjust );
 	m_DrawFlags &= ~DF_SKIP_WORLD;
+	TraceRenderOrder( "DX11_ORDER:opaque_decals_done" );
 	
 	if ( m_DrawFlags & DF_ABOVEWATER_RENDERING_HACK )
 	{
+		TraceRenderOrder( "DX11_ORDER:water_copy" );
 		pRenderContext.GetFrom( materials );
 		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_WRITE_FOG_FACTOR_TO_DEST_ALPHA, 0 );
 
@@ -6435,6 +6478,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 
 	if ( !m_bDrawWorldNormal )
 	{
+		TraceRenderOrder( "DX11_ORDER:translucent_begin" );
 		if ( m_DrawFlags & DF_DRAW_ENTITITES )
 		{
 			DrawTranslucentRenderables( false, false );
@@ -6445,8 +6489,10 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 			// Draw translucent world brushes only, no entities
 			DrawTranslucentWorldInLeaves( false );
 		}
+		TraceRenderOrder( "DX11_ORDER:translucent_end" );
 	}
 
+	TraceRenderOrder( "DX11_ORDER:view.end" );
 	// issue the pixel visibility tests for sub-views
 	if ( !IsMainView( CurrentViewID() ) && CurrentViewID() != VIEW_INTRO_CAMERA )
 	{

@@ -1,6 +1,7 @@
 #include "dx11_shader.h"
 #include "dx11_unlit.h"
 #include "dx11_mesh.h"
+#include "dx11_texture.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -33,9 +34,14 @@ struct alignas( 16 ) DrawConstants
     UVTransform baseUV, secondaryUV;
     float reflection[4];
     float projectionZ[2];
-    unsigned linearNormal, padding;
+    unsigned linearNormal, inverseFade;
+    float waterFog[4];
+    float waterFogStart, reflectBlend;
+    unsigned noFresnel, secondaryKind;
+    float waterLightScale, padding[3];
+    float flow[4], flowScroll[4];
 };
-static_assert( sizeof( DrawConstants ) == 192 && offsetof( DrawConstants, baseUV ) == 96 );
+static_assert( sizeof( DrawConstants ) == 272 && offsetof( DrawConstants, baseUV ) == 96 );
 
 struct UnlitPipeline
 {
@@ -70,7 +76,7 @@ bool CreateUnlit( ID3D11Device *device )
 
     const D3D11_INPUT_ELEMENT_DESC elements[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof( Vertex, position ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof( Vertex, uv ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof( Vertex, uv ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof( Vertex, color ), D3D11_INPUT_PER_VERTEX_DATA, 0 }
     };
     if ( Failed( "CreateInputLayout", device->CreateInputLayout(
@@ -110,7 +116,16 @@ bool BindUnlit( ID3D11Device *device, ID3D11DeviceContext *context, const UnlitD
     data.linearNormal = draw.linearNormal;
     std::memcpy( data.projectionZ, draw.projectionZ, sizeof( data.projectionZ ) );
     std::memcpy( data.reflection, draw.reflectTint, sizeof( draw.reflectTint ) );
-    data.reflection[3] = draw.secondary ? draw.reflectAmount : 0.f;
+    data.reflection[3] = draw.reflectAmount;
+    data.inverseFade = draw.inverseFade;
+    std::memcpy( data.waterFog, draw.waterFog, sizeof( data.waterFog ) );
+    data.waterFogStart = draw.waterFogStart;
+    data.waterLightScale = draw.waterLightScale;
+    std::memcpy( data.flow, draw.flow, sizeof( data.flow ) );
+    std::memcpy( data.flowScroll, draw.flowScroll, sizeof( data.flowScroll ) );
+    data.reflectBlend = draw.reflectBlend;
+    data.noFresnel = draw.noFresnel;
+    data.secondaryKind = !draw.secondary ? 0 : draw.secondary->IsCube() ? 2 : 1;
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if ( Failed( "Map(b0)", context->Map( unlit.constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped ) ) )
         return false;

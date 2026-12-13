@@ -1,9 +1,8 @@
-// Source binds the lightmap for the current BSP batch through IShaderUtil.
-ShaderAPITextureHandle_t s_lightmap = INVALID_SHADERAPI_TEXTURE_HANDLE;
 int s_boneWeights = 0;
 FlashlightState_t s_flashlight;
 VMatrix s_flashlightProjection;
 ITexture *s_flashlightDepth = nullptr;
+float s_flashlightScale = 2.f;
 
 const DX11::Texture *SceneTexture( ITexture *texture, int frame = 0 )
 {
@@ -15,9 +14,18 @@ const DX11::Texture *SceneTexture( ITexture *texture, int frame = 0 )
     return UITexture( internal->GetTextureHandle( frame ) );
 }
 
+const UITextureRecord *SceneProjectorDepth()
+{
+    if ( s_projectorDepthPass || !s_flashlight.m_bEnableShadows || !s_flashlightDepth )
+        return nullptr;
+    auto *internal = static_cast<ITextureInternal *>( s_flashlightDepth );
+    auto *record = UIRecord( internal->GetTextureHandle( 0 ) );
+    return record && record->texture.Depth() ? record : nullptr;
+}
+
 bool SceneProjector( DX11::Projector &projector )
 {
-    if ( !g_pShaderUtil || !g_pShaderUtil->InFlashlightMode() )
+    if ( s_projectorDepthPass || !g_pShaderUtil || !g_pShaderUtil->InFlashlightMode() )
         return true;
     const auto &state = s_flashlight;
     projector.cookie = SceneTexture( state.m_pSpotlightTexture, state.m_nSpotlightTextureFrame );
@@ -31,8 +39,23 @@ bool SceneProjector( DX11::Projector &projector )
     p.attenuation[1] = state.m_fLinearAtten;
     p.attenuation[2] = state.m_fQuadraticAtten;
     for ( int i = 0; i < 3; ++i )
-        p.colorEnabled[i] = 2.0f * state.m_Color[i]; // DX9's PC LDR flashlight factor.
+        p.colorEnabled[i] = s_flashlightScale * state.m_Color[i];
     p.colorEnabled[3] = 1;
+    if ( const auto *record = SceneProjectorDepth() )
+    {
+        record->texture.BindDepth( DX11::Context(), 14 );
+        p.shadow[0] = float( record->width );
+        p.shadow[1] = MAX( state.m_flShadowFilterSize, 0.f ) * 0.5f;
+        p.shadow[2] = state.m_flShadowDepthBias;
+        p.shadow[3] = clamp( state.m_flShadowAtten, 0.f, 1.f );
+        static bool firstShadow = true;
+        if ( firstShadow )
+        {
+            Msg( "DX11: sampled flashlight shadow depth %dx%d, filter %.1f\n",
+                 record->width, record->height, state.m_flShadowFilterSize );
+            firstShadow = false;
+        }
+    }
     static bool first = true;
     if ( first )
     {
@@ -73,6 +96,12 @@ void SceneInfected( IMaterial *material, DX11::ModelDraw &draw )
         draw.detail = SceneTexture( detail->GetTextureValue() );
     draw.maskDetail[2] = param( "$detailscale", 4 );
     draw.maskDetail[3] = draw.detail ? 1.f : 0.f;
+    if ( param( "$burning", 0 ) )
+    {
+        draw.burn = UITextureParameter( material, UIParameter( material, "$burndetailtexture" ), "$frame" );
+        if ( draw.burn )
+            draw.surface.options[2] = 2.f * ( prop ? param( "$burnstrength", 0 ) : ( packed & 65535 ) / 65535.f );
+    }
     static bool first = true;
     if ( first )
     {
@@ -101,12 +130,21 @@ void SceneMaterial( IMaterial *material, Draw &draw )
         draw.alphaRef = ref->GetFloatValue();
 }
 
+// Source resets its scalar to one immediately before DoEnginePostProcessing.
+// Sample it during main-view geometry, where DX9 applies it to lighting.
+// Offscreen water views temporarily set a separate quarter-scale value.
+float s_pendingExposure = 1.f;
 void UISubmitWorld( IMaterial *material, const DX11::WorldVertex *vertices, unsigned count,
                     const unsigned short *indices, unsigned indexCount )
 {
     const auto *base = UIBaseTexture( material );
     if ( !base || !g_pShaderUtil )
         return;
+    if ( s_pendingExposure > 0 && DX11::IsMainTarget() )
+    {
+        DX11::SetExposure( s_pendingExposure );
+        s_pendingExposure = 0;
+    }
     s_lightmap = INVALID_SHADERAPI_TEXTURE_HANDLE;
     g_pShaderUtil->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_LIGHTMAP );
     const auto *lightmap = UITexture( s_lightmap );
@@ -132,16 +170,74 @@ void UISubmitWorld( IMaterial *material, const DX11::WorldVertex *vertices, unsi
         draw.lightmapScale = 16;
     else if ( record->format == IMAGE_FORMAT_RGBA16161616F )
         draw.lightmapScale = 1;
-    static int lastFormat = -1;
-    if ( lastFormat != record->format )
+    static bool reportedFormat[NUM_IMAGE_FORMATS]{};
+    if ( unsigned( record->format ) < NUM_IMAGE_FORMATS && !reportedFormat[record->format] )
     {
         Msg( "DX11: lightmap format=%d size=%dx%d scale=%f\n", record->format, record->width, record->height, draw.lightmapScale );
-        lastFormat = record->format;
+        reportedFormat[record->format] = true;
     }
     SceneMaterial( material, draw );
     if ( auto *transform = UIParameter( material, "$basetexturetransform" );
          transform && transform->GetType() == MATERIAL_VAR_TYPE_MATRIX )
         memcpy( draw.baseTransform, transform->GetMatrixValue().Base(), sizeof( draw.baseTransform ) );
+    auto layer = [material]( const char *name, const char *frame, bool *bc5 = nullptr ) -> const DX11::Texture * {
+        auto *param = UIParameter( material, name );
+        const auto *texture = UITextureParameter( material, param, frame );
+        if ( !texture || texture->IsCube() )
+            return nullptr;
+        if ( bc5 )
+            *bc5 = param->GetTextureValue()->GetImageFormat() == IMAGE_FORMAT_ATI2N;
+        return texture;
+    };
+    draw.second = layer( "$basetexture2", "$frame2" );
+    draw.vertexAlpha = !draw.second && material->GetMaterialVarFlag( MATERIAL_VAR_VERTEXALPHA );
+    if ( draw.second )
+        draw.blend = layer( "$blendmodulatetexture", "$frame" );
+    draw.bump = layer( "$bumpmap", "$bumpframe", &draw.linearBump );
+    if ( draw.bump )
+    {
+        if ( draw.second )
+            draw.bump2 = layer( "$bumpmap2", "$bumpframe2", &draw.linearBump2 );
+        if ( auto *transform = UIParameter( material, "$bumptransform" );
+             transform && transform->GetType() == MATERIAL_VAR_TYPE_MATRIX )
+            memcpy( draw.bumpTransform, transform->GetMatrixValue().Base(), sizeof( draw.bumpTransform ) );
+        draw.ssBump = UIFloat( material, "$ssbump", 0 ) != 0;
+        const float fix = UIFloat( material, "$ssbumpmathfix", 0 );
+        draw.ssBumpScale = fix > 0 ? 0.57735027f * fix : 1.f;
+    }
+    if ( auto *env = UIParameter( material, "$envmap" ); !draw.projector.Active() && env && env->IsTexture() )
+    {
+        auto *texture = static_cast<ITextureInternal *>( env->GetTextureValue() );
+        const auto *cube = IsTextureInternalEnvCubemap( texture ) ? UITexture( s_localEnvCube )
+                                                                : UITextureParameter( material, env, "$envmapframe" );
+        if ( cube && cube->IsCube() )
+        {
+            draw.environment = cube;
+            if ( auto *tint = UIParameter( material, "$envmaptint" ); tint && tint->GetType() == MATERIAL_VAR_TYPE_VECTOR )
+                tint->GetVecValue( draw.envTint, 3 );
+            // DX9 SetToneMappingScaleLinear.z expands integer-HDR reflection
+            // probes. LDR replacement cubes retain their normal sRGB range.
+            const auto *local = UIRecord( s_localEnvCube );
+            const auto format = IsTextureInternalEnvCubemap( texture ) ? local->format : texture->GetImageFormat();
+            if ( record->format == IMAGE_FORMAT_RGBA16161616 &&
+                 ( format == IMAGE_FORMAT_RGBA16161616 || format == IMAGE_FORMAT_RGBA16161616F ) )
+                for ( auto &channel : draw.envTint )
+                    channel *= 16.f;
+            draw.fresnel = UIFloat( material, "$fresnelreflection", 1.f );
+            draw.mask = layer( "$envmapmask", "$envmapmaskframe" );
+            draw.normalAlphaMask = material->GetMaterialVarFlag( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK );
+            draw.baseAlphaMask = material->GetMaterialVarFlag( MATERIAL_VAR_BASEALPHAENVMAPMASK );
+        }
+    }
+    static bool reportedLayer[3]{};
+    const DX11::Texture *layers[] = { draw.second, draw.bump, draw.environment };
+    const char *names[] = { "transition", "bump", "cubemap" };
+    for ( int i = 0; i < 3; ++i )
+        if ( layers[i] && !reportedLayer[i] )
+        {
+            Msg( "DX11: first world %s %s\n", names[i], material->GetName() );
+            reportedLayer[i] = true;
+        }
     if ( !DX11::DrawLightmapped( *base, *lightmap, draw, vertices, count, indices, indexCount ) )
         Error( "DX11: failed to submit BSP material %s.\n", material->GetName() );
 }
@@ -151,9 +247,120 @@ void UISubmitWorld( IMaterial *material, const DX11::WorldVertex *vertices, unsi
 struct StudioBatch
 {
     const MeshInstanceData_t *instance;
+    unsigned instances;
     float palette[DX11::ModelBoneLimit][12];
 };
 const StudioBatch *s_studioBatch = nullptr;
+
+// Cutouts are authored in the bind pose. Keep each instance's atlas and
+// projection independent even when multiple actors use the same material.
+void SceneWounds( IMaterial *material, DX11::ModelDraw &draw, const InfectedWoundRenderData_t &data )
+{
+    auto *var = UIParameter( material, "$woundcutouttexture" );
+    auto *texture = var && var->IsTexture() ? var->GetTextureValue() : nullptr;
+    const auto *map = SceneTexture( texture );
+    if ( !map || texture->IsError() )
+        return;
+    const float aspect = float( texture->GetActualWidth() ) / MAX( texture->GetActualHeight(), 1 );
+    const float scale = UIFloat( material, "$cutoutdecalmappingscale", 1 );
+    for ( int i = 0; i < 2; ++i )
+    {
+        auto &out = draw.surface.wounds[i];
+        const auto &radii = data.m_ellipsoidScale[i];
+        if ( radii.x <= 0 || radii.y <= 0 || radii.z <= 0 || scale <= 0 )
+            return;
+        Vector front = data.m_ellipsoidLookAt[i], up = data.m_ellipsoidUp[i], side;
+        front.NormalizeInPlace();
+        up.NormalizeInPlace();
+        CrossProduct( front, up, side );
+        if ( side.LengthSqr() < 1e-8f )
+            return;
+        CrossProduct( side, front, up );
+        for ( int c = 0; c < 3; ++c )
+        {
+            out.center[c] = data.m_ellipsoidCenter[i][c];
+            out.side[c] = side[c] / radii.x;
+            out.up[c] = -up[c] / radii.y;
+            out.forward[c] = front[c] / radii.z;
+        }
+        out.center[3] = i == 1 && data.m_bEllipsoid2IsCleanCull ? 1.f : 0.f;
+        const auto &uv = data.m_ellipsoidUvScaleBias[i];
+        memcpy( out.uvScaleBias, uv.Base(), sizeof( out.uvScaleBias ) );
+        const float width = fabsf( uv.x ) * aspect, height = fabsf( uv.y );
+        const float divisor = MAX( MIN( width, height ), 1e-6f ) * scale;
+        out.atlas[0] = width / divisor;
+        out.atlas[1] = height / divisor;
+        out.atlas[2] = data.m_ellipsoidUvBiasPreClamp[i].x;
+        out.atlas[3] = data.m_ellipsoidUvBiasPreClamp[i].y;
+    }
+    draw.wound = map;
+    draw.surface.options[3] = clamp( UIFloat( material, "$cutouttexturebias", 0.9f ), 0.0001f, 1.f );
+    static bool reported = false;
+    if ( !reported )
+    {
+        Msg( "DX11: first instance wound cutout %s\n", material->GetName() );
+        reported = true;
+    }
+}
+
+void SceneModelSurface( IMaterial *material, DX11::ModelDraw &draw )
+{
+    const bool infected = !V_stricmp( material->GetShaderName(), "Infected" );
+    if ( s_studioBatch && s_studioBatch->instance->m_pWoundRenderData &&
+         ( infected || UIFloat( material, "$enablewoundcutout", 0 ) ) )
+        SceneWounds( material, draw, *s_studioBatch->instance->m_pWoundRenderData );
+    if ( s_projectorDepthPass )
+    {
+        draw.translucent = false;
+        draw.surface.options[0] = -1.f; // Preserve both alpha and per-instance wound coverage.
+        static bool reported = false;
+        if ( !reported )
+        {
+            Msg( "DX11: first model shadow caster %s, skinned=%d\n", material->GetName(), draw.skinned );
+            reported = true;
+        }
+        return;
+    }
+    if ( infected )
+        SceneInfected( material, draw );
+    if ( infected && !draw.gradient )
+        return;
+
+    auto &surface = draw.surface;
+    auto *normal = UIParameter( material, "$bumpmap" );
+    draw.normal = UITextureParameter( material, normal, "$bumpframe" );
+    if ( draw.normal )
+        surface.options[0] = normal->GetTextureValue()->GetImageFormat() == IMAGE_FORMAT_ATI2N ? 2.f : 1.f;
+    if ( !infected && !UIFloat( material, "$phong", 0 ) )
+        return;
+    auto vector = [material]( const char *name, float *result ) {
+        auto *param = UIParameter( material, name );
+        if ( param && param->GetType() == MATERIAL_VAR_TYPE_VECTOR )
+            param->GetVecValue( result, 3 );
+    };
+    vector( "$phongtint", surface.phong );
+    vector( "$phongfresnelranges", surface.fresnel );
+    surface.phong[3] = UIFloat( material, "$phongboost", 1 );
+    surface.options[1] = UIFloat( material, "$basemapalphaphongmask", 0 );
+    surface.exponents[0] = UIFloat( material, infected ? "$defaultphongexponent" : "$phongexponent", infected ? 5.f : 0.f );
+    if ( !infected )
+    {
+        // DX9 samples white when no exponent texture is bound. Zero is a
+        // request for this lookup, not a very broad specular highlight.
+        auto *map = UITextureParameter( material, UIParameter( material, "$phongexponenttexture" ), "$frame" );
+        surface.exponents[1] = map ? 1.f : 0.f;
+        surface.exponents[2] = map ? UIFloat( material, "$phongalbedotint", 0 ) : 0.f;
+        if ( map )
+            map->Bind( DX11::Context(), 10 );
+    }
+    if ( infected )
+    {
+        surface.exponents[1] = UIFloat( material, "$skinphongexponent", 5 );
+        surface.exponents[2] = UIFloat( material, "$detailphongexponent", 5 );
+        surface.exponents[3] = UIFloat( material, "$bloodphongexponent", 5 );
+        surface.fresnel[3] = UIFloat( material, "$bloodspecboost", 1 );
+    }
+}
 
 void SceneDrawInstances( int count, const MeshInstanceData_t *instances )
 {
@@ -166,6 +373,27 @@ void SceneDrawInstances( int count, const MeshInstanceData_t *instances )
     {
         const auto &item = instances[i];
         batch.instance = &item;
+        batch.instances = 1;
+        // Only adjacent, opaque rigid strips with identical draw state can share a draw.
+        if ( !s_boneWeights && item.m_pPoseToWorld && !item.m_pStencilState && !item.m_pWoundRenderData &&
+             item.m_DiffuseModulation.w == 1 && !s_meshMaterial->IsTranslucent() )
+        {
+            while ( batch.instances < DX11::ModelBoneLimit && batch.instances < unsigned( count - i ) )
+            {
+                const auto &next = instances[i + batch.instances];
+                if ( !next.m_pPoseToWorld || next.m_pStencilState || next.m_pWoundRenderData ||
+                     next.m_nIndexOffset != item.m_nIndexOffset || next.m_nIndexCount != item.m_nIndexCount ||
+                     next.m_pVertexBuffer != item.m_pVertexBuffer || next.m_pIndexBuffer != item.m_pIndexBuffer ||
+                     next.m_nVertexOffsetInBytes != item.m_nVertexOffsetInBytes || next.m_nPrimType != item.m_nPrimType ||
+                     next.m_pColorBuffer != item.m_pColorBuffer || next.m_nColorVertexOffsetInBytes != item.m_nColorVertexOffsetInBytes ||
+                     next.m_pLightingState != item.m_pLightingState || next.m_pEnvCubemap != item.m_pEnvCubemap ||
+                     next.m_DiffuseModulation != item.m_DiffuseModulation ) break;
+                ++batch.instances;
+            }
+            if ( batch.instances > 1 )
+                for ( unsigned j = 0; j < batch.instances; ++j )
+                    memcpy( batch.palette[j], instances[i+j].m_pPoseToWorld[0].Base(), sizeof( batch.palette[j] ) );
+        }
         if ( s_boneWeights > 0 && item.m_pPoseToWorld )
         {
             if ( unsigned( item.m_nBoneCount ) > DX11::ModelBoneLimit )
@@ -180,6 +408,7 @@ void SceneDrawInstances( int count, const MeshInstanceData_t *instances )
             }
         }
         CUIMesh::SubmitInstance( item );
+        i += batch.instances - 1;
     }
     s_studioBatch = previous;
 }
@@ -208,7 +437,17 @@ void UISubmitModel( IMaterial *material, const DX11::ModelVertex *vertices, unsi
     if ( s_studioBatch )
     {
         const auto &item = *s_studioBatch->instance;
-        if ( item.m_pPoseToWorld )
+        draw.instances = s_studioBatch->instances;
+        if ( draw.instances > 1 ) draw.instanceBones = s_studioBatch->palette;
+        if ( !item.m_pPoseToWorld )
+        {
+            // Source's instance path uses identity for pretransformed
+            // geometry. It must never inherit the preceding actor's pose.
+            instanceModel.Identity();
+            draw.skinned = false;
+            draw.model = instanceModel.Base();
+        }
+        else
         {
             if ( draw.skinned )
                 draw.instanceBones = s_studioBatch->palette;
@@ -243,8 +482,9 @@ void UISubmitModel( IMaterial *material, const DX11::ModelVertex *vertices, unsi
     }
     if ( !SceneProjector( draw.projector ) )
         return;
-    if ( !V_stricmp( material->GetShaderName(), "Infected" ) )
-        SceneInfected( material, draw );
+    draw.glow = !V_stricmp( material->GetName(), "dev/glow_color" );
+    draw.ignoreDepth = draw.glow && material->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ );
+    if ( !draw.glow ) SceneModelSurface( material, draw );
     draw.halfLambert = material->GetMaterialVarFlag( MATERIAL_VAR_HALFLAMBERT );
     if ( !DX11::DrawModel( *base, draw, vertices, count, indices, indexCount ) )
         Error( "DX11: failed to submit model material %s.\n", material->GetName() );
