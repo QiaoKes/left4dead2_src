@@ -50,7 +50,9 @@ $flags=switch ($Effect) {
 }
 if ($Scene -eq 'smaa_edges') {
     if ($Dx9 -or $Quality -ne 3 -or $Pack -ne 'stock' -or $Effect -ne 'preset') { throw 'SMAA edges requires DX11 quality 3 stock preset.' }
-    $flags = "-dx11smaa $Smaa"
+    $flags = "-nomouse -dx11smaa $Smaa"
+} elseif ($PSBoundParameters.ContainsKey('Smaa')) {
+    throw 'Use -Scene smaa_edges for the SMAA comparison.'
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
 if ($SmokeFade) {
@@ -281,10 +283,16 @@ try {
     }
     if ($Scene -eq 'smaa_edges') {
         $lines=Get-Content -LiteralPath $log
-        if (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURRED|^Unknown command: ' -Quiet) { throw 'SMAA scene reported a script or runtime error' }
-        $modeLine=Select-String -LiteralPath $log -Pattern '^DX11_SMAA mode=\d+ size=\d+x\d+ passes=\d+$' | Select-Object -Last 1
-        if (!$modeLine -or $modeLine.Line -notmatch ("^DX11_SMAA mode=$Smaa size=${Width}x${Height} passes=" + $(if ($Smaa) { '3' } else { '0' }) + '$')) {
+        if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch 'ShaderAPI: connected shaderapidx11.dll' -Quiet)) { throw 'Unexpected backend' }
+        if (!($lines -match '^Map: c1m2_streets\s*$') -or $lines -match 'AN ERROR HAS OCCURRED|^Unknown command: ') { throw 'Incomplete SMAA street scene' }
+        $passes=if ($Smaa) { 3 } else { 0 }
+        $reports=@($lines -match '^DX11_SMAA ')
+        if (!$reports.Count -or ($reports -notmatch "^DX11_SMAA mode=$Smaa size=${Width}x${Height} passes=$passes\s*$")) {
             throw "Unexpected SMAA diagnostic for mode $Smaa"
+        }
+        foreach ($shot in $expected) {
+            $filename="${id}_$($shot.Groups[1].Value).jpg"
+            if (!($lines -match ([regex]::Escape($filename)+".*\(${Width}x${Height}\)"))) { throw "Missing $filename at requested resolution" }
         }
         $poses=@($lines -match '^setpos .*;setang ')
         if ($poses.Count -ne $expected.Count) { throw 'Missing SMAA camera evidence' }
