@@ -101,6 +101,19 @@ inline bool ReadInputs( KeyValues &entry, bool world, Inputs &out )
         if ( i == 10 || ( seen & ( 1u << i ) ) || key->GetDataType() == KeyValues::TYPE_NONE ) return false;
         seen |= 1u << i;
     }
+    // A manifest entry is selected by the digest before channel binding. Keep
+    // malformed values from being accepted as a future digest if the caller
+    // reuses this parser independently of Apply().
+    if ( auto *digest = entry.FindKey( "source_digest" ) )
+    {
+        const char *value = digest->GetString();
+        if ( digest->GetDataType() != KeyValues::TYPE_STRING ||
+             V_strlen( value ) != 13 || V_strnicmp( value, "crc32:", 6 ) ) return false;
+        for ( int i = 6; i < 13; ++i )
+            if ( !( ( value[i] >= '0' && value[i] <= '9' ) ||
+                    ( value[i] >= 'a' && value[i] <= 'f' ) ||
+                    ( value[i] >= 'A' && value[i] <= 'F' ) ) ) return false;
+    }
     auto scalar = [&entry]( const char *key, float &value ) {
         auto *field = entry.FindKey( key );
         if ( !field ) return true;

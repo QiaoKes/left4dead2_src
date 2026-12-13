@@ -11,7 +11,7 @@ target("render_tests")
     add_deps("materialsystem", "shaderapidx11", "shaderapidx9", "stdshader_dx9", "stdshader_dbg",
              "studiorender", "vgui2", "vguimatsurface", "gameui", {inherit = false})
     add_files("render_tests.cpp", "reprojection_tests.cpp", "particle_interpolation_tests.cpp")
-    add_files("pbr_dds_tests.cpp", "pbr_channels_tests.cpp", "pbr_pack_tests.cpp")
+    add_files("pbr_dds_tests.cpp", "pbr_channels_tests.cpp", "pbr_pack_tests.cpp", "pbr_manifest_tests.cpp")
     add_syslinks("d3d11", "d3dcompiler")
     add_defines('PBR_TEST_SHADER=L"' .. path.join(os.scriptdir(), "pbr_channels_test.hlsl"):gsub("\\", "/") .. '"')
     add_runenvs("PATH", path.join(os.projectdir(), "src/lib/win64/bin"))
