@@ -13,6 +13,8 @@ param(
     [switch]$ConflictFixture,
     [switch]$PrecacheTrace,
     [switch]$ParticleTrace,
+    [switch]$SmokeOblique,
+    [switch]$SmokeLegacy,
     [ValidateSet('12','24')][string]$SmokeFade,
     [switch]$NoSoundPrecache,
     [string]$ReferenceRoot,
@@ -56,6 +58,14 @@ if ($Scene -in 'smaa_edges','smaa_motion') {
     throw 'Use -Scene smaa_edges or smaa_motion for the SMAA comparison.'
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
+if ($SmokeOblique -or $SmokeLegacy) {
+    if ($Scene -ne 'smoke_occlusion' -or $Dx9 -or $Quality -ne 3 -or $Width -ne 1280 -or $Height -ne 720) {
+        throw 'Use the 1280x720 DX11 quality 3 smoke occlusion fixture.'
+    }
+    if ($SmokeLegacy -and $SmokeFade -ne '24') { throw 'Use -SmokeFade 24 for the legacy smoke comparison.' }
+    $ParticleTrace=$true
+    if (!$SmokeFade) { $flags+=' -tracevpk materials\particle\smoke1\smoke1.vmt' }
+}
 if ($SmokeFade) {
     if ($Scene -ne 'smoke_occlusion' -or $Dx9 -or $Quality -ne 3) { throw 'Smoke fade requires the DX11 quality 3 occlusion fixture.' }
     $ParticleTrace=$true
@@ -63,7 +73,8 @@ if ($SmokeFade) {
     $hash=if ($SmokeFade -eq '12') { 'fb647577b21862c52bc0dc7c6b282755108a824068c682310f832ce665fce22c' }
           else { '519d58e529f9791ce1299ab74c17167e61cf06724b2c7a497e9c9221d8a26ae3' }
     if ((Get-FileHash -LiteralPath "${smokePack}_dir.vpk").Hash -ne $hash) { throw 'Unexpected smoke fixture' }
-    $flags+=' -vpk "'+$smokePack+'" -tracevpk materials\particle\smoke1\smoke1.vmt'
+    if (!$SmokeLegacy) { $flags+=' -vpk "'+$smokePack+'"' }
+    $flags+=' -tracevpk materials\particle\smoke1\smoke1.vmt'
 }
 if ($ParticleTrace) {
     if ($Dx9 -or $Scene -notin 'smoke_fire','smoke_occlusion') { throw 'Use a DX11 smoke scene to trace particles.' }
@@ -132,11 +143,16 @@ if ($NoSoundPrecache) {
 $id='vis_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $out=(New-Item -ItemType Directory "$root/build/perf/$Scene-$id").FullName
 $source=Get-Content -LiteralPath "$root/tests/runtime/$Scene.txt" -Raw
+if ($SmokeOblique) {
+    $side=(Get-Content -Raw "$root/tests/runtime/smoke_side.txt").TrimEnd()
+    $source=$source.Replace('echo SMOKE_OCCLUSION_END', $side+"`necho SMOKE_OCCLUSION_END")
+}
 if ($Scene -eq 'survivor_motion') {
     if (!$SurvivorPackRoot -or $Quality -ne 3) { throw 'Supply a reviewed clothing pack and DX11 preset 3.' }
     $flags+=' -nomouse'
     $poses=foreach ($light in 'ambient','lit','return') {
-        if ($light -ne 'ambient') { "impulse 100`nTest_Wait 1" }
+        if ($light -eq 'lit') { "ent_fire fabric_light TurnOn`nTest_Wait 1" }
+        if ($light -eq 'return') { "ent_fire fabric_light TurnOff`nTest_Wait 1" }
         foreach ($i in 0..7) {
             $cycle=($i/8.0).ToString('0.000',[cultureinfo]::InvariantCulture)
             "script SetPose($cycle)`nTest_Wait 0.35`nscript ReadPose()`ngetpos`njpeg cloth_${light}_$i 100`nTest_Wait 0.15"
@@ -220,6 +236,19 @@ if (!$expected.Count -or !$end) { throw 'The test needs named screenshots and an
 $cfg="$mod/cfg/config.cfg"
 $log="$mod/console.log"
 $command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w $Width -h $Height -novid -nojoy -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats -dx11quality $Quality $flags +sv_lan 1"
+if ($SmokeLegacy) {
+    # Command-line VPKs load before addons. Put both independent test VMTs in native addon order.
+    $fixture="$out/source"
+    New-Item -ItemType Directory "$fixture/addons" | Out-Null
+    Copy-Item "$root/build/perf/fixtures/smoke-fade-12/pak01_dir.vpk" "$fixture/addons/legacy.vpk"
+    Copy-Item "${smokePack}_dir.vpk" "$fixture/addons/candidate.vpk"
+    if ((Get-FileHash "$fixture/addons/legacy.vpk").Hash -ne 'fb647577b21862c52bc0dc7c6b282755108a824068c682310f832ce665fce22c') {
+        throw 'Unexpected legacy VMT fixture'
+    }
+    '"AddonList" { "legacy.vpk" "1" "candidate.vpk" "1" }' | Set-Content "$fixture/addonlist.txt" -Encoding ascii
+    $command=$command.Replace('-localbaseline','-readonlyaddons "'+$fixture+'"')
+    Get-ChildItem $fixture -File -Recurse | Get-FileHash | Export-Csv "$out/source-before.csv"
+}
 if ($ReferenceRoot) {
     $command=$command.Replace('-localbaseline',('-readonlyaddons "'+$ReferenceRoot+'"'))
 }
@@ -287,7 +316,27 @@ try {
             !($lines -match '^SCREEN_READY models/props/cs_office/vending_machine\.mdl\s*$') -or
             !($lines -match '^PLUME_READY true\s*$') -or !($lines -match '^FLAME_READY true\s*$')) { throw 'Incomplete smoke fixture' }
         if (!$Dx9 -and !($lines -match '^DX11: first particle depth fade ')) { throw 'Missing particle depth fade' }
-        if ($SmokeFade) {
+        if ($SmokeOblique -or $SmokeLegacy) {
+            if (!($lines -match '^DX11_SMAA mode=2 size=1280x720 passes=3$')) { throw 'Missing Ultra SMAA' }
+            if (!$SmokeFade -and !($lines -match '^VPK_SOURCE file=materials\\particle\\smoke1\\smoke1\.vmt winner=".*\\left4dead2\\pak01_dir\.vpk"')) {
+                throw 'Missing stock smoke source'
+            }
+        }
+        if ($SmokeLegacy) {
+            Get-ChildItem $fixture -File -Recurse | Get-FileHash | Export-Csv "$out/source-after.csv"
+            if (Compare-Object (Get-Content "$out/source-before.csv") (Get-Content "$out/source-after.csv")) { throw 'Smoke fixture changed' }
+            # The pre-mount startup probes see the base game. Check all subsequent reads.
+            $mount=Select-String -LiteralPath $log -Pattern '^Addons: read-only list .*accepted=2 skipped=0$' | Select-Object -First 1
+            if (!$mount) { throw 'Missing legacy smoke mount' }
+            $mounted=$lines[$mount.LineNumber..($lines.Count-1)]
+            $winner=@($mounted -match '^VPK_SOURCE file=materials\\particle\\smoke1\\smoke1\.vmt winner=')
+            if (!$winner.Count -or
+                ($winner -notmatch '\\addons\\legacy\.vpk"$') -or
+                !($mounted -match '^VPK_SOURCE file=materials\\particle\\smoke1\\smoke1\.vmt shadowed=".*\\addons\\candidate\.vpk"') -or
+                !($lines -match '^DX11_PARTICLE material=particle/smoke1/smoke1 shader=Spritecard readonly=1 depthblend=1 scale=12 snapshot=1 fade=12 inverse=0 dual=0 frames=0\s*$')) {
+                throw 'Legacy smoke VMT did not win over candidate'
+            }
+        } elseif ($SmokeFade) {
             if (!($lines -match "^DX11_PARTICLE material=particle/smoke1/smoke1 shader=Spritecard readonly=1 depthblend=1 scale=$SmokeFade snapshot=1 fade=$SmokeFade inverse=0 dual=0 frames=0\s*$")) {
                 throw 'Unexpected smoke depth binding'
             }
@@ -296,7 +345,9 @@ try {
         $poses=@($lines -match '^setpos .*;setang ')
         if ($poses.Count -ne $expected.Count) { throw 'Missing smoke camera' }
         $target=2270.051514,5111.726562,510.03125,5,0,0
-        foreach ($pose in $poses) {
+        for ($j=0; $j -lt $poses.Count; ++$j) {
+            $pose=$poses[$j]
+            if ($expected[$j].Groups[1].Value.StartsWith('side_')) { $target=2278,5152,510,-1,-14,0 }
             $actual=[double[]](($pose -replace '^setpos |;setang','').Trim() -split '\s+')
             if ($actual.Count -ne 6) { throw 'Invalid smoke camera' }
             foreach ($i in 0..5) {
