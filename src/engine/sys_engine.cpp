@@ -4,7 +4,12 @@
 //
 //===========================================================================//
 
+#if defined( _WIN32 ) && !defined( _X360 )
+#include "winlite.h"
+#endif
 #include "quakedef.h"
+#include "tier0/icommandline.h"
+#include "materialsystem/imaterialsystem.h"
 #include <assert.h>
 #include "engine_launcher_api.h"
 #include "iengine.h"
@@ -271,14 +276,32 @@ bool CEngine::FilterTime( float dt )
 //-----------------------------------------------------------------------------
 void CEngine::Frame( void )
 {
-	// yield the CPU for a little while when paused, minimized, or not the focus
-	// FIXME:  Move this to main windows message pump?
-	if ( IsPC() && !game->IsActiveApp() && !sv.IsDedicated() && engine_no_focus_sleep.GetInt() > 0 )
+	// Never persist the diagnostic override in engine_no_focus_sleep.
+	static const bool monitor = CommandLine()->FindParm( "-perfmonitor" ) != 0;
+	static const bool background =
+#if defined( L4D2_PERF_BACKGROUND_BUILD ) && defined( _WIN32 ) && !defined( _X360 )
+		CommandLine()->FindParm( "-perfbackground" ) && CommandLine()->FindParm( "-localbaseline" )
+		&& CommandLine()->FindParm( "-insecure" );
+#else
+		false;
+#endif
+	static int waits = 0;
+	static double waitMs = 0;
+	if ( IsPC() && !game->IsActiveApp() && !sv.IsDedicated() && engine_no_focus_sleep.GetInt() > 0
+		&& !background )
 	{
 #if defined( RAD_TELEMETRY_ENABLED )
 		if( !g_Telemetry.Level )
 #endif
-		g_pInputSystem->SleepUntilInput( engine_no_focus_sleep.GetInt() );
+		{
+			const double start = monitor ? Plat_FloatTime() : 0;
+			g_pInputSystem->SleepUntilInput( engine_no_focus_sleep.GetInt() );
+			if ( monitor )
+			{
+				++waits;
+				waitMs += ( Plat_FloatTime() - start ) * 1000;
+			}
+		}
 	}
 
 	// Get current time
@@ -318,6 +341,33 @@ void CEngine::Frame( void )
 		return;
 	}
 
+#if defined( _WIN32 ) && !defined( _X360 ) && !defined( DEDICATED )
+	if ( monitor && !sv.IsDedicated() )
+	{
+		static int lastState = -1;
+		static double nextReport = 0;
+		const HWND window = static_cast<HWND>( game->GetMainWindow() );
+		const bool active = game->IsActiveApp();
+		const bool foreground = window && GetForegroundWindow() == window;
+		const bool minimized = window && IsIconic( window );
+		const int state = int( active ) | ( foreground << 1 ) | ( minimized << 2 );
+		if ( state != lastState || m_flCurrentTime >= nextReport )
+		{
+			LARGE_INTEGER qpc, frequency;
+			QueryPerformanceCounter( &qpc );
+			QueryPerformanceFrequency( &frequency );
+			Msg( "PERF_FOCUS active=%d foreground=%d minimized=%d waits=%d wait_ms=%.3f fps_max=%g background=%d\n",
+				active, foreground, minimized, waits, waitMs, fps_max.GetFloat(), background );
+			Msg( "PERF_FRAME frame=%d tick=%d qpc=%lld frequency=%lld thread_mode=%d\n",
+				host_framecount, host_tickcount, qpc.QuadPart, frequency.QuadPart,
+				g_pMaterialSystem ? int( g_pMaterialSystem->GetThreadMode() ) : -1 );
+			lastState = state;
+			nextReport = m_flCurrentTime + 1;
+			waits = 0;
+			waitMs = 0;
+		}
+	}
+#endif
 	if ( ShouldSerializeAsync() )
 	{
 		static ConVar *pSyncReportConVar = g_pCVar->FindVar( "fs_report_sync_opens" );

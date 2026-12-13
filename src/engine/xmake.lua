@@ -1,5 +1,10 @@
 target("engine")
     set_kind("shared")
+    if has_config("perf_background") then
+        add_files("sys_engine.cpp", {defines = "L4D2_PERF_BACKGROUND_BUILD=1"})
+    else
+        add_files("sys_engine.cpp")
+    end
     add_defines("BINK_VIDEO", "BUMPMAP", "DLLNAME=engine", "ENGINE_DLL", "L4D2_DEDICATED_CRT",
                 "MEMOVERRIDE_MODULE=engine", "PROTECTED_THINGS_ENABLE", "USE_BREAKPAD_HANDLER",
                 "USE_CONVARS", "VERSION_SAFE_STEAM_API_INTERFACES", "VOICE_OVER_IP", "_ADD_EAX_",
@@ -63,7 +68,7 @@ target("engine")
               "randomstream.cpp", "../common/randoverride.cpp")
     add_files("../public/registry.cpp", "../public/sentence.cpp", "singleplayersharedmemory.cpp",
               "sound_shared.cpp", "spatialpartition.cpp", "staticpropmgr.cpp", "../public/studio.cpp",
-              "sv_master_legacy.cpp", "sys_dll.cpp", "sys_dll2.cpp", "sys_engine.cpp",
+              "sv_master_legacy.cpp", "sys_dll.cpp", "sys_dll2.cpp",
               "sys_mainwind.cpp", "testscriptmgr.cpp", "traceinit.cpp", "../public/vallocator.cpp",
               "voiceserver_impl.cpp", "vprof_engine.cpp", "vprof_record.cpp", "world.cpp",
               "../public/xzip.cpp", "../public/xunzip.cpp", "zone.cpp", "bugreporter.cpp",

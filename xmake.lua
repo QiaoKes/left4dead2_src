@@ -39,6 +39,12 @@ option("sdk_checks")
     set_description("Test optional Windows x64 SDK dependencies (requires --tests=y)")
 option_end()
 
+option("perf_background")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable the isolated performance-build -perfbackground focus hook")
+option_end()
+
 if has_config("game") or (has_config("tests") and has_config("sdk_checks")) then
     add_requires("libjpeg-turbo 3.1.4+1", {
         system = false, debug = is_mode("debug"),
