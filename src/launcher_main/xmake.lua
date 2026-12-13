@@ -1,5 +1,6 @@
 target("launcher_main")
     set_kind("binary")
+    add_rules("runtime.layout")
     add_deps("tier0", "tier1", "vstdlib")
     set_basename("left4dead2")
     add_deps("launcher", {inherit = false})

@@ -7,6 +7,7 @@
 //===========================================================================//
 
 #if defined( _WIN32 ) && !defined( _X360 )
+	#include "runtime_paths_win.h"
 	#include <windows.h>
 	#include "shlwapi.h" // registry stuff
 	#include <direct.h>
@@ -245,7 +246,8 @@ void SetGameDirectory( const char *game )
 bool GetExecutableName( char *out, int outSize )
 {
 #ifdef WIN32
-	if ( !::GetModuleFileName( ( HINSTANCE )GetModuleHandle( NULL ), out, outSize ) )
+	const DWORD length = ::GetModuleFileNameA( nullptr, out, outSize );
+	if ( !length || length >= static_cast<DWORD>( outSize ) )
 	{
 		return false;
 	}
@@ -297,8 +299,13 @@ char *GetBaseDirectory( void )
 //-----------------------------------------------------------------------------
 // Purpose: Determine the directory where this .exe is running from
 //-----------------------------------------------------------------------------
-void UTIL_ComputeBaseDir()
+bool UTIL_ComputeBaseDir()
 {
+#if defined( _WIN64 ) && !defined( _X360 )
+	const auto root = RuntimePaths::ExecutableRoot();
+	if ( !root || !RuntimePaths::CopySourcePath( *root, g_szBasedir, sizeof( g_szBasedir ) ) )
+		return false;
+#else
 	g_szBasedir[0] = 0;
 
 	if ( IsX360() )
@@ -329,12 +336,15 @@ void UTIL_ComputeBaseDir()
 		}
 	}
 
+#endif
 	if ( IsPC() )
 	{
-		char const *pOverrideDir = CommandLine()->CheckParm( "-basedir" );
+		char const *pOverrideDir = CommandLine()->ParmValue( "-basedir", (const char *)nullptr );
 		if ( pOverrideDir )
 		{
-			strcpy( g_szBasedir, pOverrideDir );
+			if ( !*pOverrideDir || strlen( pOverrideDir ) >= sizeof( g_szBasedir ) )
+				return false;
+			Q_strncpy( g_szBasedir, pOverrideDir, sizeof( g_szBasedir ) );
 		}
 	}
 
@@ -342,6 +352,7 @@ void UTIL_ComputeBaseDir()
 	Q_strlower( g_szBasedir );
 #endif
 	Q_FixSlashes( g_szBasedir );
+	return g_szBasedir[0] != 0;
 }
 
 #ifdef WIN32
@@ -1399,7 +1410,11 @@ extern "C" DLL_EXPORT int LauncherMain( int argc, char **argv )
 #endif
 	
 	// Figure out the directory the executable is running from
-	UTIL_ComputeBaseDir();
+	if ( !UTIL_ComputeBaseDir() )
+	{
+		Error( "Cannot represent the game directory in the current Source path encoding or buffer." );
+		return -1;
+	}
 
 #if defined( _X360 )
 	bool bDvdDev = CommandLine()->CheckParm( "-dvddev" ) != NULL;

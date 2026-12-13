@@ -5,6 +5,7 @@
 //=====================================================================================//
 
 #if defined( _WIN32 ) && !defined( _X360 )
+#include "runtime_paths_win.h"
 #include <windows.h>
 #include <stdio.h>
 #include <assert.h>
@@ -43,41 +44,7 @@ typedef int (*LauncherMain_t)( int argc, char **argv );
 #error
 #endif
 
-//-----------------------------------------------------------------------------
-// Purpose: Return the directory where this .exe is running from
-// Output : char
-//-----------------------------------------------------------------------------
 #if !defined( _X360 )
-
-static char *GetBaseDir( const char *pszBuffer )
-{
-	static char	basedir[ MAX_PATH ];
-	char szBuffer[ MAX_PATH ];
-	size_t j;
-	char *pBuffer = NULL;
-
-	strcpy( szBuffer, pszBuffer );
-
-	pBuffer = strrchr( szBuffer,'\\' );
-	if ( pBuffer )
-	{
-		*(pBuffer+1) = '\0';
-	}
-
-	strcpy( basedir, szBuffer );
-
-	j = strlen( basedir );
-	if (j > 0)
-	{
-		if ( ( basedir[ j-1 ] == '\\' ) || 
-			 ( basedir[ j-1 ] == '/' ) )
-		{
-			basedir[ j-1 ] = 0;
-		}
-	}
-
-	return basedir;
-}
 
 #ifdef WIN32
 int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow )
@@ -88,47 +55,35 @@ int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdL
 	SetProcessDPIAware();
 #endif
 
-	// Must add 'bin' to the path....
-	const char* pPath = getenv("PATH");
-
-	// Use the .EXE name to determine the root directory
-	char moduleName[ MAX_PATH ];
-	const DWORD length = GetModuleFileNameA( hInstance, moduleName, MAX_PATH );
-	if ( !length || length >= MAX_PATH )
+	const auto root = RuntimePaths::ExecutableRoot();
+	const auto launcherPath = root
+		? RuntimePaths::Module( *root, L"launcher.dll", RuntimePaths::Tree::Stage ) : std::nullopt;
+	if ( !launcherPath )
 	{
-		MessageBox( 0, "Failed calling GetModuleFileName", "Launcher Error", MB_OK );
+		MessageBoxW( nullptr, L"Invalid or truncated executable path", L"Launcher Error", MB_OK );
 		return 1;
 	}
 
-	// Get the root directory the .exe is in
-	char* pRootDir = GetBaseDir( moduleName );
-
-	const std::string bin = std::string( pRootDir ) + "\\bin";
-	const std::string searchPath = bin + ";" + ( pPath ? pPath : "" );
-	if ( _putenv_s( "PATH", searchPath.c_str() ) != 0 )
+	// Later Source modules still use the legacy process search path. The
+	// launcher's own imports resolve only beside it or in System32.
+	const wchar_t *oldPath = _wgetenv( L"PATH" );
+	std::wstring searchPath = launcherPath->parent_path().native();
+	if ( oldPath && *oldPath )
+		searchPath.append( L";" ).append( oldPath );
+	if ( _wputenv_s( L"PATH", searchPath.c_str() ) != 0 )
 	{
-		MessageBoxA( nullptr, "Failed to add bin to PATH", "Launcher Error", MB_OK );
+		MessageBoxW( nullptr, L"Failed to update module search path", L"Launcher Error", MB_OK );
 		return 1;
 	}
 
-	const std::string launcherPath = bin + "\\launcher.dll";
-	// STEAM OK ... filesystem not mounted yet
-#if defined(_X360)
-	HINSTANCE launcher = LoadLibraryA( launcherPath.c_str() );
-#else
-	HINSTANCE launcher = LoadLibraryExA( launcherPath.c_str(), NULL, LOAD_WITH_ALTERED_SEARCH_PATH );
-#endif
+	HINSTANCE launcher = LoadLibraryExW( launcherPath->c_str(), nullptr,
+		LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32 );
 	if ( !launcher )
 	{
-		char *pszError = nullptr;
-		FormatMessage(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, GetLastError(), MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), (LPTSTR)&pszError, 0, NULL);
-
-		char szBuf[1024];
-		_snprintf(szBuf, sizeof( szBuf ), "Failed to load the launcher DLL:\n\n%s", pszError ? pszError : "Unknown system error" );
-		szBuf[sizeof( szBuf ) - 1] = '\0';
-		MessageBox( 0, szBuf, "Launcher Error", MB_OK );
-
-		LocalFree(pszError);
+		const DWORD error = GetLastError();
+		const std::wstring message = L"Failed to load " + launcherPath->native() +
+			L"\nWin32 error " + std::to_wstring( error );
+		MessageBoxW( nullptr, message.c_str(), L"Launcher Error", MB_OK );
 		return 1;
 	}
 

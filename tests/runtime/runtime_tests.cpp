@@ -7,6 +7,7 @@
 #include <vector>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "runtime_paths.h"
 #include "tier1/interface.h"
 #include "vaudio/ivaudio.h"
 
@@ -27,35 +28,61 @@ protected:
         ASSERT_GT(count, 0u);
         ASSERT_LT(count, MAX_PATH);
         game = fs::path(self).parent_path() / "game";
-        cookie = AddDllDirectory((game / "bin").c_str());
+        cookie = AddDllDirectory((game / RuntimePaths::Layout::StageEngineBin).c_str());
         ASSERT_NE(cookie, nullptr) << GetLastError();
     }
     void TearDown() override
     {
         if (cookie) RemoveDllDirectory(cookie);
     }
-    Library Open(const fs::path& relative)
+    void CheckOrigin(HMODULE handle, const fs::path& expected)
     {
-        const auto path = game / relative;
+        ASSERT_NE(handle, nullptr);
+        wchar_t loaded[MAX_PATH];
+        const auto count = GetModuleFileNameW(handle, loaded, MAX_PATH);
+        ASSERT_GT(count, 0u);
+        ASSERT_LT(count, MAX_PATH);
+        EXPECT_EQ(_wcsicmp(loaded, fs::path(expected).make_preferred().c_str()), 0)
+            << "Loaded " << loaded << " instead of " << expected.c_str();
+    }
+    Library Open(const fs::path& name)
+    {
+        const auto resolved = RuntimePaths::Module(game, name.native(), RuntimePaths::Tree::Stage);
+        EXPECT_TRUE(resolved);
+        if (!resolved) return Library(nullptr, FreeLibrary);
+        const auto& path = *resolved;
         const auto handle = LoadLibraryExW(path.c_str(), nullptr,
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_USER_DIRS | LOAD_LIBRARY_SEARCH_SYSTEM32);
         const auto error = GetLastError();
         EXPECT_NE(handle, nullptr) << path.string() << " Win32 error " << error;
+        if (handle) CheckOrigin(handle, path);
         return Library(handle, FreeLibrary);
     }
 };
 
+TEST_F(Runtime, LauncherImportsComeFromTheStagedEngineDirectory)
+{
+    const auto bin = game / RuntimePaths::Layout::StageEngineBin;
+    const auto path = bin / L"launcher.dll";
+    Library launcher(LoadLibraryExW(path.c_str(), nullptr,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32), FreeLibrary);
+    ASSERT_NE(launcher, nullptr) << GetLastError();
+    CheckOrigin(launcher.get(), path);
+    for (const auto* name : {L"tier0.dll", L"vstdlib.dll", L"steam_api64.dll"})
+        CheckOrigin(GetModuleHandleW(name), bin / name);
+}
+
 TEST_F(Runtime, LauncherAndRedistributablesArePresent)
 {
     EXPECT_TRUE(fs::is_regular_file(game / "left4dead2.exe"));
-    auto launcher = Open("bin/launcher.dll");
+    auto launcher = Open("launcher.dll");
     ASSERT_NE(launcher, nullptr);
     EXPECT_NE(GetProcAddress(launcher.get(), "LauncherMain"), nullptr);
-    auto steam = Open("bin/steam_api64.dll");
+    auto steam = Open("steam_api64.dll");
     ASSERT_NE(steam, nullptr);
     for (const auto* name : {"SteamAPI_InitSafe", "SteamAPI_RunCallbacks", "SteamGameServer_InitSafe"})
         EXPECT_NE(GetProcAddress(steam.get(), name), nullptr) << name;
-    EXPECT_NE(Open("bin/D3DX9_43.dll"), nullptr);
+    EXPECT_NE(Open("D3DX9_43.dll"), nullptr);
 }
 
 TEST_F(Runtime, AdditionalRuntimeLibrariesLoadFromStagedBin)
@@ -65,7 +92,7 @@ TEST_F(Runtime, AdditionalRuntimeLibrariesLoadFromStagedBin)
                              "shaderapidx9", "stdshader_dx9", "stdshader_dbg",
                              "studiorender", "vgui2", "vguimatsurface", "gameui"}) {
         SCOPED_TRACE(name);
-        EXPECT_NE(Open(fs::path("bin") / (std::string(name) + ".dll")), nullptr);
+        EXPECT_NE(Open(std::string(name) + ".dll"), nullptr);
     }
 }
 
@@ -80,6 +107,14 @@ TEST_P(SourceModule, ExposesExpectedInterfaces)
     const auto& spec = GetParam();
     auto library = Open(spec.file);
     ASSERT_NE(library, nullptr);
+    if (std::string_view(spec.file) == "shaderapidx11.dll") {
+        wchar_t system[MAX_PATH];
+        const auto count = GetSystemDirectoryW(system, MAX_PATH);
+        ASSERT_GT(count, 0u);
+        ASSERT_LT(count, MAX_PATH);
+        for (const auto* dll : {L"dxgi.dll", L"d3d11.dll"})
+            CheckOrigin(GetModuleHandleW(dll), fs::path(system) / dll);
+    }
     const auto factory = reinterpret_cast<CreateInterfaceFn>(
         GetProcAddress(library.get(), CREATEINTERFACE_PROCNAME));
     ASSERT_NE(factory, nullptr);
@@ -92,19 +127,19 @@ TEST_P(SourceModule, ExposesExpectedInterfaces)
 }
 
 INSTANTIATE_TEST_SUITE_P(Staged, SourceModule, testing::Values(
-    Module{"bin/engine.dll", {"VENGINE_LAUNCHER_API_VERSION004", "VEngineClient013",
+    Module{"engine.dll", {"VENGINE_LAUNCHER_API_VERSION004", "VEngineClient013",
                                "VEngineServer022", "VWorkshop001"}},
-    Module{"bin/inputsystem.dll", {"InputSystemVersion001"}},
-    Module{"bin/shaderapidx11.dll", {"ShaderDeviceMgr001", "MaterialSystemHardwareConfig013",
+    Module{"inputsystem.dll", {"InputSystemVersion001"}},
+    Module{"shaderapidx11.dll", {"ShaderDeviceMgr001", "MaterialSystemHardwareConfig013",
                                     "ShaderApi029", "ShaderDevice001", "ShaderShadow010"}},
-    Module{"bin/serverbrowser.dll", {"VGuiModuleServerBrowser001"}},
-    Module{"bin/unicode.dll", {"VENGINEUNICODE001"}},
-    Module{"bin/soundsystem.dll", {"SoundSystem001"}},
-    Module{"bin/soundemittersystem.dll", {"VSoundEmitter003"}},
-    Module{"bin/scenefilecache.dll", {"SceneFileCache002"}},
-    Module{"left4dead2/bin/matchmaking.dll", {"MATCHFRAMEWORK_001"}},
-    Module{"left4dead2/bin/client.dll", {"VClient016"}},
-    Module{"left4dead2/bin/server.dll", {"ServerGameDLL005", "ServerGameClients003", "ServerGameEnts001"}}),
+    Module{"serverbrowser.dll", {"VGuiModuleServerBrowser001"}},
+    Module{"unicode.dll", {"VENGINEUNICODE001"}},
+    Module{"soundsystem.dll", {"SoundSystem001"}},
+    Module{"soundemittersystem.dll", {"VSoundEmitter003"}},
+    Module{"scenefilecache.dll", {"SceneFileCache002"}},
+    Module{"matchmaking.dll", {"MATCHFRAMEWORK_001"}},
+    Module{"client.dll", {"VClient016"}},
+    Module{"server.dll", {"ServerGameDLL005", "ServerGameClients003", "ServerGameEnts001"}}),
     [](const auto& info) { return fs::path(info.param.file).stem().string(); });
 
 // Four silent MPEG-1 Layer III frames at 128 kbps, 44.1 kHz, stereo.
@@ -131,7 +166,7 @@ public:
 
 TEST_F(Runtime, Mp3StreamDecodesAndSeeks)
 {
-    auto library = Open("bin/vaudio_minimp3.dll");
+    auto library = Open("vaudio_minimp3.dll");
     ASSERT_NE(library, nullptr);
     const auto factory = reinterpret_cast<CreateInterfaceFn>(
         GetProcAddress(library.get(), CREATEINTERFACE_PROCNAME));

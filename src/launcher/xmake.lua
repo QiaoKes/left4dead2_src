@@ -1,5 +1,6 @@
 target("launcher")
     set_kind("shared")
+    add_rules("runtime.layout")
     add_defines("DLLNAME=launcher", "LAUNCHERONLY", "MEMOVERRIDE_MODULE=launcher", "_USRDLL",
                 "VERSION_SAFE_STEAM_API_INTERFACES")
     add_deps("tier0", "tier1", "tier2", "tier3", "vstdlib", "appframework")
