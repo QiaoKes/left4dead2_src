@@ -1677,6 +1677,43 @@ CON_COMMAND_F( Test_DX11Menu, "Inspect or click DX11 menu controls in a local te
 		else Msg( "DX11_MENU closed=1\n" );
 		return;
 	}
+	if ( dialog && ( !Q_strcmp( action, "Focus" ) || !Q_strcmp( action, "Key" ) ) )
+	{
+		// Deliver the full key sequence to the actual focused child. A direct
+		// DoClick here would miss double activation on release or typed Enter.
+		Panel *focused = nullptr;
+		for ( int i = 0; i < dialog->GetChildCount(); ++i )
+		{
+			auto *child = dialog->GetChild( i );
+			if ( child && child->GetVPanel() == dialog->GetCurrentKeyFocus() && child->HasFocus() )
+				focused = child;
+		}
+		if ( !focused || !focused->IsEnabled() || !focused->IsVisible() )
+		{
+			Warning( "DX11_MENU error=focus\n" );
+			return;
+		}
+		if ( !Q_strcmp( action, "Focus" ) )
+		{
+			Msg( "DX11_MENU focus=%s\n", focused->GetName() );
+			return;
+		}
+		static const struct { const char *name; KeyCode code; } keys[] = {
+			{ "Down", KEY_XBUTTON_DOWN }, { "Up", KEY_XBUTTON_UP }, { "A", KEY_XBUTTON_A }, { "B", KEY_XBUTTON_B },
+			{ "StickDown", KEY_XSTICK1_DOWN }, { "Left", KEY_XBUTTON_LEFT }, { "Right", KEY_XBUTTON_RIGHT },
+			{ "ArrowDown", KEY_DOWN }, { "ArrowUp", KEY_UP }, { "Enter", KEY_ENTER }, { "Escape", KEY_ESCAPE }
+		};
+		for ( const auto &key : keys )
+		{
+			if ( Q_strcmp( key.name, args[2] ) ) continue;
+			for ( const char *message : { "KeyCodePressed", "KeyCodeTyped", "KeyCodeReleased" } )
+				dialog->PostMessage( focused, new KeyValues( message, "code", key.code ) );
+			Msg( "DX11_MENU key=%s\n", key.name );
+			return;
+		}
+		Warning( "DX11_MENU error=key\n" );
+		return;
+	}
 	if ( dialog && !Q_strcmp( action, "State" ) )
 	{
 		const char *names[] = { "Preset", "PBR", "IBL", "GTAO", "SSGI", "SSR", "SMAA" };

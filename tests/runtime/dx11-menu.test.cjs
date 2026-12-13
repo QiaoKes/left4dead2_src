@@ -25,9 +25,9 @@ test('cancel reloads the original high preset, then save disables dependent cont
 
 test('reject missing, duplicated, failed, or reordered menu actions', () => {
   const original = log('edit');
-  for (const value of ['', 'DX11_MENU action=Close\nDX11_MENU action=Close',
-    'DX11_MENU error=unavailable action=Close', 'DX11_MENU action=Save']) {
-    assert.throws(() => verify('edit', original.replace('DX11_MENU action=Close', value), profile));
+  for (const value of ['', 'DX11_MENU key=B\nDX11_MENU key=B',
+    'DX11_MENU error=unavailable key=B', 'DX11_MENU action=Save']) {
+    assert.throws(() => verify('edit', original.replace('DX11_MENU key=B', value), profile));
   }
   assert.throws(() => verify('edit', original.replace('DX11_END_edit', ''), profile));
 });
@@ -38,5 +38,18 @@ test('saved bytes, launcher and reopened form must agree after restart', () => {
   }
   for (const field of ['startup=3001100', 'state=3001100', 'custom=1', 'iblEnabled=0', 'ssrEnabled=0']) {
     assert.throws(() => verify('restart', log('restart').replace(field, 'missing'), profile));
+  }
+});
+
+test('focus follows active controls in both directions and controller save closes', () => {
+  const edit = scenario('edit');
+  assert.deepEqual(edit.events.filter(e => e.startsWith('focus=')).map(e => e.slice(6)), [
+    'Preset', 'Preset', 'Preset', 'PBR', 'PBR', 'GTAO', 'SSGI', 'SMAA',
+    'SSGI', 'GTAO', 'PBR', 'Preset', 'Save', 'SMAA', 'SMAA', 'Defaults', 'Cancel', 'Defaults', 'Save'
+  ]);
+  assert.deepEqual(edit.events.slice(-3), ['focus=Save', 'key=A', 'closed=1']);
+  for (const [before, after] of [['focus=GTAO', 'focus=IBL'], ['focus=SMAA', 'focus=SSR'],
+      ['focus=Save', 'error=focus'], ['key=Enter', 'key=A'], ['key=A', 'key=A\nDX11_MENU key=A']]) {
+    assert.throws(() => verify('edit', log('edit').replace(before, after), profile));
   }
 });

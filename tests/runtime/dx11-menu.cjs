@@ -11,6 +11,14 @@ function scenario(phase) {
     script.push('Test_DX11Menu ' + action, 'Test_Wait 1');
     events.push(event);
   }
+  function focus(name) {
+    click('Focus', 'focus=' + name);
+  }
+  function key(code, next) {
+    script.push('Test_DX11Menu Key ' + code, 'Test_Wait 0.25');
+    events.push('key=' + code);
+    if (next) focus(next);
+  }
   function shot(name) {
     script.push('jpeg SHOT_' + name + ' 100', 'Test_Wait 1');
     shots.push(name);
@@ -25,6 +33,7 @@ function scenario(phase) {
   click('ShowAdvanced');
   shot('advanced');
   click('ShowDX11');
+  focus('Preset');
   state(startup, 'opened');
   if (phase === 'edit') {
     click('SMAA');
@@ -33,19 +42,34 @@ function scenario(phase) {
     state('0000000', 'defaults');
     click('Preset');
     state('1110000', 'medium');
-    click('Close');
+    key('B');
     click('Closed', 'closed=1');
     click('ShowDX11');
     state('2111101', 'reopened');
-    click('Preset');
+    focus('Preset');
+    key('Enter', 'Preset');
     state('3111112', 'ultra');
-    click('PBR');
+    key('Down', 'PBR');
+    key('A', 'PBR');
     state('3001102', 'custom');
-    click('SMAA');
+    key('StickDown', 'GTAO');
+    key('ArrowDown', 'SSGI');
+    key('Down', 'SMAA');
+    key('Up', 'SSGI');
+    key('ArrowUp', 'GTAO');
+    key('Up', 'PBR');
+    key('Up', 'Preset');
+    key('Up', 'Save');
+    key('Up', 'SMAA');
+    key('Right', 'SMAA');
     state('3001100', 'off');
-    click('Save');
+    key('Down', 'Defaults');
+    key('Right', 'Cancel');
+    key('Left', 'Defaults');
+    key('Left', 'Save');
+    key('A');
   } else {
-    click('Close');
+    key('Escape');
   }
   click('Closed', 'closed=1');
   shot('closed');
