@@ -46,7 +46,7 @@ def capture(run, scene, expected):
         raise ValueError('Expected a ten-digit capture ID')
     folder = shared['PERF'] / (f'courtyard_{scene}-vis_' + run)
     variant = (folder / 'variant.txt').read_text().strip().lower()
-    channels = (TURN_CHANNELS if scene == 'turn' else CHANNELS)[variant]
+    channels = (TURN_CHANNELS if scene in ('turn', 'motion') else CHANNELS)[variant]
     log = (folder / 'console.log').read_text(encoding='utf-8', errors='replace')
     game = (folder / 'game.log').read_text(encoding='utf-8', errors='replace')
     if ((folder / 'exit.txt').read_text().strip() != '0' or

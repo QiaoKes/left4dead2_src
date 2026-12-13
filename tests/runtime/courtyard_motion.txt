@@ -1,0 +1,46 @@
+// Automatic exposure and normal mip selection throughout the material comparison.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 6
+sv_cheats 1
+unpause
+Test_Wait 6
+director_stop
+sb_stop 1
+// Keep wandering common infected out of the fixed material comparison.
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 0
+noclip
+Test_Wait 1
+setpos_exact 2300 4760 464
+setang_exact 37 115 0
+r_cleardecals
+Test_Wait 2
+setang_exact 37 115 0
+Test_Wait 2
+echo COURTYARD_MOTION_AUTO
+Test_Wait 2
+getpos
+jpeg ordinary 100
+Test_Wait 0.4
+setpos_exact 2300 4760 402
+setang_exact 78 115 0
+Test_Wait 3
+getpos
+jpeg close 100
+Test_Wait 0.4
+setpos_exact 2260 4760 438
+setang_exact 19 115 0
+sv_noclipspeed 0.2
+Test_Wait 3
+getpos
+jpeg origin 100
+Test_Wait 0.4
+echo SWEEP_START
++moveright

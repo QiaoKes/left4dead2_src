@@ -1,0 +1,60 @@
+"""Offline controls for automatic-exposure courtyard sampling."""
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+motion = runpy.run_path(str(Path(__file__).resolve().parents[2]/'scripts/measure-courtyard-motion.py'))
+scenario = Path(__file__).with_name('courtyard_motion.txt').read_text()+'-moveright\n'
+log = ('COURTYARD_MOTION_AUTO\nDX11: post histogram=1 clientScale=1.0010 appliedScale=1.0010 LUT=0.000\n'
+       'SWEEP_START\nCOURTYARD_MOTION_END\n')
+
+
+class MotionTests(unittest.TestCase):
+    def setUp(self):
+        self.poses = np.array([[2260+i, 4760+i*np.tan(np.radians(25)), 500., 19., 115., 0.]
+                               for i in range(0, 65, 2)])
+        self.stats = np.array([[80+i, 8, 4, 2] for i in range(33)], dtype=float)
+
+    def test_duplicate_positions_and_interpolation(self):
+        self.poses[1] = self.poses[0]
+        result = motion['trajectory'](self.poses, self.stats)
+        self.assertEqual(result['distinctX'], 32)
+        self.assertEqual(result['mean'][:3], [80.5, 82., 84.])
+        self.assertEqual(result['sampleX'][-1], 2308)
+        self.assertEqual(result['maxStepMean'], 2.)
+
+    def test_rejects_camera_drift_missing_samples_and_blank_floor(self):
+        for index, value in [(0, 2261.), (1, 4760.), (2, np.nan), (3, 19.02), (4, 0.)]:
+            poses = self.poses.copy()
+            poses[5, index] = value
+            self.assertRaises(ValueError, motion['trajectory'], poses, self.stats)
+        for end in [10, 22]:
+            poses = self.poses.copy()
+            poses[end:] = poses[end]
+            self.assertRaises(ValueError, motion['trajectory'], poses, self.stats)
+        poses = self.poses.copy()
+        poses[2:12] = poses[1]
+        self.assertRaisesRegex(ValueError, 'Sparse', motion['trajectory'], poses, self.stats)
+        self.stats[3] = 0
+        self.assertRaises(ValueError, motion['trajectory'], self.poses, self.stats)
+
+    def test_requires_active_histogram_and_continuous_input(self):
+        self.assertEqual(motion['exposure'](log, scenario), [1.001])
+        for bad in [log.replace('histogram=1', 'histogram=0'), log.replace('SWEEP_START', ''),
+                    log.replace('appliedScale=1.0010', 'appliedScale=0.0000')]:
+            self.assertRaises(ValueError, motion['exposure'], bad, scenario)
+        for bad in [scenario.replace('scale 0', 'scale 1'), scenario+'mat_picmip -1\n',
+                    scenario.replace('-moveright', ''), scenario+'+moveright\n']:
+            self.assertRaises(ValueError, motion['exposure'], log, bad)
+
+    def test_rejects_mixed_captures(self):
+        compare = motion['compare']
+        with patch.dict(compare.__globals__, inspect=lambda run, variant: ({}, (run, 'same'))):
+            self.assertRaisesRegex(ValueError, 'Different runtime', compare, 'one', 'two')
+
+
+if __name__ == '__main__':
+    unittest.main()

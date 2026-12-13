@@ -1,9 +1,12 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([ValidateSet('stock','full','flat','constant','plain','tail','soft')][string]$Variant='full', [switch]$Turn,
+param([ValidateSet('stock','full','flat','constant','plain','tail','soft')][string]$Variant='full', [switch]$Turn, [switch]$Motion,
       [ValidatePattern('^[a-z0-9][a-z0-9-]{0,48}$')][string]$SoftRun='soft-v1',
       [ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run)
 $ErrorActionPreference='Stop'
+if ($Motion -and ($Turn -or $Variant -notin 'stock','soft' -or $SoftRun -ne 'soft-v1' -or !$Run)) {
+    throw 'Motion requires an isolated -Run and -Variant stock or soft (soft-v1 only).'
+}
 $root=Split-Path $PSScriptRoot
 if ($Run) {
     . "$PSScriptRoot/runtime-files.ps1"
@@ -21,11 +24,11 @@ if ($Run) {
 }
 $mod="$stage/left4dead2"
 if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
-$Scene=if ($Turn) { 'courtyard_turn' } else { 'courtyard_reverse' }
+$Scene=if ($Motion) { 'courtyard_motion' } elseif ($Turn) { 'courtyard_turn' } else { 'courtyard_reverse' }
 $flags='-dx11tracetexture concrete/concrete_floor_02'
 $pack=@{full='bc4-half';flat='flat-half';constant='constant-half';plain='2k-plain';tail='1k-plain';soft='soft'}[$Variant]
 if ($pack) {
-    if (!$Turn -and $Variant -in 'plain','tail','soft') { throw 'Band controls require -Turn' }
+    if (!$Turn -and !$Motion -and $Variant -in 'plain','tail','soft') { throw 'Band controls require -Turn' }
     $series=if ($Variant -eq 'soft') { $SoftRun } else { 'channels-v1' }
     $path=(Resolve-Path "$root/build/perf/courtyard-packs/$series/$pack").Path
     if (!(Test-Path -LiteralPath "$path/local/materials.kv" -PathType Leaf)) { throw 'Missing local manifest' }
@@ -57,11 +60,13 @@ if ($Turn) {
     }
     $source=$source.Replace('// TURN_SEQUENCE', $turns)
 } else {
+    if ($Motion) { $flags+=' -nomouse -dx11poststats -dx11smaa 2' }
     foreach ($i in 0..31) {
         $frame=$i.ToString('D2')
         $source+="Test_RunFrame`nTest_RunFrame`ngetpos`njpeg sweep_$frame 100`nTest_RunFrame`n"
     }
-    $source+="-moveright`necho COURTYARD_REVERSE_END`ndisconnect`nTest_Wait 1`nquit`n"
+    $marker=$Scene.ToUpperInvariant()
+    $source+="-moveright`necho ${marker}_END`ndisconnect`nTest_Wait 1`nquit`n"
 }
 $scriptPath="$mod/testscripts/$id.txt"
 $expected=[regex]::Matches($source,'(?m)^jpeg (\w+) ')
