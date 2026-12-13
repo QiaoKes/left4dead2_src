@@ -8,7 +8,7 @@ namespace L4D360UI
 class DX11Options final : public vgui::Frame
 {
     DX11Quality::Settings draft = DX11Quality::Resolve(0,-1,-1);
-    vgui::Button *rows[6];
+    vgui::Button *rows[7];
     vgui::Label *notice;
 
     void Refresh()
@@ -16,15 +16,17 @@ class DX11Options final : public vgui::Frame
         const wchar_t *levels[] = { L"低", L"中", L"高", L"极高" };
         const auto base = DX11Quality::Resolve(draft.preset,-1,-1);
         const bool custom = draft.pbr != base.pbr || draft.ibl != base.ibl || draft.gtao != base.gtao ||
-                            draft.ssgi != base.ssgi || draft.ssr != base.ssr;
+                            draft.ssgi != base.ssgi || draft.ssr != base.ssr || draft.smaa != base.smaa;
         wchar_t title[96];
         V_snwprintf(title, ARRAYSIZE(title), L"画质预设    %ls%ls", levels[draft.preset], custom ? L"  (自定义)" : L"");
         rows[0]->SetText(title);
-        const wchar_t *names[] = { L"增强材质  PBR", L"环境探针  IBL", L"环境遮蔽  GTAO", L"间接光  SSGI", L"屏幕反射  SSR" };
-        const bool states[] = {draft.pbr,draft.ibl,draft.gtao,draft.ssgi,draft.ssr};
-        for (int i=0; i<5; ++i)
+        const wchar_t *names[] = { L"增强材质  PBR", L"环境探针  IBL", L"环境遮蔽  GTAO", L"间接光  SSGI", L"屏幕反射  SSR", L"抗锯齿  SMAA" };
+        const bool states[] = {draft.pbr,draft.ibl,draft.gtao,draft.ssgi,draft.ssr,draft.smaa != 0};
+        for (int i=0; i<6; ++i)
         {
-            V_snwprintf(title, ARRAYSIZE(title), L"%ls    %ls", names[i], states[i] ? L"开" : L"关");
+            const wchar_t *state = states[i] ? L"开" : L"关";
+            if (i == 5) state = draft.smaa == 2 ? L"Ultra" : (draft.smaa == 1 ? L"High" : L"关");
+            V_snwprintf(title, ARRAYSIZE(title), L"%ls    %ls", names[i], state);
             rows[i+1]->SetText(title);
         }
         rows[2]->SetEnabled(draft.pbr);
@@ -37,22 +39,22 @@ public:
         SetDeleteSelfOnClose(true);
         SetSizeable(false);
         SetProportional(false);
-        SetSize(440,372);
+        SetSize(440,408);
         SetTitle(L"DX11 画质设置",true);
         DX11Quality::LoadProfile(engine->GetGameDirectory(),draft);
-        const char *cmd[] = {"Preset","PBR","IBL","GTAO","SSGI","SSR"};
-        for (int i=0; i<6; ++i)
+        const char *cmd[] = {"Preset","PBR","IBL","GTAO","SSGI","SSR","SMAA"};
+        for (int i=0; i<7; ++i)
         {
             rows[i] = new vgui::Button(this,cmd[i],"",this,cmd[i]);
             rows[i]->SetBounds(24,40+i*36,392,30);
             rows[i]->SetTabPosition(i+1);
         }
         notice = new vgui::Label(this,"Dependency",L"IBL 需要 PBR，SSR 需要 IBL。保存后重启生效。");
-        notice->SetBounds(24,258,396,44);
+        notice->SetBounds(24,294,396,44);
         notice->SetWrap(true);
-        (new vgui::Button(this,"Defaults",L"恢复默认",this,"Defaults"))->SetBounds(24,316,116,32);
-        (new vgui::Button(this,"Cancel",L"取消",this,"Close"))->SetBounds(168,316,116,32);
-        (new vgui::Button(this,"Save",L"保存",this,"Save"))->SetBounds(300,316,116,32);
+        (new vgui::Button(this,"Defaults",L"恢复默认",this,"Defaults"))->SetBounds(24,352,116,32);
+        (new vgui::Button(this,"Cancel",L"取消",this,"Close"))->SetBounds(168,352,116,32);
+        (new vgui::Button(this,"Save",L"保存",this,"Save"))->SetBounds(300,352,116,32);
         Refresh();
         MoveToCenterOfScreen();
     }
@@ -72,8 +74,9 @@ public:
         else if (!Q_strcmp(cmd,"GTAO")) draft.gtao = !draft.gtao;
         else if (!Q_strcmp(cmd,"SSGI")) draft.ssgi = !draft.ssgi;
         else if (!Q_strcmp(cmd,"SSR")) draft.ssr = !draft.ssr;
+        else if (!Q_strcmp(cmd,"SMAA")) draft.smaa = (draft.smaa + 1) % 3;
         else return Frame::OnCommand(cmd);
-        draft = DX11Quality::Resolve(draft.preset,draft.pbr,draft.ibl,draft.gtao,draft.ssgi,draft.ssr);
+        draft = DX11Quality::Resolve(draft.preset,draft.pbr,draft.ibl,draft.gtao,draft.ssgi,draft.ssr,draft.smaa);
         Refresh();
     }
 };
