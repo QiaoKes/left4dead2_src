@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run='c1preview07')
+param([ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run='c1preview07', [switch]$Stock)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/runtime-files.ps1"
 if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'Client already running' }
@@ -12,11 +12,16 @@ Assert-RuntimeFiles $root $files $sentinels
 $local="$root/enhanced/packs/local"
 $manifest=(Get-Content -Raw "$out/sources.json" | ConvertFrom-Json).manifest
 if ((Get-FileHash "$local/materials.kv").Hash -ne $manifest) { throw 'Changed preview pack' }
-$pack="$root/enhanced/packs"
+$pack=if ($Stock) { "$root/empty-packs" } else { "$root/enhanced/packs" }
+if ($Stock -and (!(Test-Path -LiteralPath $pack -PathType Container) -or (Get-ChildItem -LiteralPath $pack -Force))) {
+    throw 'Expected an empty stock root'
+}
+if ((Get-FileHash "$out/runtime.zip").Hash -ne (Get-Content -Raw "$out/runtime.zip.sha256").Trim()) { throw 'Changed runtime ZIP' }
 if ($manifest -notin @('7e657696c821fab6e72b987b62045a575b9162521f1cebba3b0bce5c1dfa32d7',
     'dd1762fb3338b04720749ab0de528e0f9f729de2f8a92dd82a8a6ca1f51e8d36')) { throw 'Expected tile-soft01 or survivor01' }
 $id='tile_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $dir=(New-Item -ItemType Directory "$out/$id").FullName
+$(if ($Stock) { 'stock' } else { 'enhanced' }) | Set-Content "$dir/variant.txt"
 $log="$mod/console.log"
 $script="$mod/testscripts/$id.txt"
 $source=Get-Content -Raw "$PSScriptRoot/../tests/runtime/c1_tile_route.txt"
@@ -57,7 +62,8 @@ if (!$aa.Count -or ($aa -cne 'DX11_SMAA mode=2 size=1280x720 passes=3')) {
     throw "Expected Ultra SMAA on every reported C1 output, saw $aa"
 }
 if ($lines -match 'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |DX11: cannot upload texture|^Unknown command: ') { throw 'Script or upload failure' }
-node "$PSScriptRoot/c1-tile-route.cjs" $local "$dir/console.log" > "$dir/route.json"
+$mode=if ($Stock) { '--stock' } else { $local }
+node "$PSScriptRoot/c1-tile-route.cjs" $mode "$dir/console.log" > "$dir/route.json"
 if ($LASTEXITCODE) { throw "Tile evidence incomplete, see $dir/route.json" }
 $report=Get-Content -Raw "$dir/route.json" | ConvertFrom-Json
 Write-Output "$($report.drawn) Patch draws, $($report.verified) bindings, $($shots.Count) screenshots"

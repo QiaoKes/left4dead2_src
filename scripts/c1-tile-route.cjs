@@ -177,16 +177,24 @@ function evidence(root,log,shots,targets) {
     return {...tileDraws(root,log,targets),cameras:shots.length};
 }
 
+function stockEvidence(log,shots) {
+    positions(log,shots);
+    assert.doesNotMatch(log,/^(?:PBR_(?:PACK|DDS)|DX11_PBR draw=)/m,'Unexpected stock enhancement');
+    assert.match(log,/^VPK_SOURCE file=materials\\tile\\tile_mall_floor00\.vtf winner=".*\\left4dead2\\pak01_dir\.vpk"$/im);
+    return {variant:'stock',verified:0,drawn:0,boundOnly:[],rows:[],cameras:shots.length};
+}
+
 if (require.main===module) {
     const [root,file]=process.argv.slice(2);
-    const shots=cameras(root==='--plan'?fs.readFileSync(route,'utf8'):recorded(file)),targets=plan(shots);
-    if (root==='--plan') console.log(JSON.stringify({shots,targets,
+    const shots=cameras(root==='--plan'?fs.readFileSync(route,'utf8'):recorded(file));
+    if (root==='--stock') console.log(JSON.stringify(stockEvidence(fs.readFileSync(file,'utf8'),shots),null,2));
+    else if (root==='--plan') console.log(JSON.stringify({shots,targets:plan(shots),
         context:context(path.resolve(__dirname,'../build/windows/x64/release/game'),shots)},null,2));
     else {
-        const result=evidence(fs.realpathSync(root),fs.readFileSync(file,'utf8'),shots,targets);
+        const result=evidence(fs.realpathSync(root),fs.readFileSync(file,'utf8'),shots,plan(shots));
         result.context=context(path.resolve(root,'../../..'),shots);
         console.log(JSON.stringify(result,null,2));
         if (result.boundOnly.length) process.exitCode=1;
     }
 }
-module.exports={cameras,positions,plan,evidence,navAreas,context,recorded,cameraDrift,tileDraws};
+module.exports={cameras,positions,plan,evidence,navAreas,context,recorded,cameraDrift,tileDraws,stockEvidence};

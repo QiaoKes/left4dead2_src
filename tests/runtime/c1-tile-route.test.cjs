@@ -63,3 +63,78 @@ test('route reports all collision offsets and still rejects the full run',()=>{
     ]);
     assert.throws(()=>positions(log,shots),/Camera drift/);
 });
+
+const {stockEvidence}=require('../../scripts/c1-tile-route.cjs');
+const {validatePair,validateRun,page}=require('../../scripts/compare-c1-tile-route.cjs');
+const source=String.raw`VPK_SOURCE file=materials\tile\tile_mall_floor00.vtf winner="E:\fixture\left4dead2\pak01_dir.vpk"`;
+const aa='DX11_SMAA mode=2 size=1280x720 passes=3';
+const quality='DX11: quality=3 pbr=1 ibl=1 gtao=1 ssgi=1 ssr=1 smaa=2';
+const key='tile_0123456789';
+const log=[transcript(),source,aa,...shots.map(s=>"Wrote 'screenshots/"+key+'_'+s.id+".jpg': 2.76 MB (1280x720)")].join('\r\n');
+
+test('stock route requires original VPK, clean material logs and settled cameras',()=>{
+    assert.equal(stockEvidence(log,shots).drawn,0);
+    for (const bad of [log.replace(source,''),log.replace('pak01_dir','addon_dir'),log.replace('2464 -160 98','2464 -160 97'),
+        ...['PBR_PACK material=x','PBR_DDS file=x','DX11_PBR draw=x'].map(v=>log+'\n'+v)])
+        assert.throws(()=>stockEvidence(bad,shots));
+});
+
+test('route pairing requires same runtime settings and ordered 720p outputs',()=>{
+    assert.equal(validateRun(log,quality,key,shots).length,20);
+    for (const bad of [log.replace(aa,''),log+'\n'+aa.replace('passes=3','passes=0'),log.replace('1280x720)','1920x1080)'),
+        log.replace(key+'_mall_hall',key+'_mall_corner'),log.replace('Wrote','failed'),log+'\nsetpos 0 0 0;setang 0 0 0'])
+        assert.throws(()=>validateRun(bad,quality,key,shots));
+    assert.throws(()=>validateRun(log,quality.replace('smaa=2','smaa=1'),key,shots));
+});
+
+test('paired camera tolerances, launch flags and all 24 distinct tile draws are required',()=>{
+    const a={poses:validateRun(log,quality,key,shots),scenario:script,command:'same'};
+    const b=structuredClone(a);
+    b.poses[0][4]+=360;
+    const report={verified:24,drawn:24,rows:Array.from({length:24},(_,i)=>({material:'m'+i,status:'drawn',ibl:[1]}))};
+    validatePair(a,b,report);
+    for (const delta of [{command:'changed'},{scenario:script+'quit'},{poses:b.poses.slice(1)}])
+        assert.throws(()=>validatePair(a,{...b,...delta},report));
+    for (const edit of [r=>r.verified--,r=>r.drawn--,r=>r.rows[0].ibl=[0],r=>r.rows[0].status='bound',
+                        r=>r.rows[0].material='m2']) {
+        const invalid=structuredClone(report);
+        edit(invalid);
+        assert.throws(()=>validatePair(a,b,invalid));
+    }
+    b.poses[1][0]+=.02;
+    assert.throws(()=>validatePair(a,b,report),/Different camera/);
+});
+
+test('tile page exposes all views with separate blocked and ordinary groups',()=>{
+    const html=page({normal:['mall_hall'],narrow:['mall_corner'],other:shots.slice(2).map(s=>s.id),
+        enhanced:key,stock:'tile_abcdef0123',zip:'0'.repeat(64),views:[]});
+    assert.equal([...html.matchAll(/<option>/g)].length,20);
+    for (const id of ['mall_hall','atrium_pour','atrium_storefront']) assert(html.includes('<option>'+id+'</option>'));
+    assert.match(html,/窄面与遮挡/);
+    assert.match(html,/普通地砖/);
+    new Function(/<script>([\s\S]+)<\/script>/.exec(html)[1]);
+});
+
+test('route archives reject replaced ZIP and altered camera script bytes',t=>{
+    const os=require('node:os'),{createHash}=require('node:crypto');
+    const {archive}=require('../../scripts/c1-preview-audit.cjs');
+    const base=fs.mkdtempSync(path.join(os.tmpdir(),'tile-route-'));
+    t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+    const dir=path.join(base,key);
+    fs.mkdirSync(dir);
+    const zip=path.join(base,'runtime.zip'),scenario=path.join(dir,'scenario.txt');
+    fs.writeFileSync(zip,'test runtime');
+    fs.writeFileSync(scenario,'jpeg '+key+'_mall_hall 98\n');
+    const rows=[zip,scenario].map(f=>'"SHA256","'+createHash('sha256').update(fs.readFileSync(f)).digest('hex')+'","'+f+'"');
+    const files={'hashes.csv':['header',...rows].join('\n'),'exit.txt':'0','console.log':log,'game.err':'',
+        'game.log':'ShaderAPI: connected shaderapidx11.dll\nDX11: static uploads 1 bytes, stream cache hits 1',
+        'mall_hall.jpg':'placeholder'};
+    for (const [file,value] of Object.entries(files)) fs.writeFileSync(path.join(dir,file),value);
+    assert.equal(archive(dir,[zip]).count,1);
+    for (const file of [zip,scenario]) {
+        const saved=fs.readFileSync(file);
+        fs.appendFileSync(file,'x');
+        assert.throws(()=>archive(dir,[zip]),/Changed archive/);
+        fs.writeFileSync(file,saved);
+    }
+});

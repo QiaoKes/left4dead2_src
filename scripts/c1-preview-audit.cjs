@@ -100,4 +100,4 @@ if (require.main===module) {
     console.log(JSON.stringify(report,null,2));
     if (!report.accepted) process.exitCode=1;
 }
-module.exports={reconcile,inspect};
+module.exports={reconcile,inspect,archive};
