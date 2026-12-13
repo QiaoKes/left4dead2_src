@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-**2026-12-14 · 通用引擎、离线工具和本地 PBR 包分开维护。** 1.3 已有双图基线，[2.8](dx11-acceptance.md)已验证局部功能。当前默认 DX11 旧光照（`-dx11quality 0`），DX9 仅手动对照。3.7 先验收配套资源和旧 Mod，再切换默认值并分别核对无第三方包和已装本地成品时的无参数启动。先看[架构总览](architecture.md)和[下一步](#下一步)。
+**2026-12-14 · 通用引擎、离线工具和本地 PBR 包分开维护。** 1.3 已有双图基线，[2.8](dx11-acceptance.md)已验证局部功能。当前默认 DX11 旧光照（`-dx11quality 0`），DX9 仅手动对照。[C1 预览版并行计划](visual-upgrade.md#c1-预览版并行计划)的首次四图脚本换图已通过，尚未完成正常游玩验收。3.7 先验收配套资源和旧 Mod，再切换默认值并分别核对无第三方包和已装本地成品时的无参数启动。先看[架构总览](architecture.md)和[下一步](#下一步)。
 
 | 阶段 | 交接结论 |
 | --- | --- |
@@ -32,13 +32,20 @@
 
 ## 下一步
 
-1. **3.2**　用[庭院候选](courtyard-surface.md#运动与同会话重载)补反向掠射光和手电运动，单独对照去法线、常量粗糙度及局部亮暗反转。普通距离有收益、近景无过锐、运动无闪烁才冻结。
+1. **3.2**　按[C1 并行计划](visual-upgrade.md#c1-预览版并行计划)补商场人偶模板、主路线和终局检查。用[庭院候选](courtyard-surface.md#运动与同会话重载)补反向掠射光和手电运动，单独对照去法线、常量粗糙度及局部亮暗反转。普通距离有收益、近景无过锐、运动无闪烁才冻结。
 2. **3.1 与 4.1**　复查[睡袋、金属架和烟灰缸](remix-alignment.md#双图画面对照)的主色、反射遮罩和 ORM，重选被烟雾遮挡的木墙机位。另验同局换序后跨图资源绑定、真实存档、订阅刷新及完整设备恢复。保持隔离目录。
 3. **4.2**　按[容量与崩溃专项](mod-stability.md)验证实际高密度贴花、粒子控制流和重包跨图。真实订阅、联机和重 Mod 单独验收。
 
 ## 开发记录
 
 > 历史记录只说明当时的结果。旧双入口和全量重制方案已被替代。以[单入口 ZIP](architecture.md#压缩包里有什么)、[自制分级](visual-upgrade.md#高清资源选材)和[下一步](#下一步)为准。
+
+### 2026-12-14 · C1 四图快速验收
+
+- **范围**　以 cc2032c 的隔离 Release 执行 `./scripts/package-runtime.ps1 -Run c1quick01 -PrepareGame`，从本机游戏只读复制 left4dead2/maps 与 update/maps 中 c1m3_mall 和 c1m4_atrium 的 12 份地图、导航、更新及排除清单文件到隔离样板对应目录，逐份核对 SHA-256。未写 Steam 目录。
+- **选材**　样板的 enhanced/packs/local 取自 m2-xy 两组和庭院 bc4-half。保留原版两种睡袋、金属货架及烟灰缸，其他 18 项主色替换、8 项原版主色复用和 1 项庭院候选共用 45 份 DDS。只在本机使用，未进入程序 ZIP。
+- **结果**　在样板的 Game Root 目录下以 `-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript c1quick.txt -condebug -perfbackground -dx11stats -dx11quality 3 -tracevpk materials\concrete\concrete_floor_02.vtf +sv_lan 1` 运行[场景脚本](../tests/runtime/c1quick.txt)（复制到隔离 left4dead2/testscripts）。四次 Map 与结束标记齐全，三次 changelevel、12 张截图、退出码 0。用 `node scripts/remix-evidence.cjs` 复读包和 c1-console.log，27 项绑定、24 项绘制，电梯零件、木墙和挂袍只见绑定。计数为全局去重，不代表每张图的覆盖率。样板根目录 Play-C1.cmd 供手动选关，实测选项 3 直接加载商场。
+- **未验项**　街道出现 joint27 骨骼警告，商场出现人偶模板查找失败，需对照原版。自动脚本关闭 Director 并使用自由视角，未验证安全屋自然过关、商场警报、中庭加油和撤离。下一步按[并行计划](visual-upgrade.md#c1-预览版并行计划)补齐正常路线与画质，未打 v0.3.0 标签。
 
 ### 2026-12-14 · M1～M6 并行集成
 

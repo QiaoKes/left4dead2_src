@@ -1,0 +1,115 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m1_hotel coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 18
+echo C1_c1m1_hotel
+getpos
+jpeg c1_1_start 98
+Test_Wait 1
+director_stop
+sb_stop 1
+god 1
+noclip
+Test_Wait 1
+setpos_exact 2210 6280 2666
+setang_exact 17 90 0
+Test_Wait 2
+getpos
+jpeg c1_1_0 98
+Test_Wait 1
+setpos_exact 2168 5784 2650
+setang_exact 0 -90 0
+Test_Wait 2
+getpos
+jpeg c1_1_1 98
+Test_Wait 1
+changelevel c1m2_streets
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 5
+echo C1_c1m2_streets
+getpos
+jpeg c1_2_start 98
+Test_Wait 1
+director_stop
+sb_stop 1
+god 1
+noclip
+Test_Wait 1
+setpos_exact 2300 4760 464
+setang_exact 37 115 0
+Test_Wait 2
+getpos
+jpeg c1_2_0 98
+Test_Wait 1
+setpos_exact -4990 1100 392
+setang_exact 35 90 0
+Test_Wait 2
+getpos
+jpeg c1_2_1 98
+Test_Wait 1
+changelevel c1m3_mall
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 5
+echo C1_c1m3_mall
+getpos
+jpeg c1_3_start 98
+Test_Wait 1
+director_stop
+sb_stop 1
+god 1
+noclip
+Test_Wait 1
+setpos_exact 1422 -2734 290
+setang_exact 14 90 0
+Test_Wait 2
+getpos
+jpeg c1_3_0 98
+Test_Wait 1
+setpos_exact 3745 -650 8
+setang_exact 8 -90 0
+Test_Wait 2
+getpos
+jpeg c1_3_1 98
+Test_Wait 1
+changelevel c1m4_atrium
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 5
+echo C1_c1m4_atrium
+getpos
+jpeg c1_4_start 98
+Test_Wait 1
+director_stop
+sb_stop 1
+god 1
+noclip
+Test_Wait 1
+setpos_exact -4888 -3593 5
+setang_exact -10 37.5 0
+Test_Wait 2
+getpos
+jpeg c1_4_0 98
+Test_Wait 1
+setpos_exact -4470 -3210 245
+setang_exact 34 -135 0
+Test_Wait 2
+getpos
+jpeg c1_4_1 98
+Test_Wait 1
+echo C1_QUICK_END
+disconnect
+Test_Wait 1
+quit
