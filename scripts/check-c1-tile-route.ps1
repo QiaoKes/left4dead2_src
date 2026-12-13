@@ -52,6 +52,10 @@ foreach ($shot in $shots) {
     if (!(Get-Item "$dir/$($shot.Groups[1].Value).jpg").Length) { throw 'Missing screenshot' }
 }
 $lines=Get-Content "$dir/console.log"
+$aa=@($lines -match '^DX11_SMAA ')
+if (!$aa.Count -or ($aa -cne 'DX11_SMAA mode=2 size=1280x720 passes=3')) {
+    throw "Expected Ultra SMAA on every reported C1 output, saw $aa"
+}
 if ($lines -match 'AN ERROR HAS OCCURRED|DX11: cannot upload texture|^Unknown command: ') { throw 'Script or upload failure' }
 node "$PSScriptRoot/c1-tile-route.cjs" $local "$dir/console.log" > "$dir/route.json"
 if ($LASTEXITCODE) { throw "Tile evidence incomplete, see $dir/route.json" }

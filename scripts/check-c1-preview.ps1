@@ -55,6 +55,10 @@ foreach ($shot in $shots) {
     if (!(Get-Item "$dir/$($shot.Groups[1].Value).jpg").Length) { throw 'Missing screenshot' }
 }
 $lines=Get-Content "$dir/console.log"
+$aa=@($lines -match '^DX11_SMAA ')
+if (!$aa.Count -or ($aa -cne 'DX11_SMAA mode=2 size=1280x720 passes=3')) {
+    throw "Expected Ultra SMAA on every reported C1 output, saw $aa"
+}
 $markers=($lines -match '^(Map: |C1_)').Trim() -join ','
 $expected=foreach ($map in 'c1m1_hotel','c1m2_streets','c1m3_mall','c1m4_atrium') { "Map: $map"; "C1_$map" }
 if ($markers -cne (($expected + 'C1_QUICK_END') -join ',')) { throw "Unexpected sequence $markers" }
