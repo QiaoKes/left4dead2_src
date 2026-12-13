@@ -1,9 +1,12 @@
 """Synthetic evidence gates for the mall transparency triplets."""
 import runpy
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 
 M = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/measure-mall-glass.py'))
 RUN = '0123456789'
@@ -47,6 +50,35 @@ class GlassTests(unittest.TestCase):
         row = M['region'](frames, 640)
         self.assertEqual((row['onOffMAE'], row['offReturnMAE'], row['returnDriftMAE']), (30, 29, 1))
         self.assertEqual(M['region'](frames, 1000)['onOffMAE'], 0)
+
+    def test_capture_rejects_single_blank_frame_missing_change_and_excess_drift(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(M['measure'].__globals__, ROOT=Path(tmp)):
+            root = Path(tmp)
+            folder = root / 'build/perf' / ('mall_glass-vis_' + RUN)
+            folder.mkdir(parents=True)
+            scenario = root / 'tests/runtime/mall_glass.txt'
+            scenario.parent.mkdir(parents=True)
+            scenario.write_text('jpeg front_on 100')
+            (folder/'scenario.txt').write_text(f'jpeg vis_{RUN}_front_on 100')
+            (folder/'exit.txt').write_text('0')
+            (folder/'console.log').write_text(log())
+            (folder/'game.log').write_text('ShaderAPI: connected shaderapidx11.dll\n'
+                                           'DX11: quality=3 pbr=1 ibl=1 gtao=1 ssgi=1 ssr=1')
+            def frame(name, value, door=30):
+                image = Image.new('L', (1280, 720), 30)
+                image.paste(value, (592, 312, 688, 408))
+                image.paste(door, (952, 312, 1048, 408))
+                image.save(folder/(name+'.jpg'), quality=100)
+            for view in M['VIEWS']:
+                for state, enabled in M['STATES'].items():
+                    frame(view+'_'+state, 60 if enabled else 48)
+            self.assertEqual(len(M['measure'](RUN)['views']), 3)
+            for name, value, door in [('front_off', 30, 30), ('front_off', 60, 30),
+                                      ('front_return', 65, 30), ('front_off', 48, 38)]:
+                frame(name, value, door)
+                with self.subTest(name=name, value=value, door=door), self.assertRaises(ValueError):
+                    M['measure'](RUN)
+                frame(name, 48 if name == 'front_off' else 60)
 
 
 if __name__ == '__main__':
