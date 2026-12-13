@@ -17,6 +17,9 @@
 #include "dx11_reprojection.h"
 #include "materialsystem/dx11_quality.h"
 #include "SceneCompositePS.inc"
+#include "GtaoPS.inc"
+#include "SsgiPS.inc"
+#include "SsrPS.inc"
 #include "WorldScenePS.inc"
 #include "ModelScenePS.inc"
 #include "ModelPbrScenePS.inc"
@@ -563,11 +566,16 @@ bool Resize( int width, int height )
     return true;
 }
 
+namespace { bool RestoreSceneLayers( bool useDepth ); }
+
 void BindTarget( const Texture *color, const Texture *depth, bool useDepth )
 {
     if ( !Ready() )
         return;
     renderer.mainTarget = !color && !depth;
+    // A nested render target can be popped before opaque decals finish.
+    if ( renderer.mainTarget && !renderer.resolved && RestoreSceneLayers( useDepth ) )
+        return;
     ID3D11RenderTargetView *target = color ? color->Target() : renderer.resolved ? renderer.color.Get() : SceneTarget();
     ID3D11DepthStencilView *z = depth ? depth->Depth() : renderer.depth.Get();
     if ( color || depth )

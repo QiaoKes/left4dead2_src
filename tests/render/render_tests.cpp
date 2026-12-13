@@ -196,3 +196,22 @@ TEST(DX11Quality, ExplicitMaterialOverridesRespectProbeDependency)
     EXPECT_TRUE(DX11Quality::Resolve(0, 1, 1).ibl);
     EXPECT_FALSE(DX11Quality::Resolve(0, 1, -1).ibl);
 }
+
+TEST(DX11Quality, ScreenEffectsRespectPresetAndOverrides)
+{
+    for (int level = 0; level <= 3; ++level)
+    {
+        const auto q = DX11Quality::Resolve(level, -1, -1);
+        EXPECT_EQ(q.gtao, level >= 2);
+        EXPECT_EQ(q.ssgi, level >= 2);
+        EXPECT_EQ(q.ssr, level == 3);
+    }
+    const auto legacyGi = DX11Quality::Resolve(0, 0, 0, 0, 1, 1);
+    EXPECT_FALSE(legacyGi.gtao);
+    EXPECT_TRUE(legacyGi.ssgi);
+    EXPECT_FALSE(legacyGi.ssr);
+    const auto reflection = DX11Quality::Resolve(1, -1, -1, 0, 0, 1);
+    EXPECT_TRUE(reflection.ssr);
+    EXPECT_FALSE(reflection.ssgi);
+    EXPECT_FALSE(DX11Quality::Resolve(3, 1, 0, -1, -1, 1).ssr);
+}

@@ -5,10 +5,10 @@ struct SceneLayer
 {
     ComPtr<ID3D11RenderTargetView> target;
     ComPtr<ID3D11ShaderResourceView> view;
-    bool Create( DXGI_FORMAT format )
+    bool Create( DXGI_FORMAT format, bool half = false )
     {
         D3D11_TEXTURE2D_DESC d{};
-        d.Width = Width(); d.Height = Height();
+        d.Width = half ? ( Width()+1 )/2 : Width(); d.Height = half ? ( Height()+1 )/2 : Height();
         d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
         d.Format = format;
         d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
@@ -20,7 +20,9 @@ struct SceneLayer
 };
 struct SceneData
 {
-    SceneLayer layer[6], lastSurface;
+    SceneLayer layer[6], lastSurface, ao, gi, lastGi, ssr;
+    ComPtr<ID3D11PixelShader> aoPS, giPS, ssrPS;
+    ComPtr<ID3D11Buffer> effects;
     Snapshot lastDepth;
     ComPtr<ID3D11PixelShader> shaders[3], composite;
     ComPtr<ID3D11VertexShader> fullscreen;
@@ -65,20 +67,35 @@ bool CreateSceneBuffers()
     blend.RenderTarget[2].SrcBlend = D3D11_BLEND_ONE;
     if ( FAILED( d->CreateBlendState( &blend, &scene.projected ) ) ) return false;
     D3D11_BUFFER_DESC desc{};
-    desc.ByteWidth = sizeof( SceneInputs ); desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    const auto &q = DX11Quality::Current();
+    constexpr auto fp = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    if ( q.gtao && ( !scene.ao.Create( DXGI_FORMAT_R16_FLOAT, true ) ||
+         FAILED( d->CreatePixelShader( g_GtaoPS, sizeof( g_GtaoPS ), nullptr, &scene.aoPS ) ) ) ) return false;
+    if ( q.ssgi && ( !scene.gi.Create( fp, true ) || !scene.lastGi.Create( fp, true ) ||
+         FAILED( d->CreatePixelShader( g_SsgiPS, sizeof( g_SsgiPS ), nullptr, &scene.giPS ) ) ) ) return false;
+    if ( q.ssr && ( !scene.ssr.Create( fp ) ||
+         FAILED( d->CreatePixelShader( g_SsrPS, sizeof( g_SsrPS ), nullptr, &scene.ssrPS ) ) ) ) return false;
+    const unsigned flags[4] = { q.gtao, q.ssgi, q.ssr, 0 };
+    D3D11_SUBRESOURCE_DATA initial{ flags, 0, 0 };
+    desc.ByteWidth = sizeof( flags ); desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    if ( FAILED( d->CreateBuffer( &desc, &initial, &scene.effects ) ) ) return false;
+    desc.ByteWidth = sizeof( SceneInputs );
     return SUCCEEDED( d->CreateBuffer( &desc, nullptr, &scene.constants ) );
 }
 
-void AttachSceneLayers()
+bool RestoreSceneLayers( bool useDepth )
 {
+    if ( !scene.active ) return false;
     ID3D11RenderTargetView *targets[7] = { SceneTarget() };
     for ( int i = 0; i < 6; ++i ) targets[i+1] = scene.layer[i].target.Get();
-    Context()->OMSetRenderTargets( 7, targets, renderer.depth.Get() );
+    Context()->OMSetRenderTargets( 7, targets, useDepth ? renderer.depth.Get() : nullptr );
+    return true;
 }
 
 bool CompositeOpaque()
 {
     auto *ctx = Context();
+    GpuStage( Stage::Composite );
     auto *target = SceneTarget();
     ctx->OMSetRenderTargets( 1, &target, nullptr );
     renderer.sceneCopy.current = renderer.depthCopy.current = false;
@@ -111,15 +128,53 @@ bool CompositeOpaque()
     ctx->IASetInputLayout( nullptr );
     ctx->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
     ctx->VSSetShader( scene.fullscreen.Get(), nullptr, 0 );
+    if ( scene.aoPS || scene.giPS )
+    {
+        SetViewport( 0, 0, ( Width()+1 )/2, ( Height()+1 )/2, 0, 1 );
+        if ( scene.aoPS )
+        {
+            GpuStage( Stage::Gtao );
+            ctx->OMSetRenderTargets( 1, scene.ao.target.GetAddressOf(), nullptr );
+            ctx->PSSetShader( scene.aoPS.Get(), nullptr, 0 );
+            ctx->Draw( 3, 0 );
+            CountFullscreenDraw();
+        }
+        if ( scene.giPS )
+        {
+            GpuStage( Stage::Ssgi );
+            ctx->OMSetRenderTargets( 1, scene.gi.target.GetAddressOf(), nullptr );
+            ctx->PSSetShaderResources( 13, 1, scene.lastGi.view.GetAddressOf() );
+            ctx->PSSetShader( scene.giPS.Get(), nullptr, 0 );
+            ctx->Draw( 3, 0 );
+            CountFullscreenDraw();
+        }
+        SetViewport( 0, 0, Width(), Height(), camera.minZ, camera.maxZ );
+    }
+    if ( scene.ssrPS )
+    {
+        GpuStage( Stage::Ssr );
+        ctx->OMSetRenderTargets( 1, scene.ssr.target.GetAddressOf(), nullptr );
+        ctx->PSSetShader( scene.ssrPS.Get(), nullptr, 0 );
+        ctx->Draw( 3, 0 );
+        CountFullscreenDraw();
+    }
+    GpuStage( Stage::Composite );
+    ctx->OMSetRenderTargets( 1, &target, nullptr );
+    ID3D11ShaderResourceView *outputs[] = { scene.ao.view.Get(), scene.gi.view.Get(), scene.ssr.view.Get() };
+    ctx->PSSetShaderResources( 10, 3, outputs );
+    ctx->PSSetConstantBuffers( 1, 1, scene.effects.GetAddressOf() );
     ctx->PSSetShader( scene.composite.Get(), nullptr, 0 );
     ctx->Draw( 3, 0 );
-    ID3D11ShaderResourceView *empty[10]{};
-    ctx->PSSetShaderResources( 0, 10, empty );
+    CountFullscreenDraw();
+    ID3D11ShaderResourceView *empty[14]{};
+    ctx->PSSetShaderResources( 0, 14, empty );
+    if ( scene.giPS ) std::swap( scene.gi, scene.lastGi );
     std::swap( scene.layer[0], scene.lastSurface );
     std::swap( renderer.depthCopy, scene.lastDepth );
     renderer.sceneCopy.current = renderer.depthCopy.current = false;
     scene.previous = camera;
     ++scene.frames;
+    GpuStage( Stage::Scene );
     BindTarget( nullptr, nullptr, true );
     return true;
 }
@@ -127,7 +182,7 @@ bool CompositeOpaque()
 
 void ReleaseSceneBuffers()
 {
-    if ( scene.frames ) Msg( "DX11_SCENE composites=%u history_seen=%d\n", scene.frames, scene.reportedHistory );
+    if ( scene.frames ) Msg( "DX11_SCENE composites=%u history_seen=%d gtao=%d ssgi=%d ssr=%d\n", scene.frames, scene.reportedHistory, !!scene.aoPS, !!scene.giPS, !!scene.ssrPS );
     scene = {};
 }
 ID3D11PixelShader *SceneShader( SceneVariant variant, bool projected )
@@ -159,7 +214,7 @@ void SceneMarker( unsigned frame, const char *name, const VMatrix &view, const V
         const float zero[4]{};
         for ( auto &layer : scene.layer ) Context()->ClearRenderTargetView( layer.target.Get(), zero );
         scene.active = true;
-        AttachSceneLayers();
+        RestoreSceneLayers( true );
     }
     else if ( scene.active && !std::strcmp( stage, "opaque_decals_done" ) )
     {

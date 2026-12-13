@@ -27,7 +27,7 @@ struct Timing
     Sample ring[8];
     Sample *current = nullptr;
     unsigned cursor = 0, valid = 0, busy = 0, invalid = 0, skipped = 0;
-    double sum[4]{};
+    double sum[unsigned( Stage::Count )]{};
     bool enabled = false;
 };
 Timing timer;
@@ -52,7 +52,7 @@ void Collect( Sample &s )
     if ( hr == S_FALSE ) { ++timer.busy; return; }
     bool ok = SUCCEEDED( hr ) && !clock.Disjoint && clock.Frequency && !s.overflow && s.count >= 2;
     UINT64 previous = 0;
-    double ms[4]{};
+    double ms[unsigned( Stage::Count )]{};
     for ( unsigned i = 0; ok && i < s.count; ++i )
     {
         UINT64 stamp = 0;
@@ -64,13 +64,13 @@ void Collect( Sample &s )
     }
     s.pending = false;
     if ( !ok ) { ++timer.invalid; return; }
-    for ( unsigned i = 0; i < 4; ++i ) timer.sum[i] += ms[i];
+    for ( unsigned i = 0; i < unsigned( Stage::Count ); ++i ) timer.sum[i] += ms[i];
     if ( ++timer.valid % 120 == 0 )
     {
         auto &v = timer.sum;
-        Msg( "PERF_GPU qpc=%lld samples=120 frame_ms=%.4f scene_ms=%.4f shadow_ms=%.4f post_ms=%.4f other_ms=%.4f valid=%u busy=%u invalid=%u skipped=%u\n",
-             s.qpc, ( v[0]+v[1]+v[2]+v[3] )/120, v[0]/120, v[1]/120, v[2]/120, v[3]/120,
-             timer.valid, timer.busy, timer.invalid, timer.skipped );
+        Msg( "PERF_GPU qpc=%lld samples=120 frame_ms=%.4f scene_ms=%.4f shadow_ms=%.4f post_ms=%.4f other_ms=%.4f valid=%u busy=%u invalid=%u skipped=%u gtao_ms=%.4f ssgi_ms=%.4f ssr_ms=%.4f composite_ms=%.4f\n",
+             s.qpc, ( v[0]+v[1]+v[2]+v[3]+v[4]+v[5]+v[6]+v[7] )/120, v[0]/120, v[1]/120, v[2]/120, v[3]/120,
+             timer.valid, timer.busy, timer.invalid, timer.skipped, v[4]/120, v[5]/120, v[6]/120, v[7]/120 );
         for ( double &value : v ) value = 0;
     }
 }
