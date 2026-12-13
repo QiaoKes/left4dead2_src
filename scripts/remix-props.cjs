@@ -62,5 +62,24 @@ function prepare(run,mode='original') {
     fs.renameSync(stage,path.join(out,'local'));
     console.log(out,targets.length,mode);
 }
-if (require.main===module) prepare(process.argv[2],process.argv[3]);
+function replay(mode,file) {
+    const root=path.join(perf,mode==='original'?'remix-props-m2-xy':'remix-reference-m2-xy','local');
+    const batch=path.join(perf,'remix-batch-m2-xy');
+    const read=f=>fs.readFileSync(path.join(root,f));
+    const expected=mapping(require(path.join(batch,'local/report.json')),require(path.join(batch,'inventory.json')),mode);
+    const {imported,skipped,revision}=JSON.parse(read('report.json'));
+    assert.equal(revision,expected.revision);
+    assert.deepEqual(skipped,[]);
+    assert.deepEqual(imported.map(({material,dependencies,values:{source_digest,...fields}})=>
+        ({material,dependencies,fields})),expected.materials);
+    const report=require('./remix-evidence.cjs').inspect(fs.readFileSync(file,'utf8'),root,imported,read);
+    assert.equal(report.drawn,4);
+    assert.equal(report.uploads,mode==='original'?8:12);
+    assert(report.rows.every(r=>r.ibl.includes(1)));
+    return imported;
+}
+if (require.main===module) {
+    if (process.argv[2]==='--replay') console.log(JSON.stringify(replay(process.argv[3],process.argv[4])));
+    else prepare(process.argv[2],process.argv[3]);
+}
 module.exports={mapping,targets};
