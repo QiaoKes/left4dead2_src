@@ -77,6 +77,33 @@ class SmokeOcclusionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(args, invalid)
 
+    def test_sweep_removes_the_matching_background_and_checks_both_directions(self):
+        frames = {}
+        for k in module['SWEEP_NAMES']:
+            frame = np.zeros((10, 20, 3), np.float32)
+            frame[4:, :, 0] = 100 + int(k.split('_')[-1])
+            if '_off_' not in k:
+                frame += 5
+            frames[k] = frame
+        self.assertEqual(len(frames), 39)
+        frames['sweep_back_7'][3:, :9, 0] += 20
+        report = module['sweep_metrics'](frames)
+        self.assertEqual(report['on']['maxStep'], 0)
+        self.assertEqual(report['back']['maxStep'], 9)
+        frames['sweep_back_7'] = frames['sweep_off_7']
+        with self.assertRaisesRegex(ValueError, 'Missing moving smoke'):
+            module['sweep_metrics'](frames)
+
+    def test_roof_requires_bright_sky_and_visible_restored_effects(self):
+        base = np.full((2, 3, 3, 3), 145, dtype=np.float32)
+        frames = {f'roof_{i}': base + 10 for i in range(8)}
+        frames.update(roof_clear=base, roof_off=base, roof_return=base + 12)
+        check = module['roof_metrics']
+        self.assertEqual(check(frames)['fire']['restored'], 12)
+        for bad in [dict(roof_clear=base+5), dict(roof_return=base), dict(roof_off=base*0)]:
+            with self.assertRaises(ValueError):
+                check({**frames, **bad})
+
     def test_rejects_hidden_fire_missing_motion_or_residual(self):
         for key, replace in [('covered', 'open'), ('covered_return', 'open'), ('cleared', 'open'),
                              ('out_1', 'open'), ('back_2', 'clear'), ('restored', 'clear'), ('open', 'clear')]:

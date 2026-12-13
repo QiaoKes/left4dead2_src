@@ -20,6 +20,38 @@ PLUME = (570, 145, 700, 225)
 CEILING = (400, 90, 900, 220)
 
 
+def sweep_script():
+    lines = []
+    for phase in ('off', 'on', 'back'):
+        if phase == 'off':
+            lines.extend(['r_drawparticles 0', 'Test_Wait 0.6'])
+        if phase == 'on':
+            lines.extend(['r_drawparticles 1', 'Test_Wait 1'])
+        for i in (range(12, -1, -1) if phase == 'back' else range(13)):
+            lines.extend([f'setpos_exact 2278 {5152-3*i} 448', f'setang_exact -1 {-14+i} 0',
+                          'Test_Wait 0.15', 'getpos', f'jpeg sweep_{phase}_{i} 100', 'Test_Wait 0.1'])
+    return '\n'.join(lines)
+
+
+SWEEP_SOURCE = SIDE_SOURCE.replace('echo SMOKE_OCCLUSION_END', sweep_script()+'\necho SMOKE_OCCLUSION_END')
+SWEEP_NAMES = re.findall(r'^jpeg (sweep_\w+) 100$', SWEEP_SOURCE, re.M)
+
+
+def sweep_metrics(frames):
+    result = {}
+    for phase in ('on', 'back'):
+        peaks, responses = [], []
+        for i in range(13):
+            delta = frames[f'sweep_{phase}_{i}'] - frames[f'sweep_off_{i}']
+            peaks.append(ceiling_step(delta))
+            responses.append(float(np.abs(delta).mean()))
+        if min(responses) < 1:
+            raise ValueError('Missing moving smoke: ' + phase)
+        result[phase] = dict(medianStep=float(np.median(peaks)), maxStep=max(peaks),
+                             peakByView=peaks, minResponse=round(min(responses), 3))
+    return result
+
+
 def ceiling_step(image):
     # Diagnostic only. The DX9 reference also cuts through the upper plume.
     delta = np.diff(image[..., 0]-image[..., 2], axis=0)
@@ -137,10 +169,27 @@ def verify_legacy(folder):
             raise ValueError('Modified smoke fixture')
 
 
+def roof_metrics(frames):
+    active = [frames[f'roof_{i}'] for i in range(8)] + [frames['roof_return']]
+    base = frames['roof_off']
+    if base[0].mean() < 100:
+        raise ValueError('Expected a bright sky behind the smoke')
+    result = {}
+    for i, name in enumerate(('smoke', 'fire')):
+        residual = float(np.abs(frames['roof_clear'][i] - base[i]).mean())
+        deltas = [float(np.abs(frame[i] - base[i]).mean()) for frame in active]
+        if residual > 2 or min(deltas) <= max(2, 3*residual):
+            raise ValueError('Lost roof effect or contaminated control: ' + name)
+        result[name] = dict(residual=round(residual, 3), medianResponse=round(float(np.median(deltas)), 3),
+                            minResponse=round(min(deltas), 3), restored=round(deltas[-1], 3))
+    return result
+
+
 def capture(run):
     if not re.fullmatch(r'[a-f0-9]{10}', run):
         raise ValueError('Expected ten-digit capture suffix')
-    folder = ROOT / 'build/perf' / ('smoke_occlusion-vis_'+run)
+    roof = ROOT / 'build/perf' / ('smoke_roof-vis_'+run)
+    folder = roof if roof.is_dir() else ROOT / 'build/perf' / ('smoke_occlusion-vis_'+run)
 
     def read(name):
         return (folder / name).read_text(encoding='utf-8-sig', errors='replace')
@@ -153,34 +202,59 @@ def capture(run):
             'ShaderAPI: connected '+backend not in read('game.log') or read('exit.txt').strip() != '0'):
         raise ValueError('Expected isolated smoke preset and a clean exit')
     scenario = read('scenario.txt').replace('jpeg vis_'+run+'_', 'jpeg ').strip()
-    side = scenario == SIDE_SOURCE.strip()
-    if not side and scenario != SOURCE.strip():
+    roof_run = folder == roof
+    sweep = scenario == SWEEP_SOURCE.strip()
+    side = sweep or scenario == SIDE_SOURCE.strip()
+    source = (ROOT / 'tests/runtime/smoke_roof.txt').read_text(encoding='ascii') if roof_run else SOURCE
+    if (roof_run or not side) and scenario != source.strip():
         raise ValueError('Changed scenario or capture order')
     log = read('console.log')
     if '-readonlyaddons ' in args:
         verify_legacy(folder)
-    if side and ('DX11_SMAA mode=2 size=1280x720 passes=3' not in log.splitlines() or
+    if (side or roof_run) and ('DX11_SMAA mode=2 size=1280x720 passes=3' not in log.splitlines() or
                  '-dx11traceparticles' not in args or '-tracevpk ' not in args or quality[1] != '3'):
         raise ValueError('Missing side-view diagnostics')
     markers = ['SCREEN_READY models/props/cs_office/vending_machine.mdl', 'PLUME_READY true',
                'FLAME_READY true', 'SMOKE_OCCLUSION_END']
+    if roof_run:
+        markers = ['Map: c1m1_hotel', 'ROOF_PLUME true', 'SMOKE_ROOF_END']
     if (any(marker not in log for marker in markers) or re.search(r'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error ', log) or
             re.search(r'^(Unknown command: |DX11: cannot upload texture)', log, re.M) or
             (backend == 'shaderapidx11.dll' and 'DX11: first particle depth fade ' not in log)):
         raise ValueError('Incomplete smoke fixture')
     poses = re.findall(r'^setpos (.+);setang (.+)$', log, re.M)
     names = NAMES + SIDE_NAMES if side else NAMES
+    if roof_run:
+        names = re.findall(r'^jpeg (\w+) 100$', source, re.M)
+    if sweep:
+        names = names + SWEEP_NAMES
+    if sweep or roof_run:
+        written = re.findall(r"^Wrote 'screenshots/vis_" + run + r"_(\w+)\.jpg'", log, re.M)
+        if written != names:
+            raise ValueError('Incomplete smoke sweep or wrong frame order')
     if len(poses) != len(names):
         raise ValueError('Incomplete camera record')
-    frames, sides = {}, {}
+    frames, sides, moving = {}, {}, {}
     for k, (pos, ang) in zip(names, poses):
         actual = list(map(float, (pos+' '+ang).split()))
         target = [2278, 5152, 510, -1, -14, 0] if k in SIDE_NAMES else [2270.051514, 5111.726562, 510.03125, 5, 0, 0]
+        if roof_run:
+            target = [610, 5632, 3010, -6, 90, 0]
+        if k in SWEEP_NAMES:
+            i = int(k.split('_')[-1])
+            target = [2278, 5152-3*i, 510, -1, -14+i, 0]
         if len(actual) != 6 or not np.allclose(actual, target, atol=.01, rtol=0):
             raise ValueError('Camera moved: '+k)
         with Image.open(folder / (k+'.jpg')) as im:
             if im.size != (1280, 720) or im.mode != 'RGB':
                 raise ValueError('Unexpected screenshot layout')
+            if roof_run:
+                frames[k] = tuple(np.asarray(im.crop(box), dtype=np.float32)
+                                  for box in ((585, 85, 785, 350), (738, 436, 833, 556)))
+                continue
+            if k in SWEEP_NAMES:
+                moving[k] = np.asarray(im.crop((410, 130, 950, 260)), dtype=np.float32)
+                continue
             if k in SIDE_NAMES:
                 sides[k] = np.asarray(im.crop((410, 130, 950, 260)), dtype=np.float32)
                 continue
@@ -188,7 +262,9 @@ def capture(run):
     hashes = {Path(row['Path']).name: row['Hash'] for row in csv.DictReader(read('hashes.csv').splitlines())}
     if len(hashes) != 6 or not all(re.fullmatch('[0-9A-Fa-f]{64}', h) for h in hashes.values()):
         raise ValueError('Incomplete module hashes')
-    result = dict(run=run, backend=backend, quality=int(quality[1]), fade=smoke_binding(args, log), **metrics(frames))
+    result = dict(run=run, backend=backend, quality=int(quality[1]), fade=smoke_binding(args, log), **(roof_metrics(frames) if roof_run else metrics(frames)))
+    if sweep:
+        result['sweep'] = sweep_metrics(moving)
     if side:
         result['side'] = side_metrics(sides)
     if '-readonlyaddons ' in args:
@@ -198,7 +274,7 @@ def capture(run):
 
 def main(runs):
     if not runs:
-        raise ValueError('Supply one or more smoke_occlusion capture suffixes')
+        raise ValueError('Supply smoke_occlusion or smoke_roof capture suffixes')
     reference = None
     for run in runs:
         result, hashes = capture(run)

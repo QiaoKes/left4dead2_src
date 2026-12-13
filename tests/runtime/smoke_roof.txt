@@ -1,0 +1,67 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m1_hotel coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 18
+director_stop
+sb_stop 1
+god 1
+noclip
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+Test_Wait 1
+setpos_exact 610 5632 2948
+setang_exact -6 90 0
+Test_Wait 2
+r_drawparticles 0
+Test_Wait 1
+getpos
+jpeg roof_clear 100
+Test_Wait 0.3
+script printl("ROOF_PLUME "+(SpawnEntityFromTable("info_particle_system",{targetname="roof_smoke",effect_name="smoke_medium_01",origin=Vector(610,5832,2940),start_active=1})!=null))
+script SpawnEntityFromTable("info_particle_system",{targetname="roof_flame",effect_name="env_fire_medium",origin=Vector(665,5832,2940),start_active=1})
+r_drawparticles 1
+Test_Wait 3
+getpos
+jpeg roof_0 100
+Test_Wait 0.35
+getpos
+jpeg roof_1 100
+Test_Wait 0.35
+getpos
+jpeg roof_2 100
+Test_Wait 0.35
+getpos
+jpeg roof_3 100
+Test_Wait 0.35
+getpos
+jpeg roof_4 100
+Test_Wait 0.35
+getpos
+jpeg roof_5 100
+Test_Wait 0.35
+getpos
+jpeg roof_6 100
+Test_Wait 0.35
+getpos
+jpeg roof_7 100
+Test_Wait 0.35
+r_drawparticles 0
+Test_Wait 1
+getpos
+jpeg roof_off 100
+Test_Wait 0.3
+r_drawparticles 1
+Test_Wait 2
+getpos
+jpeg roof_return 100
+Test_Wait 0.3
+echo SMOKE_ROOF_END
+disconnect
+Test_Wait 1
+quit

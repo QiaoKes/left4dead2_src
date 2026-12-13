@@ -2,7 +2,7 @@
 # Run one isolated visual check. Screenshots are never performance samples.
 [CmdletBinding()]
 param(
-    [ValidateSet('smoke_fire','smoke_occlusion','smaa_edges','smaa_motion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','survivor_motion','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
+    [ValidateSet('smoke_fire','smoke_occlusion','smoke_roof','smaa_edges','smaa_motion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','survivor_motion','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
     [string]$Scene='smoke_fire',
     [ValidateRange(0,3)][int]$Quality=3,
     [ValidateSet('stock','coverage','gray','legacy-props','world','world-gray','world-vtf',
@@ -14,6 +14,7 @@ param(
     [switch]$PrecacheTrace,
     [switch]$ParticleTrace,
     [switch]$SmokeOblique,
+    [switch]$SmokeSweep,
     [switch]$SmokeLegacy,
     [ValidateSet('12','24')][string]$SmokeFade,
     [switch]$NoSoundPrecache,
@@ -58,6 +59,13 @@ if ($Scene -in 'smaa_edges','smaa_motion') {
     throw 'Use -Scene smaa_edges or smaa_motion for the SMAA comparison.'
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
+if ($Scene -eq 'smoke_roof') {
+    if ($Dx9 -or $Quality -ne 3 -or $Pack -ne 'stock' -or $Effect -ne 'preset' -or $Width -ne 1280 -or $Height -ne 720) { throw 'Use isolated Ultra rooftop smoke at 1280x720.' }
+    $ParticleTrace=$true
+    $flags+=' -nomouse'
+    if (!$SmokeFade) { $flags+=' -tracevpk materials\particle\smoke1\smoke1.vmt' }
+}
+if ($SmokeSweep) { $SmokeOblique=$true }
 if ($SmokeOblique -or $SmokeLegacy) {
     if ($Scene -ne 'smoke_occlusion' -or $Dx9 -or $Quality -ne 3 -or $Width -ne 1280 -or $Height -ne 720) {
         throw 'Use the 1280x720 DX11 quality 3 smoke occlusion fixture.'
@@ -67,7 +75,7 @@ if ($SmokeOblique -or $SmokeLegacy) {
     if (!$SmokeFade) { $flags+=' -tracevpk materials\particle\smoke1\smoke1.vmt' }
 }
 if ($SmokeFade) {
-    if ($Scene -ne 'smoke_occlusion' -or $Dx9 -or $Quality -ne 3) { throw 'Smoke fade requires the DX11 quality 3 occlusion fixture.' }
+    if ($Scene -notin 'smoke_occlusion','smoke_roof' -or $Dx9 -or $Quality -ne 3) { throw 'Smoke fade requires the DX11 quality 3 occlusion fixture.' }
     $ParticleTrace=$true
     $smokePack="$root/build/perf/fixtures/smoke-fade-$SmokeFade/pak01"
     $hash=if ($SmokeFade -eq '12') { 'fb647577b21862c52bc0dc7c6b282755108a824068c682310f832ce665fce22c' }
@@ -77,7 +85,7 @@ if ($SmokeFade) {
     $flags+=' -tracevpk materials\particle\smoke1\smoke1.vmt'
 }
 if ($ParticleTrace) {
-    if ($Dx9 -or $Scene -notin 'smoke_fire','smoke_occlusion') { throw 'Use a DX11 smoke scene to trace particles.' }
+    if ($Dx9 -or $Scene -notin 'smoke_fire','smoke_occlusion','smoke_roof') { throw 'Use a DX11 smoke scene to trace particles.' }
     $flags+=' -dx11traceparticles'
 }
 if ($Scene -eq 'smoke_occlusion') {
@@ -145,6 +153,22 @@ $out=(New-Item -ItemType Directory "$root/build/perf/$Scene-$id").FullName
 $source=Get-Content -LiteralPath "$root/tests/runtime/$Scene.txt" -Raw
 if ($SmokeOblique) {
     $side=(Get-Content -Raw "$root/tests/runtime/smoke_side.txt").TrimEnd()
+    if ($SmokeSweep) {
+        $sweep=foreach ($pass in 'off','on','back') {
+            if ($pass -eq 'off') { 'r_drawparticles 0'; 'Test_Wait 0.6' }
+            if ($pass -eq 'on') { 'r_drawparticles 1'; 'Test_Wait 1' }
+            $range=if ($pass -eq 'back') { 12..0 } else { 0..12 }
+            foreach ($i in $range) {
+                "setpos_exact 2278 $(5152-3*$i) 448"
+                "setang_exact -1 $(-14+$i) 0"
+                'Test_Wait 0.15'
+                'getpos'
+                "jpeg sweep_${pass}_$i 100"
+                'Test_Wait 0.1'
+            }
+        }
+        $side+="`n"+($sweep -join "`n")
+    }
     $source=$source.Replace('echo SMOKE_OCCLUSION_END', $side+"`necho SMOKE_OCCLUSION_END")
 }
 if ($Scene -eq 'survivor_motion') {
@@ -313,6 +337,12 @@ try {
     if ($p.ExitCode -ne 0) { throw "Client exit $($p.ExitCode)" }
     if (!(Select-String -LiteralPath $log -SimpleMatch $end -Quiet)) { throw "Missing $end" }
     if ($ParticleTrace -and !(Select-String -LiteralPath $log -Pattern '^DX11_PARTICLE material=' -Quiet)) { throw 'Missing particle binding trace' }
+    if ($Scene -eq 'smoke_roof') {
+        $lines=Get-Content $log
+        if (!($lines -match '^ROOF_PLUME true') -or !($lines -match '^DX11_SMAA mode=2 size=1280x720 passes=3$') -or
+            $lines -match 'AN ERROR HAS OCCURR?ED|^Unknown command: |column = .* : error ' -or
+            @($lines -match '^setpos .*;setang ').Count -ne $expected.Count) { throw 'Incomplete rooftop smoke' }
+    }
     if ($Scene -eq 'smoke_occlusion') {
         $backend=if ($Dx9) { 'shaderapidx9.dll' } else { 'shaderapidx11.dll' }
         if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch "ShaderAPI: connected $backend" -Quiet)) { throw 'Unexpected backend' }
@@ -353,6 +383,10 @@ try {
         for ($j=0; $j -lt $poses.Count; ++$j) {
             $pose=$poses[$j]
             if ($expected[$j].Groups[1].Value.StartsWith('side_')) { $target=2278,5152,510,-1,-14,0 }
+            if ($expected[$j].Groups[1].Value -match '^sweep_(off|on|back)_(\d+)$') {
+                $step=[int]$Matches[2]
+                $target=2278,(5152-3*$step),510,-1,(-14+$step),0
+            }
             $actual=[double[]](($pose -replace '^setpos |;setang','').Trim() -split '\s+')
             if ($actual.Count -ne 6) { throw 'Invalid smoke camera' }
             foreach ($i in 0..5) {
