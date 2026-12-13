@@ -1,0 +1,101 @@
+// Stock glass only. Keep translucent entities enabled throughout the world-layer control.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m3_mall coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 18
+director_stop
+sb_stop 1
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 541 -4683 -2
+setang_exact 0 -90 0
+r_drawtranslucentworld 1
+Test_Wait 2
+echo GLASS_front_on
+r_drawtranslucentworld
+mat_crosshair
+getpos
+jpeg front_on 100
+Test_Wait 0.5
+r_drawtranslucentworld 0
+Test_Wait 2
+echo GLASS_front_off
+r_drawtranslucentworld
+mat_crosshair
+getpos
+jpeg front_off 100
+Test_Wait 0.5
+r_drawtranslucentworld 1
+Test_Wait 2
+echo GLASS_front_return
+r_drawtranslucentworld
+mat_crosshair
+getpos
+jpeg front_return 100
+Test_Wait 0.5
+setpos_exact 484 -4683 -2
+setang_exact 0 -59.3 0
+r_drawtranslucentworld 1
+Test_Wait 2
+echo GLASS_angle_on
+r_drawtranslucentworld
+mat_crosshair
+getpos
+jpeg angle_on 100
+Test_Wait 0.5
+r_drawtranslucentworld 0
+Test_Wait 2
+echo GLASS_angle_off
+r_drawtranslucentworld
+mat_crosshair
+getpos
+jpeg angle_off 100
+Test_Wait 0.5
+r_drawtranslucentworld 1
+Test_Wait 2
+echo GLASS_angle_return
+r_drawtranslucentworld
+mat_crosshair
+getpos
+jpeg angle_return 100
+Test_Wait 0.5
+setpos_exact 1894 -1538 278
+setang_exact 0 180 0
+r_drawtranslucentworld 1
+Test_Wait 2
+echo GLASS_second_on
+r_drawtranslucentworld
+mat_crosshair
+getpos
+jpeg second_on 100
+Test_Wait 0.5
+r_drawtranslucentworld 0
+Test_Wait 2
+echo GLASS_second_off
+r_drawtranslucentworld
+mat_crosshair
+getpos
+jpeg second_off 100
+Test_Wait 0.5
+r_drawtranslucentworld 1
+Test_Wait 2
+echo GLASS_second_return
+r_drawtranslucentworld
+mat_crosshair
+getpos
+jpeg second_return 100
+Test_Wait 0.5
+echo GLASS_END
+disconnect
+Test_Wait 1
+quit
