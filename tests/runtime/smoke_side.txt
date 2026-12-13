@@ -1,0 +1,38 @@
+// Additional side view after removing the occluder. Keep exposure and particles.
+setpos_exact 2278 5152 448
+setang_exact -1 -14 0
+Test_Wait 1
+r_drawparticles 0
+Test_Wait 0.5
+getpos
+jpeg side_clear 100
+r_drawparticles 1
+Test_Wait 1
+getpos
+jpeg side_1 100
+Test_Wait 0.35
+getpos
+jpeg side_2 100
+Test_Wait 0.35
+getpos
+jpeg side_3 100
+Test_Wait 0.35
+getpos
+jpeg side_4 100
+Test_Wait 0.35
+getpos
+jpeg side_5 100
+Test_Wait 0.35
+getpos
+jpeg side_6 100
+Test_Wait 0.35
+r_drawparticles 0
+Test_Wait 0.5
+getpos
+jpeg side_off 100
+Test_Wait 0.35
+r_drawparticles 1
+Test_Wait 1
+getpos
+jpeg side_restored 100
+Test_Wait 0.3

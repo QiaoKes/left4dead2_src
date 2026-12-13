@@ -1,5 +1,6 @@
 """Measure plume and fire visibility, screen traversal and recovery. No pixel equality across runs."""
 import csv
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -10,6 +11,9 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / 'tests/runtime/smoke_occlusion.txt').read_text(encoding='ascii')
+SIDE = (ROOT / 'tests/runtime/smoke_side.txt').read_text(encoding='ascii').rstrip()
+SIDE_SOURCE = SOURCE.replace('echo SMOKE_OCCLUSION_END', SIDE+'\necho SMOKE_OCCLUSION_END')
+SIDE_NAMES = re.findall(r'^jpeg (\w+) 100$', SIDE, re.M)
 NAMES = re.findall(r'^jpeg (\w+) 100$', SOURCE, re.M)
 FIRE = (728, 315, 810, 445)
 PLUME = (570, 145, 700, 225)
@@ -24,15 +28,26 @@ def ceiling_step(image):
 
 def smoke_binding(args, log):
     test = re.search(r'-vpk "[^"]*[\\/]fixtures[\\/]smoke-fade-(12|24)[\\/]pak01"', args)
-    if '-vpk ' in args:
+    winners = [w.replace('\\', '/').lower() for w in re.findall(
+        r'^VPK_SOURCE file=materials\\particle\\smoke1\\smoke1\.vmt winner="([^"]+)"', log, re.M)]
+    if '-readonlyaddons ' in args:
+        if ('-vpk ' in args or '-localbaseline' in args or '-dx11quality 3 ' not in args or
+                '-dx11traceparticles' not in args or '-shaderapi ' in args or
+                not re.search(r'^Addons: read-only list .*accepted=2 skipped=0$', log, re.M) or
+                not winners or not all(w.endswith('/source/addons/legacy.vpk') for w in winners) or
+                not re.search(r'^VPK_SOURCE file=materials\\particle\\smoke1\\smoke1\.vmt shadowed=".*\\source\\addons\\candidate\.vpk"$', log, re.M)):
+            raise ValueError('Incomplete legacy smoke precedence')
+        distance = 12
+    elif '-vpk ' in args:
         if not test or args.count('-vpk ') != 1 or '-dx11quality 3 ' not in args or '-shaderapi ' in args:
             raise ValueError('Unexpected smoke overlay')
         distance = int(test[1])
-        winners = re.findall(r'^VPK_SOURCE file=materials\\particle\\smoke1\\smoke1\.vmt winner="([^"]+)"', log, re.M)
-        if not winners or not all(w.replace('\\', '/').endswith(f'/smoke-fade-{distance}/pak01_dir.vpk') for w in winners):
+        if not winners or not all(w.endswith(f'/smoke-fade-{distance}/pak01_dir.vpk') for w in winners):
             raise ValueError('Unexpected smoke source')
     else:
         distance = 0
+        if '-tracevpk ' in args and (not winners or not all(w.endswith('/left4dead2/pak01_dir.vpk') for w in winners)):
+            raise ValueError('Missing stock smoke source')
     if test or '-dx11traceparticles' in args:
         enabled = int(distance != 0)
         expect = (f'DX11_PARTICLE material=particle/smoke1/smoke1 shader=Spritecard readonly=1 '
@@ -81,6 +96,42 @@ def metrics(crops):
                 residual=round(delta('clear', 'cleared'), 3), plumeDelta=round(plume, 3))
 
 
+def side_metrics(frames):
+    # Measure only the upper plume after the moving prop is gone.
+    base = frames['side_off']
+    active = [frames[k] for k in SIDE_NAMES if k not in ('side_off', 'side_clear')]
+    residual = float(np.abs(frames['side_clear']-base).mean())
+    responses = [float(np.abs(im-base).mean()) for im in active]
+    if residual > 2 or min(np.median(responses), responses[-1]) < 2:
+        raise ValueError('Missing side plume, failed recovery or contaminated control')
+    peaks = [ceiling_step(im) for im in active]
+    return dict(activeFrames=len(active), medianStep=float(np.median(peaks)), maxStep=max(peaks),
+                medianPlume=round(float(np.median(responses)), 3), residual=round(residual, 3),
+                clearStep=ceiling_step(base), restoredDelta=round(responses[-1], 3))
+
+
+def verify_legacy(folder):
+    expected = {
+        'addons/legacy.vpk': 'fb647577b21862c52bc0dc7c6b282755108a824068c682310f832ce665fce22c',
+        'addons/candidate.vpk': '519d58e529f9791ce1299ab74c17167e61cf06724b2c7a497e9c9221d8a26ae3',
+    }
+    source = folder / 'source'
+    addonlist = (source / 'addonlist.txt').read_bytes()
+    if addonlist.strip() != b'"AddonList" { "legacy.vpk" "1" "candidate.vpk" "1" }':
+        raise ValueError('Changed legacy addon list')
+    expected['addonlist.txt'] = hashlib.sha256(addonlist).hexdigest()
+    actual = {p.relative_to(source).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in source.rglob('*') if p.is_file()}
+    if actual != expected:
+        raise ValueError('Unexpected legacy smoke fixture contents')
+    for stage in ('before', 'after'):
+        with (folder / f'source-{stage}.csv').open(encoding='utf-8-sig') as file:
+            rows = list(csv.DictReader(file))
+        if len(rows) != len(expected) or {Path(r['Path']).relative_to(source).as_posix(): r['Hash'].lower()
+                                         for r in rows} != expected:
+            raise ValueError('Modified smoke fixture')
+
+
 def capture(run):
     if not re.fullmatch(r'[a-f0-9]{10}', run):
         raise ValueError('Expected ten-digit capture suffix')
@@ -96,9 +147,16 @@ def capture(run):
             f'-testscript vis_{run}.txt' not in args or
             'ShaderAPI: connected '+backend not in read('game.log') or read('exit.txt').strip() != '0'):
         raise ValueError('Expected isolated smoke preset and a clean exit')
-    if read('scenario.txt').replace('jpeg vis_'+run+'_', 'jpeg ').strip() != SOURCE.strip():
+    scenario = read('scenario.txt').replace('jpeg vis_'+run+'_', 'jpeg ').strip()
+    side = scenario == SIDE_SOURCE.strip()
+    if not side and scenario != SOURCE.strip():
         raise ValueError('Changed scenario or capture order')
     log = read('console.log')
+    if '-readonlyaddons ' in args:
+        verify_legacy(folder)
+    if side and ('DX11_SMAA mode=2 size=1280x720 passes=3' not in log.splitlines() or
+                 '-dx11traceparticles' not in args or '-tracevpk ' not in args or quality[1] != '3'):
+        raise ValueError('Missing side-view diagnostics')
     markers = ['SCREEN_READY models/props/cs_office/vending_machine.mdl', 'PLUME_READY true',
                'FLAME_READY true', 'SMOKE_OCCLUSION_END']
     if (any(marker not in log for marker in markers) or 'AN ERROR HAS OCCURRED' in log or
@@ -106,21 +164,31 @@ def capture(run):
             (backend == 'shaderapidx11.dll' and 'DX11: first particle depth fade ' not in log)):
         raise ValueError('Incomplete smoke fixture')
     poses = re.findall(r'^setpos (.+);setang (.+)$', log, re.M)
-    if len(poses) != len(NAMES):
+    names = NAMES + SIDE_NAMES if side else NAMES
+    if len(poses) != len(names):
         raise ValueError('Incomplete camera record')
-    frames = {}
-    for k, (pos, ang) in zip(NAMES, poses):
+    frames, sides = {}, {}
+    for k, (pos, ang) in zip(names, poses):
         actual = list(map(float, (pos+' '+ang).split()))
-        if len(actual) != 6 or not np.allclose(actual, [2270.051514, 5111.726562, 510.03125, 5, 0, 0], atol=.01, rtol=0):
+        target = [2278, 5152, 510, -1, -14, 0] if k in SIDE_NAMES else [2270.051514, 5111.726562, 510.03125, 5, 0, 0]
+        if len(actual) != 6 or not np.allclose(actual, target, atol=.01, rtol=0):
             raise ValueError('Camera moved: '+k)
         with Image.open(folder / (k+'.jpg')) as im:
             if im.size != (1280, 720) or im.mode != 'RGB':
                 raise ValueError('Unexpected screenshot layout')
+            if k in SIDE_NAMES:
+                sides[k] = np.asarray(im.crop((410, 130, 950, 260)), dtype=np.float32)
+                continue
             frames[k] = tuple(np.asarray(im.crop(box), dtype=np.float32) for box in (FIRE, PLUME, CEILING))
     hashes = {Path(row['Path']).name: row['Hash'] for row in csv.DictReader(read('hashes.csv').splitlines())}
     if len(hashes) != 6 or not all(re.fullmatch('[0-9A-Fa-f]{64}', h) for h in hashes.values()):
         raise ValueError('Incomplete module hashes')
-    return dict(run=run, backend=backend, quality=int(quality[1]), fade=smoke_binding(args, log), **metrics(frames)), hashes
+    result = dict(run=run, backend=backend, quality=int(quality[1]), fade=smoke_binding(args, log), **metrics(frames))
+    if side:
+        result['side'] = side_metrics(sides)
+    if '-readonlyaddons ' in args:
+        result['legacyOverride'] = True
+    return result, hashes
 
 
 def main(runs):
