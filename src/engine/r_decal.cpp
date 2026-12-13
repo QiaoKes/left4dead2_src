@@ -171,8 +171,10 @@ void R_DecalShoot( int textureIndex, int entity, const model_t *model, const Vec
 static bool R_DecalUnProject( decal_t *pdecal, decallist_t *entry);
 void R_DecalSortInit( void );
 
-static void r_printdecalinfo_f()
+static void r_printdecalinfo_f( const CCommand &args )
 {
+	const bool detail = args.ArgC() == 2 && !V_stricmp( args[1], "detail" );
+	int reports = 0;
 	int nPermanent = 0;
 	int nDynamic = 0;
 
@@ -180,7 +182,20 @@ static void r_printdecalinfo_f()
 	{
 		if ( s_aDecalPool[i] )
 		{
-			if ( s_aDecalPool[i]->flags & FDECAL_PERMANENT )
+			const decal_t *decal = s_aDecalPool[i];
+			if ( detail && reports < 32 && host_state.worldbrush && IS_SURF_VALID( decal->surfID ) )
+			{
+				const auto *surface = MSurf_TexInfo( decal->surfID )->material;
+				Msg( "BSP_DECAL index=%d entity=%d position=%.1f,%.1f,%.1f material=%s surface=%s face=%d "
+					 "vertices=%d cached=%d alpha=%d batch=%d draw=%d format=%llu\n",
+					 i, decal->entityIndex, decal->position.x, decal->position.y, decal->position.z,
+					 decal->material ? decal->material->GetName() : "none", surface ? surface->GetName() : "none",
+					 MSurf_Index( decal->surfID ), decal->clippedVertCount, decal->cacheHandle != INVALID_CACHE_ENTRY,
+					 decal->color.a, r_drawbatchdecals.GetBool(), r_drawdecals.GetInt(),
+					 decal->material ? static_cast<unsigned long long>( decal->material->GetVertexFormat() & ~VERTEX_FORMAT_COMPRESSED ) : 0ull );
+				++reports;
+			}
+			if ( decal->flags & FDECAL_PERMANENT )
 				++nPermanent;
 			else
 				++nDynamic;
@@ -191,7 +206,7 @@ static void r_printdecalinfo_f()
 	Msg( "%d decals: %d permanent, %d dynamic\nr_decals: %d\n", nPermanent+nDynamic, nPermanent, nDynamic, r_decals.GetInt() );
 }
 
-static ConCommand r_printdecalinfo( "r_printdecalinfo", r_printdecalinfo_f );
+static ConCommand r_printdecalinfo( "r_printdecalinfo", r_printdecalinfo_f, "r_printdecalinfo [detail] - show counts and optionally up to 32 BSP decals." );
 
 
 void CDecalVertCache::StoreVertsInCache( decal_t *pDecal, CDecalVert *pList )

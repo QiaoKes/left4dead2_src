@@ -130,6 +130,36 @@ $pack=@{PbrPackRoot=$dds; DdsExpected='roughness'}
 - **同局撤包**　9177cd26e7 只对证据目录里的副本移走和还原清单，并分别重载 _02。固定地面区域 delta1 依次 5.40、4.68、5.40，另启原版 34e6bcb4c9 为 4.68。撤包时未出现增强绑定，恢复后再次命中。此项没有改动真实订阅或玩家目录。
 
 
+### 庭院投射侧光和贴花
+
+[场景](../tests/runtime/courtyard_light.txt)在街道庭院固定眼位 (2300, 4760, 526)、俯角 37°、朝向 115° 和曝光 1。每组取 8 张固定图，随后恢复自动曝光，用 `+moveright` 连续横移，并在 32 次取样后释放按键。使用隔离 Release 和 PowerShell 7，统计脚本需要 Pillow 与 NumPy。命令末行的编号替换为本轮输出。
+
+~~~powershell
+./scripts/check-visual.ps1 -Scene courtyard_light -Quality 3
+$dir='build/perf/courtyard-packs/channels-v1'
+./scripts/check-visual.ps1 -Scene courtyard_light -Quality 3 -PbrPackRoot "$dir/bc4-half" -DdsExpected roughness
+./scripts/check-visual.ps1 -Scene courtyard_light -Quality 3 -PbrPackRoot "$dir/flat-half" -DdsExpected flat
+./scripts/check-visual.ps1 -Scene courtyard_light -Quality 3 -PbrPackRoot "$dir/constant-half" -DdsExpected constant
+python scripts/measure-courtyard-light.py --require-effects 9e8e21a56d d04171ff43 ed969362a8 92a20de77b
+~~~
+
+- **贴花**　从 (2256, 4852, 464) 向下发出 `info_projecteddecal`，距离 17。客户端取射线末端作为贴花中心，必须落在地面 Z=448 的 4 单位容差内。用 `r_printdecalinfo detail` 核对材质、面、裁剪顶点和批处理，再用 `r_cleardecals` 清除临时贴花。比较 `surface_before`、`surface_decal`、`surface_clear`。
+- **动态光和投射光**　先比较 `surface_side`、`surface_reload` 和 `surface_side_off`，单独检查动态光照页及重载。随后从西侧 (2190, 4852, 471) 俯角 19° 投射 `env_projectedtexture`，比较 `surface_project` 和 `surface_project_off`。这种投射光走直接光照着色，客户端显式初始化远端衰减距离，避免读取未初始化值。
+- **判读**　[量化脚本](../scripts/measure-courtyard-light.py)用 1280×720 画面中心 [480,800) × [240,480) 区域，共 76,800 像素。相对各自基线，RGB 最大通道差达到 12 且撤去后降到 4 以内记为可逆变化。连续运动另取 [480,800) × [440,600) 统计相邻帧平均亮度变化，记录实际位移。不同运行间的运动速度和位置可能不同，统计不能替代局部闪烁、贴花边缘和高光方向目检。
+
+修复前原版 `0fa0189876` 和增强 `42af8068e2` 均有临时贴花计数 0→1→0，中心变化均为 0 像素。增强 `612c5c05eb` 进一步确认贴花落在 `concrete/concrete_floor_02` 的 2821 号面，已裁剪为四顶点，Alpha 255，但快照顶点格式为 0，BSP 批处理直接跳过。`e44bcabb69` 尝试在 Release 使用开发变量 `r_drawbatchdecals`，命令未生效，不能作为即时模式对照。
+
+修复后保留原有批处理，只在 DX11 的 DecalModulate 快照缺少声明时采用[即时网格布局](../src/materialsystem/dx11_decal.h)。同一面显示 `format=524293 cached=1`。增强组可见暗红贴花跨过板缝，撤去后地面恢复。脚本加 `--require-effects` 会要求动态计数 0→1→0、各项可逆像素至少占区域 0.1% 且多于撤去后的残留，旧组 `612c5c05eb` 会因贴花无变化被拒绝。原版 `685fbd03cb` 在撤去投射光时偏航约 0.66°，不参与比较。
+
+| 组别 | 运行编号 | 贴花可逆像素 | 动态光可逆像素 | 重载后可逆像素 | 投射光可逆像素 | 横移 X 距离 | 最大相邻帧亮度变化 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 原版 | 9e8e21a56d | 18,912 | 72,732 | 72,735 | 625 | 56.75 | 1.425 |
+| 完整通道 | d04171ff43 | 18,873 | 72,079 | 71,926 | 979 | 54.06 | 1.068 |
+| 去法线 | ed969362a8 | 18,892 | 72,018 | 72,060 | 976 | 62.54 | 1.381 |
+| 常量粗糙度 | 92a20de77b | 18,871 | 72,026 | 71,953 | 950 | 52.38 | 0.737 |
+
+四组的六个模块摘要相同，均有 32 个不同横移位置。清除贴花或关灯后，区域内均无最大通道差仍达 12 的像素。完整通道、去法线和常量粗糙度的投射光平均最大通道差分别为 2.648、2.662、2.652。已验证贴花可见、投射光可逆及运行时切换通道，三者的统计差异仍不足以判定高光形状和法线起伏优劣。需要从另一侧掠射并核对局部纹理的亮暗反转，暂不冻结。
+
 ### 来源与回退复测
 
 [样例生成器](../tests/runtime/courtyard-overrides.cjs)创建全新隔离目录，两份 Patch 共用相同包名和主 VMT，只给后一份被包含文件追加注释。显式关闭样例也提供匹配摘要，防止用摘要失配掩盖优先级错误。使用上面的变量。

@@ -20,16 +20,31 @@ noclip
 Test_Wait 1
 setpos_exact 2300 4760 464
 setang_exact 37 115 0
+r_cleardecals
 Test_Wait 2
+r_printdecalinfo
 getpos
 jpeg surface_before 100
 Test_Wait 0.4
-script SpawnEntityFromTable("infodecal",{origin=Vector(2256,4852,449),texture="decals/bloodstain_002",targetname="floor_mark"})
+// The floor is at Z=448. Project a temporary mark onto the BSP from above.
+// TE_ProjectDecal uses the ray endpoint as the decal center. Stay within 4 units.
+script SpawnEntityFromTable("info_projecteddecal",{origin=Vector(2256,4852,464),angles="90 0 0",distance=17,texture="decals/bloodstain_002",targetname="floor_mark"})
 Test_Wait 1
+echo COURTYARD_DECAL_ON
 ent_fire floor_mark Activate
 Test_Wait 1
+r_printdecalinfo detail
+getpos
 jpeg surface_decal 100
 Test_Wait 0.4
+echo COURTYARD_DECAL_OFF
+r_cleardecals
+Test_Wait 1
+r_printdecalinfo
+getpos
+jpeg surface_clear 100
+Test_Wait 0.4
+// Keep the dynamic lightmap comparison separate from the projector BRDF.
 script SpawnEntityFromTable("light_dynamic",{origin=Vector(2190,4852,463),_light="255 220 180 255",brightness=3,distance=170,targetname="floor_side"})
 ent_fire floor_side TurnOn
 Test_Wait 2
@@ -42,6 +57,26 @@ getpos
 jpeg surface_reload 100
 Test_Wait 0.4
 ent_fire floor_side TurnOff
+Test_Wait 2
+getpos
+jpeg surface_side_off 100
+Test_Wait 0.4
+// Aim from west to east at the same patch. No target entity or camera tracking.
+echo COURTYARD_PROJECT_ON
+script SpawnEntityFromTable("env_projectedtexture",{origin=Vector(2190,4852,471),angles="19 0 0",lightfov=58,nearz=4,farz=175,lightcolor="255 245 225 220",lightworld=1,enableshadows=0,targetname="floor_project"})
+ent_fire floor_project TurnOn
+Test_Wait 2
+getpos
+jpeg surface_project 100
+Test_Wait 0.4
+echo COURTYARD_PROJECT_OFF
+ent_fire floor_project TurnOff
+Test_Wait 2
+getpos
+jpeg surface_project_off 100
+Test_Wait 0.4
+ent_fire floor_project Kill
+ent_fire floor_side Kill
 mat_force_tonemap_scale 0
 setpos_exact 2260 4760 438
 setang_exact 19 115 0

@@ -187,7 +187,7 @@ void C_EnvProjectedTexture::UpdateLight( bool bForceUpdate )
 	state.m_Color[2] = m_LinearFloatLightColor.z;
 	state.m_Color[3] = 0.0f; // fixme: need to make ambient work m_flAmbient;
 	state.m_NearZ = m_flNearZ;
-	state.m_FarZ = m_flFarZ;
+	state.m_FarZ = state.m_FarZAtten = m_flFarZ;
 	state.m_flShadowSlopeScaleDepthBias = g_pMaterialSystemHardwareConfig->GetShadowSlopeScaleDepthBias();
 	state.m_flShadowDepthBias = g_pMaterialSystemHardwareConfig->GetShadowDepthBias();
 	state.m_bEnableShadows = m_bEnableShadows;

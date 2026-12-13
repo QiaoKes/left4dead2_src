@@ -15,7 +15,7 @@ param(
     [switch]$NoSoundPrecache,
     [string]$ReferenceRoot,
     [string]$PbrPackRoot,
-    [ValidateSet('orm','roughness','flat','constant','fallback','native','original')][string]$DdsExpected,
+    [ValidateSet('orm','roughness','flat','constant','fallback','native','original','props')][string]$DdsExpected,
     [ValidateSet('base','detail','full')][string]$Surface,
     [switch]$CourtyardMotion,
     [switch]$CourtyardOblique,
@@ -43,8 +43,8 @@ $flags=switch ($Effect) {
     'off' { '-dx11pbr 0 -dx11gtao 0 -dx11ssgi 0' }
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
-if ($DdsExpected -eq 'original' -and $Scene -ne 'remix_batch') { throw 'Original albedo requires the hotel batch.' }
-$sample=if ($DdsExpected -eq 'original') { 'buildings/carpet004' } elseif ($Scene -in 'remix_floor','remix_batch') { 'concrete/concrete_floor_10' } else { 'concrete/concrete_floor_02' }
+if ($DdsExpected -in 'original','props' -and $Scene -ne 'remix_batch') { throw 'Original albedo requires the hotel batch.' }
+$sample=if ($DdsExpected -eq 'props') { 'models/props_equipment/sleeping_bag1' } elseif ($DdsExpected -eq 'original') { 'buildings/carpet004' } elseif ($Scene -in 'remix_floor','remix_batch') { 'concrete/concrete_floor_10' } else { 'concrete/concrete_floor_02' }
 if ($ExpectPackRetry -and (!$PbrPackRoot -or $DdsExpected -notin 'roughness','orm')) { throw 'Retry requires a valid lower-priority DDS fixture.' }
 if ($Scene -eq 'remix_floor' -and ($Pack -ne 'stock' -or $DdsExpected -in 'native','orm','flat','constant')) { throw 'Remix floor uses stock or a standalone roughness pack.' }
 if ($PbrPackRoot -or $DdsExpected) {
@@ -91,6 +91,9 @@ if ($NoSoundPrecache) {
 $id='vis_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $out=(New-Item -ItemType Directory "$root/build/perf/$Scene-$id").FullName
 $source=Get-Content -LiteralPath "$root/tests/runtime/$Scene.txt" -Raw
+if ($DdsExpected -eq 'props') {
+    $source=($source -split 'echo REMIX_BATCH_STREETS')[0]+"echo REMIX_BATCH_END`ndisconnect`nTest_Wait 1`nquit`n"
+}
 if ($Scene -eq 'courtyard_light') {
     foreach ($i in 0..31) {
         $frame=$i.ToString('D2')
@@ -253,7 +256,7 @@ try {
             }
         } elseif ($Scene -eq 'remix_batch') {
             $events=Get-Content -LiteralPath $log -Raw
-            if ($events -notmatch '(?m)^Map: c1m1_hotel\s*$' -or $events -notmatch '(?m)^Map: c1m2_streets\s*$' -or
+            if ($events -notmatch '(?m)^Map: c1m1_hotel\s*$' -or ($DdsExpected -ne 'props' -and $events -notmatch '(?m)^Map: c1m2_streets\s*$') -or
                 @(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ').Count -ne $expected.Count) { throw 'Missing batch map or camera' }
             $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
             $views=[regex]::Matches($source,'(?m)^setpos_exact (.+)\r?\nsetang_exact (.+)')
@@ -271,7 +274,34 @@ try {
             }
         } elseif ($Scene -eq 'courtyard_light') {
             $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
-            if ($poses.Count -ne 35 -or (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURRED|^Unknown command: ' -Quiet)) { throw 'Incomplete light sweep' }
+            if ($poses.Count -ne 40 -or (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURRED|^Unknown command: ' -Quiet)) { throw 'Incomplete light sweep' }
+            $phases=@(Select-String -LiteralPath $log -Pattern '^COURTYARD_(DECAL|PROJECT)_(ON|OFF)\s*$' | ForEach-Object { $_.Line.Trim() })
+            if (($phases -join ' ') -ne 'COURTYARD_DECAL_ON COURTYARD_DECAL_OFF COURTYARD_PROJECT_ON COURTYARD_PROJECT_OFF') { throw 'Missing courtyard phase' }
+            $counts=@(Select-String -LiteralPath $log -Pattern '^\d+ decals: \d+ permanent, (\d+) dynamic' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+            if (($counts -join ',') -ne '0,1,0') { throw 'Missing dynamic decal or cleanup' }
+            if (!$Dx9) {
+                $events=Get-Content -LiteralPath $log -Raw
+                $active=[regex]::Match($events,'(?ms)^COURTYARD_DECAL_ON\s*(.*?)^COURTYARD_DECAL_OFF').Groups[1].Value
+                if ($active -notmatch '(?m)^BSP_DECAL .* material=decals/bloodstain_002 surface=concrete/concrete_floor_02 face=\d+ vertices=(?:[3-9]|[1-9]\d+) cached=1 alpha=[1-9]\d* batch=1 draw=1 format=524293\s*$') {
+                    throw 'Missing cached DX11 decal on the courtyard floor'
+                }
+            }
+            $lastX=0
+            for ($i=0; $i -lt $poses.Count; $i++) {
+                $pose=[double[]](($poses[$i].Line -replace '^setpos |;setang','').Trim() -split '\s+')
+                if ($pose.Count -ne 6) { throw "Invalid courtyard pose $i" }
+                $goal=2300,4760,526,37,115,0
+                if ($i -ge 8) {
+                    if ($pose[0] -lt $lastX) { throw "Backwards sweep at $i" }
+                    if ($i -eq 8) { $startX=$pose[0] }
+                    $lastX=$pose[0]
+                    $goal=@($pose[0],$pose[1],500,19,115,0)
+                }
+                foreach ($j in 0..5) {
+                    if ([math]::Abs($goal[$j]-$pose[$j]) -gt .01) { throw "Unsettled courtyard pose $i" }
+                }
+            }
+            if ($lastX-$startX -lt 10) { throw 'Courtyard sweep did not move' }
         } elseif ($Scene -eq 'dds_lifecycle') {
             $events=Get-Content -LiteralPath $log -Raw
             $parts=$events -split '(?m)^DDS_LIFE_(?:RESIZE|HOTEL|RETURN|RELOAD)\s*'
@@ -325,7 +355,12 @@ try {
             $allocations=Select-String -LiteralPath $log -Pattern 'DX11_TEXTURE name=concrete/concrete_floor_02 size='
             if (!$allocations -or ($allocations.Line -notmatch "size=${size}x${size} ")) { throw "Expected a $size px courtyard texture. Check mip limits." }
         }
-        if ($DdsExpected) {
+        if ($DdsExpected -eq 'props') {
+            $report=node "$PSScriptRoot/remix-evidence.cjs" "$PbrPackRoot/local" $log | ConvertFrom-Json
+            if ($LASTEXITCODE -or $report.materials -ne 4 -or $report.drawn -ne 4 -or $report.uploads -notin 8,12) {
+                throw 'Incomplete hotel prop diagnostic'
+            }
+        } elseif ($DdsExpected) {
             $draw=@($worldDraw.Line) -match "draw=$sample "
             if ($DdsExpected -eq 'fallback') {
                 if ($draw -or (Select-String -LiteralPath $log -Pattern "PBR_PACK material=$sample .* digest=" -Quiet)) {

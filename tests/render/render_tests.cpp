@@ -7,6 +7,7 @@
 #include "vgui/ilocalize.h"
 #include "vtf/vtf.h"
 #include "../../src/materialsystem/ishadersystem.h"
+#include "../../src/materialsystem/dx11_decal.h"
 #include "materialsystem/imesh.h"
 #include "shaderapi/ishaderapi.h"
 #include "texture_group_names.h"
@@ -139,6 +140,11 @@ TEST(DX11Mesh, ImmediateBudgetMatchesActualLocksAndLevelTransitions)
     ASSERT_NE(device, nullptr);
     IMesh* ui = api->GetDynamicMesh(nullptr, 0);
     ASSERT_NE(ui, nullptr);
+    EXPECT_EQ(DX11::DecalVertexFormat("DecalModulate_dx9"), ui->GetVertexFormat());
+    EXPECT_EQ(DX11::DecalVertexFormat("decalmodulate"), ui->GetVertexFormat());
+    EXPECT_NE(DX11::DecalVertexFormat("DecalModulate"), VERTEX_FORMAT_UNKNOWN);
+    EXPECT_EQ(DX11::DecalVertexFormat("LightmappedGeneric"), VERTEX_FORMAT_UNKNOWN);
+    EXPECT_EQ(DX11::DecalVertexFormat("DecalModulate_custom"), VERTEX_FORMAT_UNKNOWN);
     EXPECT_EQ(api->GetCurrentDynamicVBSize(), DYNAMIC_VERTEX_BUFFER_MEMORY);
     for (bool transition : {false, true, false})
     {

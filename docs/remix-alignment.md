@@ -27,8 +27,11 @@
 使用 Git、Python 3.9 以上和支持 XXH3 的 xxhash。克隆位于 build/perf/references/l4d2-rtx-base-mod，按 HEAD 读取，无需检出。部分克隆首次读取可能经 Git 补取缺失对象。原版只读路径为 build/windows/x64/release/game 下的 update、left4dead2_dlc3、left4dead2_dlc2、left4dead2_dlc1、left4dead2，按此顺序选择同路径首项并核对 CRC。
 
 ~~~powershell
-python scripts/remix-hashes.py --all
-python tests/resources/test_remix_hashes.py
+# 本机示例。其他环境将 $py 改为已有依赖的 Python 解释器路径。
+$py="$env:USERPROFILE/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe"
+$env:PYTHONPATH="build/tools/courtyard-codec;build/perf/hash-libs"
+& $py scripts/remix-hashes.py --all
+& $py tests/resources/test_remix_hashes.py
 ~~~
 
 全量模式重建四张完整 CSV 和 build/perf/remix-all-audit.json。缺失或孤立 DDS、哈希歧义、未解 ID 会导致非零退出。五项测试包括固定版本的交叉核验，升级上游时须一起审查差异。省略 --all 仅重建原有高质量层报告 build/perf/remix-hashes.json。上述命令只供离线开发使用。
@@ -40,8 +43,6 @@ python tests/resources/test_remix_hashes.py
 先执行上节的全量审计。以下使用 Node 22.18、带 Pillow、NumPy 和 ispc_texcomp 1.0.1 的 Python。每次使用全新名称。必须指定实际的 Python 解释器，避免 Windows 商店占位程序。缺少编码器时不生成包，以免把半球八面体法线当成普通 XY 数据。
 
 ~~~powershell
-$env:PYTHONPATH="build/tools/courtyard-codec;build/perf/hash-libs"
-$py=(Get-Command python).Source
 node scripts/remix-batch.cjs sample-v1 $py
 node --test tests/runtime/remix-batch.test.cjs tests/runtime/remix-floor.test.cjs tests/runtime/import-pbr.test.cjs tests/runtime/remix-evidence.test.cjs
 & $py tests/resources/test_remix_orm.py
