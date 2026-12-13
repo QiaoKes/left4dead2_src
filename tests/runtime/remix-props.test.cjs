@@ -39,6 +39,22 @@ test('Change only the base texture on the four selected hotel models',()=>{
     });
 });
 
+test('shelf controls remove exactly one reviewed input and keep the other three models intact',()=>{
+    const args=fixture(), original=structuredClone(args);
+    const baseline=mapping(...args);
+    for (const channel of ['normal','orm']) {
+        const expected=structuredClone(baseline);
+        const shelf=expected.materials.find(r=>r.material==='models/props/cs_office/shelves_metal');
+        delete shelf.fields[channel];
+        const control=mapping(...args,'shelf-no-'+channel);
+        assert.deepEqual(control,expected);
+        assert.deepEqual(args,original);
+        const invalid=structuredClone(args);
+        invalid[0].imported.find(r=>r.material===shelf.material).maps[channel].sha256='f'.repeat(64);
+        assert.throws(()=>mapping(...invalid,'shelf-no-'+channel));
+    }
+});
+
 test('Reject direct Remix normals, stale dependencies, changed output or missing/duplicate targets',()=>{
     assert.throws(()=>mapping(...fixture(),'invalid'));
     for (const change of [

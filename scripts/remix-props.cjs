@@ -5,14 +5,31 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
 const {build,sourceDigest} = require('./import-pbr.cjs');
 const approved = require('./remix-reviewed.json');
 const targets = ['models/props_equipment/sleeping_bag1','models/props_equipment/sleeping_bag2',
     'models/props/cs_office/shelves_metal','models/props_urban/ashtray_stand001'];
 const perf = path.resolve(__dirname,'../build/perf');
+const shelf = 'models/props/cs_office/shelves_metal';
+const variants = new Map([
+    ['original',{folder:'props',uploads:8,
+        m2:'a66cf5ce015784eab8f0a531a3279f00f5f0202cd9b11b9982e585fb86d77da6'}],
+    ['reference',{folder:'reference',uploads:12,
+        m2:'4d95b1bfe4f5e172c9de8854f548a5f219799190cad1aac4369dc2a896cde03a'}],
+    ['shelf-no-normal',{folder:'shelf-no-normal',omit:'normal',uploads:7,
+        m2:'13f6d301565ec391ba45682a479727d536e75ec57cacf03f0fd6b1f269cd4370'}],
+    ['shelf-no-orm',{folder:'shelf-no-orm',omit:'orm',uploads:7,
+        m2:'89ac74fa31b293dd584ed895ff752541364f01048e47e95f53e8af34a2ff8890'}]
+]);
+
+function variant(mode) {
+    assert(variants.has(mode),'Unknown prop variant: '+mode);
+    return variants.get(mode);
+}
 
 function mapping(report,inventory,mode='original') {
-    assert(['original','reference'].includes(mode));
+    const {omit}=variant(mode);
     assert.equal(report.revision,'723bfb0f129a76c2a916444cf6e56dc3e082d288');
     assert.equal(inventory.revision,report.revision);
     assert.deepEqual(report.skipped,[]);
@@ -35,24 +52,27 @@ function mapping(report,inventory,mode='original') {
             assert(/^[a-f0-9]{64}\.dds$/.test(values[key]));
             assert.equal(values[key],maps[key].sha256+'.dds');
         }
-        const base=mode==='original' ? {original_albedo:1} : {albedo:values.albedo};
-        return {material,dependencies,fields:{...base,normal:values.normal,orm:values.orm}};
+        const base=mode==='reference' ? {albedo:values.albedo} : {original_albedo:1};
+        const fields={...base,normal:values.normal,orm:values.orm};
+        if (material===shelf && omit) delete fields[omit];
+        return {material,dependencies,fields};
     });
     return {revision:report.revision,materials};
 }
 
 function prepare(run,mode='original') {
-    assert(/^[a-z0-9][a-z0-9-]{0,35}$/.test(run||''),'Usage: node scripts/remix-props.cjs batch-name [original|reference]');
+    assert(/^[a-z0-9][a-z0-9-]{0,35}$/.test(run||''),'Usage: node scripts/remix-props.cjs batch-name ['+[...variants.keys()].join('|')+']');
     const batch=path.join(perf,'remix-batch-'+run), source=path.join(batch,'local');
     assert.equal(fs.realpathSync(source),source);
     const config=mapping(JSON.parse(fs.readFileSync(path.join(source,'report.json'))),
         JSON.parse(fs.readFileSync(path.join(batch,'inventory.json'))),mode);
-    const out=path.join(perf,(mode==='reference'?'remix-reference-':'remix-props-')+run);
+    const out=path.join(perf,'remix-'+variant(mode).folder+'-'+run);
     fs.mkdirSync(out);
     const stage=path.join(out,'staging');
     const result=build(source,config,stage);
     assert.deepEqual(result.skipped,[]);
     assert.equal(result.imported.length,targets.length);
+    assert.equal(fs.readdirSync(stage).filter(name=>name.endsWith('.dds')).length,variant(mode).uploads);
     for (const [i,item] of result.imported.entries()) {
         const {fields,material,dependencies}=config.materials[i];
         assert.deepEqual(item.values,{source_digest:sourceDigest(material,dependencies),...fields});
@@ -63,9 +83,11 @@ function prepare(run,mode='original') {
     console.log(out,targets.length,mode);
 }
 function replay(mode,file) {
-    const root=path.join(perf,mode==='original'?'remix-props-m2-xy':'remix-reference-m2-xy','local');
+    const root=path.join(perf,'remix-'+variant(mode).folder+'-m2-xy','local');
     const batch=path.join(perf,'remix-batch-m2-xy');
     const read=f=>fs.readFileSync(path.join(root,f));
+    assert.equal(createHash('sha256').update(read('materials.kv')).digest('hex'),variant(mode).m2,
+        'Changed m2-xy material manifest');
     const expected=mapping(require(path.join(batch,'local/report.json')),require(path.join(batch,'inventory.json')),mode);
     const {imported,skipped,revision}=JSON.parse(read('report.json'));
     assert.equal(revision,expected.revision);
@@ -74,7 +96,7 @@ function replay(mode,file) {
         ({material,dependencies,fields})),expected.materials);
     const report=require('./remix-evidence.cjs').inspect(fs.readFileSync(file,'utf8'),root,imported,read);
     assert.equal(report.drawn,4);
-    assert.equal(report.uploads,mode==='original'?8:12);
+    assert.equal(report.uploads,variant(mode).uploads);
     assert(report.rows.every(r=>r.ibl.includes(1)));
     return imported;
 }
