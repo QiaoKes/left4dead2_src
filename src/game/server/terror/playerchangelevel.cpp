@@ -27,6 +27,7 @@
 #include "playerreport.h"
 #include "vocalizer.h"
 #include "director_challenge.h"
+#include "c1_campaign_audit.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -1190,6 +1191,22 @@ public:
 
 static CUtlVector< PlayerSaveData > g_SavedPlayers;
 
+// Observe the live survivor on either side of the native checkpoint transfer.
+// The session-local userid is also the key used by OnEndChangeLevel.
+static void AuditCheckpointPlayer( CTerrorPlayer *player, const char *phase )
+{
+	if ( !C1CampaignAuditRequested() || engine->IsDedicatedServer() || player->IsBot() ||
+		 player->GetTeamNumber() != TEAM_SURVIVOR || Q_strnicmp( STRING( gpGlobals->mapname ), "c1m", 3 ) )
+		return;
+
+	CTerrorWeapon *aid = ToTerrorWeapon( player->Weapon_GetSlot( WEAPON_SLOT_FIRSTAID ) );
+	CTerrorWeapon *pills = ToTerrorWeapon( player->Weapon_GetSlot( WEAPON_SLOT_PAINPILLS ) );
+	Msg( "C1_PLAYER %s map=%s userid=%d character=%d alive=%d health=%d buffer=%.3f aid=%d pills=%d\n",
+		 phase, STRING( gpGlobals->mapname ), player->GetUserID(), player->GetCharacter(), player->IsAlive(),
+		 player->GetHealth(), player->GetHealthBuffer(), aid ? aid->GetWeaponID() : WEAPON_NONE,
+		 pills ? pills->GetWeaponID() : WEAPON_NONE );
+}
+
 
 //-----------------------------------------------------------------------------------------------------------------------------
 /**
@@ -1233,6 +1250,7 @@ void CTerrorPlayer::OnBeginChangeLevel( const char *nextMapName )
 		PlayerSaveData save( this );
 		save.SetString( "targetMap", nextMapName );
 		g_SavedPlayers.AddToTail( save );
+		AuditCheckpointPlayer( this, "save" );
 	}
 
 	AddFlag( FL_FROZEN );
@@ -1643,6 +1661,8 @@ bool CTerrorPlayer::OnEndChangeLevel( void )
 				}
 
 				TheDirector->OnSurvivorAdded( this ); // adjust difficulty based on how many survivors there are now
+				if ( save )
+					AuditCheckpointPlayer( this, "restore" );
 			}
 
 			return true;

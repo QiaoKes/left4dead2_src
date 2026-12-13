@@ -120,6 +120,8 @@ node scripts/c1-stability.cjs "$out/enhanced-c1_$on" "$out/stock-c1_$off"
 
 #### 正常战役事件与反例
 
+每次原生 `map_transition` 后，[服务端](../src/game/server/terror/playerchangelevel.cpp)在真人生还者保存完成和下一图恢复、必要的重生处理结束后输出 `C1_PLAYER`。每条快照只含地图、局内 userid、角色、存活标志、生命、临时生命及急救和药品两栏的物品 ID（0 为空）。在报告的 `transfers` 中按相邻地图和局内 userid 配对。每次至少要有一对，所有已记录的保存都要有恢复。旧日志缺快照时只保留部分证据。用 `changed` 逐项核对重生、接管机器人和临时生命衰减等情况，数值变化本身不判失败。这里观察的是两端玩家状态，未覆盖完整背包或存档文件。用 `node --test tests/runtime/c1-campaign-evidence.test.cjs` 离线检查配对与反例。
+
 R 选项以 `-condebug` 记录控制台，进程退出后归档并恢复原有 `console.log`。运行时保留命令窗口，不要同时启动第二个客户端。Release 隐藏了 `con_logfile` 和 `net_showevents`，因此[事件分发器](../src/engine/gameeventmanager.cpp)只对已有的指定服务端事件复用原日志输出，不注册监听、不创建事件。额外的[只读观测](../src/public/c1_campaign_audit.h)仅在本地监听服同时指定 `-localbaseline -insecure -c1audit` 时启用。[引擎](../src/engine/sv_main.cpp)按图记录合作模式、局域网、测试脚本、当前作弊状态及本进程是否曾尝试开启作弊。即使同一帧里开关作弊，也会留下独立记录。观测不更改开关、玩法、存档或协议。
 
 [验收脚本](../scripts/c1-campaign-evidence.cjs)逐图匹配服务器与客户端地图，要求三次原生交接、商场同轮报警与关停、终局开始、加油、车辆离场和胜利。商场以 [ambient_generic](../src/game/server/ambientgeneric.cpp) 的原版实体 `sound_alarm`（Hammer ID 8572605）为准。记录实际播放、玩家触发按钮 320879 后的淡出和音量降到阈值时服务端发送的停声指令。教学事件 `explain_mall_alarm` 可能没有监听器，`player_use` 只表示使用目标，两者均为辅助信息。三阶段缺项时返回失败，已完成的其他环节可在 `partial` 中查看。服务端停声记录不能证明最终听感，仍需现场核对声音、Director、碰撞和画面连续性。本地日志可编辑，不能用于第三方防作弊认证。

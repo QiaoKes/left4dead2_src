@@ -5,12 +5,33 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const maps = ['c1m1_hotel','c1m2_streets','c1m3_mall','c1m4_atrium'];
 
+function recordPlayer(line,transfers) {
+    const match=/^C1_PLAYER (save|restore) map=(\w+) userid=([1-9]\d*) character=(\d+) alive=([01]) health=(-?\d+) buffer=(-?\d+\.\d{3}) aid=(\d+) pills=(\d+)$/.exec(line);
+    assert(match,'Malformed checkpoint observation: '+line);
+    const [,phase,map,user,character,alive,health,buffer,aid,pills]=match;
+    const transfer=transfers.at(-1);
+    assert(transfer && map===(phase==='save' ? transfer.from : transfer.to),'Wrong checkpoint map or phase');
+    const state={character:+character,alive:alive==='1',health:+health,buffer:+buffer,aid:+aid,pills:+pills};
+    const player=transfer.players.find(p=>p.userid===+user);
+    if (phase==='save') {
+        assert(!player && !transfer.players.some(p=>p.restore),'Duplicate or late player save');
+        transfer.players.push({userid:+user,save:state});
+    } else {
+        assert(player && !player.restore,'Missing player save or duplicate restore');
+        player.restore=state;
+        player.changed=Object.keys(state).filter(k=>player.save[k]!==state[k]);
+    }
+}
+
 function inspect(log) {
     const chapters=[];
+    const transfers=[];
     const lines=log.split(/\r?\n/).map(x=>x.trim());
     let pendingMap;
     for (let i=0;i<lines.length;i++) {
         const line=lines[i];
+        // A server restore can precede the client's next Map: line.
+        if (line.startsWith('C1_PLAYER ')) recordPlayer(line,transfers);
         assert(!/^(?:C1_(?:c1m|QUICK|AUDIT_PROBE)|CYCLE_|(?:\]\s*)?(?:changelevel|director_stop|god|noclip|sv_cheats\s+1)\b)/i.test(line),'Scripted or assisted run');
         if (line.startsWith('C1_AUDIT ')) {
             const state=/^C1_AUDIT map=(\w+) cheats=0 ever=0 lan=1 scripted=0 coop=1$/.exec(line);
@@ -59,7 +80,10 @@ function inspect(log) {
         if (name==='player_use' && fields.targetid) chapter.uses.add(fields.targetid);
         if (['map_transition','explain_mall_alarm','finale_start','gascan_pour_completed',
             'finale_vehicle_leaving','finale_win'].includes(name)) chapter.events.push(name);
-        if (name==='map_transition') chapter.loading=true;
+        if (name==='map_transition') {
+            chapter.loading=true;
+            transfers.push({from:chapter.map,to:maps[chapters.length],players:[]});
+        }
     }
     assert(!pendingMap,'Incomplete server load');
     assert.deepEqual(chapters.map(c=>c.map),maps,'Expected one continuous C1 campaign');
@@ -79,11 +103,16 @@ function inspect(log) {
     const result={transitions:3,cheatActivationSeen:false,alarmTriggered:alarmTriggered ? true : null,
         alarmStopped:alarmStopped ? true : null,instructorEvent:mall.events.includes('explain_mall_alarm'),
         buttonUseEvent:mall.uses.has(fade?.button),cooldownScript:mall.events.includes('mall_cooldown_script'),
-        pours,vehicleLeft:true,finaleWon:true,
-        review:['audible alarm fade','normal Director and collision','visual continuity']};
+        pours,vehicleLeft:true,finaleWon:true,transfers,
+        review:['checkpoint health and medical items','audible alarm fade','normal Director and collision','visual continuity']};
     if (!alarmStopped) {
         const error=new Error(alarmTriggered ? '商场警报关闭证据不足，需要同轮按钮淡出和服务端停声记录。' :
             '商场警报触发证据不足，需要服务端播放记录。');
+        error.partial=result;
+        throw error;
+    }
+    if (transfers.length!==3 || transfers.some(t=>!t.players.length || t.players.some(p=>!p.restore))) {
+        const error=new Error('安全屋交接证据不足，需要每次过图前后的真人生还者状态。');
         error.partial=result;
         throw error;
     }

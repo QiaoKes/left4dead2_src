@@ -9,9 +9,11 @@ const {inspect,inspectNegativeControl}=require('../../scripts/c1-campaign-eviden
 const event=name=>'Server event "'+name+'", Tick 42:';
 const map=name=>'C1_AUDIT map='+name+' cheats=0 ever=0 lan=1 scripted=0 coop=1\nMap: '+name;
 const play='C1_ALARM play tick=8',fade='C1_ALARM fade button=381 tick=15',stop='C1_ALARM stop tick=41';
-const log=[map('c1m1_hotel'),event('map_transition'),map('c1m2_streets'),event('map_transition'),
-    map('c1m3_mall'),event('explain_mall_alarm'),play,event('player_use'),'- "userid" = "12"','- "targetid" = "381"',
-    fade,'Initiating Crescendo Cooldown',stop,event('map_transition'),map('c1m4_atrium'),
+const player=(phase,name)=>'C1_PLAYER '+phase+' map='+name+' userid=12 character=2 alive=1 health=70 buffer=4.125 aid=0 pills=15';
+const transfer=(from,to)=>[event('map_transition'),player('save',from),map(to),player('restore',to)].join('\n');
+const log=[map('c1m1_hotel'),transfer('c1m1_hotel','c1m2_streets'),transfer('c1m2_streets','c1m3_mall'),
+    event('explain_mall_alarm'),play,event('player_use'),'- "userid" = "12"','- "targetid" = "381"',
+    fade,'Initiating Crescendo Cooldown',stop,transfer('c1m3_mall','c1m4_atrium'),
     event('finale_start'),event('gascan_pour_completed'),event('finale_vehicle_leaving'),event('finale_win')].join('\n');
 test('C1 uses server events and retains a manual review list',()=>{
     assert.equal(inspect(log.replaceAll('\n','\r\n')).pours,1);
@@ -21,6 +23,30 @@ test('C1 uses server events and retains a manual review list',()=>{
     assert.equal(inspect(log).cooldownScript,true);
     assert.equal(inspect(log.replace(event('explain_mall_alarm'),'')).instructorEvent,false);
     assert.equal(inspect(log.replace('targetid','other')).buttonUseEvent,false);
+});
+test('checkpoint snapshots pair session users and report changes without rejecting respawns',()=>{
+    const restored=player('restore','c1m2_streets');
+    const early=log.replace(map('c1m2_streets')+'\n'+restored,restored+'\n'+map('c1m2_streets'));
+    const changed=early.replace('alive=1 health=70 buffer=4.125 aid=0','alive=0 health=-1 buffer=0.000 aid=12');
+    const report=inspect(changed);
+    assert.equal(report.transfers.length,3);
+    const first=report.transfers[0].players[0];
+    assert.equal(first.userid,12);
+    assert.deepEqual(first.changed,['alive','health','buffer','aid']);
+    assert.equal(first.save.health,-1);
+    assert.equal(first.restore.buffer,4.125);
+    assert.deepEqual(report.transfers[1].players[0].changed,[]);
+});
+test('each checkpoint needs matching observations even when the campaign ends',()=>{
+    const saved=player('save','c1m1_hotel'),restored=player('restore','c1m2_streets');
+    for (const bad of [log.replace(restored,''),log.replace(/^C1_PLAYER .*\n/gm,''),
+        log.replace(saved,saved+'\n'+saved.replace('userid=12','userid=13'))])
+        assert.throws(()=>inspect(bad),e=>e.partial?.finaleWon && /交接证据不足/.test(e.message));
+    for (const bad of [log.replace(saved,''),log.replace(restored,restored+'\n'+restored),
+        log.replace(restored,restored.replace('userid=12','userid=13')),
+        log.replace(restored,restored.replace('c1m2_streets','c1m3_mall')),
+        log.replace(saved,saved.replace('health=70','health=?')),saved+'\n'+log])
+        assert.throws(()=>inspect(bad));
 });
 test('server round starts before the next client map do not erase completed chapters',()=>{
     for (const boundary of ['', '---- Host_Changelevel ----\n']) {
