@@ -1,0 +1,68 @@
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 3
+director_stop
+sb_stop 1
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 2280 4696 464
+setang_exact 26 100 0
+script_execute SCRIPT_NAME
+r_cleardecals
+Test_Wait 2
+echo DENSITY_BEGIN_VISIT
+script DensityCount()
+r_printdecalinfo
+getpos
+jpeg VISIT_empty 100
+Test_Wait 0.5
+script DensitySpawn()
+Test_Wait 2
+script DensityCount()
+r_printdecalinfo
+getpos
+jpeg VISIT_dense 100
+Test_Wait 0.5
+ent_fire c3_mark_0 Activate
+Test_Wait 0.3
+r_printdecalinfo
+ent_fire c3_mark_1 Activate
+Test_Wait 0.3
+r_printdecalinfo
+ent_fire c3_mark_2 Activate
+Test_Wait 0.3
+r_printdecalinfo
+ent_fire c3_mark_3 Activate
+Test_Wait 0.3
+r_printdecalinfo
+ent_fire c3_mark_4 Activate
+Test_Wait 0.3
+r_printdecalinfo
+ent_fire c3_mark_5 Activate
+Test_Wait 2
+script DensityCount()
+r_printdecalinfo detail
+getpos
+jpeg VISIT_marked 100
+Test_Wait 0.5
+r_cleardecals
+Test_Wait 1
+script DensityCount()
+r_printdecalinfo
+getpos
+jpeg VISIT_clear 100
+Test_Wait 0.5
+ent_fire c3_cart Kill
+Test_Wait 1
+script DensityCount()
+getpos
+jpeg VISIT_removed 100
+Test_Wait 0.5
+echo DENSITY_END_VISIT

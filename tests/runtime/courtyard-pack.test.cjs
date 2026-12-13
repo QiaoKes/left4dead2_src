@@ -50,3 +50,21 @@ test('BC4 mean uses both palettes and only the finest mip in legacy and DX10 DDS
         assert.equal(meanRoughness(image()),1);
     }
 });
+
+test('anti-sharpening pack may only replace the declared BC7 head levels', () => {
+    const { verifySoftTop } = require('../../scripts/courtyard-pack.cjs');
+    const base = fullChain(), filtered = Buffer.from(base);
+    assert.throws(() => verifySoftTop(base, filtered), /Identical top/);
+    filtered[148] ^= 1;
+    verifySoftTop(base, filtered);
+    assert.throws(() => verifySoftTop(base, filtered, 2), /Identical top/);
+    filtered[148 + 2048 ** 2] ^= 1;
+    assert.throws(() => verifySoftTop(base, filtered), /Changed lower mips/);
+    verifySoftTop(base, filtered, 2);
+    filtered[148 + 2048 ** 2 + 1024 ** 2] ^= 1;
+    assert.throws(() => verifySoftTop(base, filtered, 2), /Changed lower mips/);
+    assert.throws(() => verifySoftTop(base, filtered, 3), assert.AssertionError);
+    filtered.writeUInt32LE(98, 128);
+    assert.throws(() => verifySoftTop(base, filtered), /Changed header/);
+    assert.throws(() => verifySoftTop(base, filtered.subarray(0, -16)), /Invalid chain size/);
+});

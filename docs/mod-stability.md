@@ -79,6 +79,24 @@ node --test tests/runtime/inspect-vpk.test.cjs tests/runtime/world-pbr.test.cjs
 
 查询给上游分批使用。现有 CPU 向量和 GPU 流按需增长，未把建议值改成硬拒绝条件，也未改变模型总面数、索引位宽和文件格式。2026-12-13 隔离 Release 的[渲染用例](../tests/render/render_tests.cpp)中，`DX11Mesh.ImmediateBudgetMatchesActualLocksAndLevelTransitions` 通过。它加载 ShaderApi029 和 ShaderDevice001，实际锁定 UI 建议值前一项、等于和后一项的顶点与索引，核对换图预算及恢复，另核对静态世界、模型步长。测试没有提交 GPU 绘制，控制流与高密度同屏仍需实机验证。
 
+## C1 密集模型与地面贴花
+
+使用 PowerShell 7，先按[隔离 ZIP 样板](runtime-paths.md#zip-装配与验收)准备游戏，再运行[实机驱动](../scripts/check-c1-density.ps1)。已有未改动的样板可复用，每轮单独建目录。
+
+```powershell
+./scripts/package-runtime.ps1 -Run c3dense1 -PrepareGame
+./scripts/check-c1-density.ps1 -Run c3dense1
+node --test tests/runtime/c1-density-evidence.test.cjs
+```
+
+首个客户端从街道切到酒店，再返回街道。正常退出后第二个客户端重新进入街道。[场景脚本](../tests/runtime/c1_density.txt)使用相同的 DX11 档 3、空增强目录及固定机位，每次依次拍空场、模型、模型加贴花、清除贴花和移除模型五张图。[临时 VScript](../tests/runtime/c1_density.nut)只放进隔离目录。关闭 Director 并固定队友，场景只验证渲染和资源回收。
+
+- [日志检查](../scripts/c1-density-evidence.cjs)要求两进程使用相同 ZIP 和脚本，地图、镜位、截图与退出记录完整。按实体名和实际模型路径查询购物车数量，必须为 0→24→24→24→0。原版购物车 VVD 的 CRC32 为 `608bf3f6`，最高细节层每实例 2,858 个顶点，24 个实例合计 68,592 个源顶点。遮挡、剔除和分批会影响实际提交，不能将该值当作单次绘制的顶点数。
+- 逐个激活六处 `info_projecteddecal`，在街道庭院核对每次增加一处、清除后归零，以及实际位置、表面、裁剪顶点、缓存、Alpha、批处理和非零顶点格式。这里只测 BSP 贴花与多实例同屏，单个超密模型及 StudioRender 蒙皮贴花仍按下方矩阵单独验证。
+- [图像复核](../scripts/measure-c1-density.ps1)可用 `-Directory` 传入本轮 `build/perf/install-c3dense1/density_<编号>` 重算。1280×720 图像每隔 4 像素采样，避开 HUD 和右侧队友轮廓。任一颜色通道变化至少 16、移除后各通道与基准相差不超过 8，计为可恢复点。模型区至少 300 点、贴花区至少 100 点，且均需多于残留点。每处贴花另有互不重叠的 18×8 采样窗口，至少恢复 16 点。报告同时列出本段可用的 DX11 显存和逐批次平均每帧绘制数。
+
+样板 `c3dense1` 首轮 `e99319c140` 只完成第一个进程，结束标记检查的 PowerShell 参数绑定错误已修。该轮和 `14f6d603c2` 的 32 单位间距都只留下两处目标贴花。后者开场还有四个场景贴花，按动态总数会误判。现先清理背景，再以 72 单位间距逐枚激活并核对坐标。复测 `40d3a81c01` 两进程均退出 0，15 张截图通过，三次街道检查均有六处独立贴花落在面 2821，每处裁剪为四顶点。首次、返回、重启的模型区恢复点为 342、440、394，贴花区为 3,952、3,989、3,962，单处最少恢复 118 点。显存样本分别为 225、240、223 MiB。换图后增加 15 MiB，短场景不足以区分缓存驻留和长期泄漏。
+
 ## 优先修复的客户端路径
 
 1. **验证容量与实际提交。** 继续对照密集粒子、绳索、连续贴花及换图的提交范围。未来若重新启用[队列渲染](../src/materialsystem/cmatqueuedrendercontext.cpp)，须先让 ComputeVertexDescription 和 MST_CopyDynamicVB 使用一致的布局，特别是分离的控制流。仅填入通用 Source 顶点步长再整块复制可能造成错位或越界。当前没有证据将附件崩溃归因于 DX11 的容量查询。

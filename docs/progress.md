@@ -6,9 +6,9 @@
 
 | 阶段 | 交接结论 |
 | --- | --- |
-| 3.1～3.2 | [独立包](pbr-materials.md#独立增强包格式)支持 DDS 主色或显式复用原主色、BC5 法线、BC4 粗糙度与 ORM。[RTX 清单](remix-alignment.md)已归类 86 个 ID 和 111 份 DDS，16 张特殊编码法线已离线转换。[酒店与街道](remix-alignment.md#双图画面对照)两包 22+8 项均有绘制，56 项暂缓。睡袋褶皱、货架和烟灰缸反射仍有问题。[庭院](courtyard-surface.md#运动与同会话重载)独立使用 2K 和 Detail 0.36 候选，[贴花与侧光](courtyard-surface.md#庭院投射侧光和贴花)四组可逆变化通过。反向和手电四组撤灯无残留，转身和浓雾两组通过，近景高频细节仍有过锐风险 |
+| 3.1～3.2 | [独立包](pbr-materials.md#独立增强包格式)支持 DDS 主色或显式复用原主色、BC5 法线、BC4 粗糙度与 ORM。[RTX 清单](remix-alignment.md)已归类 86 个 ID 和 111 份 DDS，16 张特殊编码法线已离线转换。[酒店与街道](remix-alignment.md#双图画面对照)两包 22+8 项均有绘制，56 项暂缓。睡袋褶皱、货架和烟灰缸反射仍有问题。[庭院](courtyard-surface.md#运动与同会话重载)独立使用 2K 和 Detail 0.36 候选，[贴花与侧光](courtyard-surface.md#庭院投射侧光和贴花)四组可逆变化通过。反向和手电四组撤灯无残留，转身和浓雾两组通过，[近景分层对照](courtyard-surface.md#分离近景高频与普通距离细节)后选择 soft-v1 进入四图候选，需复核材料辨识度 |
 | 3.3～3.7 | 地形、蒙皮 PBR、光照校准、烟火与全战役验收待推进。按[选档规则](visual-upgrade.md#高清资源选材)制作增强，未覆盖处沿用当前有效材质。[街道遮挡与角色高光](dx11-acceptance.md#街道植被与角色光照)已完成原版低档实机对照和 DX11 档 3 回归。现有烟火修复有局部证据，仍要复核运动与遮挡。画质菜单尚未接入 |
-| 4.1～4.3 | [隔离单入口 ZIP](runtime-paths.md#zip-装配与验收)已回读 31 项，中文与空格路径、真实 x86 DLL 共存、覆盖升级后 EMS 和配置跨进程读回已验证。[只读挂载](official-compatibility.md#只读挂载开发对照)可保留异常清单刷新前的挂载，实测单换额外纹理拒绝旧摘要。旧 Mod 离线换序、跨图、停用及恢复已在同进程通过。[预缓存诊断](mod-stability.md#预缓存诊断)已记录街道双端峰值及音频停用首错。真实存档、订阅、跨启动索引、重 Mod 和自建非 VAC 服未验 |
+| 4.1～4.3 | [隔离单入口 ZIP](runtime-paths.md#zip-装配与验收)已回读 31 项，中文与空格路径、真实 x86 DLL 共存、覆盖升级后 EMS 和配置跨进程读回已验证。[只读挂载](official-compatibility.md#只读挂载开发对照)可保留异常清单刷新前的挂载，实测单换额外纹理拒绝旧摘要。旧 Mod 离线换序、跨图、停用及恢复已在同进程通过。24 个模型实例和六处独立 BSP 贴花的换图与重启已复测。[预缓存诊断](mod-stability.md#预缓存诊断)已记录街道双端峰值及音频停用首错。真实存档、订阅、跨启动索引、重 Mod 和自建非 VAC 服未验 |
 | 4.4～5.9 | 待画面和兼容性汇总。3.7 与 4.5 冻结后再集中优化，保留 300 FPS 上限。WPR/WPA 环境问题不阻塞画质开发 |
 
 ### 已有验证范围
@@ -34,11 +34,16 @@
 
 1. **3.2**　按[C1 并行计划](visual-upgrade.md#c1-预览版并行计划)补商场地砖、主路线和终局检查。保留原人偶模板及雨棚碰撞行为。用[庭院候选](courtyard-surface.md#转身回看贴花与浓雾)复核近景高频细节，保持自动曝光并核对运动。普通距离有收益、近景无过锐、运动无闪烁才冻结。
 2. **3.1 与 4.1**　复查[睡袋、金属架和烟灰缸](remix-alignment.md#双图画面对照)的主色、反射遮罩和 ORM，挂袍另选无烟雾遮挡的机位。原生合作服务器不支持多人 save/load，按支持的模式单独验存档，另验订阅刷新及完整设备恢复。保持隔离目录。
-3. **4.2**　按[容量与崩溃专项](mod-stability.md)验证实际高密度贴花、粒子控制流和重包跨图。真实订阅、联机和重 Mod 单独验收。
+3. **4.2**　按[容量与崩溃专项](mod-stability.md)继续验收单个高密度模型、蒙皮贴花、粒子控制流和重包跨图。真实订阅、联机和重 Mod 单独验收。
 
 ## 开发记录
 
 > 历史记录只说明当时的结果。旧双入口和全量重制方案已被替代。以[单入口 ZIP](architecture.md#压缩包里有什么)、[自制分级](visual-upgrade.md#高清资源选材)和[下一步](#下一步)为准。
+
+### 2026-12-14 · 庭院主色降锐与多实例跨图
+
+- **庭院**　用 `./scripts/check-courtyard-reverse.ps1 -Turn -Variant` 分别采集 plain、flat、tail 和 soft。第二份 soft 添加 `-SoftRun soft-v2 -Run c1persist06`，沿用相同模块。`python scripts/measure-courtyard-turn.py --bands 2ae53e6396 f28781d412 a38f65ccb5 fd0550c8d8 27dee6b57e 2df1557037` 及尾项改为 95b75093b6 均通过。soft-v1 近景相邻亮度差 6.806 降至 3.562，普通视距基本不变。v2 降至 1.920，骨料轮廓偏软，保留为对照。两者都只离线制作。
+- **多实例**　`./scripts/package-runtime.ps1 -Run c3dense1 -PrepareGame` 后运行 `./scripts/check-c1-density.ps1 -Run c3dense1`。先修正脚本参数和贴花间距，再用 `./scripts/measure-c1-density.ps1 -Directory build/perf/install-c3dense1/density_40d3a81c01` 复读。两进程退出 0，15 张截图，三次检查均生成 24 个购物车并清场，6 处贴花逐枚核对后清零。显存 225/240/223 MiB，不能判断长期泄漏。详见[容量专项](mod-stability.md)。
 
 ### 2026-12-14 · C1 同构建对照与转身复测
 

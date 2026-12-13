@@ -39,10 +39,27 @@ function meanRoughness(data) {
     }
     return Number((sum/(255*width*height)).toFixed(6));
 }
-module.exports = { albedoTail, meanRoughness };
+function verifySoftTop(original, filtered, changed = 1) {
+    assert([1, 2].includes(changed));
+    assert.equal(original.length, filtered.length, 'Invalid chain size');
+    assert(original.subarray(0, 148).equals(filtered.subarray(0, 148)), 'Changed header');
+    layout(original, 'albedo');
+    assert.equal(original.readUInt32LE(16), 2048);
+    assert.equal(original.readUInt32LE(128), 99);
+    let begin = 148;
+    for (let i=0; i<changed; i++) {
+        const end = begin + (2048 >> i) ** 2;
+        assert(!original.subarray(begin, end).equals(filtered.subarray(begin, end)), 'Identical top');
+        begin = end;
+    }
+    assert(original.subarray(begin).equals(filtered.subarray(begin)), 'Changed lower mips');
+}
+
+module.exports = { albedoTail, meanRoughness, verifySoftTop };
 if (require.main !== module) return;
 
-const [, , sample, run] = process.argv;
+const [, , sample, run, mode] = process.argv;
+assert(mode === undefined || mode === '--soft', 'Unknown courtyard variant');
 for (const name of [sample, run])
     assert(/^[a-z0-9][a-z0-9-]{0,48}$/.test(name || ''), 'Usage: node scripts/courtyard-pack.cjs sample-v1 run-name');
 const perf = path.resolve(__dirname, '../build/perf');
@@ -65,6 +82,31 @@ if (!fs.existsSync(base)) fs.mkdirSync(base);
 assert.equal(fs.realpathSync(base), base);
 const folder = path.join(base, run);
 fs.mkdirSync(folder);
+if (mode === '--soft') {
+    const filtered = path.join(perf, 'courtyard-soft', run);
+    assert.equal(fs.realpathSync(filtered), filtered);
+    const info = JSON.parse(fs.readFileSync(path.join(filtered, 'filter.json'), 'utf8'));
+    assert.equal(info.sample, sample);
+    assert.equal(info.source, encode.maps.albedo.sha256);
+    const albedo = fs.readFileSync(path.join(filtered,'albedo.dds'));
+    assert.equal(createHash('sha256').update(albedo).digest('hex'), info.sha256);
+    verifySoftTop(fs.readFileSync(path.join(root,'albedo.dds')), albedo, info.levelsChanged);
+    const input = path.join(folder, 'input-soft');
+    fs.mkdirSync(input);
+    fs.writeFileSync(path.join(input, 'albedo.dds'), albedo);
+    for (const name of ['normal.dds','detail.dds','roughness.dds'])
+        fs.copyFileSync(path.join(root, name), path.join(input, name));
+    const out = path.join(folder, 'soft');
+    fs.mkdirSync(out);
+    const fields = { albedo: 'albedo.dds', normal: 'normal.dds', detail: 'detail.dds',
+        detail_factor: 0.36, detail_scale: 1, probe: 'maps/c1m2_streets/c2432_5120_489',
+        roughness: 'roughness.dds', metallic: 0 };
+    const report = build(input, { revision: sample + '/soft/' + info.sha256,
+        materials: [{material, dependencies, fields}] }, path.join(out, 'local'));
+    assert.deepEqual(report.skipped, []);
+    console.log(report.imported[0].values.source_digest, out);
+    return;
+}
 const tailRoot = path.join(folder, 'input-1k');
 fs.mkdirSync(tailRoot);
 for (const channel of ['albedo', 'normal', 'roughness', 'detail']) {

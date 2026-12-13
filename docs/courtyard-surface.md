@@ -210,6 +210,46 @@ python scripts/measure-courtyard-turn.py 2ae53e6396 f28781d412
 
 若仅诊断最后五张之前的静止与转身阶段，可运行 `python scripts/measure-courtyard-turn.py --surface-only bb7ae8005d f28781d412`。输出 `fogChecked=false`，不得用于签收雾和手电。
 
+### 分离近景高频与普通距离细节
+
+保持 5B9D2BF4 同构建、原始 UV、自动曝光、默认 mip、BC4 粗糙度与探针。原版不挂包。用完整组分别对照去法线和去 Detail，在无 Detail 的两组间再比较 2K 与移除顶级的 1K。1K 来自直接截取 2K DDS 的尾部，不重编码。对照日志必须命中正确的 BC5 与 Detail 状态。转身检查器增加 `--bands`，校验不同组中按内容摘要命名的 DDS 所共有和替换的通道，拒绝混入别的法线或粗糙度。各组只相减指定两次测量，不能把差值相加当成独立贡献率。
+
+[离线滤波脚本](../scripts/courtyard-soft.py)读取 sample-v1 清单，核对试制 VTF 与已编码 BC7 的 SHA-256。先将 sRGB 主色还原到线性空间，按纹素中心和周期边界双线性放大相邻低一级。以放大值为基准，仅保留一部分高频差，再回写 sRGB。仅重新压缩声明的级别。[打包器](../scripts/courtyard-pack.cjs)校验文件头、修改范围和原封不动的低级字节，沿用原包的 BC5 法线、Detail 0.36、BC4 粗糙度与探针。该流程只在 build/perf 写新包，不改变运行时。
+
+- soft-v1 只处理 2K，保留相对 1K 的 20% 差值。解码后顶级 delta1 从 15.846 降至 6.582，平均亮度从 134.084 变为 135.582。原 1K 及以下 11 级字节不变。
+- soft-v2 在 1K 上先对同一张图做 2×2 线性均值作为低频参照，保留 25% 差值，再对 2K 保留相对新 1K 的 6% 差值。避免直接混合细节位置不同的原版 512。顶级 delta1 降至 2.768，平均亮度为 136.213。原 512 及以下 10 级字节不变。
+
+需先准备 sample-v1 和 channels-v1，安装上文的 Python 编码依赖及 NumPy。试包名必须未使用，复测更换输出名和 `-SoftRun`，量化命令替换成当次编号。
+
+~~~powershell
+python scripts/courtyard-soft.py sample-v1 soft-v1
+python scripts/courtyard-soft.py sample-v1 soft-v2 --two-levels
+node --test tests/runtime/courtyard-pack.test.cjs
+python tests/runtime/courtyard_soft_test.py
+foreach ($v in 'stock','full','plain','flat','tail') { ./scripts/check-courtyard-reverse.ps1 -Turn -Variant $v }
+foreach ($r in 'soft-v1','soft-v2') { ./scripts/check-courtyard-reverse.ps1 -Turn -Variant soft -SoftRun $r }
+python scripts/measure-courtyard-turn.py --bands 2ae53e6396 f28781d412 a38f65ccb5 fd0550c8d8 27dee6b57e 2df1557037
+python scripts/measure-courtyard-turn.py --bands 2ae53e6396 f28781d412 a38f65ccb5 fd0550c8d8 27dee6b57e 95b75093b6
+~~~
+
+下表为实机区域的绝对亮度邻差，各列按 delta1 / delta4 记。表中与离线顶级统计的取样范围、光照和过滤不同。
+
+| 组别 | 编号 | 普通距离 | 近景 |
+| --- | --- | ---: | ---: |
+| 原版 | 2ae53e6396 | 6.554 / 7.869 | 1.249 / 4.304 |
+| 2K 完整 | f28781d412 | 11.937 / 8.561 | 6.806 / 13.199 |
+| 2K 去 Detail | a38f65ccb5 | 9.856 / 7.320 | 6.529 / 12.147 |
+| 2K 去 BC5 | fd0550c8d8 | 11.819 / 8.470 | 6.806 / 13.195 |
+| 1K 去 Detail | 27dee6b57e | 9.856 / 7.320 | 3.344 / 8.507 |
+| soft-v1 | 2df1557037 | 11.938 / 8.562 | 3.562 / 9.478 |
+| soft-v2 | 95b75093b6 | 11.806 / 8.537 | 1.920 / 5.746 |
+
+普通距离加 Detail 后两项邻差增加 2.081 和 1.240，增加 2K 主色顶级只改变 0.000 和 0.001。近景则由主色顶级贡献明显差异，两项增加 3.185 和 3.640，BC5 变化仅 0.001 和 0.004。BC5 在侧光下可见方向响应，不能根据邻差小决定移除。soft-v1 保留普通距离的纹理层次，近景细颗粒邻差下降约 48%，均值为原版的 1.001 倍。看图可见板缝仍在，小骨料边缘变软。近景两项仍超过原版的 1.5 倍，需复核，不能仅凭降幅认定交付。
+
+开发树改版后，第二组用 `./scripts/check-courtyard-reverse.ps1 -Run c1persist06 -Turn -Variant soft -SoftRun soft-v2` 从原隔离 ZIP 复测。采集器校验 ZIP 摘要和解包文件，退出后复查安装清单与哨兵。六个模块 SHA-256 与之前的开发构建逐项相等，场景脚本与机位亦相同。两版均通过各 42 张对照，15 组回看最大平均绝对亮度差分别为 0.327、0.323，浓雾内手电差和血迹残留均为零。Node 和 Python 离线测试各 4 项通过。
+
+soft-v2 近景两项邻差为原版的 1.537 和 1.335 倍，普通距离为 1.801 和 1.085 倍。实看近景中小骨料轮廓偏软，保留为滤波较强的对照。C1 四图组合优先采用 soft-v1，移除仅供庭院对照的固定探针，按现场 BSP 取样。此选择仍需普通距离与近景盲评，也不代表其他材质应使用相同增益。
+
 ### 来源与回退复测
 
 [样例生成器](../tests/runtime/courtyard-overrides.cjs)创建全新隔离目录，两份 Patch 共用相同包名和主 VMT，只给后一份被包含文件追加注释。显式关闭样例也提供匹配摘要，防止用摘要失配掩盖优先级错误。使用上面的变量。

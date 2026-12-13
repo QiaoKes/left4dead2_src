@@ -12,6 +12,7 @@ from PIL import Image
 shared = runpy.run_path(str(Path(__file__).with_name('measure-courtyard-light.py')))
 ROI = shared['ROI']
 CHANNELS = {'stock': None, 'full': (1, 1), 'flat': (0, 1), 'constant': (1, 0)}
+TURN_CHANNELS = {**CHANNELS, 'plain': (1, 1), 'tail': (1, 1), 'soft': (1, 1)}
 NAMES = ['before', 'west', 'west_off', 'east', 'east_off', 'flash', 'flash_restore']
 LUMA = np.array([.2126, .7152, .0722])
 
@@ -45,7 +46,7 @@ def capture(run, scene, expected):
         raise ValueError('Expected a ten-digit capture ID')
     folder = shared['PERF'] / (f'courtyard_{scene}-vis_' + run)
     variant = (folder / 'variant.txt').read_text().strip().lower()
-    channels = CHANNELS[variant]
+    channels = (TURN_CHANNELS if scene == 'turn' else CHANNELS)[variant]
     log = (folder / 'console.log').read_text(encoding='utf-8', errors='replace')
     game = (folder / 'game.log').read_text(encoding='utf-8', errors='replace')
     if ((folder / 'exit.txt').read_text().strip() != '0' or
@@ -61,16 +62,22 @@ def capture(run, scene, expected):
     if channels:
         assets = hashes(folder/'pack.csv')
         dds = {k for k in assets if k.endswith('.dds')}
-        if len(dds) != 2 + sum(channels) or any(k != assets[k]+'.dds' for k in dds):
+        detail = variant not in ('plain', 'tail')
+        if len(dds) != 1 + int(detail) + sum(channels) or any(k != assets[k]+'.dds' for k in dds):
             raise ValueError(f'{run}: inconsistent content-addressed DDS hashes')
         n, rough = channels
         pattern = rf'normal={n} orm=0 ibl=1 .*bc5={n} roughness_map={rough} kind=world'
         if (not draws or not all(re.search(pattern, draw) for draw in draws) or
                 not re.search(rf'^PBR_PACK material={material} .*digest=crc32:ba497290', log, re.M) or
-                not re.search(rf'^DX11_DETAIL material={material} .*factor=0.360 linear=1', log, re.M)):
+                bool(re.search(rf'^DX11_DETAIL material={material} ', log, re.M)) != detail or
+                (detail and not re.search(rf'^DX11_DETAIL material={material} .*factor=0.360 linear=1', log, re.M))):
             raise ValueError(f'{run}: unexpected PBR channels, detail or probe')
     elif draws or f'PBR_PACK material={material} ' in log:
         raise ValueError(f'{run}: enhanced stock floor')
+    if scene == 'turn' and variant in ('plain', 'tail', 'soft'):
+        expected_pack = {'plain': '2k-plain', 'tail': '1k-plain', 'soft': 'soft'}[variant]
+        if not re.search(rf'^PBR_PACK material={material} root=.*[\\/]{expected_pack}[\\/]local ', log, re.M):
+            raise ValueError(f'{run}: wrong pack directory')
     poses = re.findall(r'^setpos (.+);setang (.+)$', log, re.M)
     if (len(poses) != len(expected) or
             re.findall(rf"^Wrote 'screenshots/vis_{run}_(\w+)\.jpg'", log, re.M) != expected):

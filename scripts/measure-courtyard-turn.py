@@ -28,7 +28,7 @@ def contrast(rgb):
 
 
 def inspect(run, surface_only=False):
-    folder, variant, log, poses, signature, _ = suite['capture'](run, 'turn', VIEWS)
+    folder, variant, log, poses, signature, dds = suite['capture'](run, 'turn', VIEWS)
     counts = re.findall(r'^\d+ decals: \d+ permanent, (\d+) dynamic', log, re.M)
     if counts != ['0', '1', '1', '0'] or 'surface=concrete/concrete_floor_02 face=2821 ' not in log:
         raise ValueError(f'{run}: missing or misplaced decal')
@@ -64,6 +64,11 @@ def inspect(run, surface_only=False):
         return float(np.abs((frames[a].astype(float) - frames[b]) @ LUMA).mean())
 
     report = dict(run=run, variant=variant, fogChecked=not surface_only)
+    if variant == 'soft':
+        source = re.search(r'courtyard-packs[\\/]([a-z0-9-]+)[\\/]soft[\\/]local ', log)
+        if not source:
+            raise ValueError('Filtered pack source missing')
+        report['filteredPack'] = source[1]
     measure = suite['shared']['measure']
     for name in ('marked', 'returned'):
         report[name] = measure(frames['ordinary'], frames[name], frames['cleared'])
@@ -80,35 +85,65 @@ def inspect(run, surface_only=False):
     if any(report[k]['recovered'] <= max(76, report[k]['residual']) for k in ('marked', 'returned')):
         raise ValueError(f'{run}: no clear reversible decal')
     if surface_only:
-        return variant, signature, metrics
+        return variant, signature, metrics, dds
     if (report['flashlight'] < 1 or report['fogEffect'] < 1 or
             max(report['fogFlashlight'], report['restored']) > report['flashlight'] * .25):
         raise ValueError(f'{run}: inconclusive fog, flashlight or restoration')
     if max(fog_marks.values()) > 16:
         raise ValueError(f'{run}: visible barrier decal in fully opaque fog')
-    return variant, signature, metrics
+    return variant, signature, metrics, dds
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('first', help='One capture ID, stock when comparing two variants')
-    parser.add_argument('full', nargs='?', help='Compare a full capture against stock')
+    parser.add_argument('candidates', nargs='*', help='Compare one or more enhanced captures against stock')
+    parser.add_argument('--bands', action='store_true',
+                        help='Require full, plain, flat, tail and soft. Verify isolated channel changes.')
     parser.add_argument('--surface-only', action='store_true',
                         help='Inspect only the first 37 views. Does not validate fog or flashlight.')
     args = parser.parse_args()
     first = inspect(args.first, args.surface_only)
-    if not args.full:
+    if not args.candidates and not args.bands:
         return
-    second = inspect(args.full, args.surface_only)
-    if (first[0], second[0]) != ('stock', 'full') or first[1] != second[1]:
-        raise ValueError('Expected stock and full with identical modules and scenario')
-    for view in ('ordinary', 'close'):
-        stock, full = first[2][view], second[2][view]
-        if min(stock) <= 0 or min(full) <= 0:
-            raise ValueError(f'{view}: empty crop or no contrast')
-        print(json.dumps(dict(view=view, metrics=['mean', 'p90-p10', 'delta1', 'delta4'],
-                              stock=stock.round(3).tolist(), full=full.round(3).tolist(),
-                              ratio=(full/stock).round(3).tolist())))
+    if first[0] != 'stock':
+        raise ValueError('The first comparison run must use stock')
+    samples = {}
+    for run in args.candidates:
+        variant, signature, metrics, dds = inspect(run, args.surface_only)
+        if variant == 'stock' or variant in samples or first[1] != signature:
+            raise ValueError('Expected distinct variants with identical modules and scenario')
+        samples[variant] = (metrics, dds)
+        for view in ('ordinary', 'close'):
+            stock, candidate = first[2][view], metrics[view]
+            if min(stock) <= 0 or min(candidate) <= 0:
+                raise ValueError(f'{view}: empty crop or no contrast')
+            print(json.dumps(dict(variant=variant, view=view, metrics=['mean', 'p90-p10', 'delta1', 'delta4'],
+                                  stock=stock.round(3).tolist(), candidate=candidate.round(3).tolist(),
+                                  ratio=(candidate/stock).round(3).tolist())))
+    if args.bands:
+        for row in check_bands(samples):
+            print(json.dumps(row))
+
+
+def check_bands(samples):
+    if not {'full', 'plain', 'flat', 'tail', 'soft'} <= samples.keys():
+        raise ValueError('Missing courtyard band controls')
+    full, plain, flat, tail, soft = [samples[k][1] for k in ('full', 'plain', 'flat', 'tail', 'soft')]
+    # File names are content hashes. Only the albedo may change in the soft pack.
+    if (plain | flat != full or len(plain & flat) != 2 or
+            len(tail & plain) != 2 or len(soft & full) != 3 or
+            plain - tail != full - soft or not (plain - tail <= flat) or
+            not tail.isdisjoint(soft - full)):
+        raise ValueError('Unexpected shared DDS assets in the band controls')
+    rows = []
+    for effect, a, b in [('detail', 'full', 'plain'), ('normal', 'full', 'flat'),
+                         ('topMip', 'plain', 'tail'), ('softening', 'soft', 'full')]:
+        for view in ('ordinary', 'close'):
+            change = samples[a][0][view] - samples[b][0][view]
+            rows.append(dict(effect=effect, view=view, delta1=round(float(change[2]), 3),
+                             delta4=round(float(change[3]), 3)))
+    return rows
 
 
 if __name__ == '__main__':
