@@ -4,7 +4,7 @@ const fs = require('node:fs');
 
 function scenario(phase) {
   assert.ok(['edit', 'restart'].includes(phase));
-  const startup = phase === 'edit' ? '211110' : '300110';
+  const startup = phase === 'edit' ? '2111101' : '3001100';
   const script = ['Test_Wait 6', 'Test_SendKey \\r', 'Test_Wait 3'];
   const events = [], shots = [];
   function click(action, event = 'action=' + action) {
@@ -16,7 +16,7 @@ function scenario(phase) {
     shots.push(name);
   }
   function state(bits, name) {
-    click('State', 'state=' + bits + ' custom=' + Number(bits === '300110') +
+    click('State', 'state=' + bits + ' custom=' + Number(bits.startsWith('300110') || bits === '2111102') +
       ' iblEnabled=' + bits[1] + ' ssrEnabled=' + bits[2]);
     shot(name);
   }
@@ -27,18 +27,22 @@ function scenario(phase) {
   click('ShowDX11');
   state(startup, 'opened');
   if (phase === 'edit') {
+    click('SMAA');
+    state('2111102', 'override');
     click('Defaults');
-    state('000000', 'defaults');
+    state('0000000', 'defaults');
     click('Preset');
-    state('111000', 'medium');
+    state('1110000', 'medium');
     click('Close');
     click('Closed', 'closed=1');
     click('ShowDX11');
-    state('211110', 'reopened');
+    state('2111101', 'reopened');
     click('Preset');
-    state('311111', 'ultra');
+    state('3111112', 'ultra');
     click('PBR');
-    state('300110', 'custom');
+    state('3001102', 'custom');
+    click('SMAA');
+    state('3001100', 'off');
     click('Save');
   } else {
     click('Close');
@@ -53,7 +57,7 @@ function verify(phase, log, profile) {
   const events = Array.from(log.matchAll(/DX11_MENU ([^\r\n]+)/g), m => m[1].trim());
   assert.deepEqual(events, scenario(phase).events);
   assert.ok(log.includes('DX11_END_' + phase));
-  assert.deepEqual(profile, Buffer.from('v1 300110\n'));
+  assert.deepEqual(profile, Buffer.from('v2 3001100\n'));
 }
 
 module.exports = { scenario, verify };

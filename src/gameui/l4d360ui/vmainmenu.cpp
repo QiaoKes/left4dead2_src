@@ -1663,7 +1663,7 @@ CON_COMMAND_F( Test_DX11Menu, "Inspect or click DX11 menu controls in a local te
 		Panel *menu = ui.GetWindow( WT_MAINMENU );
 		if ( !menu || !menu->IsVisible() ) { Warning( "DX11_MENU error=main\n" ); return; }
 		const auto &s = DX11Quality::Current();
-		Msg( "DX11_MENU startup=%d%d%d%d%d%d\n", s.preset, s.pbr, s.ibl, s.gtao, s.ssgi, s.ssr );
+		Msg( "DX11_MENU startup=%d%d%d%d%d%d%d\n", s.preset, s.pbr, s.ibl, s.gtao, s.ssgi, s.ssr, s.smaa );
 		menu->PostMessage( menu, new KeyValues( "Command", "command", "Video" ) );
 		return;
 	}
@@ -1679,10 +1679,10 @@ CON_COMMAND_F( Test_DX11Menu, "Inspect or click DX11 menu controls in a local te
 	}
 	if ( dialog && !Q_strcmp( action, "State" ) )
 	{
-		const char *names[] = { "Preset", "PBR", "IBL", "GTAO", "SSGI", "SSR" };
-		char state[7] = {};
-		bool enabled[6], custom = false;
-		for ( int i = 0; i < 6; ++i )
+		const char *names[] = { "Preset", "PBR", "IBL", "GTAO", "SSGI", "SSR", "SMAA" };
+		char state[8] = {};
+		bool enabled[7], custom = false;
+		for ( int i = 0; i < 7; ++i )
 		{
 			Button *row = dynamic_cast<Button *>( dialog->FindChildByName( names[i] ) );
 			if ( !row || !row->IsVisible() ) { Warning( "DX11_MENU error=row\n" ); return; }
@@ -1695,6 +1695,7 @@ CON_COMMAND_F( Test_DX11Menu, "Inspect or click DX11 menu controls in a local te
 				state[i] = wcsstr( label, L"\x6781\x9ad8" ) ? '3' : wcsstr( label, L"\x9ad8" ) ? '2' :
 					wcsstr( label, L"\x4e2d" ) ? '1' : wcsstr( label, L"\x4f4e" ) ? '0' : '?';
 			}
+			else if ( i == 6 ) state[i] = wcsstr( label, L"Ultra" ) ? '2' : wcsstr( label, L"High" ) ? '1' : wcsstr( label, L"\x5173" ) ? '0' : '?';
 			else state[i] = wcsstr( label, L"\x5f00" ) ? '1' : wcsstr( label, L"\x5173" ) ? '0' : '?';
 		}
 		Msg( "DX11_MENU state=%s custom=%d iblEnabled=%d ssrEnabled=%d\n", state, custom, enabled[2], enabled[5] );
@@ -1702,14 +1703,19 @@ CON_COMMAND_F( Test_DX11Menu, "Inspect or click DX11 menu controls in a local te
 	}
 	const char *name = nullptr;
 	if ( !dialog && !Q_strcmp( action, "ShowAdvanced" ) ) name = "BtnAdvanced";
-	if ( !dialog && !Q_strcmp( action, "ShowDX11" ) ) name = "DX11Settings";
+	Panel *parent = dialog ? dialog : video;
+	if ( !dialog && !Q_strcmp( action, "ShowDX11" ) )
+	{
+		parent = video->FindChildByName( "DrpAntialias" );
+		if ( parent && parent->IsVisible() && parent->IsEnabled() ) name = "BtnDropButton";
+	}
 	if ( dialog )
 	{
 		if ( !Q_strcmp( action, "Close" ) ) name = "Cancel";
 		if ( !Q_strcmp( action, "Defaults" ) || !Q_strcmp( action, "Preset" ) ||
-			 !Q_strcmp( action, "PBR" ) || !Q_strcmp( action, "Save" ) ) name = action;
+			 !Q_strcmp( action, "PBR" ) || !Q_strcmp( action, "SMAA" ) || !Q_strcmp( action, "Save" ) ) name = action;
 	}
-	Button *button = name ? dynamic_cast<Button *>( ( dialog ? dialog : video )->FindChildByName( name ) ) : nullptr;
+	Button *button = name ? dynamic_cast<Button *>( parent->FindChildByName( name ) ) : nullptr;
 	if ( !button || !button->IsVisible() || !button->IsEnabled() )
 	{
 		Warning( "DX11_MENU error=unavailable action=%s\n", action );

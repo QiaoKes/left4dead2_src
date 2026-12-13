@@ -52,7 +52,7 @@ try {
         }
         & node $driver $phase $pass
         if ($LASTEXITCODE -ne 0) { throw "Menu evidence failed in $phase" }
-        $expected=if ($phase -eq 'edit') { '2 pbr=1 ibl=1 gtao=1 ssgi=1 ssr=0' } else { '3 pbr=0 ibl=0 gtao=1 ssgi=1 ssr=0' }
+        $expected=if ($phase -eq 'edit') { '2 pbr=1 ibl=1 gtao=1 ssgi=1 ssr=0 smaa=1' } else { '3 pbr=0 ibl=0 gtao=1 ssgi=1 ssr=0 smaa=0' }
         if (!(Select-String -LiteralPath "$pass/game.log" -Pattern "DX11: quality=$expected" -SimpleMatch -Quiet)) {
             throw "Renderer did not load expected quality in $phase"
         }
