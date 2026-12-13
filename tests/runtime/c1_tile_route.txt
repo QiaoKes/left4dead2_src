@@ -1,0 +1,169 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m3_mall coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 5
+director_stop
+sb_stop 1
+god 1
+noclip
+Test_Wait 1
+echo TILE_mall_hall
+setpos_exact 2464 -160 36
+setang_exact 9 -90 0
+Test_Wait 2
+getpos
+jpeg mall_hall 98
+Test_Wait 1
+echo TILE_mall_corner
+setpos_exact 1313 -3287 4
+setang_exact -14 -145 0
+Test_Wait 2
+getpos
+jpeg mall_corner 98
+Test_Wait 1
+echo TILE_mall_lower
+setpos_exact 1270 -3750 4
+setang_exact 5 135 0
+Test_Wait 2
+getpos
+jpeg mall_lower 98
+Test_Wait 1
+echo TILE_mall_west
+setpos_exact 450 -4480 4
+setang_exact 15 180 0
+Test_Wait 2
+getpos
+jpeg mall_west 98
+Test_Wait 1
+echo TILE_mall_balcony
+setpos_exact 2250 -1750 540
+setang_exact 15 -90 0
+Test_Wait 2
+getpos
+jpeg mall_balcony 98
+Test_Wait 1
+echo TILE_mall_upper
+setpos_exact 3680 -2230 540
+setang_exact 16 180 0
+Test_Wait 2
+getpos
+jpeg mall_upper 98
+Test_Wait 1
+echo TILE_mall_alarm
+setpos_exact 845 -5150 540
+setang_exact 7 -10 0
+Test_Wait 2
+getpos
+jpeg mall_alarm 98
+Test_Wait 1
+changelevel c1m4_atrium
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 5
+director_stop
+sb_stop 1
+god 1
+noclip
+Test_Wait 1
+echo TILE_atrium_lift
+setpos_exact -4012 -3005 540
+setang_exact 17 -50 0
+Test_Wait 2
+getpos
+jpeg atrium_lift 98
+Test_Wait 1
+echo TILE_atrium_gas_east
+setpos_exact -3410 -4270 540
+setang_exact 19 0 0
+Test_Wait 2
+getpos
+jpeg atrium_gas_east 98
+Test_Wait 1
+echo TILE_atrium_shop
+setpos_exact -2087 -4637 540
+setang_exact 15 5 0
+Test_Wait 2
+getpos
+jpeg atrium_shop 98
+Test_Wait 1
+echo TILE_atrium_gas_west
+setpos_exact -5840 -3430 540
+setang_exact 20 0 0
+Test_Wait 2
+getpos
+jpeg atrium_gas_west 98
+Test_Wait 1
+echo TILE_atrium_top_west
+setpos_exact -5530 -3390 796
+setang_exact 18 179 0
+Test_Wait 2
+getpos
+jpeg atrium_top_west 98
+Test_Wait 1
+echo TILE_atrium_top_east
+setpos_exact -2540 -3395 796
+setang_exact 18 180 0
+Test_Wait 2
+getpos
+jpeg atrium_top_east 98
+Test_Wait 1
+echo TILE_atrium_top_southwest
+setpos_exact -4750 -4360 796
+setang_exact 25 177 0
+Test_Wait 2
+getpos
+jpeg atrium_top_southwest 98
+Test_Wait 1
+echo TILE_atrium_top_southeast
+setpos_exact -3840 -4350 796
+setang_exact 25 2 0
+Test_Wait 2
+getpos
+jpeg atrium_top_southeast 98
+Test_Wait 1
+echo TILE_atrium_middle_lift
+setpos_exact -3960 -3130 284
+setang_exact 22 -26 0
+Test_Wait 2
+getpos
+jpeg atrium_middle_lift 98
+Test_Wait 1
+echo TILE_atrium_middle_east
+setpos_exact -3700 -3430 284
+setang_exact 22 -10 0
+Test_Wait 2
+getpos
+jpeg atrium_middle_east 98
+Test_Wait 1
+echo TILE_atrium_gas_lower
+setpos_exact -5925 -3425 284
+setang_exact 19 178 0
+Test_Wait 2
+getpos
+jpeg atrium_gas_lower 98
+Test_Wait 1
+echo TILE_atrium_storefront
+setpos_exact -4815 -4315 284
+setang_exact 15 170 0
+Test_Wait 2
+getpos
+jpeg atrium_storefront 98
+Test_Wait 1
+echo TILE_atrium_pour
+setpos_exact -4590 -3610 6
+setang_exact 6 167 0
+Test_Wait 2
+getpos
+jpeg atrium_pour 98
+Test_Wait 1
+echo TILE_ROUTE_END
+disconnect
+Test_Wait 1
+quit

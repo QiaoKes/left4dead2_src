@@ -288,6 +288,22 @@ $dir='build/perf/install-c1preview07'
 node scripts/c1-materials.cjs --match "$dir/Game Root/enhanced/packs/local" "$dir/enhanced-c1_0f824f5f86/console.log"
 ~~~
 
+### 地砖补充路线
+
+[独立双图场景](../tests/runtime/c1_tile_route.txt)复用 install-c1preview07 的 tile-soft01，主线 15 图不变。商场 7 个机位经过扶梯、转角、上下层走廊和警报室，中庭 13 个机位查看各层油桶、店面和展车加油口。[驱动](../scripts/check-c1-tile-route.ps1)在独立目录保存截图、脚本、日志和 route.json。[检查器](../scripts/c1-tile-route.cjs)按每次归档的 scenario.txt 核对机位顺序、眼高和角度，复核每个 Patch 的六项来源、绑定和绘制。未绘制项列入 boundOnly 并以非零退出。
+
+~~~powershell
+node scripts/c1-tile-route.cjs --plan
+node --test tests/runtime/c1-tile-route.test.cjs tests/runtime/c1-tile.test.cjs tests/runtime/c1-materials.test.cjs
+pwsh -NoProfile -File scripts/check-c1-tile-route.ps1 -Run c1preview07
+$dir='build/perf/install-c1preview07'
+node scripts/c1-tile-route.cjs "$dir/Game Root/enhanced/packs/local" "$dir/tile_dce9c642c2/console.log"
+~~~
+
+16fa059627 与调整后的 dce9c642c2 均退出 0，各 20 张截图。两次均见商场 6 项和中庭 18 项绘制，补齐主线快验只绑定的 14 项。24 条记录合计关联 741 个世界面，未逐面验证像素。初版警报室被机柜挡住，调整至 (845, -5150, 540) 后可正视警报箱。中庭升降梯旁初版左下有白边，调整至 (-4012, -3005, 540) 后能看到暗处油桶。update 下的 NAV 16/14 分别有 6334、1838 个区域。实体补丁中的关警报按钮和 pour_target 位于 (988, -5176, 584.22) 和 (-4826, -3555, 70)。这些机位使用自由视角，不验证正常跑图、按下按钮或倒入燃油。
+
+商场 2775_-2876_-71 和中庭 -4989_-4432_336 各只有 3 个窄面，中庭 -2251_-4853_608 唯一的地砖面在围网后。三处向上的面与同高 NAV 无重叠，保留邻近观察角度。mall_corner 受门框和柱子遮挡，atrium_shop 隔着围网，atrium_storefront 有木板和提示遮挡。它们只作材质命中证据。比较地砖画质优先看 mall_hall、atrium_top_east 及加油口左侧。
+
 ## 刷纹混凝土实机对照
 
 [离线样板脚本](../scripts/remix-floor.cjs)只处理已审查的 717B3F9174312EB4。先用上面的 --all 生成审计结果，再运行以下命令。重试时更换 sample-v1 及下方目录名。脚本核对固定提交、单层唯一命中、原版 VMT、主色 CRC、地图直接引用和 BSP 内嵌覆盖，再从本地 Git 对象提取 hq_world 和三张原始 DDS，按与批量工具相同的步骤重编码法线。输出只在 build/perf，不进入安装包。
