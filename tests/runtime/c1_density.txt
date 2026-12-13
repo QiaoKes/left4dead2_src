@@ -5,6 +5,10 @@ unpause
 Test_Wait 3
 director_stop
 sb_stop 1
+// Keep the animated teammate outlines out of the model-removal comparison.
+cl_glow_survivor_r 0
+cl_glow_survivor_g 0
+cl_glow_survivor_b 0
 ent_remove_all infected
 god 1
 cl_drawhud 0
@@ -65,4 +69,7 @@ script DensityCount()
 getpos
 jpeg VISIT_removed 100
 Test_Wait 0.5
+cl_glow_survivor_r 0.3
+cl_glow_survivor_g 0.4
+cl_glow_survivor_b 1
 echo DENSITY_END_VISIT

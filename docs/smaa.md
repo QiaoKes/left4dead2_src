@@ -46,9 +46,9 @@ DX11 下使用原抗锯齿行进入画质设置，清楚显示当前模式和重
 ~~~powershell
 xmake build -j 3 launcher_install
 foreach ($mode in 0,1,2) { ./scripts/check-visual.ps1 -Scene smaa_edges -Quality 3 -Smaa $mode }
-python scripts/measure-smaa.py 174a9b9ddd 8bc25af40d 0caec9c484
+python scripts/measure-smaa.py eff12dac78 d7a692e8df 823ec8da33
 foreach ($mode in 0,1,2) { ./scripts/check-visual.ps1 -Scene smaa_edges -Quality 3 -Smaa $mode -Width 2560 -Height 1440 }
-python scripts/measure-smaa.py 8646cd71b6 e32dff0f71 cdda4358a5
+python scripts/measure-smaa.py aeed9cd15a 8f8c2a6038 2ffb9bf7d1
 foreach ($mode in 0,2) { ./scripts/check-visual.ps1 -Scene smaa_motion -Smaa $mode }
 ~~~
 
