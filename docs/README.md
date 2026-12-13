@@ -8,7 +8,7 @@
 
 ## 安装与开发
 
-**当前只能使用[隔离开发构建](build.md#一键构建)。不要把 build 下的 game 目录覆盖到 Steam 安装。** 最终的[单入口替换 ZIP](architecture.md#压缩包里有什么)尚未实现。
+**当前只能使用[隔离开发构建](build.md#一键构建)。不要把 build 下的 game 目录覆盖到 Steam 安装。** [单入口 ZIP](runtime-paths.md#zip-装配与验收)已有隔离验证样板，尚未发布。
 
 ## 方案速查
 

@@ -2,6 +2,47 @@
 #include <string>
 #include "../../src/engine/readonly_addons.h"
 
+TEST(ReadOnlyAddons, EmptyAndDisabledListsAreExplicitUnmounts)
+{
+    using namespace std::literals;
+    EXPECT_TRUE(ReadOnlyAddons::HasCompleteList("AddonList {}"sv));
+    EXPECT_TRUE(ReadOnlyAddons::HasCompleteList(R"("AddonList" { "workshop\42.vpk" "0" })"sv));
+    EXPECT_TRUE(ReadOnlyAddons::HasCompleteList(L"AddonList { \"\u6d4b\u8bd5.vpk\" 1 }"sv));
+    EXPECT_TRUE(ReadOnlyAddons::HasCompleteList("// {\nAddonList { \"a}b.vpk\" 1 // }\n } // comment"sv));
+    size_t entries = 0;
+    EXPECT_TRUE(ReadOnlyAddons::HasCompleteList(R"(ADDONLIST { "[skin] a.vpk" 1 workshop/42.vpk 0 })"sv, &entries));
+    EXPECT_EQ(entries, 2u);
+}
+
+TEST(ReadOnlyAddons, BoundsListReadsAndRejectsPartialKeyValuesSyntax)
+{
+    using namespace std::literals;
+    EXPECT_FALSE(ReadOnlyAddons::ValidListSize(0));
+    EXPECT_TRUE(ReadOnlyAddons::ValidListSize(ReadOnlyAddons::MaxListBytes));
+    EXPECT_FALSE(ReadOnlyAddons::ValidListSize(ReadOnlyAddons::MaxListBytes + 1));
+    EXPECT_FALSE(ReadOnlyAddons::ValidListSize(UINT64_MAX));
+    for (auto invalid : {"#include {}"sv, "OtherList {}"sv, "#BASE \"other.txt\" AddonList {}"sv,
+                         "AddonList { #include 1 }"sv, "AddonList { \"#BaSe\" 0 }"sv,
+                         "AddonList { \"\" 1 }"sv, "AddonList { a.vpk \"\" }"sv,
+                         "AddonList { a.vpk disabled }"sv, "AddonList { a.vpk 1 [$WIN32] 0 }"sv})
+        EXPECT_FALSE(ReadOnlyAddons::HasCompleteList(invalid)) << invalid;
+    const auto tooLong = "AddonList { \"" + std::string(1024,'a') + "\" 1 }";
+    EXPECT_FALSE(ReadOnlyAddons::HasCompleteList(std::string_view(tooLong)));
+}
+
+TEST(ReadOnlyAddons, RefusesPartialListsBeforeReplacingTheCurrentMounts)
+{
+    using namespace std::literals;
+    const auto list = R"("AddonList" { "workshop\123.vpk" "1" "local.vpk" "0" })"sv;
+    EXPECT_TRUE(ReadOnlyAddons::HasCompleteList(list));
+    for (size_t i = 0; i < list.size(); ++i)
+        EXPECT_FALSE(ReadOnlyAddons::HasCompleteList(list.substr(0,i))) << i;
+    for (auto invalid : {"AddonList { a.vpk }"sv, "AddonList { a.vpk 1 // }"sv,
+                         "AddonList { \"a\0.vpk\" 1 }"sv, "AddonList { a.vpk \"1 }"sv,
+                         "AddonList { { } }"sv, "AddonList {} {}"sv, "AddonList {} junk"sv})
+        EXPECT_FALSE(ReadOnlyAddons::HasCompleteList(invalid));
+}
+
 TEST(ReadOnlyAddons, LimitsSourcesToLocalAndWorkshopPackages)
 {
     for (const char* name : {"local skin.VPK", "workshop/123.vpk", "WORKSHOP\\42.vpk"})

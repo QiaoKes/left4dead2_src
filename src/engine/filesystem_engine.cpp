@@ -1041,7 +1041,7 @@ static const char *MountReadOnlyVpk( const char *path )
 	return error;
 }
 
-static void MountReadOnlyAddons( char (&modPath)[MAX_PATH] )
+static bool ReadOnlyAddonList( char (&modPath)[MAX_PATH], KeyValues *list )
 {
 	const char *root = CommandLine()->ParmValue( "-readonlyaddons", "" );
 	const DWORD length = GetFullPathNameA( root, sizeof( modPath ), modPath, NULL );
@@ -1049,20 +1049,54 @@ static void MountReadOnlyAddons( char (&modPath)[MAX_PATH] )
 		!length || length + sizeof( ADDONLIST_FILENAME ) + 1 > sizeof( modPath ) )
 	{
 		Warning( "Addons: -readonlyaddons requires an absolute game directory.\n" );
-		return;
+		return false;
 	}
 	V_FixSlashes( modPath );
 	V_AppendSlash( modPath, sizeof( modPath ) );
 	char listPath[MAX_PATH];
 	V_snprintf( listPath, sizeof( listPath ), "%s%s", modPath, ADDONLIST_FILENAME );
-	KeyValues *list = ReadKeyValuesFile( listPath );
-	KeyValues::AutoDelete cleanup( list );
-	if ( !list || V_stricmp( list->GetName(), "AddonList" ) )
+	HANDLE file = CreateFileA( listPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+		FILE_ATTRIBUTE_NORMAL, NULL );
+	if ( file == INVALID_HANDLE_VALUE )
 	{
-		Warning( "Addons: cannot read local list %s.\n", listPath );
-		return;
+		Warning( "Addons: cannot open local list %s (Win32 %lu).\n", listPath, GetLastError() );
+		return false;
 	}
+	// Snapshot the list before disturbing working mounts. Refuse partial reads
+	// and leave space for the native KeyValues UTF-16 terminator.
+	LARGE_INTEGER size;
+	DWORD bytes = 0;
+	CUtlVector<char> data;
+	if ( GetFileSizeEx( file, &size ) && ReadOnlyAddons::ValidListSize( size.QuadPart ) )
+	{
+		data.SetCount( int( size.QuadPart ) + 2 );
+		if ( !ReadFile( file, data.Base(), DWORD( size.QuadPart ), &bytes, NULL ) || bytes != size.QuadPart )
+			bytes = 0;
+	}
+	CloseHandle( file );
+	if ( !bytes ) return false;
+	data[bytes] = data[bytes + 1] = 0;
+	const char *text = data.Base();
+	size_t expectedEntries = 0;
+	if ( bytes >= 2 && !memcmp( text, "\xff\xfe", 2 ) )
+	{
+		if ( bytes % 2 || !ReadOnlyAddons::HasCompleteList( std::wstring_view(
+			reinterpret_cast<const wchar_t *>( text + 2 ), ( bytes - 2 ) / 2 ), &expectedEntries ) ) return false;
+	}
+	else
+	{
+		if ( bytes >= 3 && !memcmp( text, "\xef\xbb\xbf", 3 ) ) { text += 3; bytes -= 3; }
+		if ( !ReadOnlyAddons::HasCompleteList( std::string_view( text, bytes ), &expectedEntries ) ) return false;
+	}
+	if ( !list->LoadFromBuffer( listPath, text ) || V_stricmp( list->GetName(), "AddonList" ) ||
+		list->GetNextKey() || list->GetFirstTrueSubKey() ) return false;
+	size_t parsed = 0;
+	for ( KeyValues *entry = list->GetFirstValue(); entry; entry = entry->GetNextValue() ) ++parsed;
+	return parsed == expectedEntries;
+}
 
+static void MountReadOnlyAddons( const char *modPath, KeyValues *list )
+{
 	int skipped = 0;
 	for ( KeyValues *entry = list->GetFirstValue(); entry; entry = entry->GetNextValue() )
 	{
@@ -1089,7 +1123,7 @@ static void MountReadOnlyAddons( char (&modPath)[MAX_PATH] )
 		}
 		s_readOnlyMounts.AddToTail( CUtlString( path ) );
 	}
-	Msg( "Addons: read-only list %s, accepted=%d skipped=%d\n", listPath, s_readOnlyMounts.Count(), skipped );
+	Msg( "Addons: read-only list %s%s, accepted=%d skipped=%d\n", modPath, ADDONLIST_FILENAME, s_readOnlyMounts.Count(), skipped );
 }
 
 //-----------------------------------------------------------------------------
@@ -1102,16 +1136,21 @@ static void FileSystem_UpdateAddonSearchPaths( void )
 	if ( !g_pFileSystem || CommandLine()->FindParm( "-localbaseline" ) )
 		return;
 
-	s_vecAddonMetadata.Purge();
-
 	char modPath[MAX_PATH];
 	const bool readOnly = CommandLine()->FindParm( "-readonlyaddons" ) != 0;
 	if ( readOnly )
 	{
+		KeyValues::AutoDelete list( "" );
+		if ( !ReadOnlyAddonList( modPath, list ) )
+		{
+			Warning( "Addons: read-only refresh deferred, retained=%d\n", s_readOnlyMounts.Count() );
+			return;
+		}
 		const bool hadMounts = s_readOnlyMounts.Count() != 0;
 		ResourceLocker lock;
+		s_vecAddonMetadata.Purge();
 		UnmountReadOnlyAddons();
-		MountReadOnlyAddons( modPath );
+		MountReadOnlyAddons( modPath, list );
 		if ( !s_readOnlyMounts.Count() )
 		{
 			// With no metadata, session management will not refresh cached resources.
@@ -1122,6 +1161,7 @@ static void FileSystem_UpdateAddonSearchPaths( void )
 	}
 	else
 	{
+		s_vecAddonMetadata.Purge();
 		// Get the path to the mod dir
 		g_pFileSystem->GetSearchPath( "MOD", false, modPath, sizeof( modPath ) );
 

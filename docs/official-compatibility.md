@@ -24,6 +24,38 @@
 
 运行 `./scripts/check-visual.ps1 -Scene pbr_world -ConflictFixture -PrecacheTrace -NoSoundPrecache` 时，[隔离脚本](../scripts/check-visual.ps1)用已有的 `pbr-world-vtf` 与 `pbr-world-1k-base` 样本构造只替换贴图的 Workshop 目录包和低优先级手动包。另列出一个缺失包和一个有效载荷截断的包。脚本核对两包通过、两包跳过、源目录摘要不变，以及庭院 VTF 的实际胜出和被覆盖包。可在日志检索 `VPK_SOURCE` 和 `Addons: skipped VPK`，按 `missing`、`busy`、`unsupported_version`、`invalid_tree_or_payload` 等原因排查。该样例只验证本地目录，不涉及真实订阅。音频停用的判断边界见[预缓存诊断](mod-stability.md#预缓存诊断)。
 
+#### 刷新、撤包与恢复
+
+只读模式打开清单时仅允许其他读取者共享文件，确认无写入冲突后再读入 `addonlist.txt`。外部程序仍在写、文件暂时缺失或内容尚未写完时保留当前挂载及元数据，日志输出 `refresh deferred, retained=N`。下一次手动刷新重新读取。完整的空清单、全部开关为 0 或显式 `unload_all_addons` 仍会卸载。单个 VPK 缺失或损坏仍按包跳过，清单有效时不能据此保留已经禁用的项目。
+
+[清单预检](../src/engine/readonly_addons.h)只用于开发参数 `-readonlyaddons`。按原版写出的平面 `AddonList` 读取，接受 0 和 1、引号、行注释与空白。快照上限 4 MiB。拒绝嵌套、条件、包含指令、超长或缺失的键值，避免原生解析错误后使用残缺列表。随后由 KeyValues 解析，核对实际项目数量。未改动常规插件管理和联机限制。
+
+用[全新安装样板](runtime-paths.md#zip-装配与验收)和已有 `pbr-world-vtf`、`pbr-world-1k-base` 两个隔离包执行[菜单刷新回归](../scripts/check-addon-refresh.ps1)。先运行 `./scripts/package-runtime.ps1 -Run refresh01 -PrepareGame`，再运行 `./scripts/check-addon-refresh.ps1 -Run refresh01 -Extended`。仅测试脚本修改私有样板的清单，结束后比对清单内容、目录文件数和两个 VPK 的摘要。`m5refresh1` 已核对初始顺序、截断和缺失时保留两项、换序、全部禁用、恢复及显式卸载。
+
+扩展样板 `m5ext1` 十段日志中的挂载顺序和元数据数量均符合预期。清单截断、缺失、写入占用、包含指令、超过 4 MiB 均保留原来两项。换序后手动包排在 Workshop 样例之前，禁用和卸载后均为零项，重新启用后顺序恢复。两个源 VPK 摘要未变。该回归只验证菜单挂载顺序和元数据，换图后实际资源绑定需另验。
+
+#### Patch 引用的额外 VTF 被单独替换
+
+先按[独立 DDS 对照](courtyard-surface.md#独立-dds-对照)准备 `sample-v1`。在 PowerShell 7 下运行[样例生成器](../tests/runtime/courtyard-overrides.cjs)。每次新建样例换一个名称，已有 `extra-v1` 时跳过首行。两次使用同一份增强清单，仅切换只读挂载根。
+
+~~~powershell
+node tests/runtime/courtyard-overrides.cjs sample-v1 extra-v1
+$p = 'build/perf/overrides-extra-v1'
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -ReferenceRoot "$p/extra" -PbrPackRoot "$p/extra" -DdsExpected roughness
+./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -ReferenceRoot "$p/replaced" -PbrPackRoot "$p/extra" -DdsExpected fallback
+~~~
+
+两次街道庭院运行的 `hashes.csv` 所列六个 DLL 摘要一致。两份 `addons/test.vpk` 内的 `concrete_floor_02.vmt` 都是 Patch（CRC32 `b9956c4a`），包含同一份 `test_parent.vmt`（`1e6629e1`）。父材质仍使用 `left4dead2/pak01_dir.vpk` 的主贴图 `concrete_floor_02.vtf`（`46e86153`）。只有父材质的 `$albedo` 引用的 `test_albedo.vtf` 内容改变。下表目录均在 `build/perf/` 下。
+
+| 证据目录 | 额外 VTF 的 CRC32 | 有效依赖摘要 | 目标材质结果 |
+| --- | --- | --- | --- |
+| `pbr_world-vis_c83c29ffd7` | `164f4c4b` | `crc32:2f8c6122` | 三次命中 local，DX11 绘制记录含 BC5、独立粗糙度和 IBL |
+| `pbr_world-vis_be00a51e62` | `b1f343ff` | `crc32:46c6442a` | 三次 `source_mismatch`，未出现该表面的增强绑定或 PBR 绘制记录 |
+
+两次均挂载一包、跳过零包，各输出五图及 `PBR_WORLD_END`，退出码均为 0。每份场景脚本只执行一次 `mat_reloadmaterial concrete/concrete_floor_02`。三次依赖判定中，前两次在地面截图前，最后一次在手电图与重载图之间。复查回退时应逐条核对 `PBR_SOURCE`、`PBR_DIGEST` 和 `PBR_PACK`，单凭未绘制增强无法确定失配原因。这两次是独立进程，尚未验证同一进程中替换该 VTF 后跨图恢复，也未覆盖真实 Workshop 更新。
+
+**编码边界。** 两份样例的场景脚本、`addonlist.txt` 和增强清单均为无 BOM 的 ASCII 文本。[样例打包器](../tests/runtime/new-fixture-vpk.ps1)只接受 ASCII 材质路径。只读插件清单预检可去掉 UTF-8 BOM，并为带 BOM 的 UTF-16LE 走宽字符检查。原生 KeyValues 解析 UTF-16LE 时还要转成 UTF-8，令牌上限按字节计算。外部包仍经 Win32 窄字符路径打开，未验证不同系统代码页、非 ASCII 插件名或超长多字节键。中文安装目录的[入口及重启测试](runtime-paths.md#zip-装配与验收)不覆盖这些情况。
+
 ### Workshop 文件复用与重复拷贝
 
 4.1 的目标是订阅一次，增强版直接读取已安装的有效文件。无需把订阅 VPK 手动复制到 addons 根目录，也不把整个包镜像到增强版。首次建立索引只持久化元数据，PBR 成品只保存增强所需的差异。挂载复用已完成的文件，不另建下载队列。

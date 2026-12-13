@@ -47,7 +47,7 @@ DX11 光照、阴影、IBL、GTAO、SSGI、SSR
 
 ## 目录与写入边界
 
-**最终只启动一个 x64 客户端。** 关闭游戏，将一个 ZIP 解压到 Steam 的 Left 4 Dead 2 根目录，覆盖 left4dead2.exe，沿用原启动路径。无需安装器、配置路径、迁移存档或复制 Mod。此方案尚未实现，现阶段只使用[隔离开发构建](build.md#一键构建)。
+**最终只启动一个 x64 客户端。** 关闭游戏，将一个 ZIP 解压到 Steam 的 Left 4 Dead 2 根目录，覆盖 left4dead2.exe，沿用原启动路径。无需安装器、配置路径、迁移存档或复制 Mod。目前仅验证[隔离 ZIP 样板](runtime-paths.md#zip-装配与验收)，不得覆盖 Steam 安装。
 
 ### 压缩包里有什么
 

@@ -68,7 +68,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-installed-runt
 
 带 `-Persistence` 时，街道地图用[本地主机脚本](../tests/runtime/installed_ems.nut)读取已有 EMS 文本、恰好 16 KiB 的未终止文本并拒绝 16 KiB 加一字节的文件，再写入子目录并核对落盘内容。退出后重新解压同一 ZIP，比对游戏写出的配置和 EMS 摘要，第二个进程在[酒店](../tests/runtime/installed_restart.txt)只读打开该 EMS 并执行已有配置片段。两次使用不同日志，必须分别出现 `EMS_WRITE_PASS`、`EMS_RESTART_PASS` 和 `INSTALLED_CFG_PASS`。
 
-2026-12-13 的 `m6legacy1` 在两处旧 bin 四个真实 x86 游戏 DLL 及根目录 x86 DXGI 共存时跑完以上两次游戏，均返回 0。街道留下五张截图，酒店读回通过。另用 `m6zh1` 装配含中文路径的样板，回读 31 项，入口检查实测 126、126、0。启动检查脚本直接指定单个参数，避免 Windows PowerShell 5.1 的 `Start-Process` 给原始命令行追加空格。这些结果仅覆盖对应的离线样板，未验证完整中文目录实机、真实存档读写和订阅同步。
+2026-12-13 的 `m6legacy1` 在两处旧 bin 四个真实 x86 游戏 DLL 及根目录 x86 DXGI 共存时跑完以上两次游戏，均返回 0。街道留下五张截图，酒店读回通过。另用 `m6zh1` 装配含中文路径的样板，回读 31 项，入口检查实测 126、126、0。“游戏 Game Root”内的街道和酒店进程各观察到 30 个程序或系统模块，退出码均为 0，EMS 和配置读回通过。启动检查脚本直接指定单个参数，避免 Windows PowerShell 5.1 的 `Start-Process` 给原始命令行追加空格。这些结果仅覆盖对应的离线样板，未验证其他代码页、真实存档读写和订阅同步。
 
 从空暂存目录按[目标树](architecture.md#压缩包里有什么)装配，检查必需依赖、PE 架构、重复或越界路径和大小写冲突。回读 ZIP 与构建清单逐项对照。只允许根入口、两处 bin64 和随包增强文件。禁止打包旧 bin、外部制作工具、第三方材质、用户成品、配置、存档、脚本数据、插件列表、源包、缓存与日志。
 

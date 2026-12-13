@@ -6,6 +6,83 @@
 
 namespace ReadOnlyAddons
 {
+constexpr uint64_t MaxListBytes = 4 * 1024 * 1024;
+
+inline bool ValidListSize( uint64_t bytes )
+{
+	return bytes > 0 && bytes <= MaxListBytes;
+}
+
+// KeyValues reports parse errors but may still return a partially populated
+// root. Only hand a complete, flat addon list to the native value parser.
+template <class Char>
+inline bool HasCompleteList( std::basic_string_view<Char> text, size_t *entries = nullptr )
+{
+	if ( text.find( Char{} ) != text.npos ) return false;
+	auto equals = []( std::basic_string_view<Char> token, std::string_view lower ) {
+		if ( token.size() != lower.size() ) return false;
+		for ( size_t i = 0; i < token.size(); ++i )
+		{
+			auto c = token[i];
+			if ( c >= 'A' && c <= 'Z' ) c += 'a' - 'A';
+			if ( c != lower[i] ) return false;
+		}
+		return true;
+	};
+	bool opened = false, closed = false;
+	size_t tokens = 0;
+	while ( !text.empty() )
+	{
+		const Char ch = text.front();
+		text.remove_prefix( 1 );
+		if ( ch == ' ' || ch == '\r' || ch == '\n' || ch == '\t' ) continue;
+		if ( ch == '/' && !text.empty() && text.front() == '/' )
+		{
+			while ( !text.empty() && text.front() != '\n' ) text.remove_prefix( 1 );
+			continue;
+		}
+		if ( closed ) return false;
+		if ( ch == '{' )
+		{
+			if ( opened || tokens != 1 ) return false;
+			opened = true;
+			tokens = 0;
+			continue;
+		}
+		if ( ch == '}' )
+		{
+			if ( !opened || tokens % 2 ) return false;
+			closed = true;
+			continue;
+		}
+		std::basic_string_view<Char> token;
+		if ( ch == '"' )
+		{
+			const auto end = text.find( '"' );
+			if ( end == text.npos ) return false;
+			token = text.substr( 0, end );
+			text.remove_prefix( end + 1 );
+		}
+		else
+		{
+			const Char *start = text.data() - 1;
+			while ( !text.empty() && uint32_t( text.front() ) > ' ' && text.front() != '{' &&
+				text.front() != '}' && text.front() != '"' ) text.remove_prefix( 1 );
+			token = { start, size_t( text.data() - start ) };
+			if ( token.find( '[' ) != token.npos || token.find( ']' ) != token.npos ) return false;
+		}
+		// Match the native token limit. Never let an include, a conditional,
+		// or a malformed switch silently discard part of the previous list.
+		if ( token.empty() || token.size() >= 1024 || equals( token, "#include" ) || equals( token, "#base" ) )
+			return false;
+		if ( !opened && !equals( token, "addonlist" ) ) return false;
+		if ( opened && tokens % 2 && !equals( token, "0" ) && !equals( token, "1" ) ) return false;
+		++tokens;
+	}
+	if ( closed && entries ) *entries = tokens / 2;
+	return closed;
+}
+
 inline bool IsVpkName( std::string_view name )
 {
 	// Only immediate children of addons and addons/workshop are package sources.
