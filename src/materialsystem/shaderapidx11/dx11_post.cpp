@@ -1,4 +1,5 @@
 #include "dx11_post.h"
+#include "materialsystem/dx11_quality.h"
 #include "dx11_backend.h"
 #include "dx11_mesh.h"
 #include "dx11_texture.h"
@@ -28,6 +29,14 @@ namespace
 #include "PostBloomPS.inc"
 #include "PostBlurPS.inc"
 #include "PostCompositePS.inc"
+#include "PostSmaaEdgePSHIGH.inc"
+#include "PostSmaaEdgePSULTRA.inc"
+#include "PostSmaaWeightPSHIGH.inc"
+#include "PostSmaaWeightPSULTRA.inc"
+#include "PostSmaaBlendPSHIGH.inc"
+#include "thirdparty/smaa/AreaTex.h"
+#include "thirdparty/smaa/SearchTex.h"
+static_assert( sizeof( areaTexBytes ) == AREATEX_SIZE && sizeof( searchTexBytes ) == SEARCHTEX_SIZE );
 
 using Microsoft::WRL::ComPtr;
 using Clock = std::chrono::steady_clock;
@@ -46,12 +55,17 @@ struct MotionBlur
 
 struct PostState
 {
-    Surface scene, meter, exposure[2], bloom[2];
+    Surface scene, meter, exposure[2], bloom[2], smaaColor, smaaEdges, smaaWeights;
+    Surface encoded, area, search;
+    ComPtr<ID3D11SamplerState> point;
+    ComPtr<ID3D11Buffer> metrics;
+    bool reported = false;
     int width, height, quarterWidth, quarterHeight;
     int currentExposure = 0;
     Clock::time_point lastFrame{};
     ComPtr<ID3D11VertexShader> vs;
-    ComPtr<ID3D11PixelShader> copy, reduce, adapt, bright, blur, composite, luminance;
+    ComPtr<ID3D11PixelShader> copy, reduce, adapt, bright, blur, composite, luminance,
+        smaaEdge, smaaWeight, smaaBlend;
     PostParams params{};
     MotionBlur motion{};
     float scale = 1.f;
@@ -205,6 +219,82 @@ bool Composite( ID3D11RenderTargetView *output, float bloomScale, float exposure
     ID3D11ShaderResourceView *empty[7]{};
     Context()->PSSetShaderResources( 5, 7, empty );
     return true;
+}
+
+int SmaaMode()
+{
+    static const int mode = DX11Quality::SceneDebug() || CommandLine()->FindParm( "-dx11nopost" )
+                          ? 0 : DX11Quality::Smaa();
+    return mode;
+}
+
+bool Lookup( Surface &out, DXGI_FORMAT format, UINT width, UINT height, UINT pitch, const void *bytes )
+{
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = width;
+    desc.Height = height;
+    desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+    desc.Format = format;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    D3D11_SUBRESOURCE_DATA data{ bytes, pitch, 0 };
+    ComPtr<ID3D11Texture2D> texture;
+    return !Failed( Device()->CreateTexture2D( &desc, &data, &texture ), "SMAA lookup" ) &&
+           !Failed( Device()->CreateShaderResourceView( texture.Get(), nullptr, &out.view ), "SMAA lookup SRV" );
+}
+
+bool CreateSmaa( PostState &next, D3D11_SAMPLER_DESC sampler )
+{
+    auto *device = Device();
+    const int w = next.width, h = next.height;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = w;
+    desc.Height = h;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> texture;
+    D3D11_RENDER_TARGET_VIEW_DESC target{};
+    target.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    target.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+    view.Format = target.Format;
+    view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    view.Texture2D.MipLevels = 1;
+    auto &color = next.smaaColor;
+    if ( Failed( device->CreateTexture2D( &desc, nullptr, &texture ), "SMAA color" ) ||
+         Failed( device->CreateRenderTargetView( texture.Get(), &target, &color.target ), "SMAA RTV" ) ||
+         Failed( device->CreateShaderResourceView( texture.Get(), &view, &color.view ), "SMAA linear SRV" ) )
+        return false;
+    // Detect in display space, but use the sRGB view for linear neighborhood blending.
+    view.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    const float metrics[] = { 1.f / w, 1.f / h, float( w ), float( h ) };
+    D3D11_SUBRESOURCE_DATA initial{ metrics, 0, 0 };
+    D3D11_BUFFER_DESC buffer{};
+    buffer.Usage = D3D11_USAGE_IMMUTABLE;
+    buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    buffer.ByteWidth = sizeof( metrics );
+    return !Failed( device->CreateShaderResourceView( texture.Get(), &view, &next.encoded.view ), "SMAA encoded SRV" ) &&
+           !Failed( device->CreateSamplerState( &sampler, &next.point ), "SMAA point" ) &&
+           !Failed( device->CreateBuffer( &buffer, &initial, &next.metrics ), "SMAA metrics" ) &&
+           Allocate( next.smaaEdges, w, h, DXGI_FORMAT_R8G8_UNORM ) &&
+           Allocate( next.smaaWeights, w, h, DXGI_FORMAT_R8G8B8A8_UNORM ) &&
+           Lookup( next.area, DXGI_FORMAT_R8G8_UNORM, AREATEX_WIDTH, AREATEX_HEIGHT, AREATEX_PITCH, areaTexBytes ) &&
+           Lookup( next.search, DXGI_FORMAT_R8_UNORM, SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT, SEARCHTEX_PITCH, searchTexBytes );
+}
+
+void ResolveSmaa( ID3D11RenderTargetView *output )
+{
+    auto *ctx = Context();
+    const float clear[4]{};
+    ctx->ClearRenderTargetView( post.smaaEdges.target.Get(), clear ); // Luma detection discards non-edges.
+    ctx->PSSetConstantBuffers( 0, 1, post.metrics.GetAddressOf() );
+    ctx->PSSetSamplers( 1, 1, post.point.GetAddressOf() );
+    Pass( post.smaaEdge.Get(), post.smaaEdges.target.Get(), post.width, post.height, post.encoded );
+    Pass( post.smaaWeight.Get(), post.smaaWeights.target.Get(), post.width, post.height,
+          post.smaaEdges, &post.area, &post.search );
+    Pass( post.smaaBlend.Get(), output, post.width, post.height, post.smaaColor, &post.smaaWeights );
 }
 }
 
@@ -403,6 +493,7 @@ bool CreatePost( int width, int height )
     next.quarterWidth = ( width + 3 ) / 4;
     next.quarterHeight = ( height + 3 ) / 4;
     constexpr auto fp16 = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    const bool smaa = SmaaMode() > 0;
     if ( !Allocate( next.scene, width, height, fp16 ) ||
          !Allocate( next.meter, 64, 64, DXGI_FORMAT_R16_FLOAT, true ) )
         return false;
@@ -428,6 +519,16 @@ bool CreatePost( int width, int height )
          !pixel( next.blur, g_PostBlurPS, "PostBlurPS" ) ||
          !pixel( next.composite, g_PostCompositePS, "PostCompositePS" ) )
         return false;
+    if ( smaa )
+    {
+        const bool ultra = SmaaMode() == 2;
+        if ( !( ultra ? pixel( next.smaaEdge, g_PostSmaaEdgePSULTRA, "Ultra edges" )
+                      : pixel( next.smaaEdge, g_PostSmaaEdgePSHIGH, "High edges" ) ) ||
+             !( ultra ? pixel( next.smaaWeight, g_PostSmaaWeightPSULTRA, "Ultra weights" )
+                      : pixel( next.smaaWeight, g_PostSmaaWeightPSHIGH, "High weights" ) ) ||
+             !pixel( next.smaaBlend, g_PostSmaaBlendPSHIGH, "SMAA blend" ) )
+            return false;
+    }
 
     D3D11_SAMPLER_DESC sampler{};
     sampler.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
@@ -442,6 +543,7 @@ bool CreatePost( int width, int height )
     if ( Failed( device->CreateSamplerState( &sampler, &next.linear ), "sampler" ) ||
          Failed( device->CreateBuffer( &buffer, nullptr, &next.constants ), "constants" ) )
         return false;
+    if ( smaa && !CreateSmaa( next, sampler ) ) return false;
     post = std::move( next );
     return true;
 }
@@ -458,6 +560,11 @@ bool ResolvePost( ID3D11RenderTargetView *srgbOutput, bool effects, float bloomS
     if ( !srgbOutput || !SceneTarget() || !BindState( false, DepthMode::Disabled ) )
         return false;
     auto *context = Context();
+    ComPtr<ID3D11SamplerState> savedLinear, savedPoint;
+    ComPtr<ID3D11Buffer> savedConstants;
+    context->PSGetSamplers( 0, 1, &savedLinear );
+    context->PSGetSamplers( 1, 1, &savedPoint );
+    context->PSGetConstantBuffers( 0, 1, &savedConstants );
     UINT count = 1;
     D3D11_VIEWPORT viewport{};
     context->RSGetViewports( &count, &viewport );
@@ -468,9 +575,21 @@ bool ResolvePost( ID3D11RenderTargetView *srgbOutput, bool effects, float bloomS
     context->PSSetConstantBuffers( 0, 1, post.constants.GetAddressOf() );
     bool ok = true;
     if ( effects )
-        ok = Composite( srgbOutput, bloomScale, exposureScale );
+    {
+        const int mode = SmaaMode();
+        ok = Composite( mode > 0 ? post.smaaColor.target.Get() : srgbOutput, bloomScale, exposureScale );
+        if ( ok && mode > 0 ) ResolveSmaa( srgbOutput );
+        if ( ok && !post.reported )
+        {
+            Msg( "DX11_SMAA mode=%d size=%dx%d passes=%d\n", mode, post.width, post.height, mode ? 3 : 0 );
+            post.reported = true;
+        }
+    }
     else
         Pass( post.copy.Get(), srgbOutput, post.width, post.height, post.scene );
+    context->PSSetSamplers( 0, 1, savedLinear.GetAddressOf() );
+    context->PSSetSamplers( 1, 1, savedPoint.GetAddressOf() );
+    context->PSSetConstantBuffers( 0, 1, savedConstants.GetAddressOf() );
     post.params = {};
     post.motion = {};
     if ( count )

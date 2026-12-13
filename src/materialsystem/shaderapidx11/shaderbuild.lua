@@ -17,11 +17,14 @@ rule("dx11.sm5")
             generate(lut)
         end, {files = {path.join(target:scriptdir(), "brdf_lut.lua")},
               dependfile = target:dependfile(lut), changed = not os.isfile(lut)})
-        local function compile(source, entry, profile)
+        local function compile(source, entry, profile, preset)
             local input = path.join(target:scriptdir(), source)
-            local header = path.join(target:autogendir(), entry .. ".inc")
+            local symbol = entry .. (preset or "")
+            local header = path.join(target:autogendir(), symbol .. ".inc")
             local deps = {input, path.join(target:scriptdir(), "shaderbuild.lua"), fxc.program}
-            if source == "scene_composite.hlsl" or source == "gtao.hlsl" or source == "ssgi.hlsl" or source == "ssr.hlsl" then
+            if preset then
+                table.insert(deps, path.join(target:scriptdir(), "thirdparty/smaa/SMAA.hlsl"))
+            elseif source == "scene_composite.hlsl" or source == "gtao.hlsl" or source == "ssgi.hlsl" or source == "ssr.hlsl" then
                 for _, file in ipairs({"lighting_split.hlsli", "reprojection.hlsli", "scene_inputs.hlsli", "scene_debug.hlsli", "gtao_resolve.hlsli", "ssgi_resolve.hlsli"}) do
                     table.insert(deps, path.join(target:scriptdir(), file))
                 end
@@ -38,10 +41,13 @@ rule("dx11.sm5")
                 table.insert(deps, path.join(target:scriptdir(), "fog.hlsli"))
             end
             depend.on_changed(function ()
-                os.vrunv(fxc.program, {"/nologo", "/WX", "/O3", "/Ges", "/T", profile,
-                    "/E", entry, "/Vn", "g_" .. entry, "/Fh", header, input})
+                local args = {"/nologo", "/WX", "/O3", "/Ges", "/T", profile,
+                    "/E", entry, "/Vn", "g_" .. symbol, "/Fh", header}
+                if preset then table.insert(args, "/DSMAA_PRESET_" .. preset .. "=1") end
+                table.insert(args, input)
+                os.vrunv(fxc.program, args)
             end, {files = deps,
-                  values = {entry, profile}, dependfile = target:dependfile(header),
+                  values = {symbol, profile}, dependfile = target:dependfile(header),
                   changed = not os.isfile(header)})
         end
         compile("glow.hlsl", "GlowPS", "ps_5_0")
@@ -51,6 +57,11 @@ rule("dx11.sm5")
         for _, entry in ipairs({"PostCopyPS", "PostLuminancePS", "PostReducePS", "PostExposurePS", "PostBloomPS", "PostBlurPS", "PostCompositePS"}) do
             compile("post.hlsl", entry, "ps_5_0")
         end
+        for _, preset in ipairs({"HIGH", "ULTRA"}) do
+            compile("post_smaa.hlsl", "PostSmaaEdgePS", "ps_5_0", preset)
+            compile("post_smaa.hlsl", "PostSmaaWeightPS", "ps_5_0", preset)
+        end
+        compile("post_smaa.hlsl", "PostSmaaBlendPS", "ps_5_0", "HIGH")
         compile("unlit.hlsl", "EffectPS", "ps_5_0")
         compile("world.hlsl", "WorldVS", "vs_5_0")
         compile("world.hlsl", "WorldPS", "ps_5_0")
