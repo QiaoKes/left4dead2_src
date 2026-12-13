@@ -197,6 +197,30 @@ python scripts/measure-remix-shelf.py ee81d1e6fe a89f0e1e0e c223507898
 
 暗带与左邻平均灰度依次为 7.750 / 17.333、8.100 / 17.458、22.433 / 22.275。20 行中暗带更暗的行数为 20、20、9。撤 ORM 后着色器使用遮蔽 1、粗糙度 0.5 和金属度 0，不能区分这三项贡献。继续保留原版。
 
+#### 货架 ORM 分通道
+
+使用同一个已审核的 m2-xy ORM，逐级解码并重编全部 11 级。保留一份全通道重编码对照，其余三份各只替换一个输入通道。安装编码依赖后在未占用的 remix-shelf-orm-v1 路径运行。工具检查输入摘要、每级尺寸、输出以及另外三件道具的内容。
+
+~~~powershell
+$env:PYTHONPATH=(Resolve-Path build/tools/courtyard-codec).Path
+python scripts/remix-shelf-orm.py
+node scripts/remix-shelf-orm.cjs --build
+foreach ($v in 'recode','ao','roughness','metallic') {
+    ./scripts/check-visual.ps1 -Scene remix_batch -Quality 3 -DdsExpected props -PbrPackRoot "build/perf/remix-shelf-orm-v1/$v"
+}
+python scripts/measure-shelf-orm.py ee81d1e6fe a65b3f6824 8bf617a74a 08afe99298 86f2fd2730
+~~~
+
+| 输入 | 暗带 | 左邻 | 左邻减暗带 | 暗带较暗的行数 |
+| --- | ---: | ---: | ---: | ---: |
+| 原输入 | 7.750 | 17.333 | 9.583 | 20 |
+| 重编码 | 7.742 | 17.367 | 9.625 | 20 |
+| R 遮蔽 255 | 7.742 | 17.342 | 9.600 | 20 |
+| G 粗糙度 128 | 8.583 | 11.875 | 3.292 | 20 |
+| B 金属度 0 | 22.400 | 24.383 | 1.983 | 13 |
+
+[区域测量](../scripts/measure-shelf-orm.py)先比较重编码与原输入，后面三行各自对照重编码。粗糙度固定后主要是左邻变暗。金属度归零后暗带与左邻均变亮，暗带增幅更大。两个通道均影响亮度差。BC7 有损，三个目标通道的顶级解码范围分别为 247～255、126～132 和 0～2，其他通道也有轻微波动。原 R 已接近满值，此组不测试大范围遮蔽变化。保留原版货架，换角度确认探针反射变化后再评估局部材质。
+
 ## C1 四图组合包与覆盖
 
 [组合脚本](../scripts/c1-materials.cjs)从上述 m2-xy 的 22 项中保留 18 项，追加 stock 的 8 项和[庭院](courtyard-surface.md) channels-v1 的 bc4-half 一项。两个睡袋分别保留原版褶皱和缝线。金属架保留原版，待分开检查法线、ORM 和反射。立式烟灰缸保留原版，待消除偏青边缘。四项都移除全部增强通道。合计 16 个世界材质、11 个模型材质，去重后 45 张 DDS。

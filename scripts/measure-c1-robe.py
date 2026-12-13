@@ -15,7 +15,7 @@ MODES = {'stock': None, 'enhanced': ('0.355', '0.215'), 'scalar': ('0.355', '0.2
          'dielectric': ('0.355', '0.000'), 'cloth': ('0.720', '0.000')}
 
 
-def inspect(folder, mode):
+def inspect(folder, mode, integrated=False):
     def read(name):
         return (folder / name).read_text(encoding='utf-8-sig', errors='replace')
 
@@ -48,7 +48,7 @@ def inspect(folder, mode):
         if re.search(r'^PBR_(PACK|DDS) ', log, re.M):
             raise ValueError('Stock pack is not empty')
     else:
-        rough, metal = MODES[mode]
+        rough, metal = MODES['cloth'] if integrated else MODES[mode]
         if f'DX11_PBR draw=models/props_downtown/hanging_robe roughness={rough} metallic={metal} normal=0 orm=0 ibl=1 ' not in log:
             raise ValueError('Wrong robe material')
         if mode != 'enhanced' and (re.search('^PBR_DDS ', log, re.M) or
@@ -78,7 +78,7 @@ def inspect(folder, mode):
 
 
 def compare(folders):
-    if len(folders) != len(MODES):
+    if len(folders) not in (len(MODES), len(MODES)+1):
         raise ValueError('Expected stock, enhanced, scalar, dielectric and cloth folders')
     reports = {}
     for mode, folder in zip(MODES, folders):
@@ -87,6 +87,13 @@ def compare(folders):
             reference, cameras = hashes, poses
         elif hashes != reference or not np.allclose(poses, cameras, atol=.1, rtol=0):
             raise ValueError('Different build, scenario or camera')
+    if len(folders) > len(MODES):
+        folder = Path(folders[-1])
+        reports['integrated'], hashes, poses = inspect(folder, 'enhanced', integrated=True)
+        if hashes.pop('materials.kv').lower() != 'cbe684087a7e06aed22dcf51876733c605425785237e9c6a51380bc52cecdc30':
+            raise ValueError('Unexpected cloth preview')
+        if hashes != {k: v for k, v in reference.items() if k != 'materials.kv'} or not np.allclose(poses, cameras, atol=.1, rtol=0):
+            raise ValueError('Different integrated build, scenario or camera')
     return reports
 
 
