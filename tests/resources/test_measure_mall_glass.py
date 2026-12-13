@@ -34,7 +34,9 @@ class GlassTests(unittest.TestCase):
         for old, new in [('= "0"', '= "1"'), ('541 -4683', '543 -4683'),
                          ('left4dead2/pak01', 'addons/pak01'), ('stage=translucent_end', 'stage=other'),
                          ('front_on.jpg', 'front_off.jpg'), ('GLASS_angle_return', 'GLASS_angle_off'),
-                         ('mode=2', 'mode=1'), ('mainRT=1', 'mainRT=0')]:
+                         ('mode=2', 'mode=1'), ('mainRT=1', 'mainRT=0'),
+                         ('size=256x256 levels=4 format=15', 'size=128x128 levels=3 format=15'),
+                         ('hotel_glass001_855_-5088_580', 'hotel_glass001_bad')]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 M['inspect'](log().replace(old, new), RUN)
 

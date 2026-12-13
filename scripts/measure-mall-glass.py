@@ -16,6 +16,7 @@ VIEWS = {
 }
 STATES = {'on': 1, 'off': 0, 'return': 1}
 ORDER = ('opaque_decals_done', 'translucent_begin', 'translucent_end')
+GLASS_ALLOCATION = 'size=256x256 levels=4 format=15'
 
 
 def inspect(log, run):
@@ -32,8 +33,8 @@ def inspect(log, run):
     if not winners or any(not path.lower().replace('\\', '/').endswith('/left4dead2/pak01_dir.vpk') for path in winners):
         raise ValueError('Expected original hotel_glass001 VMT')
     allocations = sorted(set(re.findall(r'^DX11_TEXTURE name=glass/hotel_glass001 (.+)$', log, re.M)))
-    if not allocations:
-        raise ValueError('Missing hotel glass texture allocation')
+    if allocations != [GLASS_ALLOCATION]:
+        raise ValueError('Expected exactly one 256x256 four-mip hotel glass allocation')
     frames = {}
     for frame, seq, stage in re.findall(r'^DX11_ORDER frame=(\d+) seq=(\d+) mainRT=1 view=main stage=(\S+)', log, re.M):
         if stage in ORDER:
@@ -60,6 +61,9 @@ def inspect(log, run):
             raise ValueError('Mismatched screenshot: ' + name)
         # mat_crosshair traces BSP lightmapped surfaces, not model visibility.
         hit = re.findall(r'^hit material "([^"]+)"', section, re.M)
+        expected_patch = 'maps/c1m3_mall/glass/hotel_glass001_' + VIEWS[view][1]
+        if hit != [expected_patch]:
+            raise ValueError('Unexpected or missing crosshair material: ' + name)
         hits[name] = hit
     return dict(allocations=allocations, orderedFrames=ordered, crosshair=hits)
 
@@ -94,8 +98,15 @@ def measure(run):
                 if image.size != (1280, 720):
                     raise ValueError('Unexpected resolution')
                 images.append(np.asarray(image.convert('RGB'), dtype=np.float32))
+        if max(float(image.mean()) for image in images) < 1 or max(float(image.std()) for image in images) < 1:
+            raise ValueError('Empty mall glass frame: ' + name)
+        pane, door = region(images, 640), region(images, door_x)
+        if min(pane['onOffMAE'], pane['offReturnMAE']) < 1 or pane['returnDriftMAE'] > 2:
+            raise ValueError('Glass pane did not change and recover: ' + name)
+        if door['returnDriftMAE'] > 2:
+            raise ValueError('Opaque control drifted: ' + name)
         views[name] = dict(expectedPatch='maps/c1m3_mall/glass/hotel_glass001_'+probe,
-                           pane=region(images, 640), door=region(images, door_x))
+                           pane=pane, door=door)
     return dict(run=run, **evidence, views=views)
 
 
