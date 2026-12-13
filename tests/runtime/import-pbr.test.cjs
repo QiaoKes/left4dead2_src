@@ -80,6 +80,8 @@ test('original albedo is explicit and exclusive, with a real enhancement and no 
     assert.equal(fixture(t,{id:'mat_AB'},noBase).imported.length,0);
 });
 test('unsupported USD semantics or color metadata reject the entire candidate', t => {
+    const remix = fixture(t,{id:'mat_AB'},shader.replace('n.dds','asset_normal_dx_OTH_Normal.n.rtex.dds'));
+    assert.match(remix.skipped[0].reason,/offline conversion/);
     for (const line of ['asset inputs:height_texture = @./h.dds@', 'float inputs:metallic_constant = 1',
         'float inputs:metallic_constant.connect = </other>','float inputs:reflection_roughness_constant = -1']) {
         const result = fixture(t, { id: 'mat_AB' }, shader.replace('asset inputs:diffuse', line + '\nasset inputs:diffuse'));

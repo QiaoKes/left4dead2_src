@@ -6,6 +6,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 const {build, overrides} = require('./import-pbr.cjs');
+const {convertNormals} = require('./remix-batch.cjs');
 const {material, indexVpk, mapInputs} = require('./world-pbr.cjs');
 const revision = '723bfb0f129a76c2a916444cf6e56dc3e082d288';
 const id = 'mat_717B3F9174312EB4';
@@ -38,8 +39,8 @@ function mapping(audit, map, entries) {
     return {revision, layer, materials:[{id, material:target, dependencies}]};
 }
 
-function prepare(run) {
-    assert(/^[a-z0-9][a-z0-9-]{0,40}$/.test(run || ''), 'Usage: node scripts/remix-floor.cjs run-name');
+function prepare(run,python) {
+    assert(/^[a-z0-9][a-z0-9-]{0,35}$/.test(run || '') && python, 'Usage: node scripts/remix-floor.cjs run-name python');
     assert.equal(fs.realpathSync(perf), perf);
     const audit = JSON.parse(fs.readFileSync(path.join(perf, 'remix-all-audit.json')));
     const map = mapInputs(path.join(game, 'left4dead2/maps/c1m2_streets.bsp'));
@@ -63,13 +64,22 @@ function prepare(run) {
     }
     const entry = overrides(copy(layer).toString('utf8')).get(id);
     assert.deepEqual(entry.issues, []);
+    assert.deepEqual(Object.keys(entry.fields).sort(),['albedo','fallback','normal','roughness']);
+    assert.equal(entry.fields.fallback,1);
     for (const channel of ['albedo','normal','roughness']) copy(entry.fields[channel].replace(/^\.\//, ''));
+    const normal = entry.fields.normal.replace(/^\.\//,'');
+    const decoded = convertNormals(input,run,python,[{hash:id.slice(4),fields:{normal}}],true).get(normal);
+    const [{material,dependencies}] = config.materials;
+    const {albedo,roughness} = entry.fields;
+    config.materials = [{material,dependencies,fields:{albedo,normal:decoded.file,roughness}}];
+    delete config.layer;
     fs.writeFileSync(path.join(input,'mapping.json'), JSON.stringify(config,null,2));
     const valid = path.join(root, 'valid'), retry = path.join(root, 'retry');
     fs.mkdirSync(valid);
     const local = path.join(valid, 'local');
     const report = build(input, config, local);
     assert.equal(report.imported.length, 1);
+    assert.equal(report.imported[0].maps.normal.sha256,decoded.sha256);
     const {values} = report.imported[0];
     assert.equal(values.source_digest, 'crc32:27e2df72');
     fs.mkdirSync(retry);
@@ -78,5 +88,5 @@ function prepare(run) {
     fs.truncateSync(path.join(retry, 'local', values.roughness), 148);
     console.log(root);
 }
-if (require.main === module) prepare(process.argv[2]);
+if (require.main === module) prepare(process.argv[2],process.argv[3]);
 module.exports = {mapping};

@@ -117,9 +117,63 @@ function deferred(layers, inputs, match) {
     return 'needs_review';
 }
 
+// A shared DDS may be used by several packs, or by a deferred shader as
+// well. Preserve the outcome for each authored reference, including ORM
+// channel routing, instead of inferring coverage from the file name.
+function traceReference(ref, rows, tasks) {
+    const {layer,line,prim,hash,field,target} = ref;
+    const origin = {layer,line,prim,hash,field};
+    if (!hash) return {...origin,reason:'named_node'};
+    const row = rows.find(r=>r.hash===hash);
+    assert(row && row.authored.some(a=>a.layer===layer && a.line===line && a.prim===prim && a.field===field),
+        'Unknown DDS assignment: '+layer+':'+line);
+    if (row.status==='deferred') {
+        assert(row.reason && row.reason!=='needs_review','Unclassified material: '+hash);
+        return {...origin,reason:row.reason};
+    }
+    const pack = row.status==='stock_overlay' ? 'stock/local' : 'local';
+    const task = tasks.find(t=>t.hash===hash);
+    const key = {diffuse_texture:'albedo',normalmap_texture:'normal',
+        reflectionroughness_texture:'roughness',metallic_texture:'metal'}[field];
+    const orm = task && (key==='metal' || key==='roughness');
+    assert(key && target===(orm ? task[key] : row.fields[key]),'Wrong source channel: '+target);
+    const channel = orm ? 'orm' : key;
+    assert(row.values[channel]?.endsWith('.dds'),'Missing output: '+target);
+    return {...origin,pack,material:row.material,channel,component:orm ? (key==='metal'?'B':'G') : undefined,
+        output:row.values[channel]};
+}
+
+function convertNormals(source,run,python,rows,floor=false) {
+    const unique = new Map();
+    for (const {hash,fields:{normal}} of rows) {
+        if (!normal || unique.has(normal)) continue;
+        assert(normal.endsWith('_normal_dx_OTH_Normal.n.rtex.dds'),'Unreviewed normal encoding: '+normal);
+        unique.set(normal,{hash,normal});
+    }
+    const tasks = [...unique.values()];
+    assert(tasks.length);
+    write(path.join(source,'normal.json'),tasks);
+    execFileSync(python,[path.join(__dirname,'remix-normal.py'),run,...(floor?['floor']:[])],{stdio:'inherit'});
+    const report = JSON.parse(fs.readFileSync(path.join(source,'normal-report.json')));
+    assert.equal(report.length,tasks.length);
+    const result = new Map();
+    for (const [i,{sha256,inputSha256,rmseDegreesByMip,...task}] of report.entries()) {
+        assert.deepEqual(task,tasks[i]);
+        const file = task.hash+'-normal.dds';
+        const input = layout(fs.readFileSync(path.join(source,task.normal)),'normal');
+        const output = layout(fs.readFileSync(path.join(source,file)),'normal');
+        assert.equal(input.sha256,inputSha256);
+        assert.deepEqual(output,{...input,sha256});
+        assert.equal(rmseDegreesByMip.length,input.levels);
+        assert(rmseDegreesByMip.every(n=>Number.isFinite(n) && n>=0 && n<=5));
+        result.set(task.normal,{file,sha256});
+    }
+    return result;
+}
+
 function prepare(run, python) {
     const reviews = [...approved,...stock];
-    assert(/^[a-z0-9][a-z0-9-]{0,35}$/.test(run||''), 'Usage: node scripts/remix-batch.cjs run-name [python]');
+    assert(/^[a-z0-9][a-z0-9-]{0,35}$/.test(run||'') && python, 'Usage: node scripts/remix-batch.cjs run-name python');
     assert.equal(fs.realpathSync(perf),perf);
     const audit = JSON.parse(fs.readFileSync(path.join(perf,'remix-all-audit.json')));
     assert.equal(audit.revision, revision);
@@ -175,7 +229,7 @@ function prepare(run, python) {
                 entry=overrides('#usda 1.0\nover "RootNode"\n{\nover "Looks"\n{\nover "'+id+'"\n'+
                     block[1].slice(0,end)+'\n}\n}\n}').get(id);
             }
-            return {...row,reason:'needs_original_albedo',originalAlbedo:true,material:review.material,
+            return {...row,status:'stock_queued',originalAlbedo:true,material:review.material,
                 dependencies:dependencies(review,match,entries),fields:stockChannels(hash,entry)};
         }
         const global = layers.filter(l=>hq.includes(l));
@@ -183,17 +237,19 @@ function prepare(run, python) {
         const entry = parsed.get(global[0]).get('mat_'+hash);
         const data = channels(hash,entry,authored);
         Object.assign(row,data,{material:review.material,dependencies:dependencies(review,match,entries)});
-        if (data.metal && !python) return {...row,reason:'needs_orm_codec'};
         return {...row,status:'queued'};
     }).sort((a,b)=>a.hash.localeCompare(b.hash));
     const queued = rows.filter(r=>r.status==='queued');
     const assets = new Map();
-    for (const row of queued) {
+    const active = rows.filter(r=>r.status==='queued' || r.status==='stock_queued');
+    for (const row of active) {
         for (const name of [...Object.values(row.fields),row.metal].filter(x=>typeof x==='string')) {
             assert(audit.uses[name]?.some(ref=>ref.hash===row.hash), 'Not a direct input: '+name);
             if (!assets.has(name)) assets.set(name,sha(copy(name)));
         }
     }
+    const normals = convertNormals(source,run,python,active);
+    const mapped = fields=>fields.normal ? {...fields,normal:normals.get(fields.normal).file} : fields;
     const tasks = queued.filter(r=>r.metal).map(r=>({hash:r.hash,roughness:r.fields.roughness,metal:r.metal}));
     const converted = new Map();
     if (tasks.length) {
@@ -212,7 +268,7 @@ function prepare(run, python) {
             delete row.fields.roughness;
         }
     }
-    const mapping = {revision,materials:queued.map(({material,dependencies,fields})=>({material,dependencies,fields}))};
+    const mapping = {revision,materials:queued.map(({material,dependencies,fields})=>({material,dependencies,fields:mapped(fields)}))};
     write(path.join(source,'mapping.json'),mapping);
     const staging = path.join(root,'staging');
     const report = build(source,mapping,staging);
@@ -223,13 +279,14 @@ function prepare(run, python) {
         for (const [key,info] of Object.entries(item.maps)) {
             const bytes = fs.readFileSync(path.join(staging,item.values[key]));
             assert.equal(layout(bytes,key).sha256,info.sha256);
-            assert.equal(info.sha256,key==='orm' ?
-                converted.get(row.hash) : assets.get(info.file));
+            assert.equal(info.sha256,key==='orm' ? converted.get(row.hash) :
+                key==='normal' ? normals.get(row.fields.normal).sha256 : assets.get(info.file));
         }
         row.values = item.values;
         row.status = 'imported';
     }
-    // A separate research manifest is never consumed as a runtime pack.
+    // Keep original VTF reuse separately mountable for A/B testing. The
+    // absence of a diffuse DDS never opts a material into this mode.
     const candidates = rows.filter(row=>row.originalAlbedo).map(row=>{
         const vtf = entries.get(row.stock).data;
         assert.equal(vtf.toString('ascii',0,4),'VTF\0');
@@ -241,31 +298,63 @@ function prepare(run, python) {
             if (typeof value!=='string') return [key,value];
             assert(audit.uses[value]?.some(ref=>ref.hash===row.hash));
             assert(assets.has(value), 'Unvalidated stock overlay: '+value);
-            return [key,{file:value,sha256:assets.get(value)}];
+            return [key,key==='normal' ? normals.get(value) : {file:value,sha256:assets.get(value)}];
         }));
         return {hash:row.hash,material:row.material,baseTexture:row.stock,dependencies:row.dependencies,
             source_digest:sourceDigest(row.material,row.dependencies),width:vtf.readUInt16LE(16),
             height:vtf.readUInt16LE(18),mips:vtf[56],fields:expected};
     });
     write(path.join(root,'stock-candidates.json'),{revision,candidates});
+    const stockRoot = path.join(root,'stock');
+    fs.mkdirSync(stockRoot);
+    const stockMap = {revision,materials:rows.filter(r=>r.originalAlbedo).map(({material,dependencies,fields})=>
+        ({material,dependencies,fields:{original_albedo:1,...mapped(fields)}}))};
+    write(path.join(source,'stock-mapping.json'),stockMap);
+    const stockStaging = path.join(stockRoot,'staging');
+    const overlays = build(source,stockMap,stockStaging);
+    assert.deepEqual(overlays.skipped,[]);
+    assert.equal(overlays.imported.length,stock.length);
+    for (const item of overlays.imported) {
+        const row = rows.find(r=>r.material===item.material);
+        const candidate = candidates.find(r=>r.hash===row.hash);
+        assert.equal(item.values.source_digest,candidate.source_digest);
+        assert.equal(item.values.original_albedo,1);
+        assert(!Object.hasOwn(item.values,'albedo'));
+        for (const [channel,info] of Object.entries(item.maps)) {
+            const bytes = fs.readFileSync(path.join(stockStaging,item.values[channel]));
+            assert.equal(layout(bytes,channel).sha256,candidate.fields[channel].sha256);
+        }
+        row.status = 'stock_overlay';
+        row.values = item.values;
+    }
     const dds = Object.keys(audit.dds).map(file=>{
         const refs = audit.uses[file];
         const users = [...new Set(refs.map(r=>r.hash).filter(Boolean))];
-        const reasons = [...new Set(users.map(hash=>rows.find(r=>r.hash===hash).reason).filter(Boolean))];
-        if (refs.some(r=>!r.hash)) reasons.push('named_node');
-        const status = !assets.has(file) ? 'deferred' : refs.some(r=>tasks.some(t=>
+        const references = refs.map(ref=>{
+            assert.equal(ref.target,file);
+            return traceReference(ref,rows,tasks);
+        });
+        const reasons = [...new Set(references.map(r=>r.reason).filter(Boolean))];
+        assert.equal(references.some(r=>r.output),assets.has(file),'Unaccounted DDS: '+file);
+        const status = !assets.has(file) ? 'deferred' : normals.has(file) ? 'normal_input' : refs.some(r=>tasks.some(t=>
             t.hash===r.hash && [t.metal,t.roughness].includes(file))) ? 'orm_input' : 'copied';
-        return {file,blob:audit.blobs[file],status,users,reasons,sha256:assets.get(file)};
+        return {file,blob:audit.blobs[file],status,users,reasons,references,sha256:assets.get(file)};
     });
     const localInputs=inputs.filter(r=>!r.hash);
     assert.equal(rows.reduce((n,r)=>n+r.authored.length,localInputs.length),inputs.length);
     assert(dds.every(r=>r.status!=='deferred' || r.reasons.length));
+    assert(rows.every(r=>r.status==='deferred' ? r.reason && r.reason!=='needs_review' :
+        ['imported','stock_overlay'].includes(r.status)));
+    const refs = dds.flatMap(r=>r.references);
+    assert.equal(refs.length,136);
+    assert.equal(new Set(refs.map(r=>r.layer+':'+r.line)).size,refs.length);
     assert.equal(candidates.length,stock.length);
     write(path.join(root,'inventory.json'),{revision,rows,dds,localInputs});
+    fs.renameSync(stockStaging,path.join(stockRoot,'local'));
     fs.renameSync(staging,path.join(root,'local'));
     const count = list=>Object.fromEntries(Object.entries(Object.groupBy(list,r=>r.status)).map(([k,v])=>[k,v.length]));
     console.log(root, count(rows), count(dds));
     return {rows,dds};
 }
 if (require.main===module) prepare(process.argv[2],process.argv[3]);
-module.exports = {dependencies,parseLooks,channels,stockChannels,deferred,prepare};
+module.exports = {dependencies,parseLooks,channels,stockChannels,deferred,traceReference,convertNormals,prepare};

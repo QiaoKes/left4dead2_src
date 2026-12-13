@@ -44,7 +44,7 @@ v1 覆盖使用普通二维贴图、默认 UV0 的不透明 `VertexLitGeneric` �
 | `$pbrroughness` | 未指定 ORM 或粗糙度图时的粗糙度常量，范围 [0,1]，默认 0.5 |
 | `$pbrmetallic` | 未指定 ORM 时的金属度常量，范围 [0,1]，默认 0 |
 
-**静态世界探针。** 只有 `$pbrprobe` 和 `$envmap` 都未定义时，DX11 主目标的单层 PBR 才尝试从当前 BSP 取样。仅限静态顶点和单位模型变换，投影光附加绘制、动态几何和离屏反射跳过。按索引扇形分面，使用面顶点平均位置向观察侧偏移 1 个单位，选取 PVS 中最近、与取样点之间没有不透明世界碰撞遮挡的有效立方图。跳过默认替代图。相邻面只有探针相同时才合并提交。查询结果随地图卸载清空，不借用上一个道具的局部探针。
+**静态世界探针。** 未定义 `$pbrprobe` 且 `$envmap` 缺省或为动态占位符 `env_cubemap` 时，DX11 主目标的单层 PBR 尝试从当前 BSP 取样。仅限静态顶点和单位模型变换，投影光附加绘制、动态几何和离屏反射跳过。按索引扇形分面，使用面顶点平均位置向观察侧偏移 1 个单位，选取 PVS 中最近、与取样点之间没有不透明世界碰撞遮挡的有效立方图。跳过默认替代图。相邻面只有探针相同时才合并提交。查询结果随地图卸载清空，不借用上一个道具的局部探针。没有样本的地图由加载器单独持有默认立方图，卸载时解除绑定并释放引用。
 
 用 `-dx11tracetexture concrete/concrete_floor_10` 检查每张地图前 96 个不同面中心的 `DX11_PROBE` 位置和来源，`cached` 表示是否命中查询缓存。`source=none` 表示该点没有合格探针。显式指定探针的 `concrete/concrete_floor_02` 不走自动查询。面中心判断不包含动态门和道具遮挡，也没有跨面插值，仍需同机位检查穿墙反光、相邻面接缝、换图和 `-dx11ibl 0` 对照。
 
@@ -144,11 +144,19 @@ ORM 存在时使用三个贴图通道，忽略两个标量。省略 ORM 时环�
 }
 ~~~
 
-仅解析 [723bfb0 的世界图层](https://github.com/xoxor4d/l4d2-rtx-base-mod/blob/723bfb0f129a76c2a916444cf6e56dc3e082d288/mods/l4d2rtx/hq_world.usda)所用的逐行 `RootNode/Looks/mat_*/Shader` 覆盖语法。读取 `diffuse_texture`、`normalmap_texture`、`reflectionroughness_texture`、`reflection_roughness_constant` 和 `metallic_constant`。有粗糙度图时保留常量记录，仅绑定贴图。高度、位移、贴图金属度、连接和未知语义会使对应候选跳过。图层组合、二进制 USD 和任意着色器图不在范围内。导入前人工确认法线方向和贴图语义，工具不翻转、不转码。该图层共 18 项，以上映射已离线复用刷纹混凝土的 BC7、BC5、BC4 三张 2048²、12 级 mip 贴图，该次导入只指定这一项，另 17 项未写入成品。原版哈希确认刷纹混凝土对应 concrete_floor_10，庭院目标为 concrete_floor_02。
+仅解析 [723bfb0 的世界图层](https://github.com/xoxor4d/l4d2-rtx-base-mod/blob/723bfb0f129a76c2a916444cf6e56dc3e082d288/mods/l4d2rtx/hq_world.usda)所用的逐行 `RootNode/Looks/mat_*/Shader` 覆盖语法。读取 `diffuse_texture`、`normalmap_texture`、`reflectionroughness_texture`、`reflection_roughness_constant` 和 `metallic_constant`。有粗糙度图时保留常量记录，仅绑定贴图。高度、位移、贴图金属度、连接和未知语义会使对应候选跳过。图层组合、二进制 USD 和任意着色器图不在范围内。以上映射用来说明来源和字段。通用导入器拒绝直接发布 `.n.rtex.dds` 法线，刷纹混凝土成品请通过[专用批处理](remix-alignment.md#原生-dds-批量候选包)生成。原版哈希确认刷纹混凝土对应 concrete_floor_10，庭院目标为 concrete_floor_02。
 
 使用 `"audit": true` 和 `"materials": []` 可逐张检查未映射条目的受支持 DDS，仅写清单和报告。对上述世界图层的 49 次受支持贴图引用逐级核验，按 SHA-256 去重有 35 张，18 个条目中 12 个具有主色且无本工具报告的语义或格式错误。仍须单独核对 Source 材质映射、方向和视觉效果。
 
 [庭院打包器](../scripts/courtyard-pack.cjs)复用手工入口。先由 [DDS 编码脚本](../scripts/courtyard-dds.py)提供 `build/perf/courtyard-dds/sample-v1/`，再运行 `node scripts/courtyard-pack.cjs sample-v1 compare-v1`。校验五张成品摘要后生成 `build/perf/courtyard-packs/compare-v1/{orm,bc4,bc4-half}/local/`，分别将其上一级目录的绝对路径传给 `-pbrpackroot`。三包共用主色、法线、Detail 和探针。`bc4-half` 仅把 Detail 系数从 0.72 减到 0.36，供近景过锐复核。BC4 包沿用缺省遮蔽 1，ORM 包另有 R 通道遮蔽，不能将画面差异全部归因于粗糙度压缩。
+
+### Remix 半球八面体法线
+
+[刷纹混凝土的 USDA 声明](https://github.com/xoxor4d/l4d2-rtx-base-mod/blob/723bfb0f129a76c2a916444cf6e56dc3e082d288/mods/l4d2rtx/hq_world.usda#L269-L315)指向 `concrete_rough_brushed_normal_dx_OTH_Normal.n.rtex.dds`。BC5 只确定压缩方式。NVIDIA dxvk-remix 提交 `0a932598` 的[不透明材质采样](https://github.com/NVIDIAGameWorks/dxvk-remix/blob/0a93259830fefeae3985f393ce10731fba05c0eb/src/dxvk/shaders/rtx/concept/surface_material/opaque_surface_material_interaction.slangh)调用[半球八面体解码](https://github.com/NVIDIAGameWorks/dxvk-remix/blob/0a93259830fefeae3985f393ce10731fba05c0eb/src/dxvk/shaders/rtx/utility/packing.slangh)。仅对照数学约定，不引入其运行时、着色器或平台依赖。
+
+[离线转换](../scripts/remix-normal.py)只处理已审查批次中以 `_normal_dx_OTH_Normal.n.rtex.dds` 结尾的二维 BC5_UNORM。对每级 mip 的线性 R、G 取 `x = R + G − 1`、`y = R − G`、`z = max(0, 1 − |x| − |y|)`，单位强度归一化后把 XY 映射回 [0,1] 并编码成 BC5。不额外翻转 Y。半球格式不表示负 Z，普通 RGB 法线仍可表示负 Z。采样 XY 因量化超出单位圆时，着色器先将 Z 限到零，再归一化。原版 VTF、庭院自制 XY、未确认编码和其他着色器均不经过这条转换。
+
+使用 Pillow、NumPy 和 ispc_texcomp 运行 `python tests/resources/test_remix_normal.py`。[测试](../tests/resources/test_remix_normal.py)以整数公式独立核对 65,536 组 RG 字节、正负轴、掠射边界、非方形贴图和独立尾级。每级回读与解码后的方向比较，角度均方根超过 5° 即停止发布。对 `concrete_floor_10` 的 2048² 顶级，直接按 XY 解码的角度均方根为 12.91°，转换后为 0.87°，12 级最大 0.89108°。这些数据验证纹理方向的保存精度，仍须实机检验侧光、探针和跨面接缝。
 
 ## 2.6 最小验收
 

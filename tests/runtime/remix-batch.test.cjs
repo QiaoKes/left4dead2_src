@@ -51,9 +51,10 @@ test('Keep effects, animated water, shared materials and mesh overrides out of t
     assert.equal(deferred(['comp_effects.usda'],[],match),'effect_alpha');
     assert.equal(deferred([],[{prim:'RootNode/meshes/foo'}],match),'mesh_local');
     assert.equal(deferred([],[],{baseReferences:['a','b']}),'shared_base');
-    for(const run of ['../test','X:/test','']) assert.throws(()=>prepare(run),/Usage/);
+    for(const run of ['../test','X:/test','']) assert.throws(()=>prepare(run,'python'),/Usage/);
+    assert.throws(()=>prepare('missing-codec'),/Usage/);
 });
-test('Stock albedo research is isolated from all runtime targets and rejects added inputs',()=>{
+test('Stock albedo overlays are disjoint from replacement targets and reject added inputs',()=>{
     const {stockChannels} = require('../../scripts/remix-batch.cjs');
     const candidates = require('../../scripts/remix-stock.json');
     assert.equal(candidates.length,8);
@@ -68,4 +69,21 @@ test('Stock albedo research is isolated from all runtime targets and rejects add
     assert.deepEqual(stockChannels(carpet,{fields,issues:[]}),{normal:'assets/n.dds',roughness:'assets/r.dds'});
     assert.throws(()=>stockChannels(carpet,entry));
     assert.throws(()=>stockChannels(carpet,{fields,issues:['unsupported metadata']}));
+});
+test('Each shared DDS reference records its own pack, deferred reason or ORM component',()=>{
+    const {traceReference} = require('../../scripts/remix-batch.cjs');
+    const ref={hash,layer:'hq_world.usda',line:42,prim:'Looks/X',field:'reflectionroughness_texture',target:'r.dds'};
+    const row={hash,material,authored:[ref],status:'stock_overlay',fields:{roughness:'r.dds'},values:{roughness:'mapped.dds'}};
+    const overlay=traceReference(ref,[row],[]);
+    assert.equal(overlay.pack,'stock/local');
+    assert.equal(overlay.output,'mapped.dds');
+    assert.equal(traceReference(ref,[{...row,status:'deferred',reason:'glass'}],[]).reason,'glass');
+    assert.equal(traceReference({...ref,hash:''},[],[]).reason,'named_node');
+    const tasks=[{hash,metal:'m.dds',roughness:'r.dds'}];
+    const packed={...row,status:'imported',fields:{},values:{orm:'orm.dds'}};
+    assert.equal(traceReference(ref,[packed],tasks).component,'G');
+    const metal={...ref,field:'metallic_texture',target:'m.dds'};
+    assert.equal(traceReference(metal,[{...packed,authored:[metal]}],tasks).component,'B');
+    for (const change of [{line:41},{target:'m.dds'},{hash:'unknown'},{prim:'Other'}])
+        assert.throws(()=>traceReference({...ref,...change},[packed],tasks));
 });
