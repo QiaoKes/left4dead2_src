@@ -9,6 +9,7 @@
 #define MATSYS_INTERNAL
 
 #include "cmaterialsystem.h"
+#include "pbr_pack.h"
 
 #include "colorspace.h"
 #include "materialsystem/materialsystem_config.h"
@@ -1036,6 +1037,7 @@ CreateInterfaceFn CMaterialSystem::Init( char const* pShaderAPIDLL,
 
 void CMaterialSystem::Shutdown( )
 {
+	PbrPack::Reset();
 	DestroyMatQueueThreadPool();
 
 	m_HardwareRenderContext.Shutdown();
@@ -2758,6 +2760,7 @@ void CMaterialSystem::RecomputeAllStateSnapshots()
 void CMaterialSystem::UncacheAllMaterials()
 {
 	MaterialLock_t hLock = Lock();
+	PbrPack::Reset();
 	Flush( true );
 
 	for ( MaterialHandle_t i = FirstMaterial(); i != InvalidMaterial(); i = NextMaterial( i ) )
@@ -2893,6 +2896,7 @@ void CMaterialSystem::ReloadTextures( void )
 void CMaterialSystem::ReloadMaterials( const char *pSubString )
 {
 	ForceSingleThreaded();
+	PbrPack::Reset();
 	bool bVertexFormatChanged = false;
 	if( pSubString == NULL )
 	{
@@ -3947,6 +3951,7 @@ void CMaterialSystem::ReloadFilesInList( IFileList *pFilesToReload )
 {
 	if ( !IsPC() )
 		return;
+	PbrPack::Reset();
 
 	// We have to flush the materials in 2 steps because they have recursive dependencies. The problem case
 	// is if you have two materials, A and B, that depend on C. You tell A to reload and it also reloads C. Then

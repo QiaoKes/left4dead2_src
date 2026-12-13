@@ -62,6 +62,7 @@
 #include "tier0/vprof.h"
 
 // NOTE: This must be the last file included!!!
+#include "pbr_dds.h"
 #include "tier0/memdbgon.h"
 
 // this allows the command line to force the "all mips" flag to on for all textures
@@ -231,6 +232,7 @@ class CTexture : public ITextureInternal
 public:
 	CTexture();
 	virtual ~CTexture();
+	bool InitDds( const char *name, CUtlBuffer &bytes, PbrDds::Channel channel, const PbrDds::Layout &layout );
 
 	virtual const char *GetName( void ) const;
 	const char *GetTextureGroupName( void ) const;
@@ -478,6 +480,9 @@ protected:
 #endif
 
 	ITextureRegenerator *m_pTextureRegenerator;
+	// Retain compressed blocks for device restore, even if a pack changes on disk.
+	struct DdsData { CUtlBuffer bytes; PbrDds::Layout layout; };
+	DdsData *m_dds = nullptr;
 
 	// Used to help decide whether or not to recreate the render target if AA changes.
 	RenderTargetType_t m_nOriginalRenderTargetType;
@@ -900,6 +905,7 @@ CTexture::CTexture() : m_ImageFormat( IMAGE_FORMAT_UNKNOWN )
 
 CTexture::~CTexture()
 {
+	delete m_dds;
 #ifdef _DEBUG
 	if ( m_nRefCount != 0 )
 	{
@@ -3239,7 +3245,15 @@ IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppR
 #endif
 
 	// Compute the actual texture dimensions
-	int nMipSkipCount = ComputeActualSize( false, pVTFTexture );
+	// A controlled comparison can pin one texture without changing saved settings
+	// or bypassing the hardware and per-resource dimension limits.
+	static const char *testFullMip = CommandLine()->ParmValue( "-testfullmip", "" );
+	const bool pinMip = *testFullMip && !V_stricmp( testFullMip, GetName() );
+	int nMipSkipCount = ComputeActualSize( pinMip, pVTFTexture );
+	if ( pinMip )
+		Msg( "Texture comparison: %s mapping=%dx%d skipMipLevels=%d skipped=%d limit=%d hardware=%dx%d\n",
+			GetName(), m_nMappingWidth, m_nMappingHeight, g_config.skipMipLevels, nMipSkipCount,
+			m_nDesiredDimensionLimit, HardwareConfig()->MaxTextureWidth(), HardwareConfig()->MaxTextureHeight() );
 
 #if defined( _X360 )
 	bool bQueuedLoad = ( m_nInternalFlags & TEXTUREFLAGSINTERNAL_QUEUEDLOAD ) != 0;
@@ -3682,8 +3696,46 @@ bool CTexture::IsDepthTextureFormat( ImageFormat fmt )
 //-----------------------------------------------------------------------------
 // Sets or updates the texture bits
 //-----------------------------------------------------------------------------
+bool CTexture::InitDds( const char *name, CUtlBuffer &bytes, PbrDds::Channel channel, const PbrDds::Layout &layout )
+{
+	using namespace PbrDds;
+	const auto &top = layout.levels[0];
+	const ImageFormat format = channel == Channel::Normal ? IMAGE_FORMAT_ATI2N :
+		channel == Channel::Roughness ? IMAGE_FORMAT_ATI1N : IMAGE_FORMAT_BC7;
+	InitFileTexture( name, TEXTURE_GROUP_OTHER );
+	Init( top.width, top.height, 1, format, channel == Channel::Albedo ? TEXTUREFLAGS_SRGB : 0, 1, false );
+	m_dds = new DdsData;
+	m_dds->layout = layout;
+	m_dds->bytes.Swap( bytes );
+	Download( nullptr, 0 );
+	return HasBeenAllocated();
+}
+
+ITextureInternal *CreateDdsTexture( const char *name, CUtlBuffer &bytes, PbrDds::Channel channel, const PbrDds::Layout &layout )
+{
+	auto *texture = new CTexture;
+	if ( texture->InitDds( name, bytes, channel, layout ) ) return texture;
+	delete texture;
+	return nullptr;
+}
+
 void CTexture::ReconstructTexture()
 {
+	if ( m_dds )
+	{
+		m_nActualWidth = m_nMappingWidth;
+		m_nActualHeight = m_nMappingHeight;
+		m_nActualMipCount = m_dds->layout.count;
+		if ( !HasBeenAllocated() && !AllocateShaderAPITextures() ) return;
+		Modify( 0 );
+		for ( unsigned i = 0; i < m_dds->layout.count; ++i )
+		{
+			const auto &level = m_dds->layout.levels[i];
+			g_pShaderAPI->TexImage2D( i, 0, m_ImageFormat, 0, level.width, level.height, m_ImageFormat,
+				false, static_cast<unsigned char *>( m_dds->bytes.Base() ) + m_dds->bytes.TellGet() + level.offset );
+		}
+		return;
+	}
 	int oldWidth = m_nActualWidth;
 	int oldHeight = m_nActualHeight;
 	int oldDepth = m_nActualDepth;

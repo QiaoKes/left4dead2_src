@@ -8,6 +8,10 @@
 
 #include "basevsshader.h"
 #include "convar.h"
+#include "materialsystem/dx11_quality.h"
+#include "materialsystem/dx11_world_uv.h"
+#include "tier1/interface.h"
+#include "tier1/utlsymbol.h"
 #include "lightmappedgeneric_dx9_helper.h"
 
 // NOTE: This has to be the last file included!
@@ -87,6 +91,8 @@ BEGIN_VS_SHADER( LightmappedGeneric,
 
 		SHADER_PARAM( SSBUMPMATHFIX, SHADER_PARAM_TYPE_FLOAT, "0.0", "" )
 
+#include "pbr_params.inl"
+		SHADER_PARAM( PBRPROBE, SHADER_PARAM_TYPE_TEXTURE, "", "Explicit world reflection cubemap" )
 END_SHADER_PARAMS
 
 	void SetupVars( LightmappedGeneric_DX9_Vars_t& info )
@@ -158,6 +164,30 @@ END_SHADER_PARAMS
 		info.m_nSSBumpMathFix = SSBUMPMATHFIX;
 	}
 
+	bool SupportsPbr( IMaterialVar **params )
+	{
+		// InitLightmappedGeneric_DX9 has already resolved the optional detail texture.
+		// Do not admit animated, SSBump or masked detail as ordinary albedo modulation.
+		if ( params[DETAIL]->IsDefined() )
+		{
+			ITexture *detail = params[DETAIL]->IsTexture() ? params[DETAIL]->GetTextureValue() : nullptr;
+			if ( !detail || detail->IsError() || detail->IsVolumeTexture() || detail->IsCubeMap() ||
+				 detail->IsRenderTarget() || detail->IsProcedural() || detail->GetNumAnimationFrames() != 1 ||
+				 !DX11::IsWorldDetail( params[DETAILBLENDMODE]->GetIntValue(),
+									  params[DETAIL_ALPHA_MASK_BASE_TEXTURE]->GetIntValue() != 0,
+									  ( detail->GetFlags() & TEXTUREFLAGS_SSBUMP ) != 0,
+									  params[DETAILSCALE]->GetFloatValue(), params[DETAILBLENDFACTOR]->GetFloatValue() ) )
+				return false;
+		}
+		return !IS_FLAG_SET( MATERIAL_VAR_SELFILLUM ) && !IS_FLAG_SET( MATERIAL_VAR_VERTEXALPHA ) &&
+			!params[BASETEXTURE2]->IsDefined() && !params[BUMPMAP2]->IsDefined() && !params[BUMPMASK]->IsDefined() &&
+			!params[BLENDMODULATETEXTURE]->IsDefined() && !params[LIGHTWARPTEXTURE]->IsDefined() &&
+			!params[SSBUMP]->GetIntValue() && !params[SEAMLESS_SCALE]->GetFloatValue() && !params[PARALLAXMAP]->GetIntValue() &&
+			!params[SOFTEDGES]->GetIntValue() && !params[OUTLINE]->GetIntValue() && !params[BLENDTINTBYBASEALPHA]->GetIntValue();
+	}
+
+#include "pbr_init.inl"
+
 	SHADER_FALLBACK
 	{
 		return 0;
@@ -168,12 +198,25 @@ END_SHADER_PARAMS
 	{
 		SetupVars( s_info );
 		InitParamsLightmappedGeneric_DX9( this, params, pMaterialName, s_info );
+		if ( !params[PBRROUGHNESS]->IsDefined() ) params[PBRROUGHNESS]->SetFloatValue( 0.5f );
 	}
 
 	SHADER_INIT
 	{
 		SetupVars( s_info );
 		InitLightmappedGeneric_DX9( this, params, s_info );
+		InitPbr( params, false );
+#if defined( _WIN64 )
+		// The legacy shader may clear ENVMAP when mat_specular is disabled.
+		if ( params[DX11PBRSTATE]->GetIntValue() && DX11Quality::Ibl() && params[PBRPROBE]->IsDefined() )
+		{
+			if ( params[PBRPROBE]->GetType() == MATERIAL_VAR_TYPE_STRING &&
+				 V_stricmp( params[PBRPROBE]->GetStringValue(), "env_cubemap" ) && *params[PBRPROBE]->GetStringValue() )
+				LoadCubeMap( PBRPROBE, g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE ? TEXTUREFLAGS_SRGB : 0 );
+			else if ( !params[PBRPROBE]->IsTexture() )
+				params[PBRPROBE]->SetUndefined();
+		}
+#endif
 	}
 
 	SHADER_DRAW

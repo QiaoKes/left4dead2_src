@@ -100,6 +100,7 @@ enum ImageFormat
 	IMAGE_FORMAT_LE_BGRA8888,
 #endif
 
+	IMAGE_FORMAT_BC7, // DDS only, preserve legacy VTF format IDs
 	NUM_IMAGE_FORMATS
 };
 

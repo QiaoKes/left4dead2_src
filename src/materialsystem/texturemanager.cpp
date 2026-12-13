@@ -41,6 +41,8 @@
 #include "cmaterialsystem.h"
 #undef MATSYS_INTERNAL
 
+#include "pbr_dds.h"
+#include "tier1/checksum_md5.h"
 #include "tier0/memdbgon.h"
 
 #define ERROR_TEXTURE_SIZE				32
@@ -473,6 +475,7 @@ class CTextureManager : public ITextureManager
 {
 public:
 	CTextureManager( void );
+	friend ITextureInternal *FindOrLoadPbrDds( const char *, PbrDds::Channel );
 
 	// Initialization + shutdown
 	virtual void Init( int nFlags );
@@ -589,6 +592,39 @@ private:
 // Singleton instance
 //-----------------------------------------------------------------------------
 static CTextureManager s_TextureManager;
+
+ITextureInternal *CreateDdsTexture( const char *, CUtlBuffer &, PbrDds::Channel, const PbrDds::Layout & );
+
+ITextureInternal *FindOrLoadPbrDds( const char *path, PbrDds::Channel channel )
+{
+	CUtlBuffer bytes;
+	PbrDds::Layout layout;
+	if ( !V_IsAbsolutePath( path ) || !g_pFullFileSystem->ReadFile( path, nullptr, bytes, PbrDds::MaxFileBytes + 1 ) ||
+		 !PbrDds::Parse( static_cast<const unsigned char *>( bytes.PeekGet() ), bytes.GetBytesRemaining(), channel, layout ) )
+		return nullptr;
+
+	// A changed file must not reuse the old binding, even with an identical filename.
+	MD5Context_t context;
+	unsigned char digest[MD5_DIGEST_LENGTH];
+	MD5Init( &context );
+	MD5Update( &context, static_cast<const unsigned char *>( bytes.PeekGet() ), bytes.GetBytesRemaining() );
+	MD5Final( digest, &context );
+	char name[80], hex[33];
+	Q_binarytohex( digest, sizeof( digest ), hex, sizeof( hex ) );
+	V_snprintf( name, sizeof( name ), "__dds/%d/%s", int( channel ), hex );
+	auto &textures = s_TextureManager.m_TextureList;
+	const auto index = textures.Find( name );
+	if ( index != textures.InvalidIndex() ) return textures[index];
+	auto *texture = CreateDdsTexture( name, bytes, channel, layout );
+	if ( texture )
+	{
+		textures.Insert( texture->GetName(), texture );
+		if ( CommandLine()->FindParm( "-tracevpk" ) )
+			Msg( "PBR_DDS name=%s size=%dx%d levels=%u file=%s\n", name, texture->GetActualWidth(),
+				texture->GetActualHeight(), layout.count, path );
+	}
+	return texture;
+}
 ITextureManager *g_pTextureManager = &s_TextureManager;
 
 
