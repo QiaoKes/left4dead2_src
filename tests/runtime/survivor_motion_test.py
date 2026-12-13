@@ -2,6 +2,7 @@
 from pathlib import Path
 import runpy
 import unittest
+from unittest.mock import patch
 
 try:
     suite = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/measure-survivor-motion.py'))
@@ -21,6 +22,36 @@ class ClothingMotion(unittest.TestCase):
         self.control[1] += 6
         self.normal = self.control.copy()
         self.normal[1] += 1
+
+    def test_both_directions_must_move_and_match(self):
+        arc = np.zeros((33, 4, 5, 5), np.float32)
+        arc[:] = np.abs(np.arange(33) - 16)[:, None, None, None] * 3
+        check = suite['arc_metrics']
+        self.assertEqual(check(arc)['maxReturn'].max(), 0)
+        with self.assertRaisesRegex(ValueError, 'Incomplete'):
+            check(arc[:-1])
+        arc[25, 1] += 9
+        with self.assertRaisesRegex(ValueError, 'reverse'):
+            check(arc)
+        arc[25, 1] = arc[24, 1]
+        with self.assertRaisesRegex(ValueError, 'Frozen'):
+            check(arc)
+
+    def test_aa_needs_three_distinct_captures(self):
+        with self.assertRaisesRegex(ValueError, 'distinct'):
+            suite['compare_smaa'](['a', 'b', 'a'])
+
+    def test_aa_rejects_unmatched_settings_and_exposure(self):
+        compare_modes = suite['compare_smaa']
+        arc = np.broadcast_to(np.abs(np.arange(33) - 16)[:, None, None, None] * 3., (33, 4, 5, 5))
+        base = self.normal, {'scenario': 'fixed'}, arc
+        for reason, mismatch in [
+                ('settings', (self.normal, {'scenario': 'changed'}, arc)),
+                ('illumination', (self.normal, base[1], arc + 2))]:
+            with self.subTest(reason=reason), patch.dict(compare_modes.__globals__,
+                    read_capture=lambda run, bc5, mode: mismatch if mode == 2 else base):
+                with self.assertRaisesRegex(ValueError, reason):
+                    compare_modes(['a', 'b', 'c'])
 
     def test_reversible_light(self):
         self.assertEqual(compare(self.normal, self.control)['litDifference'], [1] * 4)

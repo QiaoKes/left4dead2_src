@@ -55,8 +55,12 @@ if ($Scene -in 'smaa_edges','smaa_motion') {
     if ($Dx9 -or $Quality -ne 3 -or $Pack -ne 'stock' -or $Effect -ne 'preset') { throw 'SMAA requires DX11 quality 3 stock preset.' }
     if ($Scene -eq 'smaa_motion' -and ($Width -ne 1280 -or $Height -ne 720)) { throw 'The SMAA resize sequence starts at 1280x720.' }
     $flags = "-nomouse -dx11smaa $Smaa"
+} elseif ($Scene -eq 'survivor_motion') {
+    if ($Width -ne 1280 -or $Height -ne 720) { throw 'Clothing motion requires 1280x720.' }
+    if (!$PSBoundParameters.ContainsKey('Smaa')) { $Smaa=2 }
+    $flags+=" -dx11smaa $Smaa"
 } elseif ($PSBoundParameters.ContainsKey('Smaa')) {
-    throw 'Use -Scene smaa_edges or smaa_motion for the SMAA comparison.'
+    throw 'Use -Scene smaa_edges or smaa_motion or survivor_motion for the SMAA comparison.'
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
 if ($Scene -eq 'smoke_roof') {
@@ -185,6 +189,21 @@ if ($Scene -eq 'survivor_motion') {
             if ($light -eq 'return') { "ent_fire fabric_light TurnOff`nTest_Wait 0.5" }
             "script ReadPose()`ngetpos`njpeg cloth_${light}_$i 100`nTest_Wait 0.15"
         }
+    }
+    if ($PSBoundParameters.ContainsKey('Smaa')) {
+        $poses+='ent_fire fabric_light TurnOn'
+        $poses+='Test_Wait 0.5'
+        # Trace the same short arc in both directions under a constant projector.
+        $index=0
+        foreach ($frame in (8..24 + 23..8)) {
+            $cycle=($frame/64.0).ToString('0.000000',[cultureinfo]::InvariantCulture)
+            $name=$index.ToString('D2')
+            $poses+="script SetPose($cycle)"
+            $poses+='script foreach(a in cloth) NetProps.SetPropInt(a,"m_nNewSequenceParity",(NetProps.GetPropInt(a,"m_nNewSequenceParity")+1)%8)'
+            $poses+="Test_Wait 0.2`nscript ReadPose()`ngetpos`njpeg cloth_arc_$name 100`nTest_Wait 0.1"
+            ++$index
+        }
+        $poses+='ent_fire fabric_light TurnOff'
     }
     $source=$source.Replace('// POSES',($poses -join "`n"))
 }
@@ -450,10 +469,12 @@ try {
         if ($LASTEXITCODE) { throw 'Incomplete survivor PBR evidence' }
     }
     if ($Scene -eq 'survivor_motion') {
+        $passes=if ($Smaa) { 3 } else { 0 }
+        $reports=@(Get-Content $log | Where-Object { $_ -match '^DX11_SMAA ' })
         if ((Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURR?ED|^Unknown command: |column = .* : error ' -Quiet) -or
-            !(Select-String -LiteralPath $log -SimpleMatch 'DX11_SMAA mode=2 size=1280x720 passes=3' -Quiet) -or
+            !$reports.Count -or ($reports -cne "DX11_SMAA mode=$Smaa size=1280x720 passes=$passes") -or
             @((Get-Content "$out/survivors.json" -Raw | ConvertFrom-Json).drawn).Count -ne 4) {
-            throw 'Incomplete clothing motion or Ultra evidence'
+            throw 'Incomplete clothing motion or SMAA evidence'
         }
     }
     if ($Scene -eq 'street_lighting') {
