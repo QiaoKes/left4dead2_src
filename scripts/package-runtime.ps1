@@ -10,12 +10,26 @@ if ($PrepareGame) { $options += '--game' }
 $out = & node "$PSScriptRoot/prepare-runtime.cjs" $Run @options
 if ($LASTEXITCODE -ne 0) { throw 'Runtime preflight failed' }
 $files = (Get-Content -Raw -LiteralPath "$out/install.json" | ConvertFrom-Json).files
+$stageRoot = [IO.Path]::GetFullPath($stage)
+function Get-StagedSource([string]$RelativePath) {
+    # The manifest is generated from the build tree, but keep the packager
+    # defensive if a hand-edited install.json is supplied.  A path escape
+    # must never make an arbitrary file part of the shipping ZIP.
+    $relative = if ($RelativePath -ceq 'left4dead2.exe') { 'launcher_install.exe' }
+                else { Join-Path 'game' ($RelativePath.Replace('/', '\').Replace('bin64', 'bin')) }
+    $source = [IO.Path]::GetFullPath((Join-Path $stageRoot $relative))
+    $prefix = $stageRoot.TrimEnd('\') + '\'
+    if ($source -ne $stageRoot.TrimEnd('\') -and !$source.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Runtime source escapes staging tree: $RelativePath"
+    }
+    if (![IO.File]::Exists($source)) { throw "Missing staged runtime file: $source" }
+    $source
+}
 $zip = "$out/runtime.zip"
 $archive = [IO.Compression.ZipFile]::Open($zip, 'Create')
 try {
     foreach ($file in $files) {
-        $source = if ($file.path -ceq 'left4dead2.exe') { "$stage/launcher_install.exe" }
-                  else { "$stage/game/" + $file.path.Replace('bin64/', 'bin/') }
+        $source = Get-StagedSource $file.path
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $source, $file.path, 'Fastest')
     }
 } finally { $archive.Dispose() }
