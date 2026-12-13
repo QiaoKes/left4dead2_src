@@ -250,6 +250,21 @@ python scripts/measure-courtyard-turn.py --bands 2ae53e6396 f28781d412 a38f65ccb
 
 soft-v2 近景两项邻差为原版的 1.537 和 1.335 倍，普通距离为 1.801 和 1.085 倍。实看近景中小骨料轮廓偏软，保留为滤波较强的对照。C1 四图组合优先采用 soft-v1，移除仅供庭院对照的固定探针，按现场 BSP 取样。此选择仍需普通距离与近景盲评，也不代表其他材质应使用相同增益。
 
+### 自动曝光横移
+
+在同一份隔离样板内，原版使用空包，soft 只加载 soft-v1。保持 Ultra、自动曝光和默认 mip。[取景脚本](../tests/runtime/courtyard_motion.txt)依次拍普通距离、俯视近景、横移起点和连续移动的 32 张样本。
+
+~~~powershell
+./scripts/check-courtyard-reverse.ps1 -Run c1focus15 -Motion -Variant stock
+./scripts/check-courtyard-reverse.ps1 -Run c1focus15 -Motion -Variant soft
+python scripts/measure-courtyard-motion.py fad2d81798 202bf3d9df
+python tests/runtime/courtyard_motion_test.py
+~~~
+
+[测量脚本](../scripts/measure-courtyard-motion.py)核对 ZIP、六个模块、脚本、实际曝光和相机轨迹。两组在 X=2260～2308 的共同区间按每 4 单位插值统计，区域灰度均值的最大相邻变化分别为 1.439 和 1.393。普通距离、俯视近景的一像素差分分别为原版的 1.677、2.849 倍。近景接缝两侧能分辨浅色和深色骨料，未见沿缝亮边。
+
+另取 x=480～799、y=440～599 的地面，分 20 个八行横条，减去每条均值，在下一帧左右各 48 像素内寻找均方误差最小的平移，再对相邻像素做亚像素拟合。两组各有 30 对，位移中位数均为向左 11 像素。原版与 soft 的条带平均绝对残差中位数为 0.844 和 2.181 灰阶，P95 为 2.375 和 2.952。用平均残差除以平均水平相邻像素差后分别为 0.252 和 0.257。增强组绝对变化较大，和纹理本身的对比度上升有关。配准误差、采样及压缩也会贡献残差，仍需正常行走时观察颗粒和闪烁。
+
 ### 来源与回退复测
 
 [样例生成器](../tests/runtime/courtyard-overrides.cjs)创建全新隔离目录，两份 Patch 共用相同包名和主 VMT，只给后一份被包含文件追加注释。显式关闭样例也提供匹配摘要，防止用摘要失配掩盖优先级错误。使用上面的变量。

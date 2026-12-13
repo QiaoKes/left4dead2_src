@@ -18,6 +18,21 @@ class MotionTests(unittest.TestCase):
                                for i in range(0, 65, 2)])
         self.stats = np.array([[80+i, 8, 4, 2] for i in range(33)], dtype=float)
 
+    def test_strip_alignment_removes_motion_and_uniform_gain(self):
+        base = np.random.default_rng(2).uniform(30, 170, (16, 160)).astype(np.float32)
+        changed = np.roll(base, -7, axis=1) + 20
+        changed[8:] = np.roll(base[8:], -12, axis=1) - 4
+        errors, shifts = motion['track_floor'](base, changed)
+        np.testing.assert_array_equal(shifts, [-7, -12])
+        self.assertLess(errors.max(), .001)
+        changed[:, 60:90:2] += 35
+        errors, _ = motion['track_floor'](base, changed)
+        self.assertGreater(errors.min(), 2)
+
+    def test_untrackable_floor_is_rejected(self):
+        blank = np.zeros((8, 120))
+        self.assertRaisesRegex(ValueError, 'shift', motion['track_floor'], blank, blank)
+
     def test_duplicate_positions_and_interpolation(self):
         self.poses[1] = self.poses[0]
         result = motion['trajectory'](self.poses, self.stats)

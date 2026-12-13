@@ -41,6 +41,36 @@ def trajectory(poses, metrics):
                 maxStepMean=round(float(np.abs(np.diff(sampled[0])).max()), 3))
 
 
+def track_floor(previous, current, margin=48):
+    """Estimate horizontal motion per eight-row strip on the flat floor."""
+    # Use a common interior and fit one translation per strip. The offsets
+    # change with perspective. Fit after subtracting the strip mean so gradual
+    # exposure changes are reported separately from texture disagreement.
+    def strips(image):
+        return np.asarray(image, dtype=np.float32).reshape(-1, 8, image.shape[1])
+
+    ref = strips(previous)[:, :, margin:-margin]
+    ref = ref - ref.mean((1, 2), keepdims=True)
+    cur = strips(current)
+    offsets = np.arange(-margin, margin + 1)
+    candidates = np.stack([cur[:, :, margin+d:margin+d+ref.shape[2]] for d in offsets])
+    candidates -= candidates.mean((2, 3), keepdims=True)
+    errors = np.mean((candidates - ref)**2, axis=(2, 3))
+    best = errors.argmin(0)
+    if np.any((best == 0) | (best == len(offsets)-1)):
+        raise ValueError('Floor shift outside search window')
+    idx = np.arange(len(best))
+    nearest = candidates[best, idx]
+    residual = ref - nearest
+    # Blend only the two neighbouring pixel values at the measured position.
+    fits = []
+    for direction in (-1, 1):
+        slope = candidates[best + direction, idx] - nearest
+        weight = (residual*slope).sum((1, 2)) / np.maximum((slope*slope).sum((1, 2)), 1e-6)
+        fits.append(np.abs(residual - np.clip(weight, 0, 1)[:, None, None]*slope).mean((1, 2)))
+    return np.minimum(*fits), offsets[best]
+
+
 def exposure(log, scenario):
     if (re.findall(r'^mat_force_tonemap_scale .*$', scenario, re.M) != ['mat_force_tonemap_scale 0'] or
             re.search(r'^(?:mat_picmip|mat_mipmaptextures|mat_showmiplevels)\b', scenario, re.M) or
@@ -68,7 +98,8 @@ def inspect(run, expected):
             r'^PBR_PACK material=concrete/concrete_floor_02 root=.*[\\/]soft-v1[\\/]soft[\\/]local ', log, re.M)):
         raise ValueError('Expected soft-v1 albedo and pack path')
     report = dict(run=run, variant=variant, runtime=zip_hash, appliedScale=exposure(log, signature[1]))
-    motion, samples = [], []
+    motion, samples, residuals, shifts, gradients = [], [], [], [], []
+    previous = None
     for name, (pos, angles) in zip(list(FIXED)+SWEEP, poses):
         actual = list(map(float, (pos+' '+angles).split()))
         crop = (480, 440, 800, 600)
@@ -79,6 +110,14 @@ def inspect(run, expected):
         with Image.open(folder/(name+'.jpg')) as image:
             if image.size != (1280, 720):
                 raise ValueError('Unexpected resolution: '+name)
+            if name not in FIXED:
+                floor = np.asarray(image.crop((432, 440, 848, 600)).convert('L'))
+                if previous is not None and actual[0] <= 2308:
+                    residual, shift = track_floor(previous, floor)
+                    residuals.append(residual)
+                    shifts.append(shift)
+                    gradients.append(np.abs(np.diff(previous[:, 48:-48].astype(np.float32), axis=1)).mean())
+                previous = floor
             stats = turn['contrast'](np.asarray(image.crop(crop).convert('RGB')))
         if name in FIXED:
             if min(stats) <= 0:
@@ -88,6 +127,11 @@ def inspect(run, expected):
             motion.append(actual)
             samples.append(stats)
     report['motion'] = trajectory(motion, samples)
+    report['tracking'] = dict(pairs=len(residuals), medianShift=float(np.median(shifts)),
+                              medianError=float(np.median(residuals)),
+                              meanAbsGradient=float(np.mean(gradients)),
+                              relativeError=float(np.mean(residuals)/np.mean(gradients)), p95Error=float(np.percentile(residuals, 95)),
+                              maxPairError=float(np.mean(residuals, axis=1).max()))
     return report, (zip_hash, signature)
 
 
