@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const {cameras,positions,navAreas}=require('../../scripts/c1-tile-route.cjs');
+const {cameras,positions,cameraDrift,navAreas}=require('../../scripts/c1-tile-route.cjs');
 const script=fs.readFileSync(path.join(__dirname,'c1_tile_route.txt'),'utf8').replaceAll('\r','');
 const shots=cameras(script);
 
@@ -51,4 +51,15 @@ test('route verifies eye height, angle wrapping, marker order and complete map s
         log.replace('2464 -160 98','2464 -160 36'),log.replace('9 -450 0','10 -450 0'),
         log.replace('Map: c1m4_atrium','Map: c1m3_mall'),log.replace('setpos','invalid')
     ]) assert.throws(()=>positions(changed,shots));
+});
+
+test('route reports all collision offsets and still rejects the full run',()=>{
+    const log=transcript().replace('-4012 -3005 602','-4012 -3005 598.03125')
+        .replace('-3700 -3430 346','-3700 -3418 342.03125');
+    assert.deepEqual(cameraDrift(log,shots),[
+        {id:'atrium_lift',axis:2,diff:-3.96875},
+        {id:'atrium_middle_east',axis:1,diff:12},
+        {id:'atrium_middle_east',axis:2,diff:-3.96875}
+    ]);
+    assert.throws(()=>positions(log,shots),/Camera drift/);
 });

@@ -361,7 +361,7 @@ function scopeRows(imported,name) {
     return {eligible,otherMaps};
 }
 
-function audit(root) {
+function audit(root,print=console.log) {
     const {sources,imported}=verify(root);
     const vmts=stock({has:k=>k.endsWith('.vmt')});
     const script=fs.readFileSync(path.resolve(__dirname,'../tests/runtime/c1quick.txt'),'utf8');
@@ -428,7 +428,7 @@ function audit(root) {
                 patchVariants:patches.length,patchFaces:faces(patches),directRoots:new Set(direct.map(r=>r.root)).size});
             assert.equal(patches.length,({c1m3_mall:6,c1m4_atrium:18})[name]||0);
         }
-        console.log(name,scenario.summary);
+        print(name,scenario.summary);
     }
     assert.equal(roots.size,301,'Review C1 stock denominator');
     for (const item of roots.values()) if (item.faces) item.reasons=item.reasons.filter(r=>r!=='no_world_faces');
@@ -543,5 +543,5 @@ function main(run,...flags) {
     fs.writeFileSync(path.join(root,'review.csv'),review(report),{flag:'wx'});
     console.log(root,report.roots.length,'world roots');
 }
-module.exports={select,audit,resolve,parseVmt,texturePaths,viewRays,hitFace,classify,main,review,inspectMap,stock,options,scopeRows,checkBindings};
+module.exports={select,audit,match,resolve,parseVmt,texturePaths,viewRays,hitFace,classify,main,review,inspectMap,stock,options,scopeRows,checkBindings};
 if (require.main===module) main(...process.argv.slice(2));

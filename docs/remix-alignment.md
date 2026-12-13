@@ -331,6 +331,27 @@ survivor01 清单 SHA-256 为 `dd1762fb3338b04720749ab0de528e0f9f729de2f8a92dd82
 
 隔离快验 275221180f 退出 0，55 项绑定、50 张 DDS 上传、41 项绘制。其中原 27 项、地砖 10 项、服装 4 项，余下 14 项均为地砖。基础蒙皮首条为 Nick，投影首条为 Rochelle，均有法线且 IBL 关闭。此结果只说明会话内绘制，服装近景和手电对照仍看独立样板。
 
+### 55 项候选的两次绘制记录核对
+
+[汇总检查器](../scripts/c1-preview-audit.cjs)从原始日志重算绑定和绘制，核对两个归档的 ZIP、清单、导入报告和各自测试脚本摘要。它还重读四图 BSP 和 VPK，逐图核对适用项及依赖。命令只读原包与隔离归档。
+
+~~~powershell
+$dir='build/perf/install-c1preview11'
+node scripts/c1-preview-audit.cjs build/perf/c1-materials-survivor01 "$dir/enhanced-c1_275221180f" "$dir/tile_a2f7f8912b"
+node --test tests/runtime/c1-preview-audit.test.cjs tests/runtime/c1-tile-route.test.cjs tests/runtime/c1-materials.test.cjs tests/runtime/c1-tile.test.cjs
+~~~
+
+快验 41 项与补充路线 24 项地砖按完整材质名相交 10 项，新增 14 项恰为快验全部仅绑定项，合并共 55 项。补充路线 24 项都有 IBL 绘制。下表的适用项包含全局模型，世界面只统计 BSP 世界几何，新增列只统计快验未绘制的地砖 Patch 所关联的面。不能从这些面数推算屏幕面积或逐面可见性。
+
+| 地图 | 适用项 | 直接引用世界面 / 全部世界面 | 地砖快验 + 新增 | 新增关联面 |
+| --- | ---: | ---: | ---: | ---: |
+| 酒店 | 31 | 4026 / 7997 | 0 + 0 | 0 |
+| 街道 | 31 | 926 / 4779 | 0 + 0 | 0 |
+| 商场 | 37 | 878 / 9549 | 4 + 2 | 119 |
+| 中庭 | 49 | 446 / 4325 | 6 + 12 | 119 |
+
+第一次补充路线 4e6f0e5ac2 虽有 24 项地砖绘制，中庭切图后日志里 noclip ON 早于实际解除暂停。10 个机位眼高偏低 3.96875，atrium_middle_east 的 Y 另偏移 12。汇总保留 11 个偏移记录并退出 1。仅把中庭解除暂停后的 Test_Wait 从 5 调至 18，a2f7f8912b 中解除暂停先于 noclip ON，20 个机位均按原 0.05 容差通过。上述并集使用后者。两件睡袋的褶皱与缝线、货架斜向暗带和烟灰缸青边仍按[四项道具复核](#四项道具的反射与细节复核)保留原版，均不在 55 项分母中。
+
 ## 刷纹混凝土实机对照
 
 [离线样板脚本](../scripts/remix-floor.cjs)只处理已审查的 717B3F9174312EB4。先用上面的 --all 生成审计结果，再运行以下命令。重试时更换 sample-v1 及下方目录名。脚本核对固定提交、单层唯一命中、原版 VMT、主色 CRC、地图直接引用和 BSP 内嵌覆盖，再从本地 Git 对象提取 hq_world 和三张原始 DDS，按与批量工具相同的步骤重编码法线。输出只在 build/perf，不进入安装包。

@@ -110,7 +110,8 @@ function plan(shots) {
     return targets;
 }
 
-function positions(log,shots) {
+function cameraDrift(log,shots) {
+    const errors=[];
     const markers=[...log.matchAll(/^Map: (\S+)|^TILE_(\w+)\s*$/gm)];
     const expected=[];
     let map;
@@ -131,9 +132,15 @@ function positions(log,shots) {
         assert.equal(actual.length,6);
         for (let k=0;k<6;k++) {
             const diff=actual[k]-pose[k];
-            assert(Math.abs(k<3?diff:diff-360*Math.round(diff/360))<0.05,'Camera drift '+id+' '+k+' '+diff);
+            if (!(Math.abs(k<3?diff:diff-360*Math.round(diff/360))<0.05)) errors.push({id,axis:k,diff});
         }
     }
+    return errors;
+}
+
+function positions(log,shots) {
+    const errors=cameraDrift(log,shots);
+    assert(!errors.length,'Camera drift '+JSON.stringify(errors));
 }
 
 function recorded(file) {
@@ -145,8 +152,7 @@ function recorded(file) {
     return fs.readFileSync(path.join(dir,'scenario.txt'),'utf8').replaceAll('jpeg '+id+'_','jpeg ');
 }
 
-function evidence(root,log,shots,targets) {
-    positions(log,shots);
+function tileDraws(root,log,targets) {
     const read=name=>fs.readFileSync(path.join(root,name));
     const manifest=createHash('sha256').update(read('materials.kv')).digest('hex');
     assert(manifests.has(manifest),'Unexpected tile preview manifest');
@@ -163,7 +169,12 @@ function evidence(root,log,shots,targets) {
         return {...t,status:row.status,ibl:row.ibl};
     });
     const boundOnly=rows.filter(r=>r.status!=='drawn').map(r=>r.material);
-    return {verified,drawn:rows.length-boundOnly.length,boundOnly,cameras:shots.length,rows};
+    return {verified,drawn:rows.length-boundOnly.length,boundOnly,rows};
+}
+
+function evidence(root,log,shots,targets) {
+    positions(log,shots);
+    return {...tileDraws(root,log,targets),cameras:shots.length};
 }
 
 if (require.main===module) {
@@ -178,4 +189,4 @@ if (require.main===module) {
         if (result.boundOnly.length) process.exitCode=1;
     }
 }
-module.exports={cameras,positions,plan,evidence,navAreas,context};
+module.exports={cameras,positions,plan,evidence,navAreas,context,recorded,cameraDrift,tileDraws};
