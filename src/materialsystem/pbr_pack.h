@@ -108,8 +108,8 @@ inline bool ReadInputs( KeyValues &entry, bool world, Inputs &out )
     {
         const char *value = digest->GetString();
         if ( digest->GetDataType() != KeyValues::TYPE_STRING ||
-             V_strlen( value ) != 13 || V_strnicmp( value, "crc32:", 6 ) ) return false;
-        for ( int i = 6; i < 13; ++i )
+             V_strlen( value ) != 14 || V_strncmp( value, "crc32:", 6 ) ) return false;
+        for ( int i = 6; i < 14; ++i )
             if ( !( ( value[i] >= '0' && value[i] <= '9' ) ||
                     ( value[i] >= 'a' && value[i] <= 'f' ) ||
                     ( value[i] >= 'A' && value[i] <= 'F' ) ) ) return false;
