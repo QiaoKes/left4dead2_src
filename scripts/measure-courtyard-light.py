@@ -53,7 +53,7 @@ def inspect(run):
     log = (folder / 'console.log').read_text(encoding='utf-8', errors='replace')
     if (folder / 'exit.txt').read_text().strip() != '0' or 'COURTYARD_LIGHT_END' not in log:
         raise ValueError('Incomplete scene')
-    if re.search(r'AN ERROR HAS OCCURRED|^Unknown command: ', log, re.M):
+    if re.search(r'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: ', log, re.M):
         raise ValueError('Scenario command failed')
     phases = re.findall(r'^COURTYARD_((?:DECAL|PROJECT)_(?:ON|OFF))\s*$', log, re.M)
     if phases != ['DECAL_ON', 'DECAL_OFF', 'PROJECT_ON', 'PROJECT_OFF']:

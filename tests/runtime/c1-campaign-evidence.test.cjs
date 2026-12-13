@@ -114,3 +114,10 @@ test('negative control proves scripted alarm actuation but cannot pass as gamepl
         probe.replace('C1_AUDIT_PROBE_END',''),probe+'\nAN ERROR HAS OCCURRED'])
         assert.throws(()=>inspectNegativeControl(bad));
 });
+
+test('rejects the client VM spelling and compiler failures even with complete events',()=>{
+    for (const error of ["AN ERROR HAS OCCURED [the index 'SetPose' does not exist]",
+        'AN ERROR HAS OCCURRED [failure]', 'unnamed line = (1) column = (83) : error expression expected']) {
+        assert.throws(()=>inspect(log+'\n'+error));
+    }
+});

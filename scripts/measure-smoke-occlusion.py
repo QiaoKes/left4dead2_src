@@ -164,7 +164,7 @@ def capture(run):
         raise ValueError('Missing side-view diagnostics')
     markers = ['SCREEN_READY models/props/cs_office/vending_machine.mdl', 'PLUME_READY true',
                'FLAME_READY true', 'SMOKE_OCCLUSION_END']
-    if (any(marker not in log for marker in markers) or 'AN ERROR HAS OCCURRED' in log or
+    if (any(marker not in log for marker in markers) or re.search(r'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error ', log) or
             re.search(r'^(Unknown command: |DX11: cannot upload texture)', log, re.M) or
             (backend == 'shaderapidx11.dll' and 'DX11: first particle depth fade ' not in log)):
         raise ValueError('Incomplete smoke fixture')

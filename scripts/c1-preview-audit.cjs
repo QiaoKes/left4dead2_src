@@ -58,7 +58,7 @@ function archive(dir,common) {
     const log=get('console.log'),stdout=get('game.log'),stderr=get('game.err');
     assert.match(stdout,/ShaderAPI: connected shaderapidx11\.dll/);
     assert.match(stdout,/DX11: static uploads \d+ bytes, stream cache hits \d+/);
-    assert.doesNotMatch(log,/AN ERROR HAS OCCURRED|DX11: cannot upload texture|^Unknown command: /m);
+    assert.doesNotMatch(log,/AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |DX11: cannot upload texture|^Unknown command: /m);
     const key=path.basename(dir).replace(/^enhanced-/,'');
     const shots=[...get('scenario.txt').matchAll(/^jpeg (\w+) /gm)].map(m=>m[1]);
     assert.equal(new Set(shots).size,shots.length);

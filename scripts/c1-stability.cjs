@@ -10,7 +10,7 @@ function summarize(log, stdout, stderr, exit, cycle) {
     assert.match(stdout,/ShaderAPI: connected shaderapidx11\.dll/);
     assert.match(stdout,/DX11: static uploads \d+ bytes, stream cache hits \d+/,'Missing renderer shutdown');
     const all = [log,stdout,stderr].join('\n');
-    assert.doesNotMatch(all,/fatal error|out of memory|unhandled exception|DXGI_ERROR_DEVICE_(?:REMOVED|HUNG|RESET)|AN ERROR HAS OCCURRED|DX11: cannot upload texture/i);
+    assert.doesNotMatch(all,/fatal error|out of memory|unhandled exception|DXGI_ERROR_DEVICE_(?:REMOVED|HUNG|RESET)|AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |DX11: cannot upload texture/i);
     const lines = log.split(/\r?\n/).map(x=>x.trim());
     if (cycle) verifyCycle(log);
     else {

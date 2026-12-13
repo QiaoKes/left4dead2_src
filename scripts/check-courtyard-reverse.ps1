@@ -92,7 +92,7 @@ try {
     if (!(Select-String -LiteralPath $log -SimpleMatch $end -Quiet)) { throw "Missing $end" }
     if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch 'ShaderAPI: connected shaderapidx11.dll' -Quiet)) { throw 'Unexpected backend' }
     if (@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ').Count -ne $expected.Count) { throw 'Incomplete camera sequence' }
-    if (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURRED|^Unknown command: |DX11: cannot upload texture' -Quiet) { throw 'Scenario or upload failure' }
+    if (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: |DX11: cannot upload texture' -Quiet) { throw 'Scenario or upload failure' }
     foreach ($match in $expected) {
         $name=$match.Groups[1].Value
         if (!(Test-Path -LiteralPath "$mod/screenshots/${id}_$name.jpg")) { throw "Missing $name" }

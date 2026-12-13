@@ -9,7 +9,7 @@ function inspectPass(log,stdout,stderr,exit,phase) {
     assert.equal(exit.trim(),'0','Unsuccessful exit');
     assert.match(stdout,/ShaderAPI: connected shaderapidx11\.dll/);
     assert.match(stdout,/DX11: static uploads \d+ bytes, stream cache hits \d+/,'Missing DX11 shutdown');
-    assert.doesNotMatch([log,stdout,stderr].join('\n'),/fatal error|out of memory|unhandled exception|DXGI_ERROR_DEVICE_(?:REMOVED|HUNG|RESET)|AN ERROR HAS OCCURRED|DX11: cannot upload texture|^Unknown command: |^PBR_(?:PACK|DDS) |Too many indices|Too many vertices/im);
+    assert.doesNotMatch([log,stdout,stderr].join('\n'),/fatal error|out of memory|unhandled exception|DXGI_ERROR_DEVICE_(?:REMOVED|HUNG|RESET)|AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |DX11: cannot upload texture|^Unknown command: |^PBR_(?:PACK|DDS) |Too many indices|Too many vertices/im);
     const lines=log.split(/\r?\n/).map(x=>x.trim());
     const visits=phase==='cycle' ? ['initial','return'] : ['restart'];
     const expected=visits.flatMap(v=>[...(v==='return'?['Map: c1m1_hotel','DENSITY_HOTEL']:[]),

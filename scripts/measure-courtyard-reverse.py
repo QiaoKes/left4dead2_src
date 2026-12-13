@@ -52,7 +52,7 @@ def capture(run, scene, expected):
     if ((folder / 'exit.txt').read_text().strip() != '0' or
             'ShaderAPI: connected shaderapidx11.dll' not in game or
             f'COURTYARD_{scene.upper()}_END' not in log or
-            re.search(r'AN ERROR HAS OCCURRED|^Unknown command: |DX11: cannot upload texture', log, re.M)):
+            re.search(r'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: |DX11: cannot upload texture', log, re.M)):
         raise ValueError(f'{run}: incomplete DX11 capture')
     material = 'concrete/concrete_floor_02'
     draws = re.findall(rf'^DX11_PBR draw={material} (.*)$', log, re.M)

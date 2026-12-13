@@ -62,7 +62,7 @@ if (!$aa.Count -or ($aa -cne 'DX11_SMAA mode=2 size=1280x720 passes=3')) {
 $markers=($lines -match '^(Map: |C1_)').Trim() -join ','
 $expected=foreach ($map in 'c1m1_hotel','c1m2_streets','c1m3_mall','c1m4_atrium') { "Map: $map"; "C1_$map" }
 if ($markers -cne (($expected + 'C1_QUICK_END') -join ',')) { throw "Unexpected sequence $markers" }
-if ($lines -match 'AN ERROR HAS OCCURRED|DX11: cannot upload texture|^Unknown command: ') { throw 'Script or upload failure' }
+if ($lines -match 'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |DX11: cannot upload texture|^Unknown command: ') { throw 'Script or upload failure' }
 if (!($lines -match '^VPK_SOURCE file=materials\\concrete\\concrete_floor_02.vtf winner=".*\\left4dead2\\pak01_dir.vpk"')) { throw 'Missing original concrete source' }
 if ($Variant -eq 'stock') {
     if ($lines -match '^PBR_(PACK|DDS) ') { throw 'Unexpected enhancement' }

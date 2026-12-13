@@ -24,6 +24,7 @@ function recordPlayer(line,transfers) {
 }
 
 function inspect(log) {
+    assert.doesNotMatch(log,/AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^SCRIPT ERROR|^FATAL ERROR/im);
     const chapters=[];
     const transfers=[];
     const lines=log.split(/\r?\n/).map(x=>x.trim());
@@ -119,7 +120,7 @@ function inspect(log) {
     return result;
 }
 function inspectNegativeControl(log) {
-    assert.doesNotMatch(log,/AN ERROR HAS OCCURRED|^Unknown command: |^SCRIPT ERROR|^FATAL ERROR/im);
+    assert.doesNotMatch(log,/AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: |^SCRIPT ERROR|^FATAL ERROR/im);
     const lines=log.split(/\r?\n/).map(x=>x.trim());
     const evidence=lines.filter(x=>/^(C1_AUDIT|C1_ALARM|Map: )/.test(x));
     const [state,map,cheat,play,fade,stop,done]=evidence;
