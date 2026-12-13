@@ -63,6 +63,30 @@ python scripts/measure-smoke-occlusion.py d09ae07108 8c54bbbbb1 e3a6934756
 
 三轮六个模块摘要一致，54 张截图，均退出 0。两种测试包都记录 `snapshot=1`，恢复图中顶端过渡更柔和。24 单位的最大单行跳变覆盖最少，烟柱仍清晰，选作下一轮候选。局部仍可见天花板轮廓，单场景不能证明所有交叠或运动镜头均已解决。VPK 仅用于验证，不随预览包挂载。
 
+### 烟柱侧视与同名旧 Mod
+
+在上述测试包核验通过后，依次运行以下三轮。每轮保留原有 18 帧，移除售货机后追加[侧视脚本](../tests/runtime/smoke_side.txt)的 9 帧。眼位为 (2278,5152,510)，角度为 (−1,−14,0)。两次关闭粒子截图后均等待 0.35 秒再开启，避免截图实际执行时已经恢复绘制。
+
+~~~powershell
+pwsh -File scripts/check-visual.ps1 -Scene smoke_occlusion -Quality 3 -SmokeOblique
+pwsh -File scripts/check-visual.ps1 -Scene smoke_occlusion -Quality 3 -SmokeOblique -SmokeFade 24
+pwsh -File scripts/check-visual.ps1 -Scene smoke_occlusion -Quality 3 -SmokeOblique -SmokeFade 24 -SmokeLegacy
+python tests/runtime/smoke_occlusion_test.py
+python scripts/measure-smoke-occlusion.py ef57215a3f 408b1d848b 65996a5eac
+~~~
+
+侧视取 (410,130) 至 (950,260)，按相同方法统计 6 帧连续采样和 1 帧重新开启后的单行跳变。两次关闭粒子的平均绝对差上限为 2。以第二张关闭图为基准，7 帧响应中位数和重新开启后的响应均须至少为 2。正视和侧视分别比较，各自取景范围不同。
+
+第三轮用独立的只读清单按顺序启用 `legacy.vpk`（12 单位）和 `candidate.vpk`（24 单位）。显式 `-vpk` 优先级更高，这一轮不使用该参数。清单挂载前可能预读原版，挂载成功后每次读取同名 VMT 均须命中旧包，并记录候选包被覆盖。复读同时核对烟柱实绘淡化距离 12、火焰 16、清单和两包运行前后的摘要。该样例只覆盖本地同名 VMT 换序风险，真实 Workshop 订阅和预览包挂载仍需另验。
+
+| 档 3 样板与后缀 | 正视跳变中位数 / 最大值 | 侧视跳变中位数 / 最大值 | 侧视烟区响应中位数 | 侧视恢复响应 | 侧视关闭残差 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 原版 `ef57215a3f` | 99 / 216 | 86 / 123 | 4.339 | 4.766 | 0.002 |
+| 24 单位 `408b1d848b` | 0 / 3 | 3 / 32 | 4.602 | 4.393 | 0.002 |
+| 同名旧包 `65996a5eac` | 0 / 31 | 6 / 47 | 4.720 | 4.139 | 0.001 |
+
+三轮均为 DX11 档 3、SMAA Ultra，六个模块摘要一致，共 81 张图，退出码均为 0。完全遮挡时火焰区暖色比例均为 0。第三轮挂载后 6 次读取均命中旧包，候选包被覆盖，源文件摘要未变。目视对照三轮 `side_restored`，原版烟柱顶部有两条水平硬边，24 单位时过渡更柔和，烟柱仍清晰。候选组 `side_4` 顶部仍有一段平直轮廓。保留 24 单位作为候选，尚需跨场景、移动镜头和逆光复核。
+
 ## 六轮交付
 
 | 轮次 | 实机与构建证据 | 验收范围 |
