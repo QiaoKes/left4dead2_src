@@ -48,7 +48,11 @@ if ($SurvivorPackRoot) {
     if ($Scene -ne 'street_lighting' -or $Pack -ne 'stock' -or $Dx9 -or !$Quality -or $Effect -ne 'preset' -or
         $PbrPackRoot -or $DdsExpected -or $ReadOnlyFixture -or $ReferenceRoot) { throw 'Use the isolated DX11 street preset for survivor PBR.' }
     $SurvivorPackRoot=(Resolve-Path -LiteralPath $SurvivorPackRoot).Path
-    if ((Get-FileHash -LiteralPath "$SurvivorPackRoot/local/materials.kv").Hash -ne 'D5178242B2A2070F947432C8E014457114BBDDE4CEA9430C184A1CFD2B3FE073') { throw 'Unexpected survivor pack' }
+    $survivorBc5=(Get-FileHash -LiteralPath "$SurvivorPackRoot/local/materials.kv").Hash -ne 'D5178242B2A2070F947432C8E014457114BBDDE4CEA9430C184A1CFD2B3FE073'
+    if ($survivorBc5) {
+        node "$PSScriptRoot/survivor-normal.cjs" --verify "$SurvivorPackRoot/local"
+        if ($LASTEXITCODE) { throw 'Unexpected survivor BC5 pack' }
+    }
     $flags+=' -pbrpackroot "'+$SurvivorPackRoot+'" -tracevpk materials\models\survivors\gambler\gambler_body.vtf'
 }
 if ($DdsExpected -in 'original','props' -and $Scene -ne 'remix_batch') { throw 'Original albedo requires the hotel batch.' }
@@ -232,7 +236,11 @@ try {
         }
         $expectedPoses=@('260 3050 582','2300 4890 512','2300 4890 512','2010 3705 617','815 3210 639')
         if ($SurvivorPackRoot) {
-            node "$PSScriptRoot/survivor-pbr.cjs" --check $log > "$out/survivors.json"
+            if ($survivorBc5) {
+                node "$PSScriptRoot/survivor-normal.cjs" --check "$SurvivorPackRoot/local" $log > "$out/survivors.json"
+            } else {
+                node "$PSScriptRoot/survivor-pbr.cjs" --check $log > "$out/survivors.json"
+            }
             if ($LASTEXITCODE) { throw 'Incomplete survivor PBR evidence' }
         }
         foreach ($i in 0..($poses.Count-1)) {

@@ -179,6 +179,27 @@ pwsh -File scripts/check-visual.ps1 -Scene street_lighting -Quality 3 -SurvivorP
 
 每次制作使用新批次名。街道样板 `660b4df9f1` 留下 5 张图，4 份清单均命中并绘制，普通光照和手电分别记录 `DX11_PBR skinned=`。两条记录均使用全局骨骼调色板，未命中 IBL。日志只证明整场绘制，不能证明每帧可见、批实例骨骼、探针反射或特殊材质的画面质量。
 
+### 身体法线对照
+
+[离线制作脚本](../scripts/survivor-normal.cjs)只增加四张原版身体法线，复用上面的原色和常量。使用安装了 Pillow、NumPy、ispc_texcomp 和 xxhash 的 Python。每张原版 DXT5 VTF 有 12 级，最大 2048²。[转换器](../scripts/survivor-normal.py)按原模型着色器读取 RG，逐级直接编码 BC5 XY，保留原有方向和独立尾级。蓝通道和原 Phong 的 Alpha 遮罩不参与转换。没有从遮罩推算粗糙度。
+
+```powershell
+node scripts/survivor-normal.cjs body-bc5-v1 python
+node scripts/survivor-normal.cjs --verify build/perf/survivor-pbr-body-bc5-v1/local
+python tests/resources/test_survivor_normal.py
+node --test tests/runtime/survivor-pbr.test.cjs tests/runtime/survivor-normal.test.cjs
+pwsh -File scripts/check-visual.ps1 -Scene street_lighting -Quality 3 -SurvivorPackRoot build/perf/survivor-pbr-body-bc5-v1
+```
+
+制作时每级解码回读，单位方向夹角的均方根超过 2° 即停止。两次制作的清单、DDS 与 `audit.json` 一致。48 级里最大误差为 1.100821°，来自 Ellis 的 128² 级。验收先核对清单和 DDS SHA-256，再按日志检查四张上传的实际路径、MD5、尺寸、级数、四份绑定、至少三种模型绘制及普通与手电两个蒙皮通道。无本地样板时，Node 会跳过依赖四张成品的回读测试。
+
+同一组六模块摘要下，原版 `74df805af0`、常量包 `660b4df9f1` 和 BC5 包 `f67d33cc9f` 各保留 5 张图。BC5 组上传 4 张、命中并绘制 4 份身体材质，常规和手电均记录 `normal=1 instance_palette=0`（按字段取值），无 IBL。切线方向和高光仍需结合动作复核。单独使用 `survivor-pbr.cjs --check` 只校验原色常量包，BC5 复读另需传入已核对的 `local` 目录。
+
+```powershell
+node scripts/survivor-pbr.cjs --check build/perf/street_lighting-vis_660b4df9f1/console.log
+node scripts/survivor-normal.cjs --check build/perf/survivor-pbr-body-bc5-v1/local build/perf/street_lighting-vis_f67d33cc9f/console.log
+```
+
 ## 第三阶段扩展约束
 
 - 现有 v1 字段语义保持不变。高清换肤包不因分辨率自动获得 PBR 资格，只有审计确认依赖闭合且人工确认的表面才可生成独立声明。[街道样例](visual-upgrade.md#街道庭院离线试验包)保留 BSP 光照贴图 UV，有方向页和增强法线时才重建方向权重。SSBump、双层、不支持的细节混合与特殊效果仍走原路径。地形双层分别定义基础色、法线、粗糙度和混合权重。新增不兼容语义再升级版本号。

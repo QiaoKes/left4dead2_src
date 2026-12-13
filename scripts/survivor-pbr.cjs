@@ -45,24 +45,24 @@ function prepare(run) {
     console.log(root);
 }
 
-function evidence(text) {
+function evidence(text,bc5=false) {
     const allowed=new Map(mapping().map(r=>[r.material,sourceDigest(r.material,r.dependencies)]));
     const selected=new Set(),drawn=new Set(),passes=new Set();
     for (const line of text.split(/\r?\n/)) {
-        if (/^(DX11_PBR fallback=|PBR_DDS |DX11: cannot upload texture)/.test(line)) assert.fail(line);
+        if (/^(DX11_PBR fallback=|DX11: cannot upload texture)/.test(line) || (!bc5 && line.startsWith('PBR_DDS '))) assert.fail(line);
         if (line.startsWith('PBR_PACK material=')) {
             const match=/^PBR_PACK material=(\S+) root=.+[\\/]local digest=(crc32:[\da-f]{8})$/.exec(line);
             assert(match && allowed.get(match[1])===match[2],line);
             selected.add(match[1]);
         }
         if (line.startsWith('DX11_PBR draw=')) {
-            const match=/^DX11_PBR draw=(\S+) roughness=0\.720 metallic=0\.000 normal=0 orm=0 ibl=[01] .*bc5=0 roughness_map=0 kind=model$/.exec(line);
-            assert(match && selected.has(match[1]),line);
+            const match=/^DX11_PBR draw=(\S+) roughness=0\.720 metallic=0\.000 normal=([01]) orm=0 ibl=[01] .*bc5=\2 roughness_map=0 kind=model$/.exec(line);
+            assert(match && selected.has(match[1]) && +match[2]===+bc5,line);
             drawn.add(match[1]);
         }
         if (line.startsWith('DX11_PBR skinned=')) {
-            const match=/^DX11_PBR skinned=(\S+) projector=([01]) instance_palette=([01]) normal=0 ibl=([01])$/.exec(line);
-            assert(match && drawn.has(match[1]) && !(match[2]==='1' && match[4]==='1'),line);
+            const match=/^DX11_PBR skinned=(\S+) projector=([01]) instance_palette=[01] normal=([01]) ibl=([01])$/.exec(line);
+            assert(match && drawn.has(match[1]) && +match[3]===+bc5 && !(match[2]==='1' && match[4]==='1'),line);
             passes.add(match[2]);
         }
     }

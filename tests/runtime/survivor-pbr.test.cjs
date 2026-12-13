@@ -41,3 +41,12 @@ test('body pilot rejects foreign materials, mismatches and unexpected uploads',(
         log+'\nDX11_PBR fallback=bad',log+'\nPBR_DDS name=bad',log+'\nDX11: cannot upload texture'])
         assert.throws(()=>evidence(bad));
 });
+
+test('BC5 and constant-only passes cannot be mixed',()=>{
+    const normal=log.replaceAll('normal=0','normal=1').replaceAll('bc5=0','bc5=1');
+    assert.deepEqual(evidence(normal,true).passes,['0','1']);
+    assert.throws(()=>evidence(normal));
+    for (const bad of [log,normal.replace('normal=1','normal=0'),normal.replace('bc5=1','bc5=0'),
+        normal.replace('instance_palette=1 normal=1','instance_palette=1 normal=0')])
+        assert.throws(()=>evidence(bad,true));
+});
