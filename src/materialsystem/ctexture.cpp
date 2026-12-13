@@ -22,6 +22,8 @@
 #include "materialsystem_global.h"
 #include "shaderapi/ishaderapi.h"
 #include "itextureinternal.h"
+#include "materialsystem/dx11_quality.h"
+#include "tier1/interface.h"
 #include "utlsymbol.h"
 #include "time.h"
 #include <sys/types.h>
@@ -1737,6 +1739,13 @@ int CTexture::ComputeActualMipCount( ) const
 	{
 		return 1;
 	}
+
+	#if defined( _WIN64 )
+	// The shipped 32x32 probes already contain a mip chain. Preserve it for
+	// explicit roughness sampling without changing ordinary texture loads.
+	if ( ( m_nFlags & TEXTUREFLAGS_ENVMAP ) && DX11Quality::Ibl() && Sys_GetFactory( "shaderapidx11.dll" ) )
+		return ImageLoader::GetNumMipMapLevels( m_nActualWidth, m_nActualHeight, m_nActualDepth );
+#endif
 
 	// Unless ALLMIPS is set, we stop mips at 32x32
 	// XBox is a little more aggressive due to actual costly storage size alignments

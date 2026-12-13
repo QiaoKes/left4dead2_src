@@ -1,3 +1,4 @@
+bool SceneIntegerHDR();
 int s_boneWeights = 0;
 FlashlightState_t s_flashlight;
 VMatrix s_flashlightProjection;
@@ -485,6 +486,32 @@ void UISubmitModel( IMaterial *material, const DX11::ModelVertex *vertices, unsi
     draw.glow = !V_stricmp( material->GetName(), "dev/glow_color" );
     draw.ignoreDepth = draw.glow && material->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ );
     if ( !draw.glow ) SceneModelSurface( material, draw );
+    if ( DX11Quality::Pbr() && !s_projectorDepthPass && !draw.glow && !draw.translucent && !draw.alphaTest )
+    {
+        ScenePbrMaterial( material, draw );
+        if ( draw.pbrBase )
+        {
+            draw.pbrName = material->GetName();
+            if ( DX11Quality::Ibl() && !draw.projector.Active() )
+            {
+                // The queued static-prop path supplies a probe per instance.
+                // The global binding can still be the default black cube here.
+                const auto *instance = s_studioBatch ? s_studioBatch->instance : s_boundModelColors;
+                auto *local = instance ? const_cast<ITexture *>( instance->m_pEnvCubemap ) : nullptr;
+                const auto *cube = local ? SceneTexture( local ) : UITexture( s_localEnvCube );
+                if ( cube && cube->IsCube() )
+                {
+                    draw.pbrEnvironment = cube;
+                    const auto format = local ? local->GetImageFormat() : UIRecord( s_localEnvCube )->format;
+                    // Integer HDR also quantizes FP16 file probes through the
+                    // UNORM path. Match world reflections without touching LDR.
+                    if ( format == IMAGE_FORMAT_RGBA16161616 ||
+                         ( format == IMAGE_FORMAT_RGBA16161616F && SceneIntegerHDR() ) )
+                        draw.pbrEnvScale = 16.f;
+                }
+            }
+        }
+    }
     draw.halfLambert = material->GetMaterialVarFlag( MATERIAL_VAR_HALFLAMBERT );
     if ( !DX11::DrawModel( *base, draw, vertices, count, indices, indexCount ) )
         Error( "DX11: failed to submit model material %s.\n", material->GetName() );

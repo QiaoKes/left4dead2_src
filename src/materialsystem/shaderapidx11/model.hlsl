@@ -81,18 +81,18 @@ struct ModelVaryings
     float4 color : COLOR0;
 };
 
-float3 ModelLighting(ModelLight light, float3 worldPosition, float3 normal, float3 eye,
-                     float exponent, inout float3 specular)
+// Range, distance falloff and spot cones are shared by both material paths.
+bool ModelLightSample(ModelLight light, float3 worldPosition, out float3 direction, out float attenuation)
 {
-    float3 direction = -light.directionFalloff.xyz;
-    float attenuation = 1;
+    direction = -light.directionFalloff.xyz;
+    attenuation = 1;
     if (light.colorType.w != 2) // MATERIAL_LIGHT_DIRECTIONAL
     {
         float3 delta = light.positionRange.xyz - worldPosition;
         float distanceSquared = max(dot(delta, delta), 1e-8);
         float distanceToLight = sqrt(distanceSquared);
         if (light.positionRange.w > 0 && distanceToLight > light.positionRange.w)
-            return 0;
+            return false;
         direction = delta / distanceToLight;
         attenuation = rcp(max(dot(light.attenuation.xyz, float3(1, distanceToLight, distanceSquared)), 1e-6));
         if (light.colorType.w == 3) // MATERIAL_LIGHT_SPOT
@@ -102,6 +102,15 @@ float3 ModelLighting(ModelLight light, float3 worldPosition, float3 normal, floa
             attenuation *= cosine <= light.cone.y ? 0 : pow(max(cone, 1e-6), light.directionFalloff.w);
         }
     }
+    return true;
+}
+
+float3 ModelLighting(ModelLight light, float3 worldPosition, float3 normal, float3 eye,
+                     float exponent, inout float3 specular)
+{
+    float3 direction;
+    float attenuation;
+    if (!ModelLightSample(light, worldPosition, direction, attenuation)) return 0;
     float cosineTerm = dot(normal, direction);
     if (phong.w > 0)
     {
@@ -288,3 +297,6 @@ float4 ModelPS(ModelVaryings input) : SV_Target
     }
     return color;
 }
+
+// Separate SM5 entry point. No PBR resource is referenced by the legacy shaders.
+#include "pbr.hlsli"

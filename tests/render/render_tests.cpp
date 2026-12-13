@@ -169,3 +169,30 @@ TEST(VGui, LocalizedStringUsesPositionalArgumentsAndHonorsBufferSize)
     EXPECT_STREQ(limited, L"abc");
     EXPECT_EQ(limited[4], L'!');
 }
+
+#include "materialsystem/dx11_quality.h"
+
+TEST(DX11Quality, LegacyByDefaultAndForUnknownPresets)
+{
+    for (int preset : {-1, 0, 4, 100})
+    {
+        const auto quality = DX11Quality::Resolve(preset, -1, -1);
+        EXPECT_EQ(quality.preset, 0);
+        EXPECT_FALSE(quality.pbr);
+        EXPECT_FALSE(quality.ibl);
+    }
+}
+
+TEST(DX11Quality, ExplicitMaterialOverridesRespectProbeDependency)
+{
+    for (int preset : {1, 2, 3})
+    {
+        EXPECT_TRUE(DX11Quality::Resolve(preset, -1, -1).ibl);
+        EXPECT_FALSE(DX11Quality::Resolve(preset, 0, 1).ibl);
+        EXPECT_FALSE(DX11Quality::Resolve(preset, 0, -1).pbr);
+        EXPECT_TRUE(DX11Quality::Resolve(preset, -1, 0).pbr);
+        EXPECT_FALSE(DX11Quality::Resolve(preset, -1, 0).ibl);
+    }
+    EXPECT_TRUE(DX11Quality::Resolve(0, 1, 1).ibl);
+    EXPECT_FALSE(DX11Quality::Resolve(0, 1, -1).ibl);
+}

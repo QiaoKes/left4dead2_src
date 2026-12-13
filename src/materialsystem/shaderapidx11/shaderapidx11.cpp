@@ -10,6 +10,7 @@
 #include "dx11_mesh.h"
 #include "dx11_world.h"
 #include "dx11_model.h"
+#include "materialsystem/dx11_quality.h"
 #include "texture_group_names.h"
 #include "mathlib/vector4d.h"
 #include "../../common/infectedwoundrenderdata.h"
@@ -195,6 +196,7 @@ bool UIProcessPost( IMaterial *material )
 }
 #include "ui_submit.inl"
 #include "ui_mesh.inl"
+#include "pbr_material.inl"
 #include "scene_submit.inl"
 
 void UpdateSurfaceSize()
@@ -629,6 +631,7 @@ private:
 };
 
 CShaderAPIDX11 s_api;
+bool SceneIntegerHDR() { return s_api.GetHDRType() == HDR_TYPE_INTEGER; }
 }
 
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderDeviceMgrDX11, IShaderDeviceMgr, SHADER_DEVICE_MGR_INTERFACE_VERSION, s_manager )

@@ -11,6 +11,12 @@ rule("dx11.sm5")
             raise("shaderapidx11 requires fxc.exe from the Windows SDK (x64).")
         end
         os.mkdir(target:autogendir())
+        local lut = path.join(target:autogendir(), "BrdfLut.inc")
+        depend.on_changed(function ()
+            local generate = import("brdf_lut", {rootdir = target:scriptdir()})
+            generate(lut)
+        end, {files = {path.join(target:scriptdir(), "brdf_lut.lua")},
+              dependfile = target:dependfile(lut), changed = not os.isfile(lut)})
         local function compile(source, entry, profile)
             local input = path.join(target:scriptdir(), source)
             local header = path.join(target:autogendir(), entry .. ".inc")
@@ -18,6 +24,9 @@ rule("dx11.sm5")
             if source == "unlit.hlsl" then
                 table.insert(deps, path.join(target:scriptdir(), "fog.hlsli"))
             elseif source == "world.hlsl" or source == "model.hlsl" then
+                if source == "model.hlsl" then
+                    table.insert(deps, path.join(target:scriptdir(), "pbr.hlsli"))
+                end
                 table.insert(deps, path.join(target:scriptdir(), "flashlight.hlsli"))
                 table.insert(deps, path.join(target:scriptdir(), "fog.hlsli"))
             end
@@ -40,6 +49,7 @@ rule("dx11.sm5")
         compile("world.hlsl", "WorldPS", "ps_5_0")
         compile("model.hlsl", "ModelVS", "vs_5_0")
         compile("model.hlsl", "ModelPS", "ps_5_0")
+        compile("model.hlsl", "ModelPbrPS", "ps_5_0")
         compile("unlit.hlsl", "UnlitVS", "vs_5_0")
         compile("unlit.hlsl", "UnlitPS", "ps_5_0")
         compile("unlit.hlsl", "UnlitAlphaTestPS", "ps_5_0")

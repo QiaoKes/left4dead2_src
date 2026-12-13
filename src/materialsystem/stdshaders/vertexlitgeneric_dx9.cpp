@@ -7,6 +7,9 @@
 //=====================================================================================//
 
 #include "basevsshader.h"
+#include "materialsystem/dx11_quality.h"
+#include "tier1/interface.h"
+#include "tier1/utlsymbol.h"
 #include "vertexlitgeneric_dx9_helper.h"
 #include "emissive_scroll_blended_pass_helper.h"
 #include "cloak_blended_pass_helper.h"
@@ -164,6 +167,13 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 		SHADER_PARAM( WOUNDBLOODCOLOR, SHADER_PARAM_TYPE_COLOR, "[1 0 0]", "" )
 		SHADER_PARAM( WOUNDTHRESHOLD, SHADER_PARAM_TYPE_FLOAT, "0", "" )
 		SHADER_PARAM( WOUNDBLOODRANGE, SHADER_PARAM_TYPE_VEC2, "[0.1 0.2]", "" )
+		SHADER_PARAM( PBRVERSION, SHADER_PARAM_TYPE_INTEGER, "0", "DX11 material version" )
+		SHADER_PARAM( PBRBASECOLOR, SHADER_PARAM_TYPE_TEXTURE, "", "sRGB base color" )
+		SHADER_PARAM( PBRNORMAL, SHADER_PARAM_TYPE_TEXTURE, "", "Linear tangent normal" )
+		SHADER_PARAM( PBRORM, SHADER_PARAM_TYPE_TEXTURE, "", "Linear occlusion, roughness, metallic" )
+		SHADER_PARAM( PBRROUGHNESS, SHADER_PARAM_TYPE_FLOAT, "0.5", "Roughness without ORM" )
+		SHADER_PARAM( PBRMETALLIC, SHADER_PARAM_TYPE_FLOAT, "0", "Metallic without ORM" )
+		SHADER_PARAM_FLAGS( DX11PBRSTATE, SHADER_PARAM_TYPE_INTEGER, "0", "Internal validated texture mask", SHADER_PARAM_NOT_EDITABLE )
 	END_SHADER_PARAMS
 
 	void SetupVars( VertexLitGeneric_DX9_Vars_t& info )
@@ -360,11 +370,76 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 		info.m_nTime = TIME;
 	}
 
+	void InitPbr( IMaterialVar **params )
+	{
+		// Never trust a VMT-supplied cache value. Material reload rebuilds this mask.
+		params[DX11PBRSTATE]->SetIntValue( 0 );
+#if defined( _WIN64 )
+		if ( !DX11Quality::Pbr() || !params[PBRVERSION]->GetIntValue() ) return;
+		static const bool nativeDX11 = Sys_GetFactory( "shaderapidx11.dll" ) != nullptr;
+		if ( !nativeDX11 ) return;
+		IMaterial *owner = params[PBRVERSION]->GetOwningMaterial();
+		if ( !owner ) return;
+		const char *name = owner->GetName();
+		auto reject = [name]( const char *reason ) {
+			// Only failure keys survive material reloads, never texture or material pointers.
+			static CUtlSymbolTable reported( 0, 16, true );
+			static CThreadFastMutex lock;
+			char key[MAX_PATH + 64];
+			V_snprintf( key, sizeof( key ), "%s:%s", reason, name );
+			{
+				AUTO_LOCK( lock );
+				if ( reported.Find( key ).IsValid() || reported.GetNumStrings() >= 4096 ) return;
+				reported.AddString( key );
+			}
+			Warning( "DX11_PBR fallback=%s reason=%s\n", name, reason );
+		};
+		if ( params[PBRVERSION]->GetFloatValue() != 1.f ) return reject( "version" );
+		if ( owner->HasProxy() || IS_FLAG_SET( MATERIAL_VAR_DECAL ) ||
+			 IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT ) || IS_FLAG_SET( MATERIAL_VAR_ALPHATEST ) || IS_FLAG_SET( MATERIAL_VAR_ADDITIVE ) ||
+			 !params[BASETEXTURETRANSFORM]->MatrixIsIdentity() || !params[BUMPTRANSFORM]->MatrixIsIdentity() ||
+			 params[SEAMLESS_BASE]->GetIntValue() || params[TREESWAY]->GetIntValue() ||
+			 params[CLOAKPASSENABLED]->GetIntValue() || params[FLESHINTERIORENABLED]->GetIntValue() ||
+			 params[EMISSIVEBLENDENABLED]->GetIntValue() || params[ENABLEWOUNDCUTOUT]->GetIntValue() ||
+			 !params[BASETEXTURE]->IsTexture() || params[BASETEXTURE]->GetTextureValue()->GetNumAnimationFrames() != 1 )
+			return reject( "unsupported_material" );
+		auto scalar = [params]( int i ) {
+			const auto type = params[i]->GetType();
+			const float value = params[i]->GetFloatValue();
+			return ( type == MATERIAL_VAR_TYPE_FLOAT || type == MATERIAL_VAR_TYPE_INT ) && value >= 0 && value <= 1;
+		};
+		if ( !params[PBRORM]->IsDefined() && ( !scalar( PBRROUGHNESS ) || !scalar( PBRMETALLIC ) ) )
+			return reject( "scalar" );
+		int mask = 0;
+		for ( int i = PBRBASECOLOR; i <= PBRORM; ++i )
+		{
+			if ( !params[i]->IsDefined() && i != PBRBASECOLOR ) continue;
+			if ( !params[i]->IsTexture() )
+			{
+				if ( params[i]->GetType() != MATERIAL_VAR_TYPE_STRING || !*params[i]->GetStringValue() )
+					return reject( params[i]->GetName() );
+				LoadTexture( i, i == PBRBASECOLOR ? TEXTUREFLAGS_SRGB : 0 );
+			}
+			ITexture *texture = params[i]->IsTexture() ? params[i]->GetTextureValue() : nullptr;
+			if ( !texture || texture->IsError() || texture->IsVolumeTexture() || texture->IsCubeMap() ||
+				 texture->IsRenderTarget() || texture->IsProcedural() || texture->GetNumAnimationFrames() != 1 ||
+				 texture->GetActualWidth() <= 0 || texture->GetActualHeight() <= 0 )
+				return reject( params[i]->GetName() );
+			mask |= 1 << ( i - PBRBASECOLOR );
+		}
+		// StudioRender queries these flags immediately after the material precache.
+		if ( DX11Quality::Ibl() ) SET_FLAGS2( MATERIAL_VAR2_USES_ENV_CUBEMAP );
+		if ( mask & 2 ) SET_FLAGS2( MATERIAL_VAR2_NEEDS_TANGENT_SPACES );
+		params[DX11PBRSTATE]->SetIntValue( mask );
+#endif
+	}
+
 	SHADER_INIT_PARAMS()
 	{
 		VertexLitGeneric_DX9_Vars_t vars;
 		SetupVars( vars );
 		InitParamsVertexLitGeneric_DX9( this, params, pMaterialName, true, vars );
+		if ( !params[PBRROUGHNESS]->IsDefined() ) params[PBRROUGHNESS]->SetFloatValue( 0.5f );
 
 		// Cloak Pass
 		if ( !params[CLOAKPASSENABLED]->IsDefined() )
@@ -413,6 +488,7 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 		VertexLitGeneric_DX9_Vars_t vars;
 		SetupVars( vars );
 		InitVertexLitGeneric_DX9( this, params, true, vars );
+		InitPbr( params );
 
 		// Cloak Pass
 		if ( params[CLOAKPASSENABLED]->GetIntValue() )
