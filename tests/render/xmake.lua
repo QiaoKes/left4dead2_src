@@ -10,7 +10,7 @@ target("render_tests")
     -- Exercise the same runtime interface discovery used by the engine.
     add_deps("materialsystem", "shaderapidx11", "shaderapidx9", "stdshader_dx9", "stdshader_dbg",
              "studiorender", "vgui2", "vguimatsurface", "gameui", {inherit = false})
-    add_files("render_tests.cpp", "reprojection_tests.cpp")
+    add_files("render_tests.cpp", "reprojection_tests.cpp", "particle_interpolation_tests.cpp")
     add_runenvs("PATH", path.join(os.projectdir(), "src/lib/win64/bin"))
     add_tests("default")
 target_end()

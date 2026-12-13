@@ -2003,7 +2003,8 @@ public:
 class C4VInterpolatedAttributeIterator : public C4VAttributeIterator
 {
 protected:
-	int m_nOldDataOffset;
+	// The two frame allocations can be more than 2 GiB apart after a map change.
+	intp m_nOldDataOffset;
 
 	FORCEINLINE FourVectors const *PreviousData( void ) const
 	{
