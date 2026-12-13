@@ -40,21 +40,19 @@ def shared_motion(folder, poses):
                 maxSampleGap=round(float(max(b-a for a, b in zip(x, x[1:]) if a < 2308)), 3))
 
 
-def inspect(run):
+def capture(run, scene, expected):
     if not re.fullmatch('[0-9a-f]{10}', run):
         raise ValueError('Expected a ten-digit capture ID')
-    folder = shared['PERF'] / ('courtyard_reverse-vis_' + run)
+    folder = shared['PERF'] / (f'courtyard_{scene}-vis_' + run)
     variant = (folder / 'variant.txt').read_text().strip().lower()
     channels = CHANNELS[variant]
     log = (folder / 'console.log').read_text(encoding='utf-8', errors='replace')
     game = (folder / 'game.log').read_text(encoding='utf-8', errors='replace')
     if ((folder / 'exit.txt').read_text().strip() != '0' or
             'ShaderAPI: connected shaderapidx11.dll' not in game or
-            'COURTYARD_REVERSE_END' not in log or
+            f'COURTYARD_{scene.upper()}_END' not in log or
             re.search(r'AN ERROR HAS OCCURRED|^Unknown command: |DX11: cannot upload texture', log, re.M)):
         raise ValueError(f'{run}: incomplete DX11 capture')
-    if re.findall(r'^REVERSE_(\w+)', log, re.M) != ['WEST', 'EAST', 'FLASH']:
-        raise ValueError(f'{run}: missing or reordered light phases')
     material = 'concrete/concrete_floor_02'
     draws = re.findall(rf'^DX11_PBR draw={material} (.*)$', log, re.M)
     dds = set()
@@ -74,10 +72,21 @@ def inspect(run):
     elif draws or f'PBR_PACK material={material} ' in log:
         raise ValueError(f'{run}: enhanced stock floor')
     poses = re.findall(r'^setpos (.+);setang (.+)$', log, re.M)
-    expected = NAMES + [f'sweep_{i:02}' for i in range(32)]
     if (len(poses) != len(expected) or
             re.findall(rf"^Wrote 'screenshots/vis_{run}_(\w+)\.jpg'", log, re.M) != expected):
         raise ValueError(f'{run}: incomplete or reordered camera sequence')
+    modules = hashes(folder/'hashes.csv')
+    if len(modules) != 6 or not all(re.fullmatch('[a-f0-9]{64}', h) for h in modules.values()):
+        raise ValueError(f'{run}: incomplete module hashes')
+    scenario = (folder/'scenario.txt').read_text().replace('vis_'+run+'_', '')
+    return folder, variant, log, poses, (modules, scenario), dds
+
+
+def inspect(run):
+    expected = NAMES + [f'sweep_{i:02}' for i in range(32)]
+    folder, variant, log, poses, signature, dds = capture(run, 'reverse', expected)
+    if re.findall(r'^REVERSE_(\w+)', log, re.M) != ['WEST', 'EAST', 'FLASH']:
+        raise ValueError(f'{run}: missing or reordered light phases')
     frames = []
     for name, (pos, ang) in zip(NAMES, poses):
         pose = list(map(float, (pos+' '+ang).split()))
@@ -98,11 +107,7 @@ def inspect(run):
         stats['signedLuma'] = round(float(signed.mean()), 3)
         responses[name] = signed
         report[name] = stats
-    modules = hashes(folder/'hashes.csv')
-    if len(modules) != 6 or not all(re.fullmatch('[a-f0-9]{64}', h) for h in modules.values()):
-        raise ValueError(f'{run}: incomplete module hashes')
-    scenario = (folder/'scenario.txt').read_text().replace('vis_'+run+'_', '')
-    return report, responses, (modules, scenario), dds
+    return report, responses, signature, dds
 
 
 def verify(report, responses):

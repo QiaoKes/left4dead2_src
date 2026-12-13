@@ -1,0 +1,97 @@
+// Compare stock and all courtyard variants at the same exposure and mip setting.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 4
+director_stop
+sb_stop 1
+// Keep wandering common infected out of the fixed material comparison.
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 0
+noclip
+Test_Wait 1
+setpos_exact 2300 4760 464
+setang_exact 37 115 0
+r_cleardecals
+Test_Wait 2
+setang_exact 37 115 0
+Test_Wait 2
+r_printdecalinfo
+getpos
+jpeg ordinary 100
+Test_Wait 0.4
+// The floor is at Z=448. Project a temporary mark onto the BSP from above.
+// TE_ProjectDecal uses the ray endpoint as the decal center. Stay within 4 units.
+script SpawnEntityFromTable("info_projecteddecal",{origin=Vector(2256,4852,464),angles="90 0 0",distance=17,texture="decals/bloodstain_002",targetname="floor_mark"})
+Test_Wait 1
+echo COURTYARD_DECAL_ON
+ent_fire floor_mark Activate
+Test_Wait 1
+r_printdecalinfo detail
+getpos
+jpeg marked 100
+Test_Wait 0.4
+echo COURTYARD_TURN_START
+// TURN_SEQUENCE
+Test_Wait 2
+r_printdecalinfo
+getpos
+jpeg returned 100
+Test_Wait 0.4
+r_cleardecals
+Test_Wait 2
+r_printdecalinfo
+getpos
+jpeg cleared 100
+Test_Wait 0.4
+setpos_exact 2300 4760 402
+setang_exact 78 115 0
+Test_Wait 3
+getpos
+jpeg close 100
+Test_Wait 0.4
+// Verify the same flashlight on a distant floor patch with and without dense fog.
+mat_force_tonemap_scale 1
+setpos_exact 2300 4760 464
+setang_exact 37 115 0
+Test_Wait 2
+getpos
+jpeg clear_lit 100
+Test_Wait 0.4
+impulse 100
+Test_Wait 2
+getpos
+jpeg clear_dark 100
+Test_Wait 0.4
+fog_override 1
+fog_enable 1
+fog_start 0
+fog_end 32
+fog_maxdensity 1
+fog_color "48 48 48"
+Test_Wait 2
+getpos
+jpeg fog_dark 100
+Test_Wait 0.4
+impulse 100
+Test_Wait 2
+getpos
+jpeg fog_lit 100
+Test_Wait 0.4
+fog_override 0
+Test_Wait 2
+getpos
+jpeg clear_restore 100
+Test_Wait 0.4
+echo COURTYARD_TURN_END
+disconnect
+Test_Wait 1
+quit
