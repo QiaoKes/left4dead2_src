@@ -14,7 +14,21 @@ const transfer=(from,to)=>[event('map_transition'),player('save',from),map(to),p
 const log=[map('c1m1_hotel'),transfer('c1m1_hotel','c1m2_streets'),transfer('c1m2_streets','c1m3_mall'),
     event('explain_mall_alarm'),play,event('player_use'),'- "userid" = "12"','- "targetid" = "381"',
     fade,'Initiating Crescendo Cooldown',stop,transfer('c1m3_mall','c1m4_atrium'),
-    event('finale_start'),event('gascan_pour_completed'),event('finale_vehicle_leaving'),event('finale_win')].join('\n');
+    event('finale_start'),event('gascan_pour_completed'),'- "userid" = "19"',
+    event('finale_vehicle_leaving'),'- "survivorcount" = "3"',
+    event('finale_win'),'- "map_name" = "c1m4_atrium"','- "difficulty" = "2"'].join('\n');
+test('finale requires native payloads and nondecreasing server ticks in the winning round',()=>{
+    assert.equal(inspect(log).survivors,3);
+    const pour=event('gascan_pour_completed');
+    for (const field of ['- "userid" = "19"','- "survivorcount" = "3"','- "map_name" = "c1m4_atrium"']) {
+        assert.throws(()=>inspect(log.replace(field,'')));
+        assert.throws(()=>inspect(log.replace(field,field.replace(/"[^"]+"$/,'"0"'))));
+    }
+    assert.throws(()=>inspect(log.replace('"c1m4_atrium"','"c2m5_concert"')),/finale map/);
+    assert.throws(()=>inspect(log.replace(pour,pour.replace('42','43'))),/ticks/);
+    const retry=[event('finale_start').replace('42','1500'),event('round_start'),event('finale_start')].join('\n');
+    assert.equal(inspect(log.replace(event('finale_start'),retry)).pours,1);
+});
 test('C1 uses server events and retains a manual review list',()=>{
     assert.equal(inspect(log.replaceAll('\n','\r\n')).pours,1);
     assert(inspect(log).review.includes('audible alarm fade'));
@@ -39,6 +53,8 @@ test('checkpoint snapshots pair session users and report changes without rejecti
 });
 test('each checkpoint needs matching observations even when the campaign ends',()=>{
     const saved=player('save','c1m1_hotel'),restored=player('restore','c1m2_streets');
+    const late=log.replace(saved+'\n','').replace('Map: c1m2_streets',saved+'\nMap: c1m2_streets');
+    assert.throws(()=>inspect(late),/after server changed maps/);
     for (const bad of [log.replace(restored,''),log.replace(/^C1_PLAYER .*\n/gm,''),
         log.replace(saved,saved+'\n'+saved.replace('userid=12','userid=13'))])
         assert.throws(()=>inspect(bad),e=>e.partial?.finaleWon && /交接证据不足/.test(e.message));

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const maps = ['c1m1_hotel','c1m2_streets','c1m3_mall','c1m4_atrium'];
 
-function recordPlayer(line,transfers) {
+function recordPlayer(line,transfers,serverMap) {
     const match=/^C1_PLAYER (save|restore) map=(\w+) userid=([1-9]\d*) character=(\d+) alive=([01]) health=(-?\d+) buffer=(-?\d+\.\d{3}) aid=(\d+) pills=(\d+)$/.exec(line);
     assert(match,'Malformed checkpoint observation: '+line);
     const [,phase,map,user,character,alive,health,buffer,aid,pills]=match;
@@ -14,6 +14,7 @@ function recordPlayer(line,transfers) {
     const state={character:+character,alive:alive==='1',health:+health,buffer:+buffer,aid:+aid,pills:+pills};
     const player=transfer.players.find(p=>p.userid===+user);
     if (phase==='save') {
+        assert.equal(map,serverMap,'Player save after server changed maps');
         assert(!player && !transfer.players.some(p=>p.restore),'Duplicate or late player save');
         transfer.players.push({userid:+user,save:state});
     } else {
@@ -27,12 +28,13 @@ function inspect(log) {
     assert.doesNotMatch(log,/AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^SCRIPT ERROR|^FATAL ERROR/im);
     const chapters=[];
     const transfers=[];
+    const finale=[];
     const lines=log.split(/\r?\n/).map(x=>x.trim());
     let pendingMap;
     for (let i=0;i<lines.length;i++) {
         const line=lines[i];
         // A server restore can precede the client's next Map: line.
-        if (line.startsWith('C1_PLAYER ')) recordPlayer(line,transfers);
+        if (line.startsWith('C1_PLAYER ')) recordPlayer(line,transfers,pendingMap ?? chapters.at(-1)?.map);
         assert(!/^(?:C1_(?:c1m|QUICK|AUDIT_PROBE)|CYCLE_|(?:\]\s*)?(?:changelevel|director_stop|god|noclip|sv_cheats\s+1)\b)/i.test(line),'Scripted or assisted run');
         if (line.startsWith('C1_AUDIT ')) {
             const state=/^C1_AUDIT map=(\w+) cheats=0 ever=0 lan=1 scripted=0 coop=1$/.exec(line);
@@ -47,7 +49,7 @@ function inspect(log) {
         }
         const event=/^Server event "(\w+)", Tick (\d+):$/.exec(line);
         const fields=Object.create(null);
-        if (event && ['server_cvar','player_use'].includes(event[1])) {
+        if (event && ['server_cvar','player_use','gascan_pour_completed','finale_vehicle_leaving','finale_win'].includes(event[1])) {
             for (let j=i+1;j<lines.length;j++) {
                 const pair=/^- "(\w+)" = "(.*)"$/.exec(lines[j]);
                 if (!pair) break;
@@ -75,12 +77,14 @@ function inspect(log) {
         }
         if (name==='round_start') {
             chapter.events=[];
+            finale.length=0;
             chapter.alarm=[];
             chapter.uses.clear();
         }
         if (name==='player_use' && fields.targetid) chapter.uses.add(fields.targetid);
-        if (['map_transition','explain_mall_alarm','finale_start','gascan_pour_completed',
-            'finale_vehicle_leaving','finale_win'].includes(name)) chapter.events.push(name);
+        if (chapter.map===maps[3] && ['finale_start','gascan_pour_completed','finale_vehicle_leaving','finale_win'].includes(name))
+            finale.push({name,tick:Number(event[2]),fields});
+        if (name==='map_transition' || name==='explain_mall_alarm') chapter.events.push(name);
         if (name==='map_transition') {
             chapter.loading=true;
             transfers.push({from:chapter.map,to:maps[chapters.length],players:[]});
@@ -96,15 +100,22 @@ function inspect(log) {
     const alarmTriggered=play?.action==='play';
     const alarmStopped=alarmTriggered && mall.alarm.length===3 && fade?.action==='fade' &&
         stop?.action==='stop' && play.tick<=fade.tick && fade.tick<stop.tick;
-    const end=chapters[3].events;
+    const end=finale.map(e=>e.name);
     const start=end.indexOf('finale_start'),leave=end.indexOf('finale_vehicle_leaving'),win=end.indexOf('finale_win');
     assert(start>=0 && leave>start && win>leave,'Incomplete finale');
-    const pours=end.slice(start+1,leave).filter(e=>e==='gascan_pour_completed').length;
+    // ConPrintEvent emits the native ModEvents.res payload after each server header.
+    for (let i=start+1;i<=win;i++) assert(finale[i].tick>=finale[i-1].tick,'Finale server ticks went backwards');
+    assert.equal(finale[win].fields.map_name,maps[3],'Wrong or missing finale map');
+    const survivors=finale[leave].fields.survivorcount;
+    assert(/^[1-9]\d*$/.test(survivors),'Missing evacuated survivors');
+    const deliveries=finale.slice(start+1,leave).filter(e=>e.name==='gascan_pour_completed');
+    for (const {fields} of deliveries) assert(/^[1-9]\d*$/.test(fields.userid),'Missing fuel delivery user');
+    const pours=deliveries.length;
     assert(pours>0,'Missing fuel delivery');
     const result={transitions:3,cheatActivationSeen:false,alarmTriggered:alarmTriggered ? true : null,
         alarmStopped:alarmStopped ? true : null,instructorEvent:mall.events.includes('explain_mall_alarm'),
         buttonUseEvent:mall.uses.has(fade?.button),cooldownScript:mall.events.includes('mall_cooldown_script'),
-        pours,vehicleLeft:true,finaleWon:true,transfers,
+        pours,survivors:Number(survivors),vehicleLeft:true,finaleWon:true,transfers,
         review:['checkpoint health and medical items','audible alarm fade','normal Director and collision','visual continuity']};
     if (!alarmStopped) {
         const error=new Error(alarmTriggered ? '商场警报关闭证据不足，需要同轮按钮淡出和服务端停声记录。' :
