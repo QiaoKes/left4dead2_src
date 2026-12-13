@@ -49,6 +49,24 @@ inline bool AllowsPack( KeyValues &vmt )
     return true;
 }
 
+// This selected HDR block changes only legacy reflection coefficients. The
+// complete VMT is hashed, and all effective texture fields still live at root.
+inline bool SameTextureSources( KeyValues &root, KeyValues &selected )
+{
+    if ( &root == &selected ) return true;
+    if ( V_stricmp( root.GetName(), "VertexLitGeneric" ) ||
+         V_stricmp( selected.GetName(), "VertexLitGeneric_HDR_dx9" ) ||
+         root.FindKey( "VertexLitGeneric_HDR_dx9" ) != &selected ) return false;
+    for ( auto *key = selected.GetFirstSubKey(); key; key = key->GetNextKey() )
+    {
+        const char *name = key->GetName();
+        if ( key->GetDataType() == KeyValues::TYPE_NONE ||
+             ( V_stricmp( name, "$envmaptint" ) && V_stricmp( name, "$envmapcontrast" ) &&
+               V_stricmp( name, "$envmapsaturation" ) ) ) return false;
+    }
+    return true;
+}
+
 // Preserve the v1 digest prefix. Append additional authored texture fields
 // in shader declaration order, independent of VMT order and quality defaults.
 // textureAt returns nullptr for parameters that aren't textures.

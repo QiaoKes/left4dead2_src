@@ -15,7 +15,7 @@ param(
     [switch]$NoSoundPrecache,
     [string]$ReferenceRoot,
     [string]$PbrPackRoot,
-    [ValidateSet('orm','roughness','flat','constant','fallback','native')][string]$DdsExpected,
+    [ValidateSet('orm','roughness','flat','constant','fallback','native','original')][string]$DdsExpected,
     [ValidateSet('base','detail','full')][string]$Surface,
     [switch]$CourtyardMotion,
     [switch]$CourtyardOblique,
@@ -43,7 +43,8 @@ $flags=switch ($Effect) {
     'off' { '-dx11pbr 0 -dx11gtao 0 -dx11ssgi 0' }
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
-$sample=if ($Scene -in 'remix_floor','remix_batch') { 'concrete/concrete_floor_10' } else { 'concrete/concrete_floor_02' }
+if ($DdsExpected -eq 'original' -and $Scene -ne 'remix_batch') { throw 'Original albedo requires the hotel batch.' }
+$sample=if ($DdsExpected -eq 'original') { 'buildings/carpet004' } elseif ($Scene -in 'remix_floor','remix_batch') { 'concrete/concrete_floor_10' } else { 'concrete/concrete_floor_02' }
 if ($ExpectPackRetry -and (!$PbrPackRoot -or $DdsExpected -notin 'roughness','orm')) { throw 'Retry requires a valid lower-priority DDS fixture.' }
 if ($Scene -eq 'remix_floor' -and ($Pack -ne 'stock' -or $DdsExpected -in 'native','orm','flat','constant')) { throw 'Remix floor uses stock or a standalone roughness pack.' }
 if ($PbrPackRoot -or $DdsExpected) {
@@ -254,6 +255,20 @@ try {
             $events=Get-Content -LiteralPath $log -Raw
             if ($events -notmatch '(?m)^Map: c1m1_hotel\s*$' -or $events -notmatch '(?m)^Map: c1m2_streets\s*$' -or
                 @(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ').Count -ne $expected.Count) { throw 'Missing batch map or camera' }
+            $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
+            $views=[regex]::Matches($source,'(?m)^setpos_exact (.+)\r?\nsetang_exact (.+)')
+            $index=0
+            for ($i=0; $i -lt $poses.Count; $i++) {
+                # The material reload repeats the previous view.
+                if ($expected[$i].Groups[1].Value -eq 'hotel_original_reload') { $index-- }
+                $view=$views[$index++]
+                $target=[double[]](($view.Groups[1].Value.Trim()+' '+$view.Groups[2].Value.Trim()) -split '\s+')
+                $target[2]+=62
+                $actual=[double[]](($poses[$i].Line -replace '^setpos |;setang','').Trim() -split '\s+')
+                foreach ($j in 0..5) {
+                    if ([math]::Abs($target[$j]-$actual[$j]) -gt .01) { throw "Unsettled batch camera $i" }
+                }
+            }
         } elseif ($Scene -eq 'courtyard_light') {
             $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
             if ($poses.Count -ne 35 -or (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURRED|^Unknown command: ' -Quiet)) { throw 'Incomplete light sweep' }
@@ -326,7 +341,7 @@ try {
                 }
             } else {
                 $orm=[int]($DdsExpected -eq 'orm')
-                $rough=[int]($DdsExpected -in 'roughness','flat')
+                $rough=[int]($DdsExpected -in 'roughness','flat','original')
                 $normal=[int]($DdsExpected -ne 'flat')
                 $binding=Select-String -LiteralPath $log -Pattern "^PBR_PACK material=$sample root=(.+) digest=(\S+)" | Select-Object -Last 1
                 if (!$binding) { throw "Missing independent material binding for $sample" }
@@ -346,7 +361,14 @@ try {
                     if (!($draw -match ('roughness='+[regex]::Escape($literal)+' '))) { throw 'Incorrect roughness constant' }
                 }
                 $channels=[regex]::Matches($entry,'"(albedo|normal|roughness|orm|detail)"\s+"([a-f0-9]{64}\.dds)"')
-                if ($channels.Count -lt 3) { throw 'Missing fixture channels' }
+                if ($DdsExpected -eq 'original') {
+                    if ($entry -notmatch '"original_albedo"\s+"1"' -or $entry -match '"albedo"' -or
+                        $channels.Count -ne 2 -or @($channels | ForEach-Object { $_.Groups[1].Value }) -notcontains 'normal' -or
+                        @($channels | ForEach-Object { $_.Groups[1].Value }) -notcontains 'roughness' -or
+                        @(Select-String -LiteralPath $log -Pattern "^PBR_PACK material=$sample .* digest=").Count -lt 2) {
+                        throw 'Missing original-albedo inputs or reload'
+                    }
+                } elseif ($channels.Count -lt 3) { throw 'Missing fixture channels' }
                 foreach ($channel in $channels) {
                     $file=$channel.Groups[2].Value
                     [byte[]]$header=Get-Content -LiteralPath "$PbrPackRoot/$folder/$file" -AsByteStream -TotalCount 32
@@ -362,7 +384,7 @@ try {
                     if (!(Select-String -LiteralPath $log -Pattern $pattern -Quiet)) { throw "Missing DDS upload for $file" }
                 }
                 $detailHit=Select-String -LiteralPath $log -Pattern "DX11_DETAIL material=$sample .*mode=0 .*linear=1" -Quiet
-                $probe=if ($Scene -eq 'remix_floor') { '[01]' } else { '1' }
+                $probe=if ($Scene -eq 'remix_floor' -or $DdsExpected -eq 'original') { '[01]' } else { '1' }
                 if (!($draw -match "normal=$normal orm=$orm ibl=$probe .*bc5=$normal roughness_map=$rough kind=world") -or
                     $detailHit -ne $entry.Contains('"detail"') -or
                     (Select-String -LiteralPath $log -Pattern 'DX11: cannot upload texture' -Quiet)) {

@@ -3,6 +3,27 @@
 
 namespace
 {
+TEST( PbrPack, AcceptsOnlyReflectionCoefficientsInSelectedModelHdrBlock )
+{
+    KeyValues::AutoDelete root( "VertexLitGeneric" );
+    auto *hdr = root->FindKey( "vertexlitgeneric_HDR_dx9", true );
+    hdr->SetString( "$envmaptint", "[.19 .32 .22]" );
+    hdr->SetFloat( "$envmapsaturation", .9f );
+    hdr->ChainKeyValue( &*root );
+    EXPECT_TRUE( PbrPack::SameTextureSources( *root, *hdr ) );
+    EXPECT_TRUE( PbrPack::SameTextureSources( *root, *root ) );
+    for ( auto *key : { "$basetexture", "$envmapmask", "$pbrversion", "Proxies", "$unknown" } )
+    {
+        hdr->SetString( key, "override" );
+        EXPECT_FALSE( PbrPack::SameTextureSources( *root, *hdr ) ) << key;
+        auto *field = hdr->FindKey( key );
+        hdr->RemoveSubKey( field );
+        field->deleteThis();
+    }
+    KeyValues::AutoDelete other( "VertexLitGeneric_HDR_dx9" );
+    EXPECT_FALSE( PbrPack::SameTextureSources( *root, *other ) );
+}
+
 TEST( PbrPack, OriginalAlbedoRequiresExclusiveExplicitSelectionAndEnhancement )
 {
     KeyValues::AutoDelete entry( "carpet" );

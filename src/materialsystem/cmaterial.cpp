@@ -2255,7 +2255,7 @@ bool CMaterial::PrecacheVars( KeyValues *pVMTKeyValues, KeyValues *pPatchKeyValu
 		KeyValues *pFallbackKeyValues = InitializeShader( *vmtKeyValues, *patchKeyValues );
 		if ( pFallbackKeyValues )
 		{
-			if ( !m_pVMTKeyValues && !UsesUNCFileName() && pFallbackKeyValues == vmtKeyValues )
+			if ( !m_pVMTKeyValues && !UsesUNCFileName() && PbrPack::SameTextureSources( *vmtKeyValues, *pFallbackKeyValues ) )
 				m_pendingDetail = PbrPack::Apply( this, *vmtKeyValues, m_VMTIncludes );
 			// Gotta initialize the proxies too, using the fallback proxies
 			InitializeMaterialProxy(pFallbackKeyValues);

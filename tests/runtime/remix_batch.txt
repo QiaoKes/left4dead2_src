@@ -1,4 +1,4 @@
-// Compare stock and all courtyard variants at the same exposure and mip setting.
+// Wait out the hotel intro camera before collecting matched views.
 Test_Wait 6
 Test_SendKey \r
 Test_Wait 2
@@ -7,7 +7,7 @@ Test_WaitForCheckPoint FinishedMapLoad once
 Test_Wait 4
 sv_cheats 1
 unpause
-Test_Wait 12
+Test_Wait 18
 director_stop
 sb_stop 1
 // Keep wandering common infected out of the fixed material comparison.
@@ -41,6 +41,23 @@ setang_exact 42 90 0
 Test_Wait 2
 getpos
 jpeg hotel_carpet 100
+Test_Wait 0.4
+setpos_exact 1904 5826.6875 1194
+setang_exact 0 180 0
+Test_Wait 2
+getpos
+jpeg hotel_wood 100
+Test_Wait 0.4
+setpos_exact 1180 5271 2666
+setang_exact 45 90 0
+Test_Wait 2
+getpos
+jpeg hotel_original 100
+Test_Wait 0.4
+mat_reloadmaterial buildings/carpet004
+Test_Wait 2
+getpos
+jpeg hotel_original_reload 100
 Test_Wait 0.4
 echo REMIX_BATCH_STREETS
 changelevel c1m2_streets
