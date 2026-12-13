@@ -22,6 +22,27 @@ def ceiling_step(image):
     return int((delta > 10).sum(axis=1).max())
 
 
+def smoke_binding(args, log):
+    test = re.search(r'-vpk "[^"]*[\\/]fixtures[\\/]smoke-fade-(12|24)[\\/]pak01"', args)
+    if '-vpk ' in args:
+        if not test or args.count('-vpk ') != 1 or '-dx11quality 3 ' not in args or '-shaderapi ' in args:
+            raise ValueError('Unexpected smoke overlay')
+        distance = int(test[1])
+        winners = re.findall(r'^VPK_SOURCE file=materials\\particle\\smoke1\\smoke1\.vmt winner="([^"]+)"', log, re.M)
+        if not winners or not all(w.replace('\\', '/').endswith(f'/smoke-fade-{distance}/pak01_dir.vpk') for w in winners):
+            raise ValueError('Unexpected smoke source')
+    else:
+        distance = 0
+    if test or '-dx11traceparticles' in args:
+        enabled = int(distance != 0)
+        expect = (f'DX11_PARTICLE material=particle/smoke1/smoke1 shader=Spritecard readonly=1 '
+                  f'depthblend={enabled} scale={distance or 50} snapshot={enabled} fade={distance} inverse=0 dual=0 frames=0')
+        if (expect not in log.splitlines() or
+                'material=particle/fire_burning_character/fire_env_fire shader=Spritecard readonly=1 depthblend=1 scale=16 snapshot=1 fade=16 ' not in log):
+            raise ValueError('Missing smoke or fire depth binding')
+    return distance
+
+
 def metrics(crops):
     def delta(a, b):
         return float(np.abs(crops[a][0] - crops[b][0]).mean())
@@ -50,7 +71,13 @@ def metrics(crops):
     if plume < 2:
         raise ValueError('No overhead plume response')
     ceiling = {k: ceiling_step(crops[k][2]) for k in ('clear', 'restored', 'cleared')}
+    active = [k for k in NAMES if k not in ('clear', 'covered_clear', 'cleared')]
+    # End before the top of the prop (y=166) so movement cannot create a smoke edge.
+    peaks = [ceiling_step(crops[k][2][:75]) for k in active]
+    response = [np.abs(crops[k][1] - crops['cleared'][1]).mean() for k in active]
     return dict(warmFraction=hot, maxCoveredDelta=round(cover_delta, 3), ceilingRowPixels=ceiling,
+                activeFrames=len(active), medianStep=float(np.median(peaks)), maxStep=max(peaks),
+                medianPlume=round(float(np.median(response)), 3),
                 residual=round(delta('clear', 'cleared'), 3), plumeDelta=round(plume, 3))
 
 
@@ -65,10 +92,10 @@ def capture(run):
     args = read('args.txt')
     quality = re.search(r'-dx11quality ([0-3])\b', args)
     backend = 'shaderapidx9.dll' if '-shaderapi shaderapidx9.dll' in args else 'shaderapidx11.dll'
-    if (not quality or '-vpk ' in args or '-pbrpackroot ' in args or '-nomouse' not in args or
+    if (not quality or '-pbrpackroot ' in args or '-nomouse' not in args or
             f'-testscript vis_{run}.txt' not in args or
             'ShaderAPI: connected '+backend not in read('game.log') or read('exit.txt').strip() != '0'):
-        raise ValueError('Expected isolated stock preset and a clean exit')
+        raise ValueError('Expected isolated smoke preset and a clean exit')
     if read('scenario.txt').replace('jpeg vis_'+run+'_', 'jpeg ').strip() != SOURCE.strip():
         raise ValueError('Changed scenario or capture order')
     log = read('console.log')
@@ -93,7 +120,7 @@ def capture(run):
     hashes = {Path(row['Path']).name: row['Hash'] for row in csv.DictReader(read('hashes.csv').splitlines())}
     if len(hashes) != 6 or not all(re.fullmatch('[0-9A-Fa-f]{64}', h) for h in hashes.values()):
         raise ValueError('Incomplete module hashes')
-    return dict(run=run, backend=backend, quality=int(quality[1]), **metrics(frames)), hashes
+    return dict(run=run, backend=backend, quality=int(quality[1]), fade=smoke_binding(args, log), **metrics(frames)), hashes
 
 
 def main(runs):

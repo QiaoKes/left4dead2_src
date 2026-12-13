@@ -12,6 +12,8 @@ param(
     [switch]$ReadOnlyFixture,
     [switch]$ConflictFixture,
     [switch]$PrecacheTrace,
+    [switch]$ParticleTrace,
+    [ValidateSet('12','24')][string]$SmokeFade,
     [switch]$NoSoundPrecache,
     [string]$ReferenceRoot,
     [string]$PbrPackRoot,
@@ -44,6 +46,19 @@ $flags=switch ($Effect) {
     'off' { '-dx11pbr 0 -dx11gtao 0 -dx11ssgi 0' }
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
+if ($SmokeFade) {
+    if ($Scene -ne 'smoke_occlusion' -or $Dx9 -or $Quality -ne 3) { throw 'Smoke fade requires the DX11 quality 3 occlusion fixture.' }
+    $ParticleTrace=$true
+    $smokePack="$root/build/perf/fixtures/smoke-fade-$SmokeFade/pak01"
+    $hash=if ($SmokeFade -eq '12') { 'fb647577b21862c52bc0dc7c6b282755108a824068c682310f832ce665fce22c' }
+          else { '519d58e529f9791ce1299ab74c17167e61cf06724b2c7a497e9c9221d8a26ae3' }
+    if ((Get-FileHash -LiteralPath "${smokePack}_dir.vpk").Hash -ne $hash) { throw 'Unexpected smoke fixture' }
+    $flags+=' -vpk "'+$smokePack+'" -tracevpk materials\particle\smoke1\smoke1.vmt'
+}
+if ($ParticleTrace) {
+    if ($Dx9 -or $Scene -notin 'smoke_fire','smoke_occlusion') { throw 'Use a DX11 smoke scene to trace particles.' }
+    $flags+=' -dx11traceparticles'
+}
 if ($Scene -eq 'smoke_occlusion') {
     if ($Pack -ne 'stock' -or $Effect -ne 'preset') { throw 'Use the stock smoke occlusion scene and preset.' }
     $flags+=' -nomouse'
@@ -231,6 +246,7 @@ try {
     $p.ExitCode | Set-Content "$out/exit.txt"
     if ($p.ExitCode -ne 0) { throw "Client exit $($p.ExitCode)" }
     if (!(Select-String -LiteralPath $log -SimpleMatch $end -Quiet)) { throw "Missing $end" }
+    if ($ParticleTrace -and !(Select-String -LiteralPath $log -Pattern '^DX11_PARTICLE material=' -Quiet)) { throw 'Missing particle binding trace' }
     if ($Scene -eq 'smoke_occlusion') {
         $backend=if ($Dx9) { 'shaderapidx9.dll' } else { 'shaderapidx11.dll' }
         if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch "ShaderAPI: connected $backend" -Quiet)) { throw 'Unexpected backend' }
@@ -239,6 +255,12 @@ try {
             !($lines -match '^SCREEN_READY models/props/cs_office/vending_machine\.mdl\s*$') -or
             !($lines -match '^PLUME_READY true\s*$') -or !($lines -match '^FLAME_READY true\s*$')) { throw 'Incomplete smoke fixture' }
         if (!$Dx9 -and !($lines -match '^DX11: first particle depth fade ')) { throw 'Missing particle depth fade' }
+        if ($SmokeFade) {
+            if (!($lines -match "^DX11_PARTICLE material=particle/smoke1/smoke1 shader=Spritecard readonly=1 depthblend=1 scale=$SmokeFade snapshot=1 fade=$SmokeFade inverse=0 dual=0 frames=0\s*$")) {
+                throw 'Unexpected smoke depth binding'
+            }
+            if (!($lines -match "^VPK_SOURCE file=materials\\particle\\smoke1\\smoke1.vmt winner=.*[\\/]smoke-fade-$SmokeFade[\\/]pak01_dir.vpk")) { throw 'Missing smoke VMT override' }
+        }
         $poses=@($lines -match '^setpos .*;setang ')
         if ($poses.Count -ne $expected.Count) { throw 'Missing smoke camera' }
         $target=2270.051514,5111.726562,510.03125,5,0,0

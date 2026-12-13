@@ -37,6 +37,32 @@ python scripts/measure-smoke-occlusion.py 57c6b9c9e5 bee288b4be
 
 两轮退出码均为 0，各 18 张图，完全遮挡后火焰区暖色比例均归零。两端恢复图中烟柱与天花板相交处仍可见水平截边。在 (400,90) 至 (900,220) 内，按相邻行 R−B 上升超过 10 的像素计数，恢复帧最大单行分别为 225 和 141，空景与关粒子时均为 0。这个读数仅定位截边，不能凭一次随机采样比较严重程度。后续还需检查烟柱深度淡化、连续运动和逆光。
 
+### 烟柱深度淡化对照
+
+原版 `fire_01.pcf` 和 `fire_fx.pcf` 的 `smoke_medium_01` 都使用 `particle/smoke1/smoke1`。在 `d09ae07108`，显式 `-dx11traceparticles` 记录主视图首次成功提交的材质参数，最多 96 种。烟柱为 `depthblend=0 scale=50 snapshot=0 fade=0`，火焰 `fire_env_fire` 则为 `depthblend=1 scale=16 snapshot=1 fade=16`。仅见首次火焰淡化日志无法证明烟柱采样了场景深度。
+
+[隔离测试包](../scripts/smoke-fade.cjs)先按游戏挂载顺序核对原版 VMT 和 VTF 均来自 `left4dead2/pak01_dir.vpk`，CRC 分别为 `f53b4a1a`、`d6b3affb`。每个包只含一份 VMT，保留原有贴图和混合参数，开启深度淡化并指定 12 或 24 单位。只在本地隔离场景手动挂载，不改变默认路径、低档和旧 Mod。
+
+~~~powershell
+node scripts/smoke-fade.cjs
+node scripts/smoke-fade.cjs --verify
+node --test tests/runtime/smoke-fade.test.cjs
+pwsh -File scripts/check-visual.ps1 -Scene smoke_occlusion -Quality 3 -ParticleTrace
+pwsh -File scripts/check-visual.ps1 -Scene smoke_occlusion -Quality 3 -SmokeFade 12
+pwsh -File scripts/check-visual.ps1 -Scene smoke_occlusion -Quality 3 -SmokeFade 24
+python scripts/measure-smoke-occlusion.py d09ae07108 8c54bbbbb1 e3a6934756
+~~~
+
+三轮应使用同一构建。复读时输入三组后缀，核对 VPK 实际来源、烟柱淡化距离、火焰仍为 16 和遮挡恢复。排除空景、仅有售货机与关粒子帧，每轮取 15 帧。天花板区域缩至 (400,90) 至 (900,165)，避开售货机顶部，逐帧统计上述单行跳变峰值，再比较峰值中位数和最大值。同时报告烟区对关粒子帧的平均绝对差中位数，防止只靠减淡烟柱降低截边读数。
+
+| 档 3 样板与后缀 | 单行峰值中位数 | 最大值 | 烟区响应中位数 | 遮挡差 | 关粒子残差 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 原版 `d09ae07108` | 119 | 216 | 23.661 | 0.324 | 0.184 |
+| 12 单位 `8c54bbbbb1` | 2 | 94 | 23.311 | 0.346 | 0.153 |
+| 24 单位 `e3a6934756` | 0 | 11 | 23.951 | 0.348 | 0.175 |
+
+三轮六个模块摘要一致，54 张截图，均退出 0。两种测试包都记录 `snapshot=1`，恢复图中顶端过渡更柔和。24 单位的最大单行跳变覆盖最少，烟柱仍清晰，选作下一轮候选。局部仍可见天花板轮廓，单场景不能证明所有交叠或运动镜头均已解决。VPK 仅用于验证，不随预览包挂载。
+
 ## 六轮交付
 
 | 轮次 | 实机与构建证据 | 验收范围 |

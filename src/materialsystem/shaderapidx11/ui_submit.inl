@@ -92,6 +92,22 @@ bool UIDepthSnapshot( DX11::UnlitDraw &draw )
     return true;
 }
 
+// Trace only successful main-view draws. Store names, never borrowed material pointers.
+void UITraceParticle( IMaterial *material, const DX11::UnlitDraw &draw )
+{
+    static CUtlVector<CUtlString> reported;
+    if ( !DX11::IsMainTarget() || reported.Count() >= 96 ) return;
+    const char *name = material->GetName();
+    for ( int i = 0; i < reported.Count(); ++i )
+        if ( !V_stricmp( reported[i].Get(), name ) ) return;
+    reported.AddToTail( CUtlString( name ) );
+    Msg( "DX11_PARTICLE material=%s shader=%s readonly=%d depthblend=%g scale=%g snapshot=%d fade=%g inverse=%d dual=%d frames=%d\n",
+         name, material->GetShaderName(), draw.depth == DX11::DepthMode::ReadOnly,
+         UIFloat( material, "$depthblend", 0 ), UIFloat( material, "$depthblendscale", 50 ),
+         draw.projectionZ[1] != 0, draw.featherDistance, draw.inverseFade,
+         ( draw.particleFlags & 1 ) != 0, draw.blendFrames );
+}
+
 void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned vertexCount,
                const unsigned short *indices, unsigned indexCount )
 {
@@ -481,6 +497,8 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
     }
     if ( !DX11::DrawUnlit( *texture, draw, vertices, vertexCount, indices, indexCount ) )
         Error( "DX11: failed to draw UI material %s.\n", material->GetName() );
+    static const bool traceParticles = CommandLine()->FindParm( "-dx11traceparticles" ) != 0;
+    if ( traceParticles && particle ) UITraceParticle( material, draw );
     if ( spriteAdd )
     {
         static bool reported[2]{};
