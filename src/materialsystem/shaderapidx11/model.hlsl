@@ -279,7 +279,7 @@ SceneLightingOutput ShadeModel(ModelVaryings input, float splatter)
         float3 light = ProjectedLight(projector, input.worldPosition, normal);
         float3 bounce = DynamicDiffuseSource(color.rgb, light, 1);
         color.rgb *= light;
-        output = PackProjectedLighting(color, bounce);
+        output = PackProjectedLighting(color, bounce, SceneTransmission(input.worldPosition));
     }
     else
     {
@@ -304,7 +304,7 @@ SceneLightingOutput ShadeModel(ModelVaryings input, float splatter)
         float rim = lerp(lerp(low, fresnel.y, saturate(f)), fresnel.z, saturate(f - 1));
         color.rgb = SceneFog(color.rgb * lighting + specular * specTint * (phong.w * specMask * rim),
                              input.worldPosition);
-        float transmission = SceneFog(1, input.worldPosition).r - SceneFog(0, input.worldPosition).r;
+        float transmission = SceneTransmission(input.worldPosition);
         output = PackSceneLighting(color, PackSceneSurface(normal, 1, 2), 0, terms, 1, transmission, false);
     }
     return output;

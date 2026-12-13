@@ -91,10 +91,7 @@ SceneLightingOutput PbrProjected(PbrSurface s, float3 worldPosition)
     float3 L = PbrUnit(projector.originRange.xyz - worldPosition);
     float3 light = ProjectedLight(projector, worldPosition, s.N);
     float3 direct = light * PbrResponse(s, L);
-    // The base pass already supplied the fog color. Attenuate only this light.
-    float3 transmission = SceneFog(1.0.xxx, worldPosition) - SceneFog(0.0.xxx, worldPosition);
-    // Mirror-like highlights may exceed the finite range of the FP16 scene.
-    float4 scene = float4(min(direct * transmission, 65504.0), 1);
     float3 diffuse = PbrDirectDiffuseResponse(s.diffuse, s.F0, dot(s.V, PbrUnit(L + s.V)));
-    return PackProjectedLighting(scene, DynamicDiffuseSource(diffuse, light, 1));
+    return PackProjectedLighting(float4(direct, 1), DynamicDiffuseSource(diffuse, light, 1),
+                                 SceneTransmission(worldPosition));
 }

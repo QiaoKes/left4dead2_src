@@ -4,13 +4,23 @@ cbuffer SceneEnvironment : register(b3)
     float4 fogColorDensity;
     float4 fogRange; // start, reciprocal span, surface height, underwater mode
 };
-float3 SceneFog(float3 rgb, float3 worldPosition)
+float FogTransmission(float2 eyeDelta, float worldZ, float maxDensity, float4 range)
 {
     // L4D's CalcRadialFogFactorNonFixedFunction ignores elevation. BlendPixelFog
     // squares the capped range factor, while water uses height below the shore.
-    float radial = distance(worldPosition.xy, sceneEye.xy);
-    float factor = min(fogColorDensity.a, saturate((radial - fogRange.x) * fogRange.y));
-    float amount = fogRange.w > 0 ? saturate((fogRange.z - worldPosition.z - 2) * fogRange.y)
-                                  : factor * factor;
-    return lerp(rgb, fogColorDensity.rgb, amount);
+    float radial = length(eyeDelta);
+    float factor = min(maxDensity, saturate((radial - range.x) * range.y));
+    float amount = range.w > 0 ? saturate((range.z - worldZ - 2) * range.y)
+                               : factor * factor;
+    return 1 - amount;
+}
+
+float SceneTransmission(float3 worldPosition)
+{
+    return FogTransmission(worldPosition.xy - sceneEye.xy, worldPosition.z, fogColorDensity.a, fogRange);
+}
+
+float3 SceneFog(float3 rgb, float3 worldPosition)
+{
+    return lerp(fogColorDensity.rgb, rgb, SceneTransmission(worldPosition));
 }

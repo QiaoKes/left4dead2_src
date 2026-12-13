@@ -92,10 +92,12 @@ SceneLightingOutput PackSceneLighting(float4 scene, float4 surface, float3 dynam
 }
 
 // Independent blending must disable writes to all targets except 0 and 2.
-SceneLightingOutput PackProjectedLighting(float4 scene, float3 dynamicDiffuse)
+SceneLightingOutput PackProjectedLighting(float4 scene, float3 dynamicDiffuse, float transmission)
 {
     SceneLightingOutput result = (SceneLightingOutput)0;
-    result.scene = scene;
+    // The base pass supplied the fog color. Only the eye-facing contribution
+    // travels through this fog. RT2 is incident radiance for other receivers.
+    result.scene = float4(min(scene.rgb * transmission, 65504.0), scene.a);
     result.dynamicDiffuse = dynamicDiffuse;
     return result;
 }

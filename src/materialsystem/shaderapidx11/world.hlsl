@@ -145,7 +145,8 @@ SceneLightingOutput ShadeWorld(WorldInterpolants input)
     {
         float3 light = ProjectedLight(projector, input.worldPosition, n);
         float4 scene = float4(albedo.rgb * light, input.color.a);
-        output = PackProjectedLighting(scene, DynamicDiffuseSource(albedo.rgb, light, 1));
+        output = PackProjectedLighting(scene, DynamicDiffuseSource(albedo.rgb, light, 1),
+                                       SceneTransmission(input.worldPosition));
     }
     else
     {
@@ -182,7 +183,7 @@ SceneLightingOutput ShadeWorld(WorldInterpolants input)
         float4 scene = float4(SceneFog(rgb, input.worldPosition), albedo.a);
         // BSP pages mix direct and indirect light. They stay entirely in scene color.
         IndirectLighting terms = SplitIndirectLighting(albedo.rgb, 0, 0, 0, 0);
-        float transmission = SceneFog(1, input.worldPosition).r - SceneFog(0, input.worldPosition).r;
+        float transmission = SceneTransmission(input.worldPosition);
         output = PackSceneLighting(scene, PackSceneSurface(n, 1, 1), 0, terms, 1, transmission, false);
     }
     return output;
@@ -234,7 +235,7 @@ SceneLightingOutput ShadePbrWorld(WorldInterpolants input)
         IndirectLighting terms;
         float3 rgb = PbrIndirect(s, baked * lightmapScale, 0, terms);
         float4 scene = float4(min(SceneFog(rgb, input.worldPosition), 65504.0), 1);
-        float transmission = SceneFog(1, input.worldPosition).r - SceneFog(0, input.worldPosition).r;
+        float transmission = SceneTransmission(input.worldPosition);
         output = PackSceneLighting(scene, PackSceneSurface(s.N, s.roughness, 4), 0, terms, s.ao,
                                  transmission, (pbrFlags & 4) != 0);
     }

@@ -1,5 +1,8 @@
 #include "../../src/materialsystem/shaderapidx11/pbr_channels.hlsli"
 
+#include "../../src/materialsystem/shaderapidx11/fog.hlsli"
+#include "../../src/materialsystem/shaderapidx11/lighting_split.hlsli"
+
 Texture2D<float2> normalMap : register(t0);
 Texture2D<float> roughnessMap : register(t1);
 Texture2D<float4> albedoMap : register(t2);
@@ -33,4 +36,19 @@ void main()
     result[12] = float4(PbrWorldNormal(n, dx, dy, du, -dv, map, local), 0);
     result[13] = float4(PbrWorldNormal(n, dx, dy, du, du, map, local), 0);
     result[14] = float4(local, 0);
+
+    float4 fog = float4(10, 0.01, 0, 0);
+    float partial = FogTransmission(float2(36, 48), 300, 1, fog);
+    float distant = FogTransmission(float2(120, 0), 0, 1, fog);
+    float capped = FogTransmission(float2(120, 0), 0, 0.6, fog);
+    result[15] = float4(partial, distant, capped, 0);
+    float4 water = float4(0, 0.1, 50, 1);
+    result[16] = float4(FogTransmission(0, 48, 1, water), FogTransmission(0, 43, 1, water),
+                        FogTransmission(0, 36, 1, water), 0);
+    float4 direct = float4(4, 2, 1, 0.25);
+    float3 bounce = float3(3, 2, 1);
+    SceneLightingOutput projected = PackProjectedLighting(direct, bounce, partial);
+    result[17] = projected.scene;
+    result[18] = float4(projected.dynamicDiffuse, 0);
+    result[19] = PackProjectedLighting(direct, bounce, distant).scene;
 }
