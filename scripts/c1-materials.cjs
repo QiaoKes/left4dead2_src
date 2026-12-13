@@ -16,6 +16,7 @@ const sha = data=>createHash('sha256').update(data).digest('hex');
 const json = file=>JSON.parse(fs.readFileSync(file));
 const write = (file,value)=>fs.writeFileSync(file,JSON.stringify(value,null,2)+'\n',{flag:'wx'});
 const manifests = {
+    'soft-v1-tile-bc5-v1-cloth':'cbe684087a7e06aed22dcf51876733c605425785237e9c6a51380bc52cecdc30',
     fixed:'cea1e190eb6f01e45026e342c81c6eaf935395dcb8058d749401345b0190f7a4',
     bsp:'d2658f80a92cb85394dd067a8353f7d3256f0794c7b03902210296d29c784af9',
     'bsp-tile':'88ba07b7f98556e9c2922de8aabd26fafad770f92bb57e1942c053c2647cd9f3',
@@ -36,13 +37,15 @@ function counts({tile,survivor}) {
     return {materials:(tile?51:27)+extra,files:(tile?46:45)+extra};
 }
 
-function variant({probeMode,tile,surface,survivor}) {
+function variant({probeMode,tile,surface,survivor,robe}) {
     assert(['bsp','fixed'].includes(probeMode));
     assert(tile===undefined || /^[a-z0-9][a-z0-9-]{0,35}$/.test(tile));
     assert(surface===undefined || ['soft-v1','soft-v2'].includes(surface));
     assert(survivor===undefined || survivor==='bc5-v1');
     assert(probeMode==='bsp'||(!surface&&!tile&&!survivor),'Fixed probe is a historical comparison only');
-    return (surface||probeMode)+(tile?'-tile':'')+(survivor?'-'+survivor:'');
+    assert(robe===undefined || (robe==='cloth' && surface==='soft-v1' && tile && survivor==='bc5-v1'),
+        'The robe control requires the reviewed 55-material soft-v1 combination');
+    return (surface||probeMode)+(tile?'-tile':'')+(survivor?'-'+survivor:'')+(robe?'-'+robe:'');
 }
 
 function select(row,folder,mode='bsp') {
@@ -82,7 +85,11 @@ function prepare(root,options) {
             assert.equal(revision,'stock-c1-tile-ssbump-v2');
             assert.equal(sha(fs.readFileSync(path.join(perf,folder,'materials.kv'))),require('./c1-tile.cjs').manifestHash);
         }
-        const selected=imported.map(row=>select(row,folder,mode)).filter(Boolean);
+        const selected=imported.map(row=>{
+            if (options.robe && row.material==='models/props_downtown/hanging_robe')
+                return require('./c1-robe.cjs').config(options.robe,row).materials[0];
+            return select(row,folder,mode);
+        }).filter(Boolean);
         assert.equal(selected.length,kept);
         sources.push({folder,revision,sha256:sha(fs.readFileSync(file)),materials:selected.map(r=>r.material)});
         materials.push(...selected);
@@ -457,8 +464,8 @@ function options(flags) {
     if (flags.length===1 && flags[0]==='--fixed') result.probeMode='fixed';
     else for (let i=0;i<flags.length;i+=2) {
         const key=flags[i].slice(2);
-        assert(['--tile','--surface','--survivor'].includes(flags[i]) && !Object.hasOwn(result,key) && flags[i+1],
-            'Usage: node scripts/c1-materials.cjs run-name [--tile hdr01] [--surface soft-v2] [--survivor bc5-v1]');
+        assert(['--tile','--surface','--survivor','--robe'].includes(flags[i]) && !Object.hasOwn(result,key) && flags[i+1],
+            'Usage: node scripts/c1-materials.cjs run-name [--tile hdr01] [--surface soft-v2] [--survivor bc5-v1] [--robe cloth]');
         result[key]=flags[i+1];
     }
     variant(result);

@@ -96,14 +96,30 @@ node --test tests/runtime/remix-batch.test.cjs tests/runtime/remix-floor.test.cj
 
 后五行是备用机位，依据模型材质表、BSP 位置和视线采样选取，未逐一拍摄。不要将电梯模型原点当作扶手表面，西侧扶手距模型原点约 93 单位。
 
-[挂袍独立取景](../scripts/check-c1-robe.ps1)保留 c1quick 的原镜头作为烟雾遮挡对照。酒店 BSP 的静态道具表有 7 件 `robe_hanging.mdl`，实际材质为 `models/props_downtown/hanging_robe`。原镜头朝向 (1016, 5760, 2729.22)。新脚本先拍 (1868, 7672, 2735.97) 的正面 north 和斜面 angle，再拍 (1868, 7032, 2734.89) 的 middle 与 (1655.65, 5763.28, 2736.57) 的 west。四个视点朝挂点下方约 26 单位取景，对中心和周围八点的 BSP 叶节点采样均未碰到实体墙。该检查无法排除道具、动态烟尘或手电遮挡。
+[挂袍独立取景](../scripts/check-c1-robe.ps1)保留 c1quick 的原镜头作为烟雾遮挡对照。酒店 BSP 的静态道具表有 7 件 `robe_hanging.mdl`，实际材质为 `models/props_downtown/hanging_robe`。原镜头朝向 (1016, 5760, 2729.22)。新脚本先拍 (1868, 7672, 2735.97) 的正面 north 和斜面 angle，再拍 (1868, 7032, 2734.89) 的 middle 与 (1655.65, 5763.28, 2736.57) 的 west。原四个视点朝挂点下方约 26 单位取景，对中心和周围八点的 BSP 叶节点采样均未碰到实体墙。该检查无法排除道具、动态烟尘或手电遮挡。
 
-在同一份隔离预览安装上依次执行以下命令。加 `-CheckOnly` 只校验安装、BSP、清单与 ZIP 并打印场景。实拍保留原有粒子和自动曝光，隐藏 HUD 与第一人称模型，每个角度相隔一秒拍两次。脚本核对实际眼位和角度、增强版挂袍摘要和绘制参数、空包无增强。复核 `build/perf/install-<Run>/<Variant>-robe_<id>` 中的同名照片时，要求两次都看清肩线、腰带、下摆和邻近墙面，先排除烟雾、裁切和手电光斑不一致，再比较材质。绘制日志只说明整段场景出现过该材质。
+在同一份隔离预览安装上依次执行以下命令。加 `-CheckOnly` 只校验安装、BSP、清单与 ZIP 并打印场景。实拍保留原有粒子和自动曝光，关闭第一人称模型，画面下方仍有队友 HUD。每个角度相隔一秒拍两次。脚本核对实际眼位和角度、增强版挂袍摘要和绘制参数、空包无增强。复核 `build/perf/install-<Run>/<Variant>-robe_<id>` 中的同名照片时，要求两次都看清肩线、腰带、下摆和邻近墙面，先排除烟雾、裁切和手电光斑不一致，再比较材质。绘制日志只说明整段场景出现过该材质。
 
 ~~~powershell
 ./scripts/check-c1-robe.ps1 -Run c1smaa14 -Variant enhanced
 ./scripts/check-c1-robe.ps1 -Run c1smaa14 -Variant stock
 ~~~
+
+#### 挂袍肩线与下摆
+
+首轮 north、angle 和 west 过暗。middle 的轮廓清楚，但手电主要照到腰带。补同一眼位的 shoulder 与 hem，分别向上 14°、向下 11°，偏航角均为 94°。在 c1focus15 依次对照空包、完整组合、[单件标量](../scripts/c1-robe.cjs)、金属度归零和粗糙度改为 0.72。三份单件包由驱动在各自归档中离线制作，保留原主色和依赖。原版地图和预览包不变。
+
+~~~powershell
+foreach ($v in 'stock','enhanced','scalar','dielectric','cloth') {
+    ./scripts/check-c1-robe.ps1 -Run c1focus15 -Variant $v
+}
+$o='build/perf/install-c1focus15'
+python scripts/measure-c1-robe.py "$o/stock-robe_a02080eaf9" "$o/enhanced-robe_56f8a95907" "$o/scalar-robe_30f85ffc94" "$o/dielectric-robe_431bf52201" "$o/cloth-robe_4129ccc6f9"
+node scripts/c1-materials.cjs robe01 --tile hdr01 --surface soft-v1 --survivor bc5-v1 --robe cloth
+~~~
+
+[区域测量](../scripts/measure-c1-robe.py)以两帧的灰度统计肩线、正面、下摆和右袖。右袖取 shoulder 的 (720,459) 到 (732,475)，右下不含。五组 P99 依次为 145、224.17、225、173.17、146。正面 P99 依次为 128、182、182、152.21、130。增强组袖口有一道过亮的窄反光，归零金属度后减弱，继续提高粗糙度后接近原版。cloth 肩部均值 105.67、下摆 96.39，原版为 105.46 和 95.71。五组四区域的帧间平均绝对灰差最大 1.20。此处只校准挂袍，不向其他材质推广。robe01 清单 SHA-256 为 cbe684087a7e06aed22dcf51876733c605425785237e9c6a51380bc52cecdc30，和 survivor01 相比仅改变挂袍两个标量，其余 54 项和 50 张 DDS 相同。
+
 
 [日志核验](../scripts/remix-evidence.cjs)检查指定包的来源摘要、上传时的 DDS 通道、内容 MD5、宽高和 mip 数，复读成品核对 SHA-256。只有选包之后的绘制才会核对通道标志、标量和模型或世界类型。输出按整个会话去重，不能证明某次截屏实际可见，也不能单凭日志验收画质。
 

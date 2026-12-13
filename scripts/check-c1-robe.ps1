@@ -2,7 +2,7 @@
 # Independent hotel framing study. Keep map particles and automatic exposure enabled.
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run,
-    [ValidateSet('enhanced','stock')][string]$Variant='enhanced',
+    [ValidateSet('enhanced','stock','scalar','dielectric','cloth')][string]$Variant='enhanced',
     [switch]$CheckOnly
 )
 $ErrorActionPreference='Stop'
@@ -30,6 +30,8 @@ $views=[ordered]@{
     north  = @(1868,7600,2710,0,90,0)
     angle  = @(1844,7610,2710,0,69,0)
     middle = @(1868,6960,2709,0,90,0)
+    shoulder = @(1868,6960,2709,-14,94,0)
+    hem = @(1868,6960,2709,11,94,0)
     west   = @(1584,5763,2711,0,0,0)
 }
 $id='robe_'+[guid]::NewGuid().ToString('N').Substring(0,10)
@@ -56,6 +58,13 @@ $scenario=@(
 if ($CheckOnly) { $scenario; return }
 if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'Client already running' }
 $dir=(New-Item -ItemType Directory "$out/$Variant-$id").FullName
+$control=$Variant -in 'scalar','dielectric','cloth'
+if ($control) {
+    $pack=(New-Item -ItemType Directory "$dir/packs").FullName
+    node "$PSScriptRoot/c1-robe.cjs" $local "$pack/local" $Variant
+    if ($LASTEXITCODE) { throw 'Failed to prepare robe control' }
+    Get-FileHash "$pack/local/materials.kv","$pack/local/report.json" | Export-Csv "$dir/control.csv"
+}
 $log="$mod/console.log"
 $script="$mod/testscripts/$id.txt"
 $cfg="$mod/cfg/config.cfg"
@@ -95,9 +104,16 @@ $aa=@($lines -match '^DX11_SMAA ')
 if (!$aa.Count -or ($aa -cne 'DX11_SMAA mode=2 size=1280x720 passes=3')) { throw 'Expected SMAA Ultra' }
 if ($Variant -eq 'stock') {
     if ($lines -match '^PBR_(PACK|DDS) ') { throw 'Unexpected enhancement' }
+} elseif ($control) {
+    $report=node "$PSScriptRoot/remix-evidence.cjs" "$pack/local" "$dir/console.log" | ConvertFrom-Json
+    if ($LASTEXITCODE -or $report.drawn -ne 1 -or $report.uploads -ne 0 -or
+        $report.rows[0].ibl -notcontains 1 -or ($lines -match '^PBR_DDS ')) { throw 'Unexpected robe control' }
 } else {
+    $parameters=if ((Get-FileHash "$local/materials.kv").Hash -eq 'cbe684087a7e06aed22dcf51876733c605425785237e9c6a51380bc52cecdc30') {
+        'roughness=0.720 metallic=0.000'
+    } else { 'roughness=0.355 metallic=0.215' }
     if (!($lines -match '^PBR_PACK material=models/props_downtown/hanging_robe root=.+ digest=crc32:dc882bb2$') -or
-        !($lines -match '^DX11_PBR draw=models/props_downtown/hanging_robe roughness=0\.355 metallic=0\.215 normal=0 orm=0 ibl=1 .* kind=model$')) {
+        !($lines -match ('^DX11_PBR draw=models/props_downtown/hanging_robe ' + [regex]::Escape($parameters) + ' normal=0 orm=0 ibl=1 .* kind=model$'))) {
         throw 'Missing expected hanging robe binding or draw'
     }
 }
@@ -113,4 +129,4 @@ foreach ($name in $shots.Keys) {
         if (![double]::IsFinite($actual[$j]) -or [Math]::Abs($actual[$j]-$shots[$name][$j]) -gt 0.1) { throw "Pose drift at $name" }
     }
 }
-Write-Output 'Eight poses captured. Inspect both frames per view for smoke, clipping and flashlight coverage.'
+Write-Output 'Captured all views. Inspect both frames per view for smoke, clipping and flashlight coverage.'

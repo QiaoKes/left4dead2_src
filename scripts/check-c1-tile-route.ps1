@@ -17,8 +17,8 @@ if ($Stock -and (!(Test-Path -LiteralPath $pack -PathType Container) -or (Get-Ch
     throw 'Expected an empty stock root'
 }
 if ((Get-FileHash "$out/runtime.zip").Hash -ne (Get-Content -Raw "$out/runtime.zip.sha256").Trim()) { throw 'Changed runtime ZIP' }
-if ($manifest -notin @('7e657696c821fab6e72b987b62045a575b9162521f1cebba3b0bce5c1dfa32d7',
-    'dd1762fb3338b04720749ab0de528e0f9f729de2f8a92dd82a8a6ca1f51e8d36')) { throw 'Expected tile-soft01 or survivor01' }
+if ($manifest -notin @('cbe684087a7e06aed22dcf51876733c605425785237e9c6a51380bc52cecdc30','7e657696c821fab6e72b987b62045a575b9162521f1cebba3b0bce5c1dfa32d7',
+    'dd1762fb3338b04720749ab0de528e0f9f729de2f8a92dd82a8a6ca1f51e8d36')) { throw 'Expected a reviewed C1 tile pack' }
 $id='tile_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $dir=(New-Item -ItemType Directory "$out/$id").FullName
 $(if ($Stock) { 'stock' } else { 'enhanced' }) | Set-Content "$dir/variant.txt"

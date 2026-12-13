@@ -11,6 +11,7 @@ const {inspect}=require('./remix-evidence.cjs');
 const {entityLump}=require('./check-c1-sources.cjs');
 const route=path.resolve(__dirname,'../tests/runtime/c1_tile_route.txt');
 const manifests=new Map([
+    ['cbe684087a7e06aed22dcf51876733c605425785237e9c6a51380bc52cecdc30',55],
     ['7e657696c821fab6e72b987b62045a575b9162521f1cebba3b0bce5c1dfa32d7',51],
     ['dd1762fb3338b04720749ab0de528e0f9f729de2f8a92dd82a8a6ca1f51e8d36',55]
 ]);
