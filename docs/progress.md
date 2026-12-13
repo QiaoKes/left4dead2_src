@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-**2026-12-13 · 通用引擎、离线工具和本地 PBR 包分开维护。** 1.3 已有双图基线，[2.8](dx11-acceptance.md)已验证局部功能。当前默认 DX11 旧光照（`-dx11quality 0`），DX9 仅手动对照。3.7 先验收配套资源和旧 Mod，再切换默认值并分别核对无第三方包和已装本地成品时的无参数启动。先看[架构总览](architecture.md)和[下一步](#下一步)。
+**2026-12-14 · 通用引擎、离线工具和本地 PBR 包分开维护。** 1.3 已有双图基线，[2.8](dx11-acceptance.md)已验证局部功能。当前默认 DX11 旧光照（`-dx11quality 0`），DX9 仅手动对照。3.7 先验收配套资源和旧 Mod，再切换默认值并分别核对无第三方包和已装本地成品时的无参数启动。先看[架构总览](architecture.md)和[下一步](#下一步)。
 
 | 阶段 | 交接结论 |
 | --- | --- |
-| 3.1～3.2 | [独立包首版](pbr-materials.md#独立增强包格式)已接入原生纹理管理、有效依赖摘要、BC7 主色、BC5 法线、BC4 粗糙度及受限 USDA 离线导入。[庭院对照](courtyard-surface.md#独立-dds-对照)已采集同构建原版、VTF、DDS 两种参数和移动序列。[RTX 全量对齐](remix-alignment.md)已唯一定位 86 个标识，校验 111 份 DDS，列出 27 个 USDA 的 466 条输入赋值，刷纹混凝土对应 _10，庭院 _02 未覆盖。[五组对照](courtyard-surface.md#分开检查主色最高级与-detail)首选 2K 主色和 Detail 0.36。[斜视横移、换图和同局撤包](courtyard-surface.md#运动与同会话重载)已复验。[刷纹混凝土](remix-alignment.md#刷纹混凝土实机对照)三通道实机命中，未绑定探针。庭院尚未冻结 |
+| 3.1～3.2 | [独立包](pbr-materials.md#独立增强包格式)支持 DDS 主色或显式复用原主色、BC5 法线、BC4 粗糙度与 ORM。[RTX 清单](remix-alignment.md)已归类 86 个 ID 和 111 份 DDS，16 张特殊编码法线已离线转换。[酒店与街道](remix-alignment.md#双图画面对照)两包 22+8 项均有绘制，56 项暂缓。睡袋褶皱、货架和烟灰缸反射仍有问题。[庭院](courtyard-surface.md#运动与同会话重载)独立使用 2K 和 Detail 0.36 候选，[贴花与侧光](courtyard-surface.md#庭院投射侧光和贴花)四组可逆变化通过，尚未冻结 |
 | 3.3～3.7 | 地形、蒙皮 PBR、光照校准、烟火与全战役验收待推进。按[选档规则](visual-upgrade.md#高清资源选材)制作增强，未覆盖处沿用当前有效材质。[街道遮挡与角色高光](dx11-acceptance.md#街道植被与角色光照)已完成原版低档实机对照和 DX11 档 3 回归。现有烟火修复有局部证据，仍要复核运动与遮挡。画质菜单尚未接入 |
-| 4.1～4.3 | [单入口替换](architecture.md#目录与写入边界)已定方案。[目标清单与路径解析](runtime-paths.md)已接入入口和启动器，隔离 bin 的 31 个程序通过装配检查，完整 bin64 迁移和 ZIP 待做。[只读挂载](official-compatibility.md#只读挂载开发对照)已实测单图覆盖、双包冲突、缺包和截断拒绝，[预缓存诊断](mod-stability.md#预缓存诊断)已记录街道双端峰值及音频停用首错。DX11 立即模式容量查询已按写入布局修正。真实订阅、跨启动索引、重 Mod 和自建非 VAC 服未验 |
+| 4.1～4.3 | [隔离单入口 ZIP](runtime-paths.md#zip-装配与验收)已回读 31 项，中文与空格路径、真实 x86 DLL 共存、覆盖升级后 EMS 和配置跨进程读回已验证。[只读挂载](official-compatibility.md#只读挂载开发对照)可保留异常清单刷新前的挂载，实测单换额外纹理拒绝旧摘要。[预缓存诊断](mod-stability.md#预缓存诊断)已记录街道双端峰值及音频停用首错。真实存档、订阅、跨启动索引、重 Mod 和自建非 VAC 服未验 |
 | 4.4～5.9 | 待画面和兼容性汇总。3.7 与 4.5 冻结后再集中优化，保留 300 FPS 上限。WPR/WPA 环境问题不阻塞画质开发 |
 
 ### 已有验证范围
@@ -32,13 +32,24 @@
 
 ## 下一步
 
-1. **3.2**　以[2K 和 Detail 0.36](courtyard-surface.md#运动与同会话重载)为候选，补实时连续运动和贴花，用侧光复核[单通道对照](courtyard-surface.md#法线与粗糙度单通道对照)中未分辨的高光与起伏。普通距离有收益、近景无过锐、运动无闪烁才冻结，随后扩到酒店。另用高档原版材质和旧 Mod 复查角色遮罩及感染者残骸。
-2. **3.1 与 4.1**　复核 [_10 的法线方向和探针来源](remix-alignment.md#刷纹混凝土实机对照)，保留 _02 的独立映射。验证 Patch 和额外纹理被 Mod 单独替换时的绑定、完整设备恢复及真实订阅刷新。继续[单入口路径迁移](runtime-paths.md#41-实施与通过条件)，重点核对间接加载、旧 DLL 共存和用户数据读回。
+1. **3.2**　用[庭院候选](courtyard-surface.md#运动与同会话重载)补反向掠射光和手电运动，单独对照去法线、常量粗糙度及局部亮暗反转。普通距离有收益、近景无过锐、运动无闪烁才冻结。
+2. **3.1 与 4.1**　复查[睡袋、金属架和烟灰缸](remix-alignment.md#双图画面对照)的主色、反射遮罩和 ORM，重选被烟雾遮挡的木墙机位。另验同局换序后跨图资源绑定、真实存档、订阅刷新及完整设备恢复。保持隔离目录。
 3. **4.2**　按[容量与崩溃专项](mod-stability.md)验证实际高密度贴花、粒子控制流和重包跨图。真实订阅、联机和重 Mod 单独验收。
 
 ## 开发记录
 
 > 历史记录只说明当时的结果。旧双入口和全量重制方案已被替代。以[单入口 ZIP](architecture.md#压缩包里有什么)、[自制分级](visual-upgrade.md#高清资源选材)和[下一步](#下一步)为准。
+
+### 2026-12-14 · M1～M6 并行集成
+
+- **M1**　接手时 main 干净，基线 bb4fabe。首次构建发现清单测试未限定命名空间，且运行时把 crc32: 和八位数字的总长误算为 13。1066bca 修复两处并增加末位非十六进制对照。
+- **M2、M4**　8ec6a3d、1927e57、4c3c75a、aafed10 接入原版主色、按图重置探针和可追溯的离线法线转换。仅允许模型 HDR 子块覆盖三个反射系数，避免误用有纹理或代理覆盖的原材质。运行 `./scripts/check-visual.ps1 -Scene remix_batch`，分别无包、加 `-PbrPackRoot build/perf/remix-batch-m2-xy -DdsExpected roughness`、加同目录下的 stock 和 `-DdsExpected original`。每组 11 图，三个 hashes.csv 一致。用 `node scripts/remix-evidence.cjs` 复读两组上传与绘制，见[双图画面对照](remix-alignment.md#双图画面对照)。刷纹混凝土已在街道命中 c-768_3511_160 和 c-3466_2140_169 等局部探针，部分面仍为 none。30 项绘制不代表全部画质通过。
+- **M3**　b73b7a8 修复 DX11 DecalModulate 缺少顶点格式导致批处理跳过贴花，补齐客户端投射灯衰减距离。运行 `./scripts/check-visual.ps1 -Scene courtyard_light` 的[四组对照](courtyard-surface.md#庭院投射侧光和贴花)，再用 `scripts/measure-courtyard-light.py --require-effects 9e8e21a56d d04171ff43 ed969362a8 92a20de77b` 复读。完整组贴花由修复前 0 个可逆像素升为 18,873 个，清除后无差值达 12 的残留。每组均采到 32 个不同横移位置。单向侧光未分辨法线与粗糙度优劣。衰减初始化为双后端共用，未单跑 DX9，位移面、高密度贴花和局部闪烁仍需另验。
+- **M4 复查**　976467a 的[四道具组](remix-alignment.md#四项道具主色对照)仅切换主色。两组均绘制 4 项。原主色保留更多睡袋褶皱，降低烟灰缸亮度，货架的三角明暗分界仍在。
+- **M5**　c5588de 在更换挂载前验证清单。隔离 Patch 组 c83c29ffd7 通过，单换额外 VTF 的 be00a51e62 从 2f8c6122 变为 46c6442a 并拒绝旧包。执行 `./scripts/check-addon-refresh.ps1 -Run m5ext1 -Extended`，10 段顺序与元数据通过，五次异常刷新保持两包，源 VPK 摘要不变。仅为离线样例。
+- **M6**　0f8e31d 修复 EMS 边界读取、超长文件句柄及写入路径。执行 `xmake build -j 2 launcher_install`，用[装配命令](runtime-paths.md#zip-装配与验收)运行 m6final1、m6zh1。入口缺失 engine、client 和完整时分别返回 126、126、0。早期 m6ems1 在 Windows PowerShell 5.1 未取到退出码，后续缓存进程句柄。`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-installed-runtime.ps1 -Run m6zh1 -Persistence` 街道和酒店进程均返回 0，各观察到 30 个模块。存档只验证占位文件保留，未验证实际存取。
+- **最终集成**　Release x64 串行执行 `xmake build -j 2` 的 game_runtime、launcher_install、render_tests、runtime_tests 目标及 `xmake run render_tests`、`xmake run runtime_tests`，43/43、34/34 通过。仍有 C4005 宏重定义警告。`node --test --test-concurrency=1 tests/runtime/*.test.cjs` 55/55，按[离线环境](remix-alignment.md)运行 `& $py -B -m unittest discover -s tests/resources -p 'test_*.py'` 16/16。`node scripts/check-runtime-layout.cjs release` 核对 31 项。用 `./scripts/package-runtime.ps1 -Run m16integrated -PrepareGame -ChineseRoot -LegacyRoot <原版只读根>` 重新装配，`./scripts/check-install-entry.ps1 -Run m16integrated` 与 `./scripts/check-installed-runtime.ps1 -Run m16integrated -Persistence` 通过。ZIP 仅作隔离样板，未包含本地材质和旧 DLL。
+- **下一步**　先按上方验收条件解决庭院和酒店局部问题，未向 Steam 安装写入，未发布 ZIP。
 
 ### 2026-12-13 · 庭院对照、RTX 实机、启动路径与动态网格
 
