@@ -6,6 +6,7 @@ r_drawparticles 0
 Test_Wait 0.5
 getpos
 jpeg side_clear 100
+Test_Wait 0.35
 r_drawparticles 1
 Test_Wait 1
 getpos

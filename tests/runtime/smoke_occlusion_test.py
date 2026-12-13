@@ -46,6 +46,37 @@ class SmokeOcclusionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(args+' -vpk "other"', log)
 
+    def test_side_view_needs_two_clean_controls_and_visible_recovery(self):
+        check = module['side_metrics']
+        black = np.zeros((12, 20, 3), np.float32)
+        plume = black.copy()
+        plume[3:, :, 0] = 30
+        frames = dict.fromkeys(module['SIDE_NAMES'], plume)
+        frames['side_clear'] = frames['side_off'] = black
+        result = check(frames)
+        self.assertEqual((result['activeFrames'], result['maxStep'], result['residual']), (7, 20, 0))
+        for name, frame in [('side_clear', plume), ('side_restored', black), ('side_off', plume)]:
+            with self.subTest(frame=name), self.assertRaises(ValueError):
+                check({**frames, name: frame})
+
+    def test_only_post_mount_reads_can_prove_legacy_precedence(self):
+        check = module['smoke_binding']
+        args = r'-dx11quality 3 -dx11traceparticles -readonlyaddons "D:\test\source"'
+        trace = r'VPK_SOURCE file=materials\particle\smoke1\smoke1.vmt '
+        stock = trace+r'winner="D:\left4dead2\pak01_dir.vpk"'
+        log = '\n'.join([
+            stock, r'Addons: read-only list D:\test\source\addonlist.txt, accepted=2 skipped=0',
+            trace+r'winner="D:\test\source\addons\legacy.vpk"',
+            trace+r'shadowed="D:\test\source\addons\candidate.vpk"',
+            'DX11_PARTICLE material=particle/smoke1/smoke1 shader=Spritecard readonly=1 depthblend=1 scale=12 snapshot=1 fade=12 inverse=0 dual=0 frames=0',
+            'DX11_PARTICLE material=particle/fire_burning_character/fire_env_fire shader=Spritecard readonly=1 depthblend=1 scale=16 snapshot=1 fade=16 inverse=0 dual=0 frames=1'])
+        self.assertEqual(check(args, log), 12)
+        for invalid in [log+'\n'+stock, log.replace('legacy.vpk', 'candidate.vpk'),
+                        log.replace('accepted=2', 'accepted=1'), log.replace('shadowed=', 'ignored='),
+                        log.replace('fade=12', 'fade=24')]:
+            with self.assertRaises(ValueError):
+                check(args, invalid)
+
     def test_rejects_hidden_fire_missing_motion_or_residual(self):
         for key, replace in [('covered', 'open'), ('covered_return', 'open'), ('cleared', 'open'),
                              ('out_1', 'open'), ('back_2', 'clear'), ('restored', 'clear'), ('open', 'clear')]:

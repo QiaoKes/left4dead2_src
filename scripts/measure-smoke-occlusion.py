@@ -28,12 +28,17 @@ def ceiling_step(image):
 
 def smoke_binding(args, log):
     test = re.search(r'-vpk "[^"]*[\\/]fixtures[\\/]smoke-fade-(12|24)[\\/]pak01"', args)
+    if '-readonlyaddons ' in args:
+        mount = re.search(r'^Addons: read-only list .*accepted=2 skipped=0$', log, re.M)
+        if not mount:
+            raise ValueError('Missing read-only smoke mount')
+        # Menu probes may read the stock material before the addon list is mounted.
+        log = log[mount.end():]
     winners = [w.replace('\\', '/').lower() for w in re.findall(
         r'^VPK_SOURCE file=materials\\particle\\smoke1\\smoke1\.vmt winner="([^"]+)"', log, re.M)]
     if '-readonlyaddons ' in args:
         if ('-vpk ' in args or '-localbaseline' in args or '-dx11quality 3 ' not in args or
                 '-dx11traceparticles' not in args or '-shaderapi ' in args or
-                not re.search(r'^Addons: read-only list .*accepted=2 skipped=0$', log, re.M) or
                 not winners or not all(w.endswith('/source/addons/legacy.vpk') for w in winners) or
                 not re.search(r'^VPK_SOURCE file=materials\\particle\\smoke1\\smoke1\.vmt shadowed=".*\\source\\addons\\candidate\.vpk"$', log, re.M)):
             raise ValueError('Incomplete legacy smoke precedence')
