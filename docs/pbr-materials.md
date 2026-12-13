@@ -200,6 +200,19 @@ node scripts/survivor-pbr.cjs --check build/perf/street_lighting-vis_660b4df9f1/
 node scripts/survivor-normal.cjs --check build/perf/survivor-pbr-body-bc5-v1/local build/perf/street_lighting-vis_f67d33cc9f/console.log
 ```
 
+### 衣物姿势与投射灯
+
+用[街道隔离场景](../tests/runtime/survivor_motion.txt)让四个测试模型依次保持治疗动作的八个姿势。只对这些道具关闭客户端自行播放与插值，每次换姿势后等待一秒，依次拍环境光、开灯、撤灯。两组均使用原主色、粗糙度 0.72、固定曝光和 Ultra，唯一材质变量为 BC5 法线。
+
+~~~powershell
+./scripts/check-visual.ps1 -Scene survivor_motion -SurvivorPackRoot build/perf/survivor-pbr-body-bc5-v1
+./scripts/check-visual.ps1 -Scene survivor_motion -SurvivorPackRoot build/perf/survivor-pbr-body-v1
+python scripts/measure-survivor-motion.py <带法线的十位编号> <不带法线的十位编号>
+python tests/runtime/survivor_motion_test.py
+~~~
+
+[配对检查](../scripts/measure-survivor-motion.py)要求两轮脚本和六个模块相同，每轮有四件实绘、基础与投射两个通道、96 条动作记录和 24 个固定机位样本。按 Coach、Nick、Ellis、Rochelle 顺序，取 1280×720 图中以 x=250、505、750、1000 为中心，y 从 300 到 459 的 136×160 区域。每人的相邻环境光图平均绝对灰差及各姿势开灯平均增亮至少 0.5 级，撤灯后平均绝对灰差至多 1.5 级。区域包含手臂和背景，只用来排除静止、未受光、姿势错位与重复样本。两轮开灯差分不能单独证明法线方向正确。另看原图的衣褶和连续游玩中的高光。
+
 ## 第三阶段扩展约束
 
 - 现有 v1 字段语义保持不变。高清换肤包不因分辨率自动获得 PBR 资格，只有审计确认依赖闭合且人工确认的表面才可生成独立声明。[街道样例](visual-upgrade.md#街道庭院离线试验包)保留 BSP 光照贴图 UV，有方向页和增强法线时才重建方向权重。SSBump、双层、不支持的细节混合与特殊效果仍走原路径。地形双层分别定义基础色、法线、粗糙度和混合权重。新增不兼容语义再升级版本号。

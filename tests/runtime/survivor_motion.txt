@@ -25,10 +25,11 @@ script foreach(i,n in ["coach","gambler","mechanic","producer"]) cloth.append(Sp
 Test_Wait 1
 script foreach(a in cloth) NetProps.SetPropInt(a,"m_bClientSideAnimation",0)
 ent_fire fabric SetPlaybackRate 0
+script foreach(a in cloth) NetProps.SetPropInt(a,"m_fEffects",NetProps.GetPropInt(a,"m_fEffects") | 8)
 script SpawnEntityFromTable("env_projectedtexture",{origin=Vector(2300,4920,550),angles="20 -90 0",lightfov=90,nearz=4,farz=340,lightcolor="255 245 225 500",lightworld=1,enableshadows=0,targetname="fabric_light"})
 ent_fire fabric_light TurnOff
 Test_Wait 0.5
-script ::SetPose <- function(c){foreach(a in cloth){NetProps.SetPropFloat(a,"m_flCycle",c);NetProps.SetPropInt(a,"m_nNewSequenceParity",(NetProps.GetPropInt(a,"m_nNewSequenceParity")+1)%8)}}
+script ::SetPose <- function(c){foreach(a in cloth) NetProps.SetPropFloat(a,"m_flCycle",c)}
 script ::ReadPose <- function(){foreach(a in cloth) printl("CLOTH "+a.GetModelName()+" "+a.GetSequenceName(a.GetSequence())+" "+NetProps.GetPropFloat(a,"m_flCycle"))}
 // POSES
 r_drawparticles 1

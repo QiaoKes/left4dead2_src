@@ -150,12 +150,16 @@ if ($SmokeOblique) {
 if ($Scene -eq 'survivor_motion') {
     if (!$SurvivorPackRoot -or $Quality -ne 3) { throw 'Supply a reviewed clothing pack and DX11 preset 3.' }
     $flags+=' -nomouse'
-    $poses=foreach ($light in 'ambient','lit','return') {
-        if ($light -eq 'lit') { "ent_fire fabric_light TurnOn`nTest_Wait 1" }
-        if ($light -eq 'return') { "ent_fire fabric_light TurnOff`nTest_Wait 1" }
-        foreach ($i in 0..7) {
-            $cycle=($i/8.0).ToString('0.000',[cultureinfo]::InvariantCulture)
-            "script SetPose($cycle)`nTest_Wait 0.35`nscript ReadPose()`ngetpos`njpeg cloth_${light}_$i 100`nTest_Wait 0.15"
+    # Hold each pose for all three samples so the light is the only intervention.
+    $poses=foreach ($i in 0..7) {
+        $cycle=($i/8.0).ToString('0.000',[cultureinfo]::InvariantCulture)
+        "script SetPose($cycle)"
+        'script foreach(a in cloth) NetProps.SetPropInt(a,"m_nNewSequenceParity",(NetProps.GetPropInt(a,"m_nNewSequenceParity")+1)%8)'
+        'Test_Wait 1'
+        foreach ($light in 'ambient','lit','return') {
+            if ($light -eq 'lit') { "ent_fire fabric_light TurnOn`nTest_Wait 0.5" }
+            if ($light -eq 'return') { "ent_fire fabric_light TurnOff`nTest_Wait 0.5" }
+            "script ReadPose()`ngetpos`njpeg cloth_${light}_$i 100`nTest_Wait 0.15"
         }
     }
     $source=$source.Replace('// POSES',($poses -join "`n"))
@@ -312,7 +316,7 @@ try {
         $backend=if ($Dx9) { 'shaderapidx9.dll' } else { 'shaderapidx11.dll' }
         if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch "ShaderAPI: connected $backend" -Quiet)) { throw 'Unexpected backend' }
         $lines=Get-Content -LiteralPath $log
-        if ($lines -match 'AN ERROR HAS OCCURRED|^Unknown command: |DX11: cannot upload texture' -or
+        if ($lines -match 'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: |DX11: cannot upload texture' -or
             !($lines -match '^SCREEN_READY models/props/cs_office/vending_machine\.mdl\s*$') -or
             !($lines -match '^PLUME_READY true\s*$') -or !($lines -match '^FLAME_READY true\s*$')) { throw 'Incomplete smoke fixture' }
         if (!$Dx9 -and !($lines -match '^DX11: first particle depth fade ')) { throw 'Missing particle depth fade' }
@@ -358,7 +362,7 @@ try {
     if ($Scene -eq 'smaa_edges') {
         $lines=Get-Content -LiteralPath $log
         if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch 'ShaderAPI: connected shaderapidx11.dll' -Quiet)) { throw 'Unexpected backend' }
-        if (!($lines -match '^Map: c1m2_streets\s*$') -or $lines -match 'AN ERROR HAS OCCURRED|^Unknown command: ') { throw 'Incomplete SMAA street scene' }
+        if (!($lines -match '^Map: c1m2_streets\s*$') -or $lines -match 'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: ') { throw 'Incomplete SMAA street scene' }
         $passes=if ($Smaa) { 3 } else { 0 }
         $reports=@($lines -match '^DX11_SMAA ')
         if (!$reports.Count -or ($reports -notmatch "^DX11_SMAA mode=$Smaa size=${Width}x${Height} passes=$passes\s*$")) {
@@ -380,7 +384,7 @@ try {
     if ($Scene -eq 'smaa_motion') {
         if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch 'ShaderAPI: connected shaderapidx11.dll' -Quiet)) { throw 'Unexpected backend' }
         $lines=Get-Content -LiteralPath $log
-        if (!($lines -match '^Map: c1m2_streets\s*$') -or $lines -match 'AN ERROR HAS OCCURRED|^Unknown command: ') { throw 'Incomplete SMAA motion scene' }
+        if (!($lines -match '^Map: c1m2_streets\s*$') -or $lines -match 'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: ') { throw 'Incomplete SMAA motion scene' }
         $passes=if ($Smaa) { 3 } else { 0 }
         $phases=($lines -join "`n") -split '(?m)^SMAA_MOTION_(?:SMALL|RESTORE)\s*$'
         if ($phases.Count -ne 3) { throw 'Missing SMAA window transitions' }
@@ -402,22 +406,29 @@ try {
             }
         }
     }
+    if ($SurvivorPackRoot) {
+        if ($survivorBc5) {
+            node "$PSScriptRoot/survivor-normal.cjs" --check "$SurvivorPackRoot/local" $log > "$out/survivors.json"
+        } else {
+            node "$PSScriptRoot/survivor-pbr.cjs" --check $log > "$out/survivors.json"
+        }
+        if ($LASTEXITCODE) { throw 'Incomplete survivor PBR evidence' }
+    }
+    if ($Scene -eq 'survivor_motion') {
+        if ((Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURR?ED|^Unknown command: |column = .* : error ' -Quiet) -or
+            !(Select-String -LiteralPath $log -SimpleMatch 'DX11_SMAA mode=2 size=1280x720 passes=3' -Quiet) -or
+            @((Get-Content "$out/survivors.json" -Raw | ConvertFrom-Json).drawn).Count -ne 4) {
+            throw 'Incomplete clothing motion or Ultra evidence'
+        }
+    }
     if ($Scene -eq 'street_lighting') {
         $backend=if ($Dx9) { 'shaderapidx9.dll' } else { 'shaderapidx11.dll' }
         if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch "ShaderAPI: connected $backend" -Quiet)) { throw 'Unexpected backend' }
         $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
-        if ($poses.Count -ne $expected.Count -or (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURRED|^Unknown command: ' -Quiet)) {
+        if ($poses.Count -ne $expected.Count -or (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: ' -Quiet)) {
             throw 'Incomplete street camera or script evidence'
         }
         $expectedPoses=@('260 3050 582','2300 4890 512','2300 4890 512','2010 3705 617','815 3210 639')
-        if ($SurvivorPackRoot) {
-            if ($survivorBc5) {
-                node "$PSScriptRoot/survivor-normal.cjs" --check "$SurvivorPackRoot/local" $log > "$out/survivors.json"
-            } else {
-                node "$PSScriptRoot/survivor-pbr.cjs" --check $log > "$out/survivors.json"
-            }
-            if ($LASTEXITCODE) { throw 'Incomplete survivor PBR evidence' }
-        }
         foreach ($i in 0..($poses.Count-1)) {
             $xyz=[double[]](($poses[$i].Line -split ' ')[1..3] -replace ';setang','')
             if (($xyz -join ' ') -ne $expectedPoses[$i]) { throw "Unexpected street camera at capture $i" }
@@ -469,7 +480,7 @@ try {
             }
         } elseif ($Scene -eq 'courtyard_light') {
             $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
-            if ($poses.Count -ne 40 -or (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURRED|^Unknown command: ' -Quiet)) { throw 'Incomplete light sweep' }
+            if ($poses.Count -ne 40 -or (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: ' -Quiet)) { throw 'Incomplete light sweep' }
             $phases=@(Select-String -LiteralPath $log -Pattern '^COURTYARD_(DECAL|PROJECT)_(ON|OFF)\s*$' | ForEach-Object { $_.Line.Trim() })
             if (($phases -join ' ') -ne 'COURTYARD_DECAL_ON COURTYARD_DECAL_OFF COURTYARD_PROJECT_ON COURTYARD_PROJECT_OFF') { throw 'Missing courtyard phase' }
             $counts=@(Select-String -LiteralPath $log -Pattern '^\d+ decals: \d+ permanent, (\d+) dynamic' | ForEach-Object { $_.Matches[0].Groups[1].Value })
