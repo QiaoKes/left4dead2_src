@@ -1,5 +1,5 @@
 'use strict';
-// Read one local campaign recorded with +net_showevents 2. Client echoes
+// Read one local campaign recorded with -c1audit -condebug. Client echoes
 // and scripted camera runs cannot stand in for server-side transitions.
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
@@ -7,15 +7,42 @@ const maps = ['c1m1_hotel','c1m2_streets','c1m3_mall','c1m4_atrium'];
 
 function inspect(log) {
     const chapters=[];
-    for (const raw of log.split(/\r?\n/)) {
-        const line=raw.trim();
-        assert(!/^(?:C1_(?:c1m|QUICK)|CYCLE_|(?:\]\s*)?(?:changelevel|director_stop|god|noclip|sv_cheats\s+1)\b)/i.test(line),'Scripted or assisted run');
+    const lines=log.split(/\r?\n/).map(x=>x.trim());
+    let pendingMap;
+    for (let i=0;i<lines.length;i++) {
+        const line=lines[i];
+        assert(!/^(?:C1_(?:c1m|QUICK|AUDIT_PROBE)|CYCLE_|(?:\]\s*)?(?:changelevel|director_stop|god|noclip|sv_cheats\s+1)\b)/i.test(line),'Scripted or assisted run');
+        if (line.startsWith('C1_AUDIT ')) {
+            const state=/^C1_AUDIT map=(\w+) cheats=0 ever=0 lan=1 scripted=0 coop=1$/.exec(line);
+            assert(state && !pendingMap,'Unexpected campaign state: '+line);
+            pendingMap=state[1];
+        }
         const map=/^Map: (\S+)/.exec(line);
-        if (map) chapters.push({map:map[1],events:[],loading:false});
+        if (map) {
+            assert.equal(pendingMap,map[1],'Missing matching server state for '+map[1]);
+            pendingMap=undefined;
+            chapters.push({map:map[1],events:[],loading:false,alarm:[],uses:new Set()});
+        }
+        const event=/^Server event "(\w+)", Tick (\d+):$/.exec(line);
+        const fields=Object.create(null);
+        if (event && ['server_cvar','player_use'].includes(event[1])) {
+            for (let j=i+1;j<lines.length;j++) {
+                const pair=/^- "(\w+)" = "(.*)"$/.exec(lines[j]);
+                if (!pair) break;
+                fields[pair[1]]=pair[2];
+            }
+            if (fields.cvarname==='sv_cheats') assert.equal(Number(fields.cvarvalue),0,'Server enabled cheats');
+        }
         const chapter=chapters.at(-1);
         if (!chapter) continue;
         if (line==='---- Host_Changelevel ----') chapter.loading=true;
-        const event=/^Server event "(\w+)", Tick (\d+):$/.exec(line);
+        if (line==='Initiating Crescendo Cooldown' && chapter.map===maps[2] && !chapter.loading)
+            chapter.events.push('mall_cooldown_script');
+        if (line.startsWith('C1_ALARM ')) {
+            const alarm=/^C1_ALARM (play|fade button=([1-9]\d*)|stop) tick=(\d+)$/.exec(line);
+            assert(alarm && chapter.map===maps[2] && !chapter.loading,'Alarm outside active mall chapter');
+            chapter.alarm.push({action:alarm[1].split(' ')[0],button:alarm[2],tick:Number(alarm[3])});
+        }
         if (!event) continue;
         const name=event[1];
         // The new server round can start before the client prints the next Map: line.
@@ -24,37 +51,72 @@ function inspect(log) {
             assert.notEqual(name,'map_transition',chapter.map+' duplicate or late transition');
             continue;
         }
-        if (name==='round_start') chapter.events=[];
+        if (name==='round_start') {
+            chapter.events=[];
+            chapter.alarm=[];
+            chapter.uses.clear();
+        }
+        if (name==='player_use' && fields.targetid) chapter.uses.add(fields.targetid);
         if (['map_transition','explain_mall_alarm','finale_start','gascan_pour_completed',
             'finale_vehicle_leaving','finale_win'].includes(name)) chapter.events.push(name);
         if (name==='map_transition') chapter.loading=true;
     }
+    assert(!pendingMap,'Incomplete server load');
     assert.deepEqual(chapters.map(c=>c.map),maps,'Expected one continuous C1 campaign');
     for (const {map,events} of chapters.slice(0,3)) {
         assert.equal(events.filter(e=>e==='map_transition').length,1,map+' transition missing or duplicated');
     }
-    const mall=chapters[2].events;
-    const alarmTriggered=mall.includes('explain_mall_alarm');
+    const mall=chapters[2];
+    const [play,fade,stop]=mall.alarm;
+    const alarmTriggered=play?.action==='play';
+    const alarmStopped=alarmTriggered && mall.alarm.length===3 && fade?.action==='fade' &&
+        stop?.action==='stop' && play.tick<=fade.tick && fade.tick<stop.tick;
     const end=chapters[3].events;
     const start=end.indexOf('finale_start'),leave=end.indexOf('finale_vehicle_leaving'),win=end.indexOf('finale_win');
     assert(start>=0 && leave>start && win>leave,'Incomplete finale');
     const pours=end.slice(start+1,leave).filter(e=>e==='gascan_pour_completed').length;
     assert(pours>0,'Missing fuel delivery');
-    const result={transitions:3,alarmTriggered:alarmTriggered ? true : null,pours,vehicleLeft:true,finaleWon:true,
-        review:['alarm shutoff','normal Director and collision','visual continuity']};
-    if (!alarmTriggered) {
-        const error=new Error('商场警报触发证据不足，缺少服务端 explain_mall_alarm。请核对教学事件监听和本轮日志。');
+    const result={transitions:3,cheatActivationSeen:false,alarmTriggered:alarmTriggered ? true : null,
+        alarmStopped:alarmStopped ? true : null,instructorEvent:mall.events.includes('explain_mall_alarm'),
+        buttonUseEvent:mall.uses.has(fade?.button),cooldownScript:mall.events.includes('mall_cooldown_script'),
+        pours,vehicleLeft:true,finaleWon:true,
+        review:['audible alarm fade','normal Director and collision','visual continuity']};
+    if (!alarmStopped) {
+        const error=new Error(alarmTriggered ? '商场警报关闭证据不足，需要同轮按钮淡出和服务端停声记录。' :
+            '商场警报触发证据不足，需要服务端播放记录。');
         error.partial=result;
         throw error;
     }
     return result;
 }
+function inspectNegativeControl(log) {
+    assert.doesNotMatch(log,/AN ERROR HAS OCCURRED|^Unknown command: |^SCRIPT ERROR|^FATAL ERROR/im);
+    const lines=log.split(/\r?\n/).map(x=>x.trim());
+    const evidence=lines.filter(x=>/^(C1_AUDIT|C1_ALARM|Map: )/.test(x));
+    const [state,map,cheat,play,fade,stop,done]=evidence;
+    assert.equal(evidence.length,7,'Missing or duplicate probe markers: '+evidence.join(', '));
+    assert.equal(state,'C1_AUDIT map=c1m3_mall cheats=0 ever=0 lan=1 scripted=1 coop=1');
+    assert.equal(map,'Map: c1m3_mall');
+    assert.equal(cheat,'C1_AUDIT cheat_activation');
+    const start=/^C1_ALARM play tick=(\d+)$/.exec(play);
+    const press=/^C1_ALARM fade button=([1-9]\d*) tick=(\d+)$/.exec(fade);
+    const end=/^C1_ALARM stop tick=(\d+)$/.exec(stop);
+    assert(start && press && end && +start[1]<+press[2] && +press[2]<+end[1],'Missing ordered alarm sequence');
+    assert.equal(done,'C1_AUDIT_PROBE_END');
+    assert(lines.some(x=>/^Server event "round_start", Tick \d+:$/.test(x)),'Missing server round');
+    assert(lines.some((x,i)=>/^Server event "server_cvar", Tick \d+:$/.test(x) &&
+        lines[i+1]==='- "cvarname" = "sv_cheats"' && lines[i+2]==='- "cvarvalue" = "1"'),'Missing native cheat notification');
+    assert(lines.includes('Initiating Crescendo Cooldown'),'Original cooldown script did not run');
+    assert.throws(()=>inspect(log),/Unexpected campaign state/);
+    return {negativeControl:true,campaignAccepted:false,cooldownScript:true,button:Number(press[1]),ticks:[+start[1],+press[2],+end[1]]};
+}
 if (require.main===module) {
     try {
-        console.log(JSON.stringify(inspect(fs.readFileSync(process.argv[2],'utf8')),null,2));
+        const check=process.argv[3]==='--negative-control' ? inspectNegativeControl : inspect;
+        console.log(JSON.stringify(check(fs.readFileSync(process.argv[2],'utf8')),null,2));
     } catch (error) {
         console.error(JSON.stringify({passed:false,error:error.message,partial:error.partial},null,2));
         process.exitCode=1;
     }
 }
-module.exports={inspect};
+module.exports={inspect,inspectNegativeControl};

@@ -78,6 +78,7 @@
 #include "matchmaking/imatchframework.h"
 
 #include "precache_diagnostics.h"
+#include "c1_campaign_audit.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -121,12 +122,20 @@ static int	current_skill;
 extern bool UseCDKeyAuth();
 extern bool g_bRunningFromPerforce;
 
+// Keep this process-local even across level changes. An on/off pair can occur in one tick.
+static bool s_C1CheatActivation = false;
+
 static void SV_CheatsChanged_f( IConVar *pConVar, const char *pOldString, float flOldValue )
 {
 	if ( IsX360() )		// Cheats are always on for X360, don't care reverting convars
 		return;
 
 	ConVarRef var( pConVar );
+	if ( var.GetBool() && C1CampaignAuditRequested() )
+	{
+		s_C1CheatActivation = true;
+		ConMsg( "C1_AUDIT cheat_activation\n" );
+	}
 	if ( var.GetInt() == 0 && flOldValue != 0 )
 	{
 		// cheats were disabled, revert all cheat cvars to their default values
@@ -2925,6 +2934,14 @@ bool CGameServer::SpawnServer( char *mapname, char *startspot )
 		bVanilla = pGameSettings->GetBool( "Game/vanilla", false );
 		pMission = pGameSettings->GetString( "Game/campaign" );
 		pGameMode = pGameSettings->GetString( "Game/mode" );
+	}
+
+	if ( C1CampaignAuditRequested() && !IsDedicated() && !Q_strnicmp( GetMapName(), "c1m", 3 ) )
+	{
+		ConVarRef mode( "mp_gamemode", true );
+		ConMsg( "C1_AUDIT map=%s cheats=%d ever=%d lan=%d scripted=%d coop=%d\n",
+			GetMapName(), sv_cheats.GetBool(), s_C1CheatActivation, sv_lan.GetBool(),
+			CommandLine()->FindParm( "-testscript" ) != 0, mode.IsValid() && !Q_stricmp( mode.GetString(), "coop" ) );
 	}
 
 	// set game event

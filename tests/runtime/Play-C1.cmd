@@ -25,5 +25,18 @@ exit /b %errorlevel%
 :record
 set "trace=c1-session-%RANDOM%-%RANDOM%.log"
 if exist "left4dead2\%trace%" exit /b 5
+if exist "left4dead2\%trace%.previous" exit /b 5
+if exist "left4dead2\console.log" (
+    ren "left4dead2\console.log" "%trace%.previous" || exit /b 6
+)
 echo Recording server events to left4dead2\%trace%
-start "" "%CD%\left4dead2.exe" -game left4dead2 -localbaseline -insecure -windowed -noborder -w 2560 -h 1440 -novid -nojoy -dx11quality 3 +con_logfile %trace% +net_showevents 2 +sv_lan 1 +map c1m1_hotel coop
+start "" /wait "%CD%\left4dead2.exe" -game left4dead2 -localbaseline -insecure -c1audit -windowed -noborder -w 2560 -h 1440 -novid -nojoy -condebug -dx11quality 3 +sv_lan 1 +map c1m1_hotel coop
+set "result=%errorlevel%"
+if exist "left4dead2\console.log" (
+    ren "left4dead2\console.log" "%trace%" || exit /b 7
+)
+if exist "left4dead2\%trace%.previous" (
+    ren "left4dead2\%trace%.previous" "console.log" || exit /b 8
+)
+if not exist "left4dead2\%trace%" exit /b 9
+exit /b %result%

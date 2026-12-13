@@ -100,7 +100,17 @@ node scripts/c1-stability.cjs "$out/enhanced-c1_$on" "$out/stock-c1_$off"
 
 每轮单独归档。再次测试后按日志指定本次的两个十位编号。输出的 Compare 页面只引用同一份 ZIP、相同脚本的本地截图，排除四张可变化的出生视角。两个进程均使用 DX11 档 3。stock 显式选择空包根，原版材质仍使用当前 DX11 渲染。看挂袍时注意烟雾与教学提示，商场暗墙只作手电近景，另看扶梯大厅。程序 ZIP 不含本地成品或原版游戏数据。
 
-退出测试进程后打开样板外层的 Play-C1.cmd。数字 1～4 选章节，E 选增强，B 选空包。R 从酒店开始一局增强合作战役，使用原生服务端事件输出，日志位置为 Game Root/left4dead2/c1-session-*.log。日志可能包含玩家名和本地信息，留在隔离目录。完成后对单份记录执行 `node scripts/c1-campaign-evidence.cjs "<日志路径>"`。要求三次交接、商场报警、终局开始、加油、车辆离场和胜利。缺少教学事件时报警证据可能不足。实际关警报、Director 与碰撞正常、画面连续仍需现场核对。快验脚本使用自由视角和强制切图，不计入战役通关。
+退出测试进程后打开样板外层的 [Play-C1.cmd](../tests/runtime/Play-C1.cmd)。数字 1～4 选章节，E 选增强，B 选空包。R 从酒店开始一局增强合作战役，日志位置为 `Game Root/left4dead2/c1-session-*.log`。日志可能包含玩家名和本地信息，留在隔离目录。完成后对单份记录执行 `node scripts/c1-campaign-evidence.cjs "<日志路径>"`。
+
+#### 正常战役事件与反例
+
+R 选项以 `-condebug` 记录控制台，进程退出后归档并恢复原有 `console.log`。运行时保留命令窗口，不要同时启动第二个客户端。Release 隐藏了 `con_logfile` 和 `net_showevents`，因此[事件分发器](../src/engine/gameeventmanager.cpp)只对已有的指定服务端事件复用原日志输出，不注册监听、不创建事件。额外的[只读观测](../src/public/c1_campaign_audit.h)仅在本地监听服同时指定 `-localbaseline -insecure -c1audit` 时启用。[引擎](../src/engine/sv_main.cpp)按图记录合作模式、局域网、测试脚本、当前作弊状态及本进程是否曾尝试开启作弊。即使同一帧里开关作弊，也会留下独立记录。观测不更改开关、玩法、存档或协议。
+
+[验收脚本](../scripts/c1-campaign-evidence.cjs)逐图匹配服务器与客户端地图，要求三次原生交接、商场同轮报警与关停、终局开始、加油、车辆离场和胜利。商场以 [ambient_generic](../src/game/server/ambientgeneric.cpp) 的原版实体 `sound_alarm`（Hammer ID 8572605）为准。记录实际播放、玩家触发按钮 320879 后的淡出和音量降到阈值时服务端发送的停声指令。教学事件 `explain_mall_alarm` 可能没有监听器，`player_use` 只表示使用目标，两者均为辅助信息。三阶段缺项时返回失败，已完成的其他环节可在 `partial` 中查看。服务端停声记录不能证明最终听感，仍需现场核对声音、Director、碰撞和画面连续性。本地日志可编辑，不能用于第三方防作弊认证。
+
+用已含新版 engine 和 server 的[隔离 ZIP 样板](runtime-paths.md#zip-装配与验收)执行 `./scripts/check-c1-audit.ps1 -Run c1audit09`。[负对照](../tests/runtime/c1_audit_probe.txt)只进入商场，用测试脚本激活警报并按下对应按钮。[驱动](../scripts/check-c1-audit.ps1)检查退出码、模块和样板哨兵，记录到 `build/perf/install-c1audit09/audit_<编号>/`。运行 `node scripts/c1-campaign-evidence.cjs "<归档目录>/console.log" --negative-control` 可离线重验。只有观测完整且正式验收拒绝这份记录才通过负对照。它和固定机位快验都不能作为正常战役通关记录。
+
+样板 `c1audit08` 使用自定义日志变量时没有生成记录，改用 `-condebug` 后发现 Release 也拒绝事件变量。换用指定事件观测后，`c1audit09/audit_e56e798847` 退出 0，记录了原生 `round_start`、`server_cvar` 的 `sv_cheats=1`、独立的作弊启用回调和冷却脚本输出。播放、按钮淡出和停声分别在 tick 441、501 和 534，正式验收因 `scripted=1` 拒绝。尚未取得正常四图通关日志。
 
 
 ### 固定视角画面对照

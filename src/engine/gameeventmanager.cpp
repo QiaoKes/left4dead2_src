@@ -17,6 +17,7 @@
 #include "cl_splitscreen.h"
 #include "tier1/tokenset.h"
 #include "gameeventtransmitter.h"
+#include "c1_campaign_audit.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -497,8 +498,31 @@ bool CGameEventManager::FireEventIntern( IGameEvent *event, bool bServerOnly, bo
 
 	tmZoneFiltered( TELEMETRY_LEVEL0, 50, TMZF_NONE, "%s %d", __FUNCTION__, descriptor->listeners.Count() );
 
+	// net_showevents is development-only in Release. Observe the existing
+	// server dispatch without creating events, listeners or network traffic.
+	static const bool recordCampaign = C1CampaignAuditRequested();
+	bool recordEvent = false;
+	if ( recordCampaign && !bClientOnly && !sv.IsDedicated() )
+	{
+		const char *name = event->GetName();
+		static const char *const events[] = {
+			"round_start", "map_transition", "explain_mall_alarm", "player_use",
+			"finale_start", "gascan_pour_completed", "finale_vehicle_leaving", "finale_win"
+		};
+		for ( const char *candidate : events )
+		{
+			if ( !Q_strcmp( name, candidate ) )
+			{
+				recordEvent = true;
+				break;
+			}
+		}
+		if ( !Q_strcmp( name, "server_cvar" ) && !Q_strcmp( event->GetString( "cvarname" ), "sv_cheats" ) )
+			recordEvent = true;
+	}
+
 	// show game events in console
-	if ( net_showevents.GetInt() > 0 )
+	if ( recordEvent || net_showevents.GetInt() > 0 )
 	{
 		if ( bClientOnly )
 		{
@@ -508,7 +532,7 @@ bool CGameEventManager::FireEventIntern( IGameEvent *event, bool bServerOnly, bo
 			ConPrintEvent( event );
 #endif
 		}
-		else if ( net_showevents.GetInt() > 1 )
+		else if ( recordEvent || net_showevents.GetInt() > 1 )
 		{
 			const char *pName = m_EventMap.GetElementName(descriptor->elementIndex);
 			ConMsg( "Server event \"%s\", Tick %i:\n", pName, sv.GetTick() );

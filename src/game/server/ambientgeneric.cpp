@@ -8,6 +8,7 @@
 #include "cbase.h"
 #include "ambientgeneric.h"
 #include "engine/ienginesound.h"
+#include "c1_campaign_audit.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -18,6 +19,13 @@
 //			playEverywhere - (disable attenuation)
 //-----------------------------------------------------------------------------
 #define REFERENCE_dB			60.0
+
+static bool IsRecordedMallAlarm( CAmbientGeneric *sound )
+{
+	return sound->GetHammerID() == 8572605 && C1CampaignAuditRequested() &&
+		!engine->IsDedicatedServer() && FStrEq( STRING( gpGlobals->mapname ), "c1m3_mall" ) &&
+		FStrEq( STRING( sound->GetEntityName() ), "sound_alarm" );
+}
 
 #define AMBIENT_GENERIC_UPDATE_RATE	5	// update at 5hz
 #define AMBIENT_GENERIC_THINK_DELAY ( 1.0f / float( AMBIENT_GENERIC_UPDATE_RATE ) )
@@ -298,6 +306,11 @@ void CAmbientGeneric::InputFadeOut( inputdata_t &inputdata )
 		m_dpv.fadeout = ( 100 << 8 ) / ( m_dpv.fadeout * AMBIENT_GENERIC_UPDATE_RATE );
 
 	SetNextThink( gpGlobals->curtime + 0.1f );
+
+	if ( IsRecordedMallAlarm( this ) && m_dpv.fadeout > 0 && inputdata.pCaller &&
+		 inputdata.pCaller->GetHammerID() == 320879 && inputdata.pCaller->ClassMatches( "func_button" ) &&
+		 inputdata.pActivator && inputdata.pActivator->IsPlayer() )
+		Msg( "C1_ALARM fade button=%d tick=%d\n", inputdata.pCaller->entindex(), gpGlobals->tickcount );
 }
 
 
@@ -510,6 +523,8 @@ void CAmbientGeneric::RampThink( void )
 
 			// shut sound off
 			SendSound( SND_STOP );
+			if ( IsRecordedMallAlarm( this ) && m_hSoundSource.Get() )
+				Msg( "C1_ALARM stop tick=%d\n", gpGlobals->tickcount );
 
 			// return without setting m_flNextThink
 			return;
@@ -724,6 +739,8 @@ void CAmbientGeneric::InputPlaySound( inputdata_t &inputdata )
 		SendSound( SND_STOP ); 
 
 		ToggleSound();
+		if ( IsRecordedMallAlarm( this ) && m_hSoundSource.Get() )
+			Msg( "C1_ALARM play tick=%d\n", gpGlobals->tickcount );
 	}
 }
 

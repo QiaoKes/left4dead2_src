@@ -5,14 +5,22 @@ const fs=require('node:fs');
 const path=require('node:path');
 const os=require('node:os');
 const {spawnSync}=require('node:child_process');
-const {inspect}=require('../../scripts/c1-campaign-evidence.cjs');
+const {inspect,inspectNegativeControl}=require('../../scripts/c1-campaign-evidence.cjs');
 const event=name=>'Server event "'+name+'", Tick 42:';
-const log=['Map: c1m1_hotel',event('map_transition'),'Map: c1m2_streets',event('map_transition'),
-    'Map: c1m3_mall',event('explain_mall_alarm'),event('map_transition'),'Map: c1m4_atrium',
+const map=name=>'C1_AUDIT map='+name+' cheats=0 ever=0 lan=1 scripted=0 coop=1\nMap: '+name;
+const play='C1_ALARM play tick=8',fade='C1_ALARM fade button=381 tick=15',stop='C1_ALARM stop tick=41';
+const log=[map('c1m1_hotel'),event('map_transition'),map('c1m2_streets'),event('map_transition'),
+    map('c1m3_mall'),event('explain_mall_alarm'),play,event('player_use'),'- "userid" = "12"','- "targetid" = "381"',
+    fade,'Initiating Crescendo Cooldown',stop,event('map_transition'),map('c1m4_atrium'),
     event('finale_start'),event('gascan_pour_completed'),event('finale_vehicle_leaving'),event('finale_win')].join('\n');
 test('C1 uses server events and retains a manual review list',()=>{
     assert.equal(inspect(log.replaceAll('\n','\r\n')).pours,1);
-    assert(inspect(log).review.includes('alarm shutoff'));
+    assert(inspect(log).review.includes('audible alarm fade'));
+    assert.equal(inspect(log).buttonUseEvent,true);
+    assert.equal(inspect(log).alarmStopped,true);
+    assert.equal(inspect(log).cooldownScript,true);
+    assert.equal(inspect(log.replace(event('explain_mall_alarm'),'')).instructorEvent,false);
+    assert.equal(inspect(log.replace('targetid','other')).buttonUseEvent,false);
 });
 test('server round starts before the next client map do not erase completed chapters',()=>{
     for (const boundary of ['', '---- Host_Changelevel ----\n']) {
@@ -23,11 +31,8 @@ test('server round starts before the next client map do not erase completed chap
     }
 });
 test('missing alarm is inconclusive even when the ending is complete',()=>{
-    const noAlarm=log.replace(event('explain_mall_alarm'),'');
-    for (const bad of [noAlarm,
-        noAlarm.replace('Map: c1m3_mall',event('explain_mall_alarm')+'\nMap: c1m3_mall'),
-        noAlarm.replace('Map: c1m4_atrium',event('explain_mall_alarm')+'\nMap: c1m4_atrium'),
-        log.replace(event('explain_mall_alarm'),event('explain_mall_alarm')+'\n'+event('round_start'))]) {
+    const noAlarm=log.replace(play,'');
+    for (const bad of [noAlarm,log.replace(play,play+'\n'+event('round_start'))]) {
         assert.throws(()=>inspect(bad),error=>{
             assert.match(error.message,/警报触发证据不足/);
             assert.equal(error.partial.alarmTriggered,null);
@@ -36,9 +41,25 @@ test('missing alarm is inconclusive even when the ending is complete',()=>{
         });
     }
 });
+test('alarm shutdown requires the button and completed fade on the same round',()=>{
+    for (const bad of [log.replace(stop,''),log.replace(fade,''),log.replace(stop,'C1_ALARM stop tick=15'),
+        log.replace(stop,stop+'\n'+play),log.replace(fade,fade+'\n'+event('round_start')),
+        log.replace(play,'').replace('Map: c1m3_mall',play+'\nMap: c1m3_mall')])
+        assert.throws(()=>inspect(bad));
+});
+test('campaign requires four local coop snapshots, no script, no transient cheats',()=>{
+    for (const key of ['cheats=0','ever=0','lan=1','scripted=0','coop=1']) {
+        assert.throws(()=>inspect(log.replace(key,key.slice(0,-1)+(key.endsWith('0')?'1':'0'))));
+    }
+    assert.throws(()=>inspect(log.replace(/^C1_AUDIT[^\n]*\n/,'')));
+    assert.throws(()=>inspect(log+'\nC1_AUDIT cheat_activation'));
+    const cvar=value=>event('server_cvar')+'\n- "cvarname" = "sv_cheats"\n- "cvarvalue" = "'+value+'"\n';
+    assert.throws(()=>inspect(cvar(1)+cvar(0)+log));
+    assert.equal(inspect(cvar(0)+log).cheatActivationSeen,false);
+});
 test('C1 rejects camera runs, missing evidence, stale rounds and client echoes',()=>{
     for (const bad of ['C1_QUICK_END\n'+log,log+ '\n'+log,log.replace('Server event','Game event'),
-        log.replace('explain_mall_alarm','other'),log.replace('gascan_pour_completed','other'),
+        log.replace(play,'other'),log.replace('gascan_pour_completed','other'),
         log.replace(event('finale_win'),event('round_start')+'\n'+event('finale_win')),
         log.replace('finale_vehicle_leaving','other'),log.replace('finale_win','other')]) assert.throws(()=>inspect(bad));
 });
@@ -46,11 +67,24 @@ test('the CLI never reports partial evidence as a passing campaign',t=>{
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'campaign-evidence-'));
     const file=path.join(dir,'session.log');
     t.after(()=>{ fs.unlinkSync(file); fs.rmdirSync(dir); });
-    fs.writeFileSync(file,log.replace(event('explain_mall_alarm'),''));
+    fs.writeFileSync(file,log.replace(play,''));
     const run=spawnSync(process.execPath,[require.resolve('../../scripts/c1-campaign-evidence.cjs'),file],{encoding:'utf8'});
     assert.equal(run.status,1);
     assert.equal(run.stdout,'');
     const report=JSON.parse(run.stderr);
     assert.equal(report.passed,false);
     assert.equal(report.partial.alarmTriggered,null);
+});
+test('negative control proves scripted alarm actuation but cannot pass as gameplay',()=>{
+    const probe=[map('c1m3_mall').replace('scripted=0','scripted=1'),event('round_start'),
+        'C1_AUDIT cheat_activation',event('server_cvar'),'- "cvarname" = "sv_cheats"','- "cvarvalue" = "1"',
+        play,fade,'Initiating Crescendo Cooldown',stop,'C1_AUDIT_PROBE_END'].join('\r\n');
+    assert.deepEqual(inspectNegativeControl(probe),{
+        negativeControl:true,campaignAccepted:false,cooldownScript:true,button:381,ticks:[8,15,41]});
+    assert.throws(()=>inspect(probe),/Unexpected campaign state/);
+    for (const bad of [probe.replace('scripted=1','scripted=0'),probe.replace(event('round_start'),''),
+        probe.replace('C1_AUDIT cheat_activation',''),probe.replace(stop,''),probe.replace(stop,'C1_ALARM stop tick=14'),
+        probe.replace('sv_cheats','other'),probe.replace('Initiating Crescendo Cooldown',''),
+        probe.replace('C1_AUDIT_PROBE_END',''),probe+'\nAN ERROR HAS OCCURRED'])
+        assert.throws(()=>inspectNegativeControl(bad));
 });

@@ -1,0 +1,18 @@
+// Negative control only. A scripted press must never pass campaign acceptance.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m3_mall coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 3
+ent_fire sound_alarm PlaySound
+Test_Wait 2
+script DoEntFire("!caller","Press","",0,GetListenServerHost(),Entities.FindByClassnameNearest("func_button",Vector(988,-5176,584),64))
+Test_Wait 4
+echo C1_AUDIT_PROBE_END
+disconnect
+Test_Wait 1
+quit
