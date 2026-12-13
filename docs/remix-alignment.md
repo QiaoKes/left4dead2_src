@@ -96,6 +96,15 @@ node --test tests/runtime/remix-batch.test.cjs tests/runtime/remix-floor.test.cj
 
 后五行是备用机位，依据模型材质表、BSP 位置和视线采样选取，未逐一拍摄。不要将电梯模型原点当作扶手表面，西侧扶手距模型原点约 93 单位。
 
+[挂袍独立取景](../scripts/check-c1-robe.ps1)保留 c1quick 的原镜头作为烟雾遮挡对照。酒店 BSP 的静态道具表有 7 件 `robe_hanging.mdl`，实际材质为 `models/props_downtown/hanging_robe`。原镜头朝向 (1016, 5760, 2729.22)。新脚本先拍 (1868, 7672, 2735.97) 的正面 north 和斜面 angle，再拍 (1868, 7032, 2734.89) 的 middle 与 (1655.65, 5763.28, 2736.57) 的 west。四个视点朝挂点下方约 26 单位取景，对中心和周围八点的 BSP 叶节点采样均未碰到实体墙。该检查无法排除道具、动态烟尘或手电遮挡。
+
+在同一份隔离预览安装上依次执行以下命令。加 `-CheckOnly` 只校验安装、BSP、清单与 ZIP 并打印场景。实拍保留原有粒子和自动曝光，隐藏 HUD 与第一人称模型，每个角度相隔一秒拍两次。脚本核对实际眼位和角度、增强版挂袍摘要和绘制参数、空包无增强。复核 `build/perf/install-<Run>/<Variant>-robe_<id>` 中的同名照片时，要求两次都看清肩线、腰带、下摆和邻近墙面，先排除烟雾、裁切和手电光斑不一致，再比较材质。绘制日志只说明整段场景出现过该材质。
+
+~~~powershell
+./scripts/check-c1-robe.ps1 -Run c1smaa14 -Variant enhanced
+./scripts/check-c1-robe.ps1 -Run c1smaa14 -Variant stock
+~~~
+
 [日志核验](../scripts/remix-evidence.cjs)检查指定包的来源摘要、上传时的 DDS 通道、内容 MD5、宽高和 mip 数，复读成品核对 SHA-256。只有选包之后的绘制才会核对通道标志、标量和模型或世界类型。输出按整个会话去重，不能证明某次截屏实际可见，也不能单凭日志验收画质。
 
 ~~~powershell
