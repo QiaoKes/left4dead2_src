@@ -4,7 +4,7 @@ cd /d "%~dp0Game Root" || exit /b 1
 if not exist "left4dead2.exe" exit /b 2
 if not exist "enhanced\packs\local\materials.kv" exit /b 3
 set "map=c1m1_hotel"
-echo C1 - local DX11 preview / quality 3
+echo C1 - local DX11 preview / E, B and R use quality 3
 echo 1  Hotel   [campaign start]
 echo 2  Streets
 echo 3  Mall
@@ -15,12 +15,19 @@ choice /c 1234RQ /n /m "Choose chapter [1-4, R, Q]: "
 if errorlevel 6 exit /b 0
 if errorlevel 5 goto record
 if errorlevel 4 (set "map=c1m4_atrium") else if errorlevel 3 (set "map=c1m3_mall") else if errorlevel 2 (set "map=c1m2_streets")
-echo E  Enhanced pack     B  Original materials     Q  Exit
-choice /c EBQ /n /m "Choose materials [E, B, Q]: "
-if errorlevel 3 exit /b 0
+echo E  Enhanced pack     B  Original materials     S  Saved settings with pack     Q  Exit
+choice /c EBSQ /n /m "Choose materials [E, B, S, Q]: "
+if errorlevel 4 exit /b 0
+set "quality=-dx11quality 3"
+if errorlevel 3 (
+    set "quality="
+    set "pack=enhanced\packs"
+    goto play
+)
 if errorlevel 2 (set "pack=empty-packs") else (set "pack=enhanced\packs")
+:play
 if not exist "%pack%\" exit /b 4
-start "" "%CD%\left4dead2.exe" -game left4dead2 -localbaseline -insecure -windowed -noborder -w 2560 -h 1440 -novid -nojoy -condebug -dx11quality 3 -pbrpackroot "%CD%\%pack%" +sv_lan 1 +map %map% coop
+start "" "%CD%\left4dead2.exe" -game left4dead2 -localbaseline -insecure -windowed -noborder -w 2560 -h 1440 -novid -nojoy -condebug %quality% -pbrpackroot "%CD%\%pack%" +sv_lan 1 +map %map% coop
 exit /b %errorlevel%
 :record
 set "trace=c1-session-%RANDOM%-%RANDOM%.log"

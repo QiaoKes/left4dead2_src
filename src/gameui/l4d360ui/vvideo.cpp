@@ -4,6 +4,9 @@
 //
 //=======================================================================================//
 
+#ifdef _WIN64
+#include <windows.h>
+#endif
 #include "vvideo.h"
 #include "vfooterpanel.h"
 #include "vdropdownmenu.h"
@@ -25,6 +28,10 @@
 
 #if defined( USE_SDL )
 #include "SDL.h"
+#endif
+
+#ifdef _WIN64
+#include "dx11options.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -929,9 +936,26 @@ void Video::OnCommand(const char *command)
 
 		PrepareResolutionList();
 	}
+#ifdef _WIN64
+	else if ( !Q_strcmp( command, "ShowDX11" ) )
+	{
+		FlyoutMenu::CloseActiveMenu();
+		(new DX11Options(this))->DoModal();
+	}
+#endif
 	else if ( !Q_strcmp( command, "ShowAdvanced" ) )
 	{
 		SetControlVisible( "BtnAdvanced", false );
+#ifdef _WIN64
+		if ( m_btnAdvanced && !FindChildByName( "DX11Settings" ) )
+		{
+			auto *button = new vgui::Button( this, "DX11Settings", "DX11", this, "ShowDX11" );
+			int x, y;
+			m_btnAdvanced->GetPos( x, y );
+			const int width = vgui::scheme()->GetProportionalScaledValue( 80 );
+			button->SetBounds( GetWide() - width - 24, y, width, vgui::scheme()->GetProportionalScaledValue( 20 ) );
+		}
+#endif
 		SetControlVisible( "DrpModelDetail", true );
 #ifndef POSIX
 		SetControlVisible( "DrpPagedPoolMem", true );

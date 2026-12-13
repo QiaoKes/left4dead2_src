@@ -36,6 +36,7 @@
 
 #include "vgui/isurface.h"
 #include "tier0/icommandline.h"
+#include "materialsystem/dx11_quality.h"
 #include "fmtstr.h"
 
 #include "matchmaking/left4dead/imatchext_l4d.h"
@@ -1646,6 +1647,78 @@ void MainMenu::OnDeferredCommand( const char *lpszCommand )
 }
 
 #endif // !NO_STEAM
+
+#ifdef _WIN64
+// Exercise real menu controls only in an explicitly opted-in local test script.
+CON_COMMAND_F( Test_DX11Menu, "Inspect or click DX11 menu controls in a local test", FCVAR_RELEASE )
+{
+	if ( !CommandLine()->FindParm( "-localbaseline" ) || !CommandLine()->FindParm( "-insecure" ) ||
+		 !CommandLine()->FindParm( "-testscript" ) || !CommandLine()->FindParm( "-dx11menutest" ) )
+		return;
+
+	const char *action = args[1];
+	auto &ui = CL4DBasePanel::GetSingleton();
+	if ( !Q_strcmp( action, "Video" ) )
+	{
+		Panel *menu = ui.GetWindow( WT_MAINMENU );
+		if ( !menu || !menu->IsVisible() ) { Warning( "DX11_MENU error=main\n" ); return; }
+		const auto &s = DX11Quality::Current();
+		Msg( "DX11_MENU startup=%d%d%d%d%d%d\n", s.preset, s.pbr, s.ibl, s.gtao, s.ssgi, s.ssr );
+		menu->PostMessage( menu, new KeyValues( "Command", "command", "Video" ) );
+		return;
+	}
+	Panel *video = ui.GetWindow( WT_VIDEO );
+	if ( !video || !video->IsVisible() ) { Warning( "DX11_MENU error=video\n" ); return; }
+	Panel *dialog = video->FindChildByName( "DX11Options", true );
+	if ( dialog && !dialog->IsVisible() ) dialog = nullptr;
+	if ( !Q_strcmp( action, "Closed" ) )
+	{
+		if ( dialog ) Warning( "DX11_MENU error=still-open\n" );
+		else Msg( "DX11_MENU closed=1\n" );
+		return;
+	}
+	if ( dialog && !Q_strcmp( action, "State" ) )
+	{
+		const char *names[] = { "Preset", "PBR", "IBL", "GTAO", "SSGI", "SSR" };
+		char state[7] = {};
+		bool enabled[6], custom = false;
+		for ( int i = 0; i < 6; ++i )
+		{
+			Button *row = dynamic_cast<Button *>( dialog->FindChildByName( names[i] ) );
+			if ( !row || !row->IsVisible() ) { Warning( "DX11_MENU error=row\n" ); return; }
+			enabled[i] = row->IsEnabled();
+			wchar_t label[128] = {};
+			row->GetText( label, sizeof( label ) );
+			if ( i == 0 )
+			{
+				custom = wcsstr( label, L"\x81ea\x5b9a\x4e49" ) != nullptr;
+				state[i] = wcsstr( label, L"\x6781\x9ad8" ) ? '3' : wcsstr( label, L"\x9ad8" ) ? '2' :
+					wcsstr( label, L"\x4e2d" ) ? '1' : wcsstr( label, L"\x4f4e" ) ? '0' : '?';
+			}
+			else state[i] = wcsstr( label, L"\x5f00" ) ? '1' : wcsstr( label, L"\x5173" ) ? '0' : '?';
+		}
+		Msg( "DX11_MENU state=%s custom=%d iblEnabled=%d ssrEnabled=%d\n", state, custom, enabled[2], enabled[5] );
+		return;
+	}
+	const char *name = nullptr;
+	if ( !dialog && !Q_strcmp( action, "ShowAdvanced" ) ) name = "BtnAdvanced";
+	if ( !dialog && !Q_strcmp( action, "ShowDX11" ) ) name = "DX11Settings";
+	if ( dialog )
+	{
+		if ( !Q_strcmp( action, "Close" ) ) name = "Cancel";
+		if ( !Q_strcmp( action, "Defaults" ) || !Q_strcmp( action, "Preset" ) ||
+			 !Q_strcmp( action, "PBR" ) || !Q_strcmp( action, "Save" ) ) name = action;
+	}
+	Button *button = name ? dynamic_cast<Button *>( ( dialog ? dialog : video )->FindChildByName( name ) ) : nullptr;
+	if ( !button || !button->IsVisible() || !button->IsEnabled() )
+	{
+		Warning( "DX11_MENU error=unavailable action=%s\n", action );
+		return;
+	}
+	button->DoClick();
+	Msg( "DX11_MENU action=%s\n", action );
+}
+#endif
 
 #ifndef _X360
 CON_COMMAND( openserverbrowser, "Opens server browser" )

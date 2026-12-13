@@ -1,0 +1,80 @@
+﻿#pragma once
+#include "vgui_controls/Frame.h"
+#include "vgui_controls/Button.h"
+#include "materialsystem/dx11_profile.h"
+
+namespace L4D360UI
+{
+class DX11Options final : public vgui::Frame
+{
+    DX11Quality::Settings draft = DX11Quality::Resolve(0,-1,-1);
+    vgui::Button *rows[6];
+    vgui::Label *notice;
+
+    void Refresh()
+    {
+        const wchar_t *levels[] = { L"低", L"中", L"高", L"极高" };
+        const auto base = DX11Quality::Resolve(draft.preset,-1,-1);
+        const bool custom = draft.pbr != base.pbr || draft.ibl != base.ibl || draft.gtao != base.gtao ||
+                            draft.ssgi != base.ssgi || draft.ssr != base.ssr;
+        wchar_t title[96];
+        V_snwprintf(title, ARRAYSIZE(title), L"画质预设    %ls%ls", levels[draft.preset], custom ? L"  (自定义)" : L"");
+        rows[0]->SetText(title);
+        const wchar_t *names[] = { L"增强材质  PBR", L"环境探针  IBL", L"环境遮蔽  GTAO", L"间接光  SSGI", L"屏幕反射  SSR" };
+        const bool states[] = {draft.pbr,draft.ibl,draft.gtao,draft.ssgi,draft.ssr};
+        for (int i=0; i<5; ++i)
+        {
+            V_snwprintf(title, ARRAYSIZE(title), L"%ls    %ls", names[i], states[i] ? L"开" : L"关");
+            rows[i+1]->SetText(title);
+        }
+        rows[2]->SetEnabled(draft.pbr);
+        rows[5]->SetEnabled(draft.ibl);
+    }
+
+public:
+    explicit DX11Options(vgui::Panel *parent) : Frame(parent,"DX11Options",false)
+    {
+        SetDeleteSelfOnClose(true);
+        SetSizeable(false);
+        SetProportional(false);
+        SetSize(440,372);
+        SetTitle(L"DX11 画质设置",true);
+        DX11Quality::LoadProfile(engine->GetGameDirectory(),draft);
+        const char *cmd[] = {"Preset","PBR","IBL","GTAO","SSGI","SSR"};
+        for (int i=0; i<6; ++i)
+        {
+            rows[i] = new vgui::Button(this,cmd[i],"",this,cmd[i]);
+            rows[i]->SetBounds(24,40+i*36,392,30);
+            rows[i]->SetTabPosition(i+1);
+        }
+        notice = new vgui::Label(this,"Dependency",L"IBL 需要 PBR，SSR 需要 IBL。保存后重启生效。");
+        notice->SetBounds(24,258,396,44);
+        notice->SetWrap(true);
+        (new vgui::Button(this,"Defaults",L"恢复默认",this,"Defaults"))->SetBounds(24,316,116,32);
+        (new vgui::Button(this,"Cancel",L"取消",this,"Close"))->SetBounds(168,316,116,32);
+        (new vgui::Button(this,"Save",L"保存",this,"Save"))->SetBounds(300,316,116,32);
+        Refresh();
+        MoveToCenterOfScreen();
+    }
+
+    void OnCommand(const char *cmd) override
+    {
+        if (!Q_strcmp(cmd,"Save"))
+        {
+            if (DX11Quality::SaveProfile(engine->GetGameDirectory(),draft)) Close();
+            else notice->SetText(L"无法保存，请检查游戏配置目录的写入权限。");
+            return;
+        }
+        if (!Q_strcmp(cmd,"Defaults")) draft = DX11Quality::Resolve(0,-1,-1);
+        else if (!Q_strcmp(cmd,"Preset")) draft = DX11Quality::Resolve((draft.preset+1)%4,-1,-1);
+        else if (!Q_strcmp(cmd,"PBR")) draft.pbr = !draft.pbr;
+        else if (!Q_strcmp(cmd,"IBL")) draft.ibl = !draft.ibl;
+        else if (!Q_strcmp(cmd,"GTAO")) draft.gtao = !draft.gtao;
+        else if (!Q_strcmp(cmd,"SSGI")) draft.ssgi = !draft.ssgi;
+        else if (!Q_strcmp(cmd,"SSR")) draft.ssr = !draft.ssr;
+        else return Frame::OnCommand(cmd);
+        draft = DX11Quality::Resolve(draft.preset,draft.pbr,draft.ibl,draft.gtao,draft.ssgi,draft.ssr);
+        Refresh();
+    }
+};
+}
