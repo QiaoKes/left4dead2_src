@@ -45,6 +45,21 @@ option("perf_background")
     set_description("Enable the isolated performance-build -perfbackground focus hook")
 option_end()
 
+option("perf_symbols")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Emit matching PDBs for optimized gameplay and rendering DLLs")
+option_end()
+
+rule("perf.symbols")
+    on_load(function (target)
+        if is_mode("release") and has_config("perf_symbols") then
+            target:add("cxflags", "/Z7", {force = true})
+            target:add("shflags", "/DEBUG:FULL", "/INCREMENTAL:NO", "/OPT:REF", "/OPT:ICF", {force = true})
+        end
+    end)
+rule_end()
+
 if has_config("game") or (has_config("tests") and has_config("sdk_checks")) then
     add_requires("libjpeg-turbo 3.1.4+1", {
         system = false, debug = is_mode("debug"),

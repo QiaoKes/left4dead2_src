@@ -1,0 +1,10 @@
+"VertexLitGeneric"
+{
+    "$basetexture" "models/props_downtown/metal_door02"
+    $surfaceprop metal
+    "%keywords" l4d2
+    "$pbrversion" "1"
+    "$pbrbasecolor" "models/props_downtown/metal_door02"
+    "$pbrroughness" "0.52"
+    "$pbrmetallic" "0.32"
+}

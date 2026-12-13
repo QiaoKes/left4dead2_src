@@ -38,6 +38,16 @@ jpeg smoke_fire_settled 100
 Test_Wait 1
 jpeg smoke_fire_motion 100
 Test_Wait 1
+// Inspect indirect light and the direct flashlight at the same fixed camera.
+setpos_exact 2384 5253 438
+setang_exact 33 130 0
+Test_Wait 1
+jpeg smoke_fire_chair 100
+Test_Wait 0.5
+impulse 100
+Test_Wait 1
+jpeg smoke_fire_chair_toggle 100
+Test_Wait 0.5
 echo SMOKE_FIRE_END
 disconnect
 Test_Wait 1

@@ -1,0 +1,8 @@
+"VertexLitGeneric"
+{
+    "$basetexture" "models/props_urban/chimneys001"
+    "$pbrversion" "1"
+    "$pbrbasecolor" "models/props_urban/chimneys001"
+    "$pbrroughness" "0.48"
+    "$pbrmetallic" "0.55"
+}

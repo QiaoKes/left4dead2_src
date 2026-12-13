@@ -6,7 +6,7 @@
 
 参考机为 i5-12400（6 核 12 线程）、RX 9070 GRE、32 GB 内存，当前显示模式为 2560×1440、144 Hz。按原生分辨率、Release x64、无插帧、无超分、无动态分辨率规划。基准只挂载指定测试资源，重 Mod 和真实联机另列结果。
 
-以下均为**优化目标**。旧材质短测见[开发进度](progress.md)，四档完整实测仍待验收。表内 FPS 按应用提交帧计算。优先改善开着实时光照时的慢帧，尤其是本地主机同时模拟尸潮的情况。
+以下均为**优化目标**。已有前台样本见[第二阶段验收记录](dx11-acceptance.md)，重复长测已后移。表内 FPS 按应用提交帧计算。优先改善开着实时光照时的慢帧，尤其是本地主机同时模拟尸潮的情况。
 
 | DX11 档位 | 固定开启的效果 | 普通路线平均 FPS | 平均帧间隔预算 | 普通 1% Low | 本地尸潮 1% Low |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -21,6 +21,26 @@
 - **只按实测分配预算。** 从 280 到 240 FPS 的平均帧间隔只多约 0.60 ms。若 PBR 已经受 GPU 限制，GTAO 和 SSGI 需要共享这部分增量。若受限于 CPU 或限帧，要先测 GPU 余量。两档间隔差不能直接当作 GI 耗时。
 
 ## 前台基准与后台诊断
+
+### 四档复现
+
+`-dx11quality 0` 为默认兼容档，`1` 开启 PBR 与 IBL，`2` 加 GTAO 和 6 样本 SSGI，`3` 使用 12 样本 SSGI 并开启 SSR。各档均使用原生分辨率主画面。`-dx11pbr`、`-dx11ibl`、`-dx11gtao`、`-dx11ssgi`、`-dx11ssr` 各接 `0` 或 `1` 覆盖档位，重启生效。SSR 依赖 IBL，IBL 依赖增强材质。可在 0 档单开 AO 或 GI。只在诊断时用 `-dx11scene 11` 至 `14` 依次显示环境可见度、间接光放大 16 倍、反射置信度和反射颜色。
+
+在仓库根目录用 PowerShell 7 生成测试 VPK，并采集一轮详细计时。
+
+```powershell
+./tests/runtime/new-pbr-fixtures.ps1 -Variants coverage,gray
+$pack = (Resolve-Path build/perf/fixtures/pbr-coverage).Path + '\pak01'
+$opts = '-dx11stats -dx11gputime -perfcpu'
+./scripts/measure-perf.ps1 -Scene roof -Quality 3 -PbrVpk $pack -ExtraArgs $opts -OutputDir build/perf/example/roof-3
+./scripts/report-quality.ps1 -Directory build/perf/example -OutputDir build/perf/example-report
+```
+
+同组各档挂载相同的 VPK，0 档复用原材质字段。覆盖包只涉及 14 个道具材质，实际进入镜头的数量取决于路线。`diagnostics.json` 的 `Effects` 为全进程提交记录，不能推算像素占比或 SSR 命中率。`quality.csv` 按场景、分辨率、构建、资源包和计时条件分组，列出各轮中位数与范围。`quality.json` 保留原始目录，`rejected.csv` 说明无效原因。采样窗第一个 300 帧提交块可能包含预热，汇总将其排除。CPU 渲染段包含等待，不能和 GPU 耗时相加。
+
+正式采样启动时只请求一次前台，预热结束时失焦则不启动 PresentMon，采样中失焦提前停止。创建 `build/perf/stop-capture.flag` 可阻止队列继续启动新样本，移除该文件后恢复。仅在需要分析优化版调用栈时加 `--perf_symbols=y`，再用 `scripts/check-perf-symbols.ps1` 校验。
+
+### 前台检查
 
 在仓库根目录执行 `pwsh -NoProfile -File scripts/measure-perf.ps1 -Scene roof`。`room` 和 `horde` 分别覆盖街道室内和酒店尸潮。默认从隔离的 Release 客户端采集，PresentMon 放在 `build/tools/PresentMon.exe`，也可通过 `-PresentMon` 指定路径。结果在 `build/perf/` 下按时间分目录保存。
 

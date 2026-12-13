@@ -1,0 +1,10 @@
+"VertexLitGeneric"
+{
+    "$basetexture" "models/props_interiors/table_folding"
+    $envmap env_cubemap
+    $envmapmask "models/props_interiors/table_folding_ref"
+    "$pbrversion" "1"
+    "$pbrbasecolor" "models/props_interiors/table_folding"
+    "$pbrroughness" "0.58"
+    "$pbrmetallic" "0"
+}

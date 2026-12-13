@@ -1,4 +1,5 @@
 target("engine")
+    add_rules("perf.symbols")
     set_kind("shared")
     if has_config("perf_background") then
         add_files("sys_engine.cpp", {defines = "L4D2_PERF_BACKGROUND_BUILD=1"})

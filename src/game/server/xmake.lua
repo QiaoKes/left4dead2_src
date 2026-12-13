@@ -1,4 +1,5 @@
 target("server")
+    add_rules("perf.symbols")
     set_kind("shared")
     add_defines("BOTS", "CSTRIKE_DLL", "DLLNAME=server", "GAME_DLL", "L4D2_DEDICATED_CRT",
                 "L4D2_SERVER_WIN32_ALIASES", "MEMOVERRIDE_MODULE=server", "PROTECTED_THINGS_ENABLE",

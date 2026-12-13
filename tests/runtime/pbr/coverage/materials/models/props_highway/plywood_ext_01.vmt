@@ -1,0 +1,10 @@
+"VertexLitGeneric"
+{
+    "$basetexture" "wood/plywood_ext_01"
+    $surfaceprop wood
+    "%keywords" l4d2
+    "$pbrversion" "1"
+    "$pbrbasecolor" "wood/plywood_ext_01"
+    "$pbrroughness" "0.76"
+    "$pbrmetallic" "0"
+}

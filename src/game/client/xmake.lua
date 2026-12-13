@@ -1,4 +1,5 @@
 target("client")
+    add_rules("perf.symbols")
     set_kind("shared")
     add_shflags("/MAP", {force = true})
     add_defines("CLIENT_DLL", "CSTRIKE_DLL", "DLLNAME=client", "L4D2_DEDICATED_CRT",

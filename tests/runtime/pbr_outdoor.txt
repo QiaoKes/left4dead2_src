@@ -1,0 +1,45 @@
+// Compare pbr-coverage and pbr-gray in the same isolated stage.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m1_hotel coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 18
+director_stop
+sb_stop 1
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+// Plywood sheet and pipes use the bright c592_5752_2892 HDR probe.
+setpos_exact 594 5774 2860
+setang_exact 46 85 0
+Test_Wait 2
+getpos
+echo PBR_OUTDOOR_PLYWOOD
+jpeg pbr_outdoor_plywood 100
+Test_Wait 1
+setpos_exact 632 5760 2910
+setang_exact 23 147 0
+Test_Wait 2
+getpos
+echo PBR_OUTDOOR_PIPES
+jpeg pbr_outdoor_pipes 100
+Test_Wait 1
+// Original AC and its much darker nearest probe, unchanged exposure.
+setpos_exact 902 5968 2888
+setang_exact 20 66 0
+Test_Wait 2
+getpos
+echo PBR_OUTDOOR_ACUNIT
+jpeg pbr_outdoor_acunit 100
+Test_Wait 1
+echo PBR_CAPTURE_END
+disconnect
+Test_Wait 1
+quit

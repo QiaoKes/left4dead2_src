@@ -19,6 +19,7 @@
 | 当前进展、阻塞、下一项工作、验证记录 | [开发进度](progress.md) |
 | 技术选型、实施顺序、验收标准 | [技术路线](roadmap.md) |
 | 五阶段安排、进入 PBR 的条件和发布验收 | [开发顺序](roadmap.md#开发顺序) · [DX11 里程碑](roadmap.md#实施顺序) |
+| 四档截图、功能证据与性能差距 | [第二阶段验收记录](dx11-acceptance.md) |
 | 2.4～2.8 六轮分工、文件归属、依赖和交付条件 | [并行开发计划](dx11-parallel.md) |
 | 1440p 四档光照目标、尸潮 1% Low 和帧时间口径 | [性能采样方案](performance.md) |
 | PresentMon、VProf、WPR/WPA、GPU 计时与抓帧 | [测量工具](performance.md#测量工具) · [2.5 交付顺序](roadmap.md#性能测量与预算) |

@@ -1,0 +1,104 @@
+// Isolated -windowed -w 1280 -h 720 -dx11quality 3, mount pbr-coverage or pbr-gray.
+// Use fresh screenshots. Compare hotel before/after reload, streets before/after
+// the 4:3 round trip, then the hotel after returning. Do not save video settings.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m1_hotel coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 18
+director_stop
+sb_stop 1
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 902 5968 2888
+setang_exact 20 66 0
+Test_Wait 3
+echo PBR_LIFE_HOTEL_BEFORE
+getpos
+mat_configcurrent
+jpeg pbr_life_hotel_before 100
+Test_Wait 1
+echo PBR_LIFE_RELOAD_AC
+mat_reloadmaterial models/props_rooftop/acunit1
+Test_RunFrame
+Test_Wait 2
+getpos
+jpeg pbr_life_hotel_reload 100
+Test_Wait 1
+echo PBR_LIFE_CHANGE_STREETS
+changelevel c1m2_streets
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 2
+director_stop
+sb_stop 1
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 2384 5253 438
+setang_exact 33 130 0
+Test_Wait 3
+echo PBR_LIFE_STREETS_BEFORE
+getpos
+jpeg pbr_life_streets_before 100
+Test_Wait 1
+echo PBR_LIFE_RESIZE_1024_768
+mat_setvideomode 1024 768 1
+Test_RunFrame
+Test_Wait 3
+mat_configcurrent
+getpos
+jpeg pbr_life_streets_1024 100
+Test_Wait 1
+echo PBR_LIFE_RELOAD_CHAIR
+mat_reloadmaterial models/props_urban/hotel_chair001
+Test_RunFrame
+Test_Wait 2
+jpeg pbr_life_streets_reload 100
+Test_Wait 1
+echo PBR_LIFE_RESTORE_1280_720
+mat_setvideomode 1280 720 1
+Test_RunFrame
+Test_Wait 3
+mat_configcurrent
+getpos
+jpeg pbr_life_streets_restored 100
+Test_Wait 1
+echo PBR_LIFE_RETURN_HOTEL
+changelevel c1m1_hotel
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 18
+director_stop
+sb_stop 1
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 902 5968 2888
+setang_exact 20 66 0
+Test_Wait 3
+getpos
+jpeg pbr_life_hotel_return 100
+Test_Wait 1
+echo PBR_LIFE_END
+disconnect
+Test_Wait 1
+quit

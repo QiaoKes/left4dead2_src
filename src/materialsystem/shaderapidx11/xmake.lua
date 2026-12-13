@@ -1,6 +1,7 @@
 includes("shaderbuild.lua")
 
 target("shaderapidx11")
+    add_rules("perf.symbols")
     add_rules("dx11.sm5")
     set_kind("shared")
     add_defines("_USRDLL", "DLLNAME=shaderapidx11", "MEMOVERRIDE_MODULE=shaderapidx11",

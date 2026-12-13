@@ -1,0 +1,65 @@
+// Standalone c3m2_swamp stress pass. Compare -dx11quality 0 and 3 with
+// +r_waterforceexpensive 1. No campaign transition or VPK is required.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+r_waterforceexpensive 1
+map c3m2_swamp coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 14
+director_stop
+sb_stop 1
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact -8192 7104 40
+setang_exact 12 270 0
+Test_Wait 3
+r_waterforceexpensive
+getpos
+echo PBR_SWAMP_SHORE
+jpeg pbr_swamp_shore 100
+Test_Wait 1
+jpeg pbr_swamp_motion 100
+Test_Wait 1
+// Compare early and settled frames after a camera cut near the waterline.
+echo PBR_SWAMP_CUT
+setang_exact 12 300 0
+Test_RunFrame
+Test_RunFrame
+jpeg pbr_swamp_cut 100
+Test_Wait 2
+getpos
+jpeg pbr_swamp_settled 100
+Test_Wait 1
+echo PBR_SWAMP_RESIZE_1024_768
+mat_setvideomode 1024 768 1
+Test_RunFrame
+Test_Wait 3
+mat_configcurrent
+jpeg pbr_swamp_1024 100
+Test_Wait 1
+echo PBR_SWAMP_RESTORE_1280_720
+mat_setvideomode 1280 720 1
+Test_RunFrame
+Test_Wait 3
+mat_configcurrent
+getpos
+jpeg pbr_swamp_restored 100
+Test_Wait 1
+setang_exact 12 270 0
+Test_Wait 3
+echo PBR_SWAMP_RETURN
+getpos
+jpeg pbr_swamp_return 100
+Test_Wait 1
+echo PBR_SWAMP_END
+disconnect
+Test_Wait 1
+quit
