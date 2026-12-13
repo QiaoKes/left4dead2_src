@@ -1,0 +1,170 @@
+// Immediate-context state. The material queue delivers view boundaries in draw order.
+namespace
+{
+struct SceneLayer
+{
+    ComPtr<ID3D11RenderTargetView> target;
+    ComPtr<ID3D11ShaderResourceView> view;
+    bool Create( DXGI_FORMAT format )
+    {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = Width(); d.Height = Height();
+        d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+        d.Format = format;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        ComPtr<ID3D11Texture2D> texture;
+        return SUCCEEDED( Device()->CreateTexture2D( &d, nullptr, &texture ) ) &&
+               SUCCEEDED( Device()->CreateRenderTargetView( texture.Get(), nullptr, &target ) ) &&
+               SUCCEEDED( Device()->CreateShaderResourceView( texture.Get(), nullptr, &view ) );
+    }
+};
+struct SceneData
+{
+    SceneLayer layer[6], lastSurface;
+    Snapshot lastDepth;
+    ComPtr<ID3D11PixelShader> shaders[3], composite;
+    ComPtr<ID3D11VertexShader> fullscreen;
+    ComPtr<ID3D11Buffer> constants;
+    ComPtr<ID3D11BlendState> projected;
+    TemporalView current{}, previous{};
+    bool active = false, composed = false, reportedHistory = false;
+    unsigned frames = 0;
+};
+SceneData scene;
+struct alignas(16) SceneInputs
+{
+    VMatrix inverseProjection, view, projection;
+    float dimensions[4];
+    unsigned debug, valid, quality, frame;
+    TemporalReprojection temporal;
+};
+static_assert( sizeof( SceneInputs ) == 320 && offsetof( SceneInputs, temporal ) == 224 );
+
+bool CreateSceneBuffers()
+{
+    if ( scene.constants ) return true;
+    constexpr auto rgba = DXGI_FORMAT_R8G8B8A8_UNORM, hdr = DXGI_FORMAT_R11G11B10_FLOAT;
+    const DXGI_FORMAT formats[] = { rgba, hdr, hdr, rgba, hdr, rgba };
+    for ( int i = 0; i < 6; ++i ) if ( !scene.layer[i].Create( formats[i] ) ) return false;
+    if ( !scene.lastSurface.Create( rgba ) ) return false;
+    auto *d = Device();
+    if ( FAILED( d->CreatePixelShader( g_WorldScenePS, sizeof( g_WorldScenePS ), nullptr, &scene.shaders[0] ) ) ||
+         FAILED( d->CreatePixelShader( g_ModelScenePS, sizeof( g_ModelScenePS ), nullptr, &scene.shaders[1] ) ) ||
+         FAILED( d->CreatePixelShader( g_ModelPbrScenePS, sizeof( g_ModelPbrScenePS ), nullptr, &scene.shaders[2] ) ) ||
+         FAILED( d->CreatePixelShader( g_SceneCompositePS, sizeof( g_SceneCompositePS ), nullptr, &scene.composite ) ) ||
+         FAILED( d->CreateVertexShader( g_PostVS, sizeof( g_PostVS ), nullptr, &scene.fullscreen ) ) ) return false;
+    D3D11_BLEND_DESC blend{};
+    blend.IndependentBlendEnable = TRUE;
+    auto &rt = blend.RenderTarget[0];
+    rt.BlendEnable = TRUE;
+    rt.SrcBlend = D3D11_BLEND_SRC_ALPHA; rt.DestBlend = D3D11_BLEND_ONE;
+    rt.SrcBlendAlpha = D3D11_BLEND_ONE; rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    rt.BlendOp = rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    blend.RenderTarget[2] = rt;
+    blend.RenderTarget[2].SrcBlend = D3D11_BLEND_ONE;
+    if ( FAILED( d->CreateBlendState( &blend, &scene.projected ) ) ) return false;
+    D3D11_BUFFER_DESC desc{};
+    desc.ByteWidth = sizeof( SceneInputs ); desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    return SUCCEEDED( d->CreateBuffer( &desc, nullptr, &scene.constants ) );
+}
+
+void AttachSceneLayers()
+{
+    ID3D11RenderTargetView *targets[7] = { SceneTarget() };
+    for ( int i = 0; i < 6; ++i ) targets[i+1] = scene.layer[i].target.Get();
+    Context()->OMSetRenderTargets( 7, targets, renderer.depth.Get() );
+}
+
+bool CompositeOpaque()
+{
+    auto *ctx = Context();
+    auto *target = SceneTarget();
+    ctx->OMSetRenderTargets( 1, &target, nullptr );
+    renderer.sceneCopy.current = renderer.depthCopy.current = false;
+    if ( !BindSceneCopy( 0 ) || !BindDepthCopy( 1 ) ) return false;
+    SceneInputs cb{};
+    const auto &camera = scene.current;
+    cb.view = camera.view; cb.projection = camera.projection;
+    if ( !MatrixInverseGeneral( cb.projection, cb.inverseProjection ) ) return false;
+    cb.dimensions[0] = float( Width() ); cb.dimensions[1] = float( Height() );
+    cb.dimensions[2] = 1.f / Width(); cb.dimensions[3] = 1.f / Height();
+    cb.debug = DX11Quality::SceneDebug(); cb.frame = camera.frame; cb.quality = DX11Quality::Preset();
+    cb.valid = BuildTemporalReprojection( camera, scene.previous, cb.temporal );
+    if ( !scene.frames || ( cb.valid && !scene.reportedHistory ) )
+    {
+        Msg( "DX11_SCENE frame=%u size=%dx%d mode=%u history=%u projection=%.4f,%.4f,%.4f\n",
+             cb.frame, Width(), Height(), cb.debug, cb.valid, cb.projection[2][2], cb.projection[2][3], cb.projection[3][2] );
+        scene.reportedHistory |= cb.valid != 0;
+    }
+    ID3D11ShaderResourceView *views[8]{};
+    for ( int i = 0; i < 6; ++i ) views[i] = scene.layer[i].view.Get();
+    views[6] = scene.lastDepth.view.Get(); views[7] = scene.lastSurface.view.Get();
+    ctx->PSSetShaderResources( 2, 8, views );
+    ctx->UpdateSubresource( scene.constants.Get(), 0, nullptr, &cb, 0, 0 );
+    ctx->PSSetConstantBuffers( 0, 1, scene.constants.GetAddressOf() );
+    const auto saved = renderer.stencil;
+    renderer.stencil = {};
+    const bool bound = BindState( false, DepthMode::Disabled );
+    renderer.stencil = saved;
+    if ( !bound ) return false;
+    ctx->IASetInputLayout( nullptr );
+    ctx->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    ctx->VSSetShader( scene.fullscreen.Get(), nullptr, 0 );
+    ctx->PSSetShader( scene.composite.Get(), nullptr, 0 );
+    ctx->Draw( 3, 0 );
+    ID3D11ShaderResourceView *empty[10]{};
+    ctx->PSSetShaderResources( 0, 10, empty );
+    std::swap( scene.layer[0], scene.lastSurface );
+    std::swap( renderer.depthCopy, scene.lastDepth );
+    renderer.sceneCopy.current = renderer.depthCopy.current = false;
+    scene.previous = camera;
+    ++scene.frames;
+    BindTarget( nullptr, nullptr, true );
+    return true;
+}
+}
+
+void ReleaseSceneBuffers()
+{
+    if ( scene.frames ) Msg( "DX11_SCENE composites=%u history_seen=%d\n", scene.frames, scene.reportedHistory );
+    scene = {};
+}
+ID3D11PixelShader *SceneShader( SceneVariant variant, bool projected )
+{
+    if ( !scene.active || !IsMainTarget() ) return nullptr;
+    if ( projected ) Context()->OMSetBlendState( scene.projected.Get(), nullptr, ~0u );
+    return scene.shaders[unsigned( variant )].Get();
+}
+void SceneMarker( unsigned frame, const char *name, const VMatrix &view, const VMatrix &projection )
+{
+    if ( !name || !Ready() || std::strncmp( name, "DX11_ORDER:", 11 ) ) return;
+    const char *stage = name + 11;
+    if ( !std::strcmp( stage, "frame" ) )
+    {
+        scene.composed = false;
+        scene.current.frame = frame;
+    }
+    else if ( !std::strcmp( stage, "level" ) ) ++scene.current.epoch;
+    else if ( !std::strcmp( stage, "view.main" ) && !scene.composed && IsMainTarget() && !renderer.resolved )
+    {
+        D3D11_VIEWPORT vp{};
+        UINT count = 1;
+        Context()->RSGetViewports( &count, &vp );
+        if ( !count || vp.TopLeftX || vp.TopLeftY || vp.Width != Width() || vp.Height != Height() ) return;
+        if ( !CreateSceneBuffers() ) Error( "DX11: failed to allocate scene lighting buffers.\n" );
+        auto &camera = scene.current;
+        camera.view = view; camera.projection = projection;
+        camera.width = Width(); camera.height = Height(); camera.minZ = vp.MinDepth; camera.maxZ = vp.MaxDepth;
+        const float zero[4]{};
+        for ( auto &layer : scene.layer ) Context()->ClearRenderTargetView( layer.target.Get(), zero );
+        scene.active = true;
+        AttachSceneLayers();
+    }
+    else if ( scene.active && !std::strcmp( stage, "opaque_decals_done" ) )
+    {
+        scene.active = false;
+        scene.composed = true;
+        if ( !IsMainTarget() || !CompositeOpaque() ) Error( "DX11: main scene composite failed.\n" );
+    }
+}

@@ -1,5 +1,6 @@
 #include "dx11_model.h"
 #include "dx11_backend.h"
+#include "dx11_scene.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -344,6 +345,9 @@ bool DrawModel( const Texture &base, const ModelDraw &draw, const ModelVertex *v
         context->PSSetShader( pipeline.ps.Get(), nullptr, 0 );
         base.Bind( context, 0 );
     }
+    if ( !draw.translucent && !draw.glow )
+        if ( auto *scene = SceneShader( pbr ? SceneVariant::Pbr : SceneVariant::Model, draw.projector.Active() ) )
+            context->PSSetShader( scene, nullptr, 0 );
     if ( !DrawTriangles( device, context, vertices, vertexCount, sizeof( ModelVertex ), indices, indexCount, format, draw.instances ) )
         return false;
     if ( pbr )

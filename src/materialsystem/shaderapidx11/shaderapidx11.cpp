@@ -4,6 +4,7 @@
 #include <windows.h>
 #include "dx11_backend.h"
 #include "dx11_order.h"
+#include "dx11_scene.h"
 #include "dx11_timing.h"
 #include "dx11_unlit.h"
 #include "dx11_post.h"
@@ -423,7 +424,12 @@ CShaderDeviceMgrDX11 s_manager;
 class CShaderAPIDX11 final : public CShaderAPIEmpty
 {
 public:
-    void SetPIXMarker( uint32 color, const char *name ) override { DX11::OrderMarker( color, name ); }
+    void SetPIXMarker( uint32 color, const char *name ) override
+    {
+        DX11::OrderMarker( color, name );
+        if ( DX11Quality::SceneEnabled() )
+            DX11::SceneMarker( color, name, s_uiTransform.current[MATERIAL_VIEW], s_uiTransform.current[MATERIAL_PROJECTION] );
+    }
 #include "ui_state_api.inl"
 #include "scene_api.inl"
 #include "environment_api.inl"

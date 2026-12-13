@@ -24,6 +24,12 @@ inline const Settings &Current()
         CommandLine()->ParmValue( "-dx11pbr", -1 ), CommandLine()->ParmValue( "-dx11ibl", -1 ) );
     return settings;
 }
+inline int SceneDebug()
+{
+    static const int mode = CommandLine()->ParmValue( "-dx11scene", 0 );
+    return mode >= 1 && mode <= 10 ? mode : 0;
+}
+inline bool SceneEnabled() { return SceneDebug() != 0; }
 inline int Preset() { return Current().preset; }
 inline bool Pbr() { return Current().pbr; }
 inline bool Ibl() { return Current().ibl; }

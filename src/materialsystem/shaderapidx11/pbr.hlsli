@@ -76,7 +76,7 @@ float3 PbrResponse(PbrSurface s, float3 L)
     return (1 - F) * s.diffuse + F * (piD * visibility);
 }
 
-float3 PbrIndirect(PbrSurface s, float3 baked)
+float3 PbrIndirect(PbrSurface s, float3 baked, out IndirectLighting terms)
 {
     float3 n2 = s.N * s.N;
     float3 irradiance = baked + n2.x * ambientCube[s.N.x < 0 ? 1 : 0].rgb +
@@ -84,40 +84,67 @@ float3 PbrIndirect(PbrSurface s, float3 baked)
                         n2.z * ambientCube[s.N.z < 0 ? 5 : 4].rgb;
     float3 specularWeight = s.F0;
     float3 specular = 0;
+    float3 probe = 0;
     if (pbrFlags & 4)
     {
         // Existing Source probes have conventional mips, not offline GGX mips.
         uint width, height, levels;
         pbrEnvironment.GetDimensions(0, width, height, levels);
         float lod = s.roughness * (max(levels, 1u) - 1);
-        float3 probe = pbrEnvironment.SampleLevel(pbrEnvironmentSampler, reflect(-s.V, s.N), lod).rgb;
+        probe = pbrEnvironment.SampleLevel(pbrEnvironmentSampler, reflect(-s.V, s.N), lod).rgb;
         float2 ab = pbrBrdf.SampleLevel(pbrBrdfSampler, float2(s.NoV, s.roughness), 0);
         specularWeight = saturate(s.F0 * ab.x + ab.y);
         specular = probe * pbrEnvScale * specularWeight;
     }
+    float3 ambient = n2.x * ambientCube[s.N.x < 0 ? 1 : 0].rgb +
+                     n2.y * ambientCube[s.N.y < 0 ? 3 : 2].rgb +
+                     n2.z * ambientCube[s.N.z < 0 ? 5 : 4].rgb;
+    terms = SplitIndirectLighting(s.diffuse, ambient, specularWeight, probe, (pbrFlags & 4) ? pbrEnvScale : 0);
     return ((1 - specularWeight) * s.diffuse * irradiance + specular) * s.ao;
 }
 
-float4 ModelPbrPS(ModelVaryings input) : SV_Target
+SceneLightingOutput ShadePbrModel(ModelVaryings input)
 {
+    SceneLightingOutput output = (SceneLightingOutput)0;
     PbrSurface s = ReadPbrSurface(input);
     if (projector.colorEnabled.w)
     {
         // ProjectedLight includes N.L, cookie, attenuation and the PCF shadow.
         float3 L = PbrUnit(projector.originRange.xyz - input.worldPosition);
-        float3 direct = ProjectedLight(projector, input.worldPosition, s.N) * PbrResponse(s, L);
+        float3 light = ProjectedLight(projector, input.worldPosition, s.N);
+        float3 direct = light * PbrResponse(s, L);
         // The base pass already supplied the fog color. Attenuate only this light.
         float3 transmission = SceneFog(1.0.xxx, input.worldPosition) - SceneFog(0.0.xxx, input.worldPosition);
         // Mirror-like highlights may exceed the finite range of the FP16 scene.
-        return float4(min(direct * transmission, 65504.0), 1);
+        float4 scene = float4(min(direct * transmission, 65504.0), 1);
+        float3 diffuse = PbrDirectDiffuseResponse(s.diffuse, s.F0, dot(s.V, PbrUnit(L + s.V)));
+        output = PackProjectedLighting(scene, DynamicDiffuseSource(diffuse, light, 1));
     }
-    float3 rgb = PbrIndirect(s, input.baked);
-    for (uint i = 0; i < lightCount; ++i)
+    else
     {
-        float3 L;
-        float attenuation;
-        if (ModelLightSample(lights[i], input.worldPosition, L, attenuation))
-            rgb += lights[i].colorType.rgb * (attenuation * saturate(dot(s.N, L))) * PbrResponse(s, L);
+        IndirectLighting terms;
+        float3 rgb = PbrIndirect(s, input.baked, terms);
+        for (uint i = 0; i < lightCount; ++i)
+        {
+            float3 L;
+            float attenuation;
+            if (ModelLightSample(lights[i], input.worldPosition, L, attenuation))
+                rgb += lights[i].colorType.rgb * (attenuation * saturate(dot(s.N, L))) * PbrResponse(s, L);
+        }
+        float4 scene = float4(min(SceneFog(rgb, input.worldPosition), 65504.0), 1);
+        float transmission = SceneFog(1, input.worldPosition).r - SceneFog(0, input.worldPosition).r;
+        output = PackSceneLighting(scene, PackSceneSurface(s.N, s.roughness, 3), 0, terms, s.ao,
+                                   transmission, (pbrFlags & 4) != 0);
     }
-    return float4(min(SceneFog(rgb, input.worldPosition), 65504.0), 1);
+    return output;
+}
+
+float4 ModelPbrPS(ModelVaryings input) : SV_Target
+{
+    return ShadePbrModel(input).scene;
+}
+
+SceneLightingOutput ModelPbrScenePS(ModelVaryings input)
+{
+    return ShadePbrModel(input);
 }

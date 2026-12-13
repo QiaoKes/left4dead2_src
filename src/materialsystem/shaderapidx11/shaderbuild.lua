@@ -21,9 +21,14 @@ rule("dx11.sm5")
             local input = path.join(target:scriptdir(), source)
             local header = path.join(target:autogendir(), entry .. ".inc")
             local deps = {input, path.join(target:scriptdir(), "shaderbuild.lua"), fxc.program}
-            if source == "unlit.hlsl" then
+            if source == "scene_composite.hlsl" then
+                for _, file in ipairs({"lighting_split.hlsli", "reprojection.hlsli", "scene_inputs.hlsli", "scene_debug.hlsli"}) do
+                    table.insert(deps, path.join(target:scriptdir(), file))
+                end
+            elseif source == "unlit.hlsl" then
                 table.insert(deps, path.join(target:scriptdir(), "fog.hlsli"))
             elseif source == "world.hlsl" or source == "model.hlsl" then
+                table.insert(deps, path.join(target:scriptdir(), "lighting_split.hlsli"))
                 if source == "model.hlsl" then
                     table.insert(deps, path.join(target:scriptdir(), "pbr.hlsli"))
                 end
@@ -47,6 +52,10 @@ rule("dx11.sm5")
         compile("unlit.hlsl", "EffectPS", "ps_5_0")
         compile("world.hlsl", "WorldVS", "vs_5_0")
         compile("world.hlsl", "WorldPS", "ps_5_0")
+        compile("world.hlsl", "WorldScenePS", "ps_5_0")
+        compile("model.hlsl", "ModelScenePS", "ps_5_0")
+        compile("model.hlsl", "ModelPbrScenePS", "ps_5_0")
+        compile("scene_composite.hlsl", "SceneCompositePS", "ps_5_0")
         compile("model.hlsl", "ModelVS", "vs_5_0")
         compile("model.hlsl", "ModelPS", "ps_5_0")
         compile("model.hlsl", "ModelPbrPS", "ps_5_0")

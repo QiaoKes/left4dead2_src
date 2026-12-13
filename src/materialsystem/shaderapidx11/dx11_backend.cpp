@@ -13,6 +13,13 @@
 #include <d3d11.h>
 #include <dxgi1_5.h>
 #include "dx11_order.h"
+#include "dx11_scene.h"
+#include "dx11_reprojection.h"
+#include "materialsystem/dx11_quality.h"
+#include "SceneCompositePS.inc"
+#include "WorldScenePS.inc"
+#include "ModelScenePS.inc"
+#include "ModelPbrScenePS.inc"
 #include <algorithm>
 #include "tier0/icommandline.h"
 #include <wrl/client.h>
@@ -510,6 +517,7 @@ void Shutdown()
                 Sleep( 1 );
             }
         }
+        ReleaseSceneBuffers();
         ReleasePost();
         ReleasePreview();
         DX11::ReleaseMeshes();
@@ -536,6 +544,7 @@ bool Resize( int width, int height )
     renderer.context->OMSetRenderTargets( 0, nullptr, nullptr );
     ID3D11ShaderResourceView *empty[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT]{};
     Context()->PSSetShaderResources( 0, ARRAYSIZE( empty ), empty );
+    ReleaseSceneBuffers();
     ReleasePost();
     renderer.sceneCopy = {};
     renderer.depthCopy = {};
@@ -641,6 +650,8 @@ static bool BindSnapshot( unsigned slot, bool depth )
 
 bool BindSceneCopy( unsigned slot ) { return BindSnapshot( slot, false ); }
 bool BindDepthCopy( unsigned slot ) { return BindSnapshot( slot, true ); }
+
+#include "scene_buffers.inl"
 
 bool IsMainTarget() { return renderer.mainTarget; }
 

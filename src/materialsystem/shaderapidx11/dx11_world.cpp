@@ -1,5 +1,6 @@
 #include "dx11_world.h"
 #include "dx11_backend.h"
+#include "dx11_scene.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -144,7 +145,8 @@ bool DrawLightmapped( const Texture &base, const Texture &lightmap, const WorldD
     context->Unmap( world.constants.Get(), 0 );
     context->IASetInputLayout( world.layout.Get() );
     context->VSSetShader( world.vs.Get(), nullptr, 0 );
-    context->PSSetShader( world.ps.Get(), nullptr, 0 );
+    auto *scene = draw.translucent ? nullptr : SceneShader( SceneVariant::World, projected );
+    context->PSSetShader( scene ? scene : world.ps.Get(), nullptr, 0 );
     context->VSSetConstantBuffers( 0, 1, world.constants.GetAddressOf() );
     context->PSSetConstantBuffers( 0, 1, world.constants.GetAddressOf() );
     base.Bind( context, 0 );

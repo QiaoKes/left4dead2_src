@@ -30,6 +30,7 @@
 #include "engine/ienginetrace.h"
 #include "engine/ivmodelinfo.h"
 #include "tier0/icommandline.h"
+#include "materialsystem/dx11_quality.h"
 #include "view_scene.h"
 #include "particles_ez.h"
 #include "engine/istaticpropmgr.h"
@@ -98,18 +99,20 @@ static void TraceRenderOrder( const char *stage )
 static void SampleRenderOrder()
 {
 	static const bool enabled = CommandLine()->FindParm( "-dx11order" ) != 0;
-	if ( !enabled || s_orderFrame == gpGlobals->framecount || !engine->IsInGame() )
+	if ( ( !enabled && !DX11Quality::SceneEnabled() ) || s_orderFrame == gpGlobals->framecount || !engine->IsInGame() )
 		return;
 	static char lastLevel[MAX_PATH] = {};
 	const char *level = engine->GetLevelNameShort();
 	if ( !level || !level[0] )
 		return;
-	if ( s_orderFrame >= 0 && gpGlobals->framecount >= s_orderFrame &&
+	if ( !DX11Quality::SceneEnabled() && s_orderFrame >= 0 && gpGlobals->framecount >= s_orderFrame &&
 	     gpGlobals->framecount - s_orderFrame < 600 && !V_stricmp( level, lastLevel ) )
 		return;
+	const bool levelChanged = V_stricmp( level, lastLevel ) != 0;
 	V_strncpy( lastLevel, level, sizeof( lastLevel ) );
 	s_orderFrame = gpGlobals->framecount;
 	TraceRenderOrder( "DX11_ORDER:frame" );
+	if ( levelChanged ) TraceRenderOrder( "DX11_ORDER:level" );
 }
 
 //-----------------------------------------------------------------------------

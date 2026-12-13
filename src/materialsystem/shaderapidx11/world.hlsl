@@ -1,6 +1,7 @@
 // LightmappedGeneric and WorldVertexTransition share Source's packed BSP pages.
 #include "flashlight.hlsli"
 #include "fog.hlsli"
+#include "lighting_split.hlsli"
 cbuffer WorldConstants : register(b0)
 {
     row_major float4x4 modelViewProjection;
@@ -82,8 +83,9 @@ float4 DecodeBump(float4 v, bool bc5)
     return float4((flags & 64) ? data : data * 2 - 1, v.a);
 }
 
-float4 WorldPS(WorldInterpolants input) : SV_Target
+SceneLightingOutput ShadeWorld(WorldInterpolants input)
 {
+    SceneLightingOutput output = (SceneLightingOutput)0;
     float4 base = baseTexture.Sample(baseSampler, input.uv);
     float weight = input.bumpBlend.w;
     if (flags & 2)
@@ -119,39 +121,60 @@ float4 WorldPS(WorldInterpolants input) : SV_Target
         n = Unit(t * local.x + b * local.y + n * local.z);
     }
     if (projector.colorEnabled.w)
-        return float4(albedo.rgb * ProjectedLight(projector, input.worldPosition, n), input.color.a);
-
-    float3 irradiance;
-    if ((flags & 4) && stepUV.x > 0)
     {
-        // The flat page is followed by three directional lobes. SSBump
-        // supplies direct weights rather than a conventional encoded normal.
-        float3 weights = normalMap.xyz;
-        if (!(flags & 64))
-        {
-            weights = saturate(mul(basis, weights));
-            weights *= weights;
-            weights /= max(dot(weights, float3(1, 1, 1)), 1e-6);
-        }
-        else
-            weights *= ssBumpScale;
-        irradiance = lightmapTexture.SampleLevel(lightmapSampler, input.lightmapUV + stepUV, 0).rgb * weights.x
-                   + lightmapTexture.SampleLevel(lightmapSampler, input.lightmapUV + 2 * stepUV, 0).rgb * weights.y
-                   + lightmapTexture.SampleLevel(lightmapSampler, input.lightmapUV + 3 * stepUV, 0).rgb * weights.z;
+        float3 light = ProjectedLight(projector, input.worldPosition, n);
+        float4 scene = float4(albedo.rgb * light, input.color.a);
+        output = PackProjectedLighting(scene, DynamicDiffuseSource(albedo.rgb, light, 1));
     }
     else
-        irradiance = lightmapTexture.SampleLevel(lightmapSampler, input.lightmapUV, 0).rgb;
-    float3 rgb = albedo.rgb * irradiance * lightmapScale;
-    if (flags & 1)
     {
-        float3 eye = Unit(sceneEye.xyz - input.worldPosition);
-        float3 mask = envTint;
-        if (flags & 32) mask *= RawWorldChannels(envMask.Sample(maskSampler, input.uv).rgb);
-        if (flags & 512) mask *= 1 - base.a;
-        if (flags & 1024) mask *= normalMap.a;
-        float edge = 1 - saturate(dot(n, eye));
-        mask *= lerp(fresnel, 1, edge * edge * edge * edge * edge);
-        rgb += environment.Sample(envSampler, reflect(-eye, n)).rgb * mask;
+        float3 irradiance;
+        if ((flags & 4) && stepUV.x > 0)
+        {
+            // The flat page is followed by three directional lobes. SSBump
+            // supplies direct weights rather than a conventional encoded normal.
+            float3 weights = normalMap.xyz;
+            if (!(flags & 64))
+            {
+                weights = saturate(mul(basis, weights));
+                weights *= weights;
+                weights /= max(dot(weights, float3(1, 1, 1)), 1e-6);
+            }
+            else
+                weights *= ssBumpScale;
+            irradiance = lightmapTexture.SampleLevel(lightmapSampler, input.lightmapUV + stepUV, 0).rgb * weights.x
+                       + lightmapTexture.SampleLevel(lightmapSampler, input.lightmapUV + 2 * stepUV, 0).rgb * weights.y
+                       + lightmapTexture.SampleLevel(lightmapSampler, input.lightmapUV + 3 * stepUV, 0).rgb * weights.z;
+        }
+        else
+            irradiance = lightmapTexture.SampleLevel(lightmapSampler, input.lightmapUV, 0).rgb;
+        float3 rgb = albedo.rgb * irradiance * lightmapScale;
+        if (flags & 1)
+        {
+            float3 eye = Unit(sceneEye.xyz - input.worldPosition);
+            float3 mask = envTint;
+            if (flags & 32) mask *= RawWorldChannels(envMask.Sample(maskSampler, input.uv).rgb);
+            if (flags & 512) mask *= 1 - base.a;
+            if (flags & 1024) mask *= normalMap.a;
+            float edge = 1 - saturate(dot(n, eye));
+            mask *= lerp(fresnel, 1, edge * edge * edge * edge * edge);
+            rgb += environment.Sample(envSampler, reflect(-eye, n)).rgb * mask;
+        }
+        float4 scene = float4(SceneFog(rgb, input.worldPosition), albedo.a);
+        // BSP pages mix direct and indirect light. They stay entirely in scene color.
+        IndirectLighting terms = SplitIndirectLighting(albedo.rgb, 0, 0, 0, 0);
+        float transmission = SceneFog(1, input.worldPosition).r - SceneFog(0, input.worldPosition).r;
+        output = PackSceneLighting(scene, PackSceneSurface(n, 1, 1), 0, terms, 1, transmission, false);
     }
-    return float4(SceneFog(rgb, input.worldPosition), albedo.a);
+    return output;
+}
+
+float4 WorldPS(WorldInterpolants input) : SV_Target
+{
+    return ShadeWorld(input).scene;
+}
+
+SceneLightingOutput WorldScenePS(WorldInterpolants input)
+{
+    return ShadeWorld(input);
 }

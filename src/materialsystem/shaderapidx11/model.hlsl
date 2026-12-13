@@ -2,6 +2,7 @@
 // per-strip hardware palette, and applies flex deformation before submission.
 #include "flashlight.hlsli"
 #include "fog.hlsli"
+#include "lighting_split.hlsli"
 struct WoundProjection
 {
     float4 center, side, up, forward, uvScaleBias, atlas;
@@ -196,9 +197,8 @@ float3 MaskValues(float3 linearRGB)
            1.055 * pow(saturate(linearRGB), 1.0 / 2.4) - 0.055;
 }
 
-float4 ModelPS(ModelVaryings input) : SV_Target
+float ModelWoundClip(ModelVaryings input)
 {
-    if (halfLambert == 2) return tint; // Forced glow silhouette.
     // ci_shadowbuild uses the same bind-pose wound projection as the color
     // pass. Reject removed tissue before returning from the depth-only path.
     float splatter = 0;
@@ -212,12 +212,12 @@ float4 ModelPS(ModelVaryings input) : SV_Target
         splatter = MaskValues(mask.xxx).r;
         clip(min(options.w - splatter, input.cullDistance - 1));
     }
-    if (options.x < 0)
-    {
-        if (alphaRef >= 0)
-            clip(baseTexture.Sample(baseSampler, input.uv).a - alphaRef);
-        return 0;
-    }
+    return splatter;
+}
+
+SceneLightingOutput ShadeModel(ModelVaryings input, float splatter)
+{
+    SceneLightingOutput output = (SceneLightingOutput)0;
     float4 color = baseTexture.Sample(baseSampler, input.uv);
     float3 normal = input.normal * rsqrt(max(dot(input.normal, input.normal), 1e-8));
     float specMask = options.y ? color.a : 1;
@@ -275,7 +275,12 @@ float4 ModelPS(ModelVaryings input) : SV_Target
     color *= input.color;
     clip(color.a - alphaRef);
     if (projector.colorEnabled.w)
-        color.rgb *= ProjectedLight(projector, input.worldPosition, normal);
+    {
+        float3 light = ProjectedLight(projector, input.worldPosition, normal);
+        float3 bounce = DynamicDiffuseSource(color.rgb, light, 1);
+        color.rgb *= light;
+        output = PackProjectedLighting(color, bounce);
+    }
     else
     {
         float3 eye = sceneEye.xyz - input.worldPosition;
@@ -284,6 +289,11 @@ float4 ModelPS(ModelVaryings input) : SV_Target
         float3 lighting = input.baked + n2.x * ambientCube[normal.x < 0 ? 1 : 0].rgb +
                           n2.y * ambientCube[normal.y < 0 ? 3 : 2].rgb +
                           n2.z * ambientCube[normal.z < 0 ? 5 : 4].rgb;
+        // VHV mixes baked light sources. Only the ambient cube is eligible for AO.
+        float3 ambient = n2.x * ambientCube[normal.x < 0 ? 1 : 0].rgb +
+                         n2.y * ambientCube[normal.y < 0 ? 3 : 2].rgb +
+                         n2.z * ambientCube[normal.z < 0 ? 5 : 4].rgb;
+        IndirectLighting terms = SplitIndirectLighting(color.rgb, ambient, 0, 0, 0);
         float3 specular = 0;
         for (uint i = 0; i < lightCount; ++i)
             lighting += ModelLighting(lights[i], input.worldPosition, normal, eye, exponent, specular);
@@ -294,8 +304,29 @@ float4 ModelPS(ModelVaryings input) : SV_Target
         float rim = lerp(lerp(low, fresnel.y, saturate(f)), fresnel.z, saturate(f - 1));
         color.rgb = SceneFog(color.rgb * lighting + specular * specTint * (phong.w * specMask * rim),
                              input.worldPosition);
+        float transmission = SceneFog(1, input.worldPosition).r - SceneFog(0, input.worldPosition).r;
+        output = PackSceneLighting(color, PackSceneSurface(normal, 1, 2), 0, terms, 1, transmission, false);
     }
-    return color;
+    return output;
+}
+
+float4 ModelPS(ModelVaryings input) : SV_Target
+{
+    if (halfLambert == 2) return tint; // Forced glow silhouette.
+    float splatter = ModelWoundClip(input);
+    if (options.x < 0)
+    {
+        if (alphaRef >= 0)
+            clip(baseTexture.Sample(baseSampler, input.uv).a - alphaRef);
+        return 0;
+    }
+    return ShadeModel(input, splatter).scene;
+}
+
+// MRT is selected only for scene geometry, never depth-only or forced glow.
+SceneLightingOutput ModelScenePS(ModelVaryings input)
+{
+    return ShadeModel(input, ModelWoundClip(input));
 }
 
 // Separate SM5 entry point. No PBR resource is referenced by the legacy shaders.
