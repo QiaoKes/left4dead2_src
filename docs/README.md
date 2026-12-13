@@ -12,6 +12,8 @@
 
 ## 方案速查
 
+- [DX11 SMAA 1x 接入方案](smaa.md)说明 3.6 提前进入 C1 的范围、分工、接入点和复验条件。
+
 - [引擎、工具与本地资源](architecture.md#引擎工具与本地资源)独立维护。引擎可单独运行，高清 Mod 和本地 PBR 包均为可选项。
 - [材质选择与回退](pbr-materials.md#选择与回退)定义引擎行为，[高清资源选材](visual-upgrade.md#高清资源选材)说明原版贴图的离线 AI 增强与选档规则。默认 2K，按用途选用 1K 或 4K。[3.1](roadmap.md#材质接入顺序)已在原生材质系统内接入 [DDS 与 KeyValues](pbr-materials.md#独立增强包格式)，USD 仅用于离线导入。
 - [运行路径](runtime-paths.md)定义最终 ZIP 的模块和写入位置。[构建与测试](build.md)记录当前隔离目录命令，历史验收结果只适用于当时的版本。
