@@ -1,0 +1,80 @@
+'use strict';
+// Build a disposable game fixture outside the archive. The entry and DLLs are
+// installed by package-runtime.ps1 only after a complete ZIP round trip.
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const {checkLayout, checkPE} = require('./check-runtime-layout.cjs');
+const {createHash} = require('node:crypto');
+const sha = data => createHash('sha256').update(data).digest('hex');
+const root = path.resolve(__dirname,'..');
+const stage = path.join(root,'build/windows/x64/release');
+const game = path.join(stage,'game');
+
+function installManifest(manifest, read, exe) {
+    checkLayout(manifest, read);
+    checkPE(exe, 'left4dead2.exe');
+    assert(exe.includes(Buffer.from('L4D2ResolveInstalledModule\0')), 'Wrong entry point');
+    for (const {path:file} of manifest.files) {
+        if (!file.endsWith('.dll')) continue;
+        const dll = path.posix.basename(file);
+        assert(exe.includes(Buffer.from(dll+'\0','utf16le')), 'Unregistered DLL: '+dll);
+    }
+    const files = manifest.files.map(row => row.path === 'left4dead2.exe'
+        ? {path:row.path, bytes:exe.length, sha256:sha(exe)} : row);
+    return {version:1, files};
+}
+
+function populate(src, dest) {
+    fs.mkdirSync(dest, {recursive:true});
+    for (const item of fs.readdirSync(src,{withFileTypes:true})) {
+        const from = path.join(src,item.name), to = path.join(dest,item.name);
+        if (/^(bin(?:64)?|addons|screenshots|save|downloads|testscripts|reslists|ems|logs)$/i.test(item.name)) continue;
+        if (item.isSymbolicLink()) throw Error('Linked stage directory: '+from);
+        if (item.isDirectory()) populate(from,to);
+        else if (item.isFile() && !/\.(dll|exe|mdmp|log|tmp|bak|asi|pdb)$/i.test(item.name)) {
+            // Only immutable game resources share storage. All mutable files
+            // including settings, caches and scripts are independent copies.
+            if (/\.(vpk|wav|vcd)$/i.test(item.name)) fs.linkSync(from,to);
+            else fs.copyFileSync(from,to,fs.constants.COPYFILE_EXCL);
+        }
+    }
+}
+
+function prepare(run, withGame) {
+    assert(/^[a-z0-9][a-z0-9-]{0,39}$/.test(run || ''), 'Invalid isolation run name');
+    const out = path.join(root,'build/perf','install-'+run);
+    for (const dir of [stage,game]) assert.equal(fs.realpathSync(dir),dir);
+    fs.mkdirSync(path.dirname(out), {recursive:true});
+    assert.equal(fs.realpathSync(path.dirname(out)), path.dirname(out));
+    const manifest = JSON.parse(fs.readFileSync(path.join(stage,'runtime-layout.json')));
+    const installed = installManifest(manifest, name => fs.readFileSync(path.join(game,name)),
+        fs.readFileSync(path.join(stage,'launcher_install.exe')));
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out,'install.json'), JSON.stringify(installed,null,2));
+    if (withGame) {
+        const dest = path.join(out,'Game Root');
+        fs.mkdirSync(dest);
+        for (const dir of ['left4dead2','left4dead2_dlc1','left4dead2_dlc2','left4dead2_dlc3','update','hl2','platform']) {
+            const src=path.join(game,dir);
+            assert.equal(fs.realpathSync(src),src);
+            populate(src,path.join(dest,dir));
+        }
+        fs.copyFileSync(path.join(game,'steam_appid.txt'),path.join(dest,'steam_appid.txt'));
+        fs.mkdirSync(path.join(dest,'left4dead2/testscripts'));
+        const sentinels={};
+        for (const name of ['bin/launcher.dll','bin/engine.dll','left4dead2/bin/client.dll','left4dead2/bin/server.dll',
+            'dxgi.dll','left4dead2/save/fixture.txt','left4dead2/cfg/fixture.cfg',
+            'left4dead2/ems/fixture.txt','enhanced/packs/local/keep.txt']) {
+            const f=path.join(dest,name);
+            fs.mkdirSync(path.dirname(f),{recursive:true});
+            const data=Buffer.from('Inert installation fixture: '+name);
+            fs.writeFileSync(f,data,{flag:'wx'});
+            sentinels[name]=sha(data);
+        }
+        fs.writeFileSync(path.join(out,'sentinels.json'),JSON.stringify(sentinels,null,2));
+    }
+    return out;
+}
+if (require.main === module) console.log(prepare(process.argv[2],process.argv[3]==='--game'));
+module.exports={installManifest};

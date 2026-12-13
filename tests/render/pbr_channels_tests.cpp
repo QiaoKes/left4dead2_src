@@ -73,14 +73,15 @@ TEST(DX11Pbr, LinearBcChannelsMatchSourceAxesOrmAndConstants)
         context->CSSetShaderResources(slot, 1, v.GetAddressOf());
     }
     D3D11_BUFFER_DESC buffer{};
-    buffer.ByteWidth = 10 * 4 * sizeof(float);
+    constexpr unsigned rows = 15;
+    buffer.ByteWidth = rows * 4 * sizeof(float);
     buffer.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
     ComPtr<ID3D11Buffer> output, readback;
     ASSERT_EQ(device->CreateBuffer(&buffer, nullptr, &output), S_OK);
     D3D11_UNORDERED_ACCESS_VIEW_DESC desc{};
     desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
     desc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-    desc.Buffer.NumElements = 10;
+    desc.Buffer.NumElements = rows;
     ComPtr<ID3D11UnorderedAccessView> view;
     ASSERT_EQ(device->CreateUnorderedAccessView(output.Get(), &desc, &view), S_OK);
     context->CSSetUnorderedAccessViews(0, 1, view.GetAddressOf(), nullptr);
@@ -92,12 +93,14 @@ TEST(DX11Pbr, LinearBcChannelsMatchSourceAxesOrmAndConstants)
     context->CopyResource(readback.Get(), output.Get());
     D3D11_MAPPED_SUBRESOURCE mapped{};
     ASSERT_EQ(context->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &mapped), S_OK);
-    const float expected[10][3] = {
+    const float expected[rows][3] = {
         {0.6f, -0.2f, 0.7745967f}, {0, 0, 1}, {0.7071068f, -0.7071068f, 0}, {0, 0, -1},
         {1, 0.2f, 0.25f}, {1, 0.2f, 0.25f}, {1, 0.2f, 0.25f}, {0.3f, 0.8f, 1},
-        {0.051269f, 0.215861f, 0.527115f}, {64.f/255, 128.f/255, 192.f/255}
+        {0.051269f, 0.215861f, 0.527115f}, {64.f/255, 128.f/255, 192.f/255},
+        {0.6f, 0.2f, 0.7745967f}, {-0.6f, 0.2f, 0.7745967f}, {0.6f, -0.2f, 0.7745967f},
+        {0, 0, 1}, {0, 0, 1}
     };
-    for (int row = 0; row < 10; ++row)
+    for (unsigned row = 0; row < rows; ++row)
         for (int channel = 0; channel < 3; ++channel)
             EXPECT_NEAR(static_cast<const float*>(mapped.pData)[4 * row + channel],
                         expected[row][channel], row == 8 ? 0.002f : 0.0001f) << row << "," << channel;

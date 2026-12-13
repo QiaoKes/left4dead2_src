@@ -5,6 +5,7 @@
 //===========================================================================//
 #if defined( _WIN32 ) && !defined( _X360 )
 #include <windows.h>
+#include "runtime_host.h"
 #endif
 
 #if !defined( DONT_PROTECT_FILEIO_FUNCTIONS )
@@ -178,7 +179,14 @@ static HMODULE InternalLoadLibrary( const char *pName, Sys_Flags flags )
 	if ( flags & SYS_NOLOAD )
 		return GetModuleHandle( pName );
 	else
+	{
+#if defined(_WIN64)
+		if ( RuntimeHost::Resolver() && Q_IsAbsolutePath( pName ) )
+			return LoadLibraryExA( pName, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+				LOAD_LIBRARY_SEARCH_USER_DIRS | LOAD_LIBRARY_SEARCH_SYSTEM32 );
+#endif
 		return LoadLibraryEx( pName, NULL, LOAD_WITH_ALTERED_SEARCH_PATH );
+	}
 #endif
 }
 unsigned ThreadedLoadLibraryFunc( void *pParam )
@@ -345,6 +353,22 @@ CSysModule *Sys_LoadModule( const char *pModuleName, Sys_Flags flags /* = SYS_NO
 	char szCwd[1024];
 	HMODULE hDLL = NULL;
 
+#if defined(_WIN64) && !defined(_X360)
+	char installed[MAX_PATH];
+	if ( const auto resolve = RuntimeHost::Resolver() )
+	{
+		const int result = resolve( pModuleName, installed, sizeof( installed ) );
+		if ( result < 0 ) return nullptr;
+		if ( result > 0 )
+		{
+			// Never retry a packaged module via the working directory, PATH
+			// or a suffix variant. Retain the normal debug-module checks below.
+			pModuleName = installed;
+			hDLL = Sys_LoadLibraryGuts( installed, flags );
+			if ( !hDLL ) return nullptr;
+		}
+	}
+#endif
 	if ( !Q_IsAbsolutePath( pModuleName ) )
 	{
 		// full path wasn't passed in, using the current working dir

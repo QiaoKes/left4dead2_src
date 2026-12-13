@@ -135,7 +135,34 @@ void SceneMaterial( IMaterial *material, Draw &draw )
 // Sample it during main-view geometry, where DX9 applies it to lighting.
 // Offscreen water views temporarily set a separate quarter-scale value.
 float s_pendingExposure = 1.f;
-void UISubmitWorld( IMaterial *material, const DX11::WorldVertex *vertices, unsigned count,
+ITexture *SceneFaceProbe( IMaterial *material, const DX11::WorldVertex *vertices,
+                          const unsigned short *indices, unsigned first, unsigned end, const Vector &eye )
+{
+    auto vertex = [&]( unsigned i ) { const auto *p = vertices[indices[i]].position; return Vector( p[0], p[1], p[2] ); };
+    const Vector anchor = vertex( first );
+    Vector center = anchor + vertex( first + 1 ), normal( 0, 0, 0 );
+    for ( unsigned i = first + 2; i < end; i += 3 )
+    {
+        center += vertex( i );
+        normal += CrossProduct( vertex( i - 1 ) - anchor, vertex( i ) - anchor );
+    }
+    center /= float( 2 + ( end - first ) / 3 );
+    if ( VectorNormalize( normal ) < 1e-5f ) return nullptr;
+    center += normal * ( DotProduct( eye - center, normal ) < 0.f ? -1.f : 1.f );
+    bool miss;
+    auto *sample = s_worldProbes.Find( center.Base(), miss );
+    static const char *trace = CommandLine()->ParmValue( "-dx11tracetexture", "" );
+    static unsigned reports = 0;
+    if ( miss && reports < 96 && *trace && V_stristr( material->GetName(), trace ) )
+    {
+        ++reports;
+        Msg( "DX11_PROBE material=%s position=%.1f,%.1f,%.1f source=%s\n",
+             material->GetName(), center.x, center.y, center.z, sample ? sample->GetName() : "none" );
+    }
+    return sample;
+}
+
+void UISubmitWorld( IMaterial *material, bool staticWorld, const DX11::WorldVertex *vertices, unsigned count,
                     const unsigned short *indices, unsigned indexCount )
 {
     const auto *base = UIBaseTexture( material );
@@ -267,9 +294,42 @@ void UISubmitWorld( IMaterial *material, const DX11::WorldVertex *vertices, unsi
     }
     if ( draw.pbr.base && !draw.projector.Active() && DX11Quality::Ibl() )
     {
-        // Use only material-owned probes. A global local cube may belong to a previous prop.
+        // Explicit overrides win. Never borrow the mutable local cube of a previous prop.
         auto *probe = UIParameter( material, "$pbrprobe" );
         if ( !probe ) probe = UIParameter( material, "$envmap" );
+        if ( !probe && staticWorld && DX11::IsMainTarget() && s_worldProbes.Active() &&
+             s_uiTransform.current[MATERIAL_MODEL].IsIdentity() && indexCount && indexCount % 3 == 0 )
+        {
+            Vector eye;
+            SceneCamera( eye.Base() );
+            unsigned first = 0;
+            ITexture *current = nullptr;
+            auto submit = [&]( unsigned end ) {
+                const auto *cube = SceneTexture( current );
+                draw.pbr.environment = cube && cube->IsCube() ? cube : nullptr;
+                draw.pbr.envScale = 1.f;
+                if ( draw.pbr.environment )
+                {
+                    const auto format = current->GetImageFormat();
+                    if ( format == IMAGE_FORMAT_RGBA16161616 ||
+                         ( format == IMAGE_FORMAT_RGBA16161616F && SceneIntegerHDR() ) )
+                        draw.pbr.envScale = 16.f;
+                }
+                if ( !DX11::DrawLightmapped( *base, *lightmap, draw, vertices, count, indices + first, end - first ) )
+                    Error( "DX11: failed to submit BSP material %s.\n", material->GetName() );
+                first = end;
+            };
+            for ( unsigned i = 0; i < indexCount; )
+            {
+                const unsigned end = DX11::FanEnd( indices, i, indexCount );
+                auto *sample = SceneFaceProbe( material, vertices, indices, i, end, eye );
+                if ( i && sample != current ) submit( i );
+                current = sample;
+                i = end;
+            }
+            submit( indexCount );
+            return;
+        }
         const auto *cube = UITextureParameter( material, probe, "$envmapframe" );
         if ( cube && cube->IsCube() && !probe->GetTextureValue()->IsError() )
         {

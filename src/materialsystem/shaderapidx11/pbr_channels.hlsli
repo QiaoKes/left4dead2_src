@@ -15,3 +15,22 @@ float3 PbrDecodeOrm(float3 data, uint flags, float roughness, float metallic)
         return saturate(data);
     return saturate(float3(1, (flags & 8) ? data.r : roughness, metallic));
 }
+
+// Screen Y increases downwards. Mirroring either UV axis also changes
+// handedness. Keep the decoded tangent normal for directional lightmaps.
+float3 PbrWorldNormal(float3 n, float3 dx, float3 dy, float2 du, float2 dv,
+                      float3 map, out float3 local)
+{
+    local = float3(0, 0, 1);
+    float det = du.x * dv.y - du.y * dv.x;
+    float3 tangent = dx * dv.y - dy * du.y;
+    if (abs(det) > 1e-12 && dot(tangent, tangent) > 1e-12 && dot(map, map) > 1e-6)
+    {
+        float3 t = normalize(tangent) * sign(det);
+        float3 b = cross(t, n) * sign(det);
+        local = normalize(map);
+        float3 world = t * local.x + b * local.y + n * local.z;
+        n = world * rsqrt(max(dot(world, world), 1e-12));
+    }
+    return n;
+}

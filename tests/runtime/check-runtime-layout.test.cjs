@@ -55,3 +55,21 @@ test('rejects changed bytes and incorrect ABI even with a matching hash', () => 
         assert.throws(() => checkLayout(manifest, read), /Invalid x64 PE/);
     }
 });
+
+test('substitutes only the registered installation entry and checks all bundled names', () => {
+    const {installManifest} = require('../../scripts/prepare-runtime.cjs');
+    const {manifest, read, digest} = fixture();
+    const stage = read('left4dead2.exe');
+    assert.throws(() => installManifest(manifest, read, stage), /Wrong entry point/);
+    const prefix = Buffer.concat([stage, Buffer.from('L4D2ResolveInstalledModule\0')]);
+    const modules = manifest.files.slice(1).map(row => Buffer.from(row.path.split('/').pop() + '\0', 'utf16le'));
+    const missing = Buffer.concat([prefix, ...modules.slice(1)]);
+    assert.throws(() => installManifest(manifest, read, missing), /Unregistered DLL: launcher.dll/);
+    const exe = Buffer.concat([prefix, ...modules]);
+    const installed = installManifest(manifest, read, exe);
+    assert.deepEqual(installed.files[0], {path: 'left4dead2.exe', bytes: exe.length, sha256: digest(exe)});
+    assert.equal(manifest.files[0].sha256, digest(stage));
+    assert.deepEqual(installed.files.slice(1), manifest.files.slice(1));
+    exe.writeUInt16LE(0x14c, 68);
+    assert.throws(() => installManifest(manifest, read, exe), /Invalid x64 PE/);
+});

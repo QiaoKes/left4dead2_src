@@ -2,7 +2,7 @@
 # Run one isolated visual check. Screenshots are never performance samples.
 [CmdletBinding()]
 param(
-    [ValidateSet('smoke_fire','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
+    [ValidateSet('smoke_fire','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
     [string]$Scene='smoke_fire',
     [ValidateRange(0,3)][int]$Quality=3,
     [ValidateSet('stock','coverage','gray','legacy-props','world','world-gray','world-vtf',
@@ -43,11 +43,11 @@ $flags=switch ($Effect) {
     'off' { '-dx11pbr 0 -dx11gtao 0 -dx11ssgi 0' }
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
-$sample=if ($Scene -eq 'remix_floor') { 'concrete/concrete_floor_10' } else { 'concrete/concrete_floor_02' }
+$sample=if ($Scene -in 'remix_floor','remix_batch') { 'concrete/concrete_floor_10' } else { 'concrete/concrete_floor_02' }
 if ($ExpectPackRetry -and (!$PbrPackRoot -or $DdsExpected -notin 'roughness','orm')) { throw 'Retry requires a valid lower-priority DDS fixture.' }
 if ($Scene -eq 'remix_floor' -and ($Pack -ne 'stock' -or $DdsExpected -in 'native','orm','flat','constant')) { throw 'Remix floor uses stock or a standalone roughness pack.' }
 if ($PbrPackRoot -or $DdsExpected) {
-    if (!$PbrPackRoot -or !$DdsExpected -or $Scene -notin 'pbr_world','remix_floor','dds_lifecycle' -or $Dx9 -or $Surface -or
+    if (!$PbrPackRoot -or !$DdsExpected -or $Scene -notin 'pbr_world','remix_floor','dds_lifecycle','courtyard_light','remix_batch' -or $Dx9 -or $Surface -or
         $Effect -ne 'preset' -or (!$Quality -and $DdsExpected -ne 'fallback')) {
         throw 'DDS comparison requires a pack root, an expected result and the DX11 courtyard preset.'
     }
@@ -67,6 +67,8 @@ if ($Scene -eq 'dds_lifecycle') {
     if (!$PbrPackRoot -or $DdsExpected -notin 'roughness','orm') { throw 'Lifecycle needs an active courtyard DDS pack.' }
     $flags+=" -dx11tracetexture $sample"
 }
+if ($Scene -eq 'remix_batch') { $flags+=" -dx11tracetexture $sample" }
+if ($Scene -eq 'courtyard_light') { $flags+=" -dx11tracetexture $sample" }
 if ($Scene -eq 'pbr_world') {
     if (!$Dx9) { $flags+=" -dx11tracetexture $FloorTexture" }
     if (!$CourtyardMotion) { $flags+=" -testfullmip $FloorTexture" }
@@ -88,6 +90,13 @@ if ($NoSoundPrecache) {
 $id='vis_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $out=(New-Item -ItemType Directory "$root/build/perf/$Scene-$id").FullName
 $source=Get-Content -LiteralPath "$root/tests/runtime/$Scene.txt" -Raw
+if ($Scene -eq 'courtyard_light') {
+    foreach ($i in 0..31) {
+        $frame=$i.ToString('D2')
+        $source+="Test_RunFrame`nTest_RunFrame`ngetpos`njpeg sweep_$frame 100`nTest_RunFrame`n"
+    }
+    $source+="-moveright`necho COURTYARD_LIGHT_END`ndisconnect`nTest_Wait 1`nquit`n"
+}
 if ($PackReload) {
     if ($Scene -ne 'pbr_world' -or $Pack -ne 'stock' -or $CourtyardMotion -or $ExpectPackRetry -or
         $ReferenceRoot -or $ReadOnlyFixture -or $DdsExpected -notin 'roughness','orm') { throw 'Reload needs an isolated courtyard DDS fixture.' }
@@ -229,7 +238,7 @@ try {
             if (!(Select-String -LiteralPath "$out/game.log",$log -Pattern $check -Quiet)) { throw "Missing read-only evidence: $check" }
         }
     }
-    if ($Scene -in 'pbr_world','remix_floor','dds_lifecycle') {
+    if ($Scene -in 'pbr_world','remix_floor','dds_lifecycle','courtyard_light','remix_batch') {
         if ($Scene -eq 'remix_floor') {
             $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
             if ($poses.Count -ne 4) { throw 'Missing Remix floor cameras' }
@@ -241,6 +250,13 @@ try {
             foreach ($i in 0..23) {
                 if ([math]::Abs($targetPose[$i]-$actualPose[$i]) -gt .01) { throw 'Unsettled Remix floor camera' }
             }
+        } elseif ($Scene -eq 'remix_batch') {
+            $events=Get-Content -LiteralPath $log -Raw
+            if ($events -notmatch '(?m)^Map: c1m1_hotel\s*$' -or $events -notmatch '(?m)^Map: c1m2_streets\s*$' -or
+                @(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ').Count -ne $expected.Count) { throw 'Missing batch map or camera' }
+        } elseif ($Scene -eq 'courtyard_light') {
+            $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
+            if ($poses.Count -ne 35 -or (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURRED|^Unknown command: ' -Quiet)) { throw 'Incomplete light sweep' }
         } elseif ($Scene -eq 'dds_lifecycle') {
             $events=Get-Content -LiteralPath $log -Raw
             $parts=$events -split '(?m)^DDS_LIFE_(?:RESIZE|HOTEL|RETURN|RELOAD)\s*'

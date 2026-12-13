@@ -52,4 +52,4 @@ if (require.main === module) {
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'runtime-layout.json'), 'utf8'));
     console.log(checkLayout(manifest, relative => fs.readFileSync(path.join(root, 'game', relative))));
 }
-module.exports = {checkLayout};
+module.exports = {checkLayout, checkPE};

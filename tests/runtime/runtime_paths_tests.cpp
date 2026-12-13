@@ -66,4 +66,13 @@ TEST(RuntimePaths, LauncherUsesTheProcessImageAndRejectsTruncatedSourcePaths)
     EXPECT_FALSE(CopySourcePath(L"", out, sizeof(out)));
     EXPECT_FALSE(CopySourcePath(L"X:\\Game", nullptr, 0));
 }
+TEST(RuntimePaths, InstallationPinsBundledNamesAndLeavesOtherModulesAlone)
+{
+    constexpr const wchar_t* names[] = {L"client.dll", L"engine.dll", L"shaderapidx11.dll"};
+    EXPECT_STREQ(BundledModule("CLIENT", names), L"client.dll");
+    EXPECT_STREQ(BundledModule("bin/ENGINE.dll", names), L"engine.dll");
+    EXPECT_STREQ(BundledModule("D:\\old\\bin\\SHADERAPIDX11.DLL", names), L"shaderapidx11.dll");
+    for (const auto* other : {"", "serverbrowser.dll", "plugin", "engine2.dll", "client.dll.bak", "bin/"})
+        EXPECT_EQ(BundledModule(other, names), nullptr);
+}
 } // namespace

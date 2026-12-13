@@ -211,15 +211,7 @@ SceneLightingOutput ShadePbrWorld(WorldInterpolants input)
     {
         float3 map = PbrDecodeNormal(normalTexture.Sample(normalSampler, input.uv).xyz, pbrFlags);
         float2 du = ddx(input.uv), dv = ddy(input.uv);
-        float det = du.x * dv.y - du.y * dv.x;
-        float3 tangent = dx * dv.y - dy * du.y;
-        if (abs(det) > 1e-12 && dot(tangent, tangent) > 1e-12 && dot(map, map) > 1e-6)
-        {
-            float3 t = Unit(tangent) * sign(det);
-            float3 b = cross(t, n) * sign(det);
-            local = Unit(map);
-            n = Unit(t * local.x + b * local.y + n * local.z);
-        }
+        n = PbrWorldNormal(n, dx, dy, du, dv, map, local);
     }
     // Modulate only albedo. Tangent normals and ORM use the unchanged base UV.
     PbrSurface s = ReadPbrSurface(n, input.uv, input.color.rgb * WorldDetail(input.uv), input.worldPosition);

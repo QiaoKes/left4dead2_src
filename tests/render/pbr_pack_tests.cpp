@@ -1,11 +1,51 @@
 #include <gtest/gtest.h>
 #include <string>
+#include "../../src/materialsystem/shaderapidx11/dx11_world_probes.h"
 #include <vector>
 #include "../../src/materialsystem/pbr_pack.h"
 
 namespace
 {
 using namespace PbrPack;
+
+TEST( WorldProbes, CachesMissesAndInvalidatesBorrowedTexturesOnMapChange )
+{
+    struct Map { mutable int queries = 0; } a, b;
+    auto lookup = []( const void *owner, const float *point ) -> ITexture * {
+        ++static_cast<const Map *>( owner )->queries;
+        return point[0] > 0 ? reinterpret_cast<ITexture *>( const_cast<void *>( owner ) ) : nullptr;
+    };
+    DX11::WorldProbes probes;
+    bool miss;
+    float point[3] = { 1, 2, 3 };
+    probes.SetWorld( &a, lookup );
+    EXPECT_EQ( probes.Find( point, miss ), reinterpret_cast<ITexture *>( &a ) );
+    EXPECT_TRUE( miss );
+    probes.Find( point, miss );
+    EXPECT_FALSE( miss );
+    EXPECT_EQ( a.queries, 1 );
+    probes.SetWorld( &b, lookup );
+    probes.ClearWorld( &a );
+    EXPECT_EQ( probes.Find( point, miss ), reinterpret_cast<ITexture *>( &b ) );
+    point[0] = -1;
+    EXPECT_EQ( probes.Find( point, miss ), nullptr );
+    EXPECT_TRUE( miss );
+    EXPECT_EQ( probes.Find( point, miss ), nullptr );
+    EXPECT_FALSE( miss );
+    EXPECT_EQ( b.queries, 2 );
+    probes.ClearWorld( &b );
+    EXPECT_FALSE( probes.Active() );
+    EXPECT_EQ( probes.Find( point, miss ), nullptr );
+    EXPECT_EQ( b.queries, 2 );
+}
+
+TEST( WorldProbes, SplitsFacesOnAnchorOrEdgeChange )
+{
+    const unsigned short indices[] = { 6,7,8, 6,8,9, 6,9,10, 6,12,13, 15,13,14 };
+    EXPECT_EQ( DX11::FanEnd( indices, 0, 15 ), 9u );
+    EXPECT_EQ( DX11::FanEnd( indices, 9, 15 ), 12u );
+    EXPECT_EQ( DX11::FanEnd( indices, 12, 15 ), 15u );
+}
 
 TEST( PbrPack, NativeDeclarationAlwaysWinsBeforeDefaults )
 {

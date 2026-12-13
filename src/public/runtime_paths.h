@@ -35,6 +35,28 @@ inline std::optional<fs::path> RootFromExecutable(std::wstring_view exe, size_t 
     return file.parent_path();
 }
 
+// Accept Source module requests both with and without the .dll suffix.
+// Use only the final component for matching. Never use the requested
+// directory when resolving a bundled name, even for an absolute request.
+template<size_t N>
+inline const wchar_t* BundledModule(const char* request, const wchar_t* const (&modules)[N])
+{
+    if (!request || !*request) return nullptr;
+    std::string_view name(request);
+    name.remove_prefix(name.find_last_of("/\\") + 1);
+    if (name.empty() || name.size() >= 256) return nullptr;
+    wchar_t base[260]{};
+    for (size_t i = 0; i < name.size(); ++i)
+    {
+        if (static_cast<unsigned char>(name[i]) > 127) return nullptr;
+        base[i] = name[i];
+    }
+    if (name.find('.') == name.npos) wcscat_s(base, L".dll");
+    for (const auto* dll : modules)
+        if (!_wcsicmp(base, dll)) return dll;
+    return nullptr;
+}
+
 // Only accept a single DLL basename. Never let an absolute path supplied as
 // the last operand of operator/ replace the selected installation directory.
 enum class Tree { Installation, Stage };

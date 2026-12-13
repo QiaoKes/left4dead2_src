@@ -1,0 +1,89 @@
+// Compare stock and all courtyard variants at the same exposure and mip setting.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m1_hotel coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 12
+director_stop
+sb_stop 1
+// Keep wandering common infected out of the fixed material comparison.
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 1870 5448 2474
+setang_exact 38 -99 0
+Test_Wait 2
+getpos
+jpeg hotel_props 100
+Test_Wait 0.4
+setpos_exact 2210 6280 2666
+setang_exact 17 90 0
+Test_Wait 2
+getpos
+jpeg hotel_shelves 100
+Test_Wait 0.4
+setpos_exact 2168 5784 2650
+setang_exact 0 -90 0
+Test_Wait 2
+getpos
+jpeg hotel_metal 100
+Test_Wait 0.4
+setpos_exact 1728 6560 2666
+setang_exact 42 90 0
+Test_Wait 2
+getpos
+jpeg hotel_carpet 100
+Test_Wait 0.4
+echo REMIX_BATCH_STREETS
+changelevel c1m2_streets
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 4
+director_stop
+sb_stop 1
+// Keep wandering common infected out of the fixed material comparison.
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 2332 5180 452
+setang_exact 0 90 0
+Test_Wait 2
+getpos
+jpeg street_plaster 100
+Test_Wait 0.4
+setpos_exact -768 3511 184
+setang_exact 72 180 0
+Test_Wait 2
+getpos
+jpeg street_probe 100
+Test_Wait 0.4
+setpos_exact -3466 2140 192
+setang_exact 55 180 0
+Test_Wait 2
+getpos
+jpeg street_probe_alt 100
+Test_Wait 0.4
+setpos_exact -4990 1100 392
+setang_exact 35 90 0
+Test_Wait 2
+getpos
+jpeg street_brushed 100
+Test_Wait 0.4
+echo REMIX_BATCH_END
+disconnect
+Test_Wait 1
+quit

@@ -25,4 +25,12 @@ void main()
     result[9] = float4(detailMap.Load(int3(0, 0, 0)).r,
                        detailMap.Load(int3(0, 0, 1)).r,
                        detailMap.Load(int3(0, 0, 2)).r, 0);
+    float3 n = float3(0, 0, 1), dx = float3(1, 0, 0), dy = float3(0, -1, 0);
+    float2 du = float2(1, 0), dv = float2(0, 1);
+    float3 map = PbrDecodeNormal(float3(xy, 0), 17), local;
+    result[10] = float4(PbrWorldNormal(n, dx, dy, du, dv, map, local), 0);
+    result[11] = float4(PbrWorldNormal(n, dx, dy, -du, dv, map, local), 0);
+    result[12] = float4(PbrWorldNormal(n, dx, dy, du, -dv, map, local), 0);
+    result[13] = float4(PbrWorldNormal(n, dx, dy, du, du, map, local), 0);
+    result[14] = float4(local, 0);
 }

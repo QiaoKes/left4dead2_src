@@ -8,6 +8,7 @@
 
 #if defined( _WIN32 ) && !defined( _X360 )
 	#include "runtime_paths_win.h"
+	#include "runtime_host.h"
 	#include <windows.h>
 	#include "shlwapi.h" // registry stuff
 	#include <direct.h>
@@ -1672,7 +1673,11 @@ extern "C" DLL_EXPORT int LauncherMain( int argc, char **argv )
 	// MS KB2264107 disables the current work directory to be part of the DLL search path therefore we call SetDllDirectory if available (>XP SP1)
 	FN_SetDllDirectoryA pFunc = (FN_SetDllDirectoryA) GetProcAddress( GetModuleHandleA( "kernel32.dll"), "SetDllDirectoryA" );
 
-	if ( pFunc )
+	if ( pFunc
+#if defined(_WIN64)
+		 && !RuntimeHost::Resolver()
+#endif
+	   )
 	{
 		pFunc( GetBaseDirectory() );
 	}

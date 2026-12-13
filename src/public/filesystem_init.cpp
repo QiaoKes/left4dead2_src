@@ -12,6 +12,7 @@
 
 #if defined( _WIN32 ) && !defined( _X360 )
 #include <windows.h>
+#include "runtime_host.h"
 #include <direct.h>
 #include <io.h>
 #include <process.h>
@@ -346,6 +347,15 @@ static bool Sys_GetExecutableName( char *out, int len )
 bool FileSystem_GetExecutableDir( char *exedir, int exeDirLen )
 {
 	exedir[0] = 0;
+#if defined(_WIN64) && !defined(_X360)
+	if ( const auto resolve = RuntimeHost::Resolver() )
+	{
+		if ( resolve( "engine.dll", exedir, exeDirLen ) != 1 ) return false;
+		Q_StripFilename( exedir );
+		Q_FixSlashes( exedir );
+		return true;
+	}
+#endif
 
 	if ( s_bUseVProjectBinDir )
 	{
@@ -708,6 +718,22 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 	}
 
 	pMainFile->deleteThis();
+
+#if defined(_WIN64) && !defined(_X360)
+	// Replace inferred DLC and explicit gameinfo paths only for program
+	// searches. GAME, MOD and the writable content directories stay intact.
+	if ( const auto resolve = RuntimeHost::Resolver() )
+	{
+		char gameBin[MAX_PATH];
+		if ( resolve( "client.dll", gameBin, sizeof( gameBin ) ) != 1 )
+			return SetupFileSystemError( false, FS_INVALID_PARAMETERS, "Cannot resolve installed game modules." );
+		Q_StripFilename( gameBin );
+		Q_FixSlashes( gameBin );
+		initInfo.m_pFileSystem->RemoveSearchPaths( "GAMEBIN" );
+		initInfo.m_pFileSystem->AddSearchPath( gameBin, "GAMEBIN" );
+		if ( FileSystem_SetBasePaths( initInfo.m_pFileSystem ) != FS_OK ) return FS_INVALID_PARAMETERS;
+	}
+#endif
 
 	// Also, mark specific path IDs as "by request only". That way, we won't waste time searching in them
 	// when people forget to specify a search path.
@@ -1249,6 +1275,17 @@ FSReturnCode_t FileSystem_SetBasePaths( IFileSystem *pFileSystem )
 FSReturnCode_t FileSystem_GetFileSystemDLLName( char *pFileSystemDLL, int nMaxLen, bool &bSteam )
 {
 	bSteam = false;
+
+#if defined(_WIN64) && !defined(_X360)
+	// The installed runtime only ships the local filesystem. A missing
+	// DLL must fail at its assigned path, never redirect to legacy Steam.
+	if ( const auto resolve = RuntimeHost::Resolver() )
+	{
+		if ( resolve( "filesystem_stdio.dll", pFileSystemDLL, nMaxLen ) != 1 )
+			return SetupFileSystemError( false, FS_INVALID_PARAMETERS, "Cannot resolve installed filesystem." );
+		return FS_OK;
+	}
+#endif
 
 	// Inside of here, we don't have a filesystem yet, so we have to assume that the filesystem_stdio or filesystem_steam
 	// is in this same directory with us.

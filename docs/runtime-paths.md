@@ -2,7 +2,7 @@
 
 [单入口 ZIP](architecture.md#压缩包里有什么)是目标。当前[开发构建](build.md#一键构建)仍用 `game/bin/` 和 `game/left4dead2/bin/`，不可直接安装。迁移后开发、测试和装配共享同一套相对路径，只改变根目录。开发根始终在仓库隔离目录。
 
-已接入[路径解析](../src/public/runtime_paths.h)和 [Windows 入口](../src/public/runtime_paths_win.h)。构建 game_runtime 时在 game 同级生成 runtime-layout.json，记录目标相对路径、当前隔离目录、文件长度和 SHA-256。入口、启动器和 runtime_tests 使用同一份 Lua 表生成头文件。当前显式选用开发目录。文件系统和实机脚本尚未切换到 bin64。
+已接入[路径解析](../src/public/runtime_paths.h)和 [Windows 入口](../src/public/runtime_paths_win.h)。构建 `game_runtime` 时在 game 同级生成 `runtime-layout.json`，记录目标相对路径、当前隔离目录、文件长度和 SHA-256。入口、启动器和 runtime_tests 使用同一份 Lua 表生成头文件。另建 `launcher_install` 从同一套源码生成隔离 ZIP 入口。仅此入口导出[自带模块解析函数](../src/public/runtime_host.h)，供 Tier1 和文件系统识别安装布局。两种入口均从自身路径定位，不能通过改名或放入旧目录切换布局。
 
 ## 一份路径定义
 
@@ -22,10 +22,10 @@
 
 两处旧 bin 和根目录第三方 DLL 原地保留。改目录只能解决显式定位，还须验证入口执行前的隐式导入、模块的间接依赖、延迟加载和运行时加载。
 
-- 入口和启动器均从 GetModuleFileNameW 解析进程映像根。入口按开发目录生成绝对路径，使用 LoadLibraryExW 加载 launcher.dll，首批依赖搜索限定于该 DLL 所在目录和 System32。后续 Source 加载仍更新进程 PATH，启动器仍会设置工作目录和 DLL 搜索目录。旧窄字符接口不能无损表示路径或缓冲区不足时报告错误。中文路径能否运行还取决于系统代码页，不能由宽字符解析测试推断完整兼容。
+- 入口和启动器均从 GetModuleFileNameW 解析进程映像根，使用 LoadLibraryExW 加载 launcher.dll，首批依赖搜索限定于该 DLL 所在目录和 System32。开发入口仍更新进程 PATH。安装入口用 SetDefaultDllDirectories 和 AddDllDirectory 注册系统及引擎目录，启动器不将游戏根加入 DLL 搜索。安装入口下 `EXECUTABLE_PATH` 和 `GAMEBIN` 分别固定到两处 bin64。旧窄字符接口不能无损表示路径或缓冲区不足时报告错误。中文路径能否运行还取决于系统代码页，不能由宽字符解析测试推断完整兼容。
 - runtime_tests 对每次显式加载回读 GetModuleFileNameW，比较实际目录。启动器另按入口的加载参数核对 tier0、vstdlib、steam_api64 的实际来源。目标按归属从指定 bin64 解析自带模块，保留系统组件、Steam 及运行库各自合法来源和原有安全检查。
 - [文件系统加载](../src/filesystem/basefilesystem.cpp)在指定路径失败后会按裸文件名重试。自带模块禁用这条回退。必需模块缺失、位数错误或来源不符时停止启动，记录模块、预期路径和失败原因。入口执行前的失败由装配检查和启动测试捕获。
-- 本机只读检查发现游戏根目录有 x86 `dxgi.dll`，当前 `shaderapidx11.dll` 导入同名依赖。隔离模块测试检查 DXGI 和 D3D11 是否来自 System32。尚须在存在旧 DLL 的隔离样板内验证真实游戏进程，不能由文件存在推断已发生加载失败。不得通过批量删除旧 DLL 解决。
+- 本机只读检查发现游戏根目录有 x86 `dxgi.dll`，当前 `shaderapidx11.dll` 导入同名依赖。隔离样板在两处旧 bin 和根目录放入与模块同名的无效文件，实机脚本检查 DXGI 和 D3D11 是否来自 System32。占位文件不代表真实 x86 模块或第三方代理。不得通过批量删除旧 DLL 解决。
 
 ## 清单和缓存的边界
 
@@ -47,14 +47,21 @@
 
 ## ZIP 装配与验收
 
-完成隔离装配后，在仓库根运行以下命令。只读[装配检查](../scripts/check-runtime-layout.cjs)按清单逐项核对当前程序的长度、SHA-256、AMD64 和 PE32+ 头、DLL 类型、目标目录及大小写重复，检查关键入口与模块是否齐全。Debug 用最后一条命令的 debug 参数。脚本不枚举或复制用户数据，也不生成 ZIP。
+完成隔离资源准备后，在仓库根运行以下命令。只读[装配检查](../scripts/check-runtime-layout.cjs)按清单逐项核对当前程序的长度、SHA-256、AMD64 和 PE32+ 头、DLL 类型、目标目录及大小写重复，检查关键入口与模块是否齐全。`launcher_install` 依赖 `game_runtime`。打包和实机脚本使用 Release 与 x64 PowerShell，每轮换一个新的 Run 名称。
 
 ~~~powershell
 xmake build -j 2 runtime_tests
 xmake run runtime_tests
+xmake build -j 2 launcher_install
 node --test tests/runtime/check-runtime-layout.test.cjs
 node scripts/check-runtime-layout.cjs release
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-runtime.ps1 -Run sample01 -PrepareGame
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-installed-runtime.ps1 -Run sample01
 ~~~
+
+[打包脚本](../scripts/package-runtime.ps1)在 `build/perf/install-sample01/` 新建 `install.json`、`runtime.zip` 和摘要。ZIP 只包含安装版 `left4dead2.exe` 和两处 bin64 的 30 个 DLL。逐项回读 ZIP 并核对名称、大小和 SHA-256。省略 `-PrepareGame` 时只制作样包。使用该参数时，[隔离样板](../scripts/prepare-runtime.cjs)从本仓库开发树准备 `Game Root/`，仅 VPK、WAV、VCD 共享只读资源硬链接。配置和缓存单独复制。安装、模拟缺失及损坏 client.dll、覆盖升级均在这个新目录内完成。[启动前校验](../scripts/runtime-files.ps1)拒绝两种残缺样板，不启动坏包。检查覆盖后文件摘要及配置、存档、EMS、本地增强与旧 DLL 占位保留情况。
+
+[运行测试](../scripts/check-installed-runtime.ps1)从游戏根之外启动一次街道地图，每 500 毫秒抽样核对已加载的随包模块及 DXGI、D3D11 来源，写入 `modules.json`。检查地图脚本完成标记、五张截图、进程退出码和运行后文件摘要。抽样无法覆盖短暂加载的全部模块，截图存在也不能代替画质审阅。缺失 DLL 的启动器自身报错、真实 x86 代理、中文路径、运行后再升级与重启读回仍需单独验证。
 
 从空暂存目录按[目标树](architecture.md#压缩包里有什么)装配，检查必需依赖、PE 架构、重复或越界路径和大小写冲突。回读 ZIP 与构建清单逐项对照。只允许根入口、两处 bin64 和随包增强文件。禁止打包旧 bin、外部制作工具、第三方材质、用户成品、配置、存档、脚本数据、插件列表、源包、缓存与日志。
 

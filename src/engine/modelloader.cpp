@@ -23,6 +23,7 @@
 #include "avi/iavi.h"
 #include "avi/ibik.h"
 #include "materialsystem/itexture.h"
+#include "shaderapi/iworldprobe.h"
 #include "overlay.h"
 #include "utldict.h"
 #include "mempool.h"
@@ -2468,6 +2469,44 @@ void Mod_LoadLeafWaterData( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+static ITexture *LookupWorldProbe( const void *owner, const float *point )
+{
+	const auto *map = static_cast<const worldbrushdata_t *>( owner );
+	if ( map != host_state.worldbrush || !CM_NumClusters() )
+		return nullptr;
+
+	const Vector center( point[0], point[1], point[2] );
+	const int cluster = CM_LeafCluster( CM_PointLeafnum( center ) );
+	if ( cluster < 0 || cluster >= CM_NumClusters() )
+		return nullptr;
+	byte visible[MAX_MAP_LEAFS / 8];
+	CM_Vis( visible, sizeof(visible), cluster, DVIS_PVS );
+	ITexture *best = nullptr;
+	float distance = FLT_MAX;
+	for ( int i = 0; i < map->m_nCubemapSamples; ++i )
+	{
+		const auto &sample = map->m_pCubemapSamples[i];
+		const float d = center.DistToSqr( sample.origin );
+		if ( d >= distance || !sample.pTexture || sample.pTexture->IsError() || !sample.pTexture->IsCubeMap() )
+			continue;
+		const char *name = sample.pTexture->GetName();
+		if ( V_stristr( name, "/cubemapdefault" ) || !V_stricmp( name, "engine/defaultcubemap" ) )
+			continue;
+		const int other = CM_LeafCluster( CM_PointLeafnum( sample.origin ) );
+		if ( other < 0 || other >= CM_NumClusters() || !( visible[other >> 3] & ( 1 << (other & 7) ) ) )
+			continue;
+		Ray_t ray;
+		ray.Init( center, sample.origin );
+		trace_t trace;
+		CM_BoxTrace( ray, 0, MASK_OPAQUE, false, trace );
+		if ( trace.startsolid || trace.allsolid || trace.fraction < 1.f )
+			continue;
+		distance = d;
+		best = sample.pTexture;
+	}
+	return best;
+}
+
 void Mod_LoadCubemapSamples( void )
 {
 	char textureName[512];
@@ -2534,6 +2573,8 @@ void Mod_LoadCubemapSamples( void )
 	if ( count )
 	{
 		pRenderContext->BindLocalCubemap( lh.GetMap()->m_pCubemapSamples[0].pTexture );
+		if ( auto *probes = static_cast<IWorldProbe *>( materials->QueryInterface( WORLD_PROBE_VERSION ) ) )
+			probes->SetWorld( lh.GetMap(), LookupWorldProbe );
 	}
 	else
 	{
@@ -4679,6 +4720,8 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 
 void CModelLoader::Map_UnloadCubemapSamples( model_t *mod )
 {
+	if ( auto *probes = static_cast<IWorldProbe *>( materials->QueryInterface( WORLD_PROBE_VERSION ) ) )
+		probes->ClearWorld( mod->brush.pShared );
 	int i;
 	for ( i=0 ; i < mod->brush.pShared->m_nCubemapSamples ; i++ )
 	{

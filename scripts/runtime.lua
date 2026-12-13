@@ -26,6 +26,19 @@ rule("runtime.layout")
             table.insert(names, 'L"' .. key .. '.dll"')
         end
         table.insert(lines, "inline constexpr const wchar_t* GameModules[] = {" .. table.concat(names, ", ") .. "};")
+        if target:name() == "launcher_install" then
+            local modules = {}
+            for _, dep in ipairs(target:dep("game_runtime"):orderdeps()) do
+                if dep:kind() == "shared" then
+                    table.insert(modules, 'L"' .. path.filename(dep:targetfile()) .. '"')
+                end
+            end
+            for _, file in ipairs(redist_files) do
+                table.insert(modules, 'L"' .. file .. '"')
+            end
+            table.sort(modules)
+            table.insert(lines, "inline constexpr const wchar_t* BundledModules[] = {" .. table.concat(modules, ", ") .. "};")
+        end
         table.insert(lines, "}")
         local header = path.join(target:autogendir(), "runtime_layout.generated.h")
         local contents = table.concat(lines, "\n") .. "\n"

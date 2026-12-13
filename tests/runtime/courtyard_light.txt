@@ -1,0 +1,51 @@
+// Compare stock and all courtyard variants at the same exposure and mip setting.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 4
+director_stop
+sb_stop 1
+// Keep wandering common infected out of the fixed material comparison.
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 2300 4760 464
+setang_exact 37 115 0
+Test_Wait 2
+getpos
+jpeg surface_before 100
+Test_Wait 0.4
+script SpawnEntityFromTable("infodecal",{origin=Vector(2256,4852,449),texture="decals/bloodstain_002",targetname="floor_mark"})
+Test_Wait 1
+ent_fire floor_mark Activate
+Test_Wait 1
+jpeg surface_decal 100
+Test_Wait 0.4
+script SpawnEntityFromTable("light_dynamic",{origin=Vector(2190,4852,463),_light="255 220 180 255",brightness=3,distance=170,targetname="floor_side"})
+ent_fire floor_side TurnOn
+Test_Wait 2
+getpos
+jpeg surface_side 100
+Test_Wait 0.4
+mat_reloadmaterial concrete/concrete_floor_02
+Test_Wait 2
+getpos
+jpeg surface_reload 100
+Test_Wait 0.4
+ent_fire floor_side TurnOff
+mat_force_tonemap_scale 0
+setpos_exact 2260 4760 438
+setang_exact 19 115 0
+sv_noclipspeed 0.2
+Test_Wait 2
+echo SWEEP_START
++moveright

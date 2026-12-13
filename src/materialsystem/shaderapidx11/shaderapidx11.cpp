@@ -10,6 +10,7 @@
 #include "dx11_post.h"
 #include "dx11_mesh.h"
 #include "dx11_world.h"
+#include "dx11_world_probes.h"
 #include "dx11_model.h"
 #include "materialsystem/dx11_quality.h"
 #include "texture_group_names.h"
@@ -30,6 +31,7 @@
 
 namespace
 {
+DX11::WorldProbes s_worldProbes;
 int s_adapter = 0;
 CUtlVector<ShaderModeChangeCallbackFunc_t> s_modeCallbacks;
 ShaderViewport_t s_viewport;
@@ -665,6 +667,8 @@ CShaderAPIDX11 s_api;
 bool SceneIntegerHDR() { return s_api.GetHDRType() == HDR_TYPE_INTEGER; }
 }
 
+using DX11::WorldProbes;
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR( WorldProbes, IWorldProbe, WORLD_PROBE_VERSION, s_worldProbes )
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderDeviceMgrDX11, IShaderDeviceMgr, SHADER_DEVICE_MGR_INTERFACE_VERSION, s_manager )
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderDeviceDX11, IShaderDevice, SHADER_DEVICE_INTERFACE_VERSION, s_device )
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderAPIDX11, IShaderAPI, SHADERAPI_INTERFACE_VERSION, s_api )

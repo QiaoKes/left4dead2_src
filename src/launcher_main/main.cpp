@@ -6,6 +6,7 @@
 
 #if defined( _WIN32 ) && !defined( _X360 )
 #include "runtime_paths_win.h"
+#include <cstring>
 #include <windows.h>
 #include <stdio.h>
 #include <assert.h>
@@ -46,6 +47,20 @@ typedef int (*LauncherMain_t)( int argc, char **argv );
 
 #if !defined( _X360 )
 
+#if defined(L4D2_INSTALL_LAYOUT)
+// One resolver in the executable keeps static Tier1 copies in every DLL
+// synchronized with the exact list staged by game_runtime.
+extern "C" __declspec(dllexport) int __cdecl L4D2ResolveInstalledModule(
+    const char *name, char *out, int size )
+{
+    const auto *module = RuntimePaths::BundledModule( name, RuntimePaths::Layout::BundledModules );
+    if ( !module ) return 0;
+    const auto root = RuntimePaths::ExecutableRoot();
+    const auto path = root ? RuntimePaths::Module( *root, module ) : std::nullopt;
+    return path && RuntimePaths::CopySourcePath( *path, out, size ) ? 1 : -1;
+}
+#endif
+
 #ifdef WIN32
 int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow )
 {
@@ -56,15 +71,30 @@ int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdL
 #endif
 
 	const auto root = RuntimePaths::ExecutableRoot();
-	const auto launcherPath = root
-		? RuntimePaths::Module( *root, L"launcher.dll", RuntimePaths::Tree::Stage ) : std::nullopt;
+	#if defined(L4D2_INSTALL_LAYOUT)
+    constexpr auto tree = RuntimePaths::Tree::Installation;
+#else
+    constexpr auto tree = RuntimePaths::Tree::Stage;
+#endif
+    const auto launcherPath = root
+        ? RuntimePaths::Module( *root, L"launcher.dll", tree ) : std::nullopt;
 	if ( !launcherPath )
 	{
 		MessageBoxW( nullptr, L"Invalid or truncated executable path", L"Launcher Error", MB_OK );
 		return 1;
 	}
 
-	// Later Source modules still use the legacy process search path. The
+#if defined(L4D2_INSTALL_LAYOUT)
+    // Exclude the application root, CWD and PATH from implicit DLL searches.
+    // Engine dependencies of game DLLs live in the engine directory.
+    if ( !SetDefaultDllDirectories( LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS ) ||
+         !AddDllDirectory( launcherPath->parent_path().c_str() ) )
+    {
+        MessageBoxW( nullptr, L"Cannot register the engine DLL directory", L"Launcher Error", MB_OK );
+        return 1;
+    }
+#else
+    // Later Source modules still use the legacy process search path. The
 	// launcher's own imports resolve only beside it or in System32.
 	const wchar_t *oldPath = _wgetenv( L"PATH" );
 	std::wstring searchPath = launcherPath->parent_path().native();
@@ -76,6 +106,7 @@ int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdL
 		return 1;
 	}
 
+#endif
 	HINSTANCE launcher = LoadLibraryExW( launcherPath->c_str(), nullptr,
 		LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32 );
 	if ( !launcher )

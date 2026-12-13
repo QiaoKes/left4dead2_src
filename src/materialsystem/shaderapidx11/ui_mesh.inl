@@ -1,6 +1,6 @@
 // CMeshBuilder writes Source descriptor streams. Only the immediate thread
 // owns the scratch meshes. Static meshes retain CPU data across map batches.
-void UISubmitWorld( IMaterial *, const DX11::WorldVertex *, unsigned, const unsigned short *, unsigned );
+void UISubmitWorld( IMaterial *, bool, const DX11::WorldVertex *, unsigned, const unsigned short *, unsigned );
 void UISubmitModel( IMaterial *, const DX11::ModelVertex *, unsigned, const unsigned short *, unsigned );
 
 IMaterial *s_meshMaterial = nullptr;
@@ -705,7 +705,7 @@ private:
             UISubmit( material, source.m_vertices.Base() + low, vertexCount, indices, count );
             break;
         case MeshLayout::World:
-            UISubmitWorld( material, source.m_world.Base() + low, vertexCount, indices, count );
+            UISubmitWorld( material, !source.IsDynamic(), source.m_world.Base() + low, vertexCount, indices, count );
             break;
         case MeshLayout::Model:
         {
