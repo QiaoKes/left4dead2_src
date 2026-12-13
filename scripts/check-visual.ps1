@@ -2,7 +2,7 @@
 # Run one isolated visual check. Screenshots are never performance samples.
 [CmdletBinding()]
 param(
-    [ValidateSet('smoke_fire','smoke_occlusion','smaa_edges','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
+    [ValidateSet('smoke_fire','smoke_occlusion','smaa_edges','smaa_motion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
     [string]$Scene='smoke_fire',
     [ValidateRange(0,3)][int]$Quality=3,
     [ValidateSet('stock','coverage','gray','legacy-props','world','world-gray','world-vtf',
@@ -48,11 +48,12 @@ $flags=switch ($Effect) {
     'ssr' { '-dx11pbr 1 -dx11ibl 1 -dx11gtao 0 -dx11ssgi 0 -dx11ssr 1 -dx11scene 13' }
     'off' { '-dx11pbr 0 -dx11gtao 0 -dx11ssgi 0' }
 }
-if ($Scene -eq 'smaa_edges') {
-    if ($Dx9 -or $Quality -ne 3 -or $Pack -ne 'stock' -or $Effect -ne 'preset') { throw 'SMAA edges requires DX11 quality 3 stock preset.' }
+if ($Scene -in 'smaa_edges','smaa_motion') {
+    if ($Dx9 -or $Quality -ne 3 -or $Pack -ne 'stock' -or $Effect -ne 'preset') { throw 'SMAA requires DX11 quality 3 stock preset.' }
+    if ($Scene -eq 'smaa_motion' -and ($Width -ne 1280 -or $Height -ne 720)) { throw 'The SMAA resize sequence starts at 1280x720.' }
     $flags = "-nomouse -dx11smaa $Smaa"
 } elseif ($PSBoundParameters.ContainsKey('Smaa')) {
-    throw 'Use -Scene smaa_edges for the SMAA comparison.'
+    throw 'Use -Scene smaa_edges or smaa_motion for the SMAA comparison.'
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
 if ($SmokeFade) {
@@ -131,6 +132,16 @@ if ($NoSoundPrecache) {
 $id='vis_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $out=(New-Item -ItemType Directory "$root/build/perf/$Scene-$id").FullName
 $source=Get-Content -LiteralPath "$root/tests/runtime/$Scene.txt" -Raw
+if ($Scene -eq 'smaa_motion') {
+    # The rendered sequence is archived in scenario.txt. Pair each outward
+    # angle with its return sample, independent of local frame rate.
+    $angles=@(90) + @(91..102) + @(101..90) + @(90,90,90)
+    $sweep=foreach ($i in 1..24) {
+        $frame=$i.ToString('D2')
+        "setang_exact -10 $($angles[$i]) 0`nTest_RunFrame`nTest_RunFrame`ngetpos`njpeg hedge_turn_$frame 100`nTest_RunFrame"
+    }
+    $source=$source.Replace('// SWEEP',($sweep -join "`n"))
+}
 if ($DdsExpected -eq 'props') {
     $source=($source -split 'echo REMIX_BATCH_STREETS')[0]+"echo REMIX_BATCH_END`ndisconnect`nTest_Wait 1`nquit`n"
 }
@@ -301,6 +312,31 @@ try {
             $actual=[double[]](($pose -replace '^setpos |;setang','').Trim() -split '\s+')
             if ($actual.Count -ne 6) { throw 'Invalid SMAA camera' }
             foreach ($i in 0..5) { if ([math]::Abs($target[$i]-$actual[$i]) -gt .01) { throw 'Unsettled SMAA camera' } }
+        }
+    }
+    if ($Scene -eq 'smaa_motion') {
+        if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch 'ShaderAPI: connected shaderapidx11.dll' -Quiet)) { throw 'Unexpected backend' }
+        $lines=Get-Content -LiteralPath $log
+        if (!($lines -match '^Map: c1m2_streets\s*$') -or $lines -match 'AN ERROR HAS OCCURRED|^Unknown command: ') { throw 'Incomplete SMAA motion scene' }
+        $passes=if ($Smaa) { 3 } else { 0 }
+        $phases=($lines -join "`n") -split '(?m)^SMAA_MOTION_(?:SMALL|RESTORE)\s*$'
+        if ($phases.Count -ne 3) { throw 'Missing SMAA window transitions' }
+        $poses=@($lines -match '^setpos .*;setang ')
+        if ($poses.Count -ne $angles.Count -or $expected.Count -ne $angles.Count) { throw 'Incomplete SMAA camera sequence' }
+        foreach ($i in 0..($angles.Count-1)) {
+            $actual=[double[]](($poses[$i] -replace '^setpos |;setang','').Trim() -split '\s+')
+            $target=260,3050,582,-10,$angles[$i],0
+            if ($actual.Count -ne 6) { throw "Invalid SMAA camera at $i" }
+            foreach ($j in 0..5) {
+                if ([math]::Abs($actual[$j]-$target[$j]) -gt .01) { throw "SMAA camera drift at $i, $($poses[$i])" }
+            }
+            $name=$expected[$i].Groups[1].Value
+            $phase=switch ($name) { 'hedge_small' {1} 'hedge_restored' {2} default {0} }
+            $size=if ($phase -eq 1) { '1024x768' } else { '1280x720' }
+            if ($phases[$phase] -notmatch "(?m)^DX11_SMAA mode=$Smaa size=$size passes=$passes\s*$" -or
+                $phases[$phase] -notmatch "${id}_${name}\.jpg.*\($size\)") {
+                throw "Missing SMAA pass or screenshot evidence for $name at $size"
+            }
         }
     }
     if ($Scene -eq 'street_lighting') {
