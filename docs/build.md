@@ -114,6 +114,10 @@ node scripts/c1-stability.cjs "$out/enhanced-c1_$on" "$out/stock-c1_$off"
 
 测试从主菜单进入原生高级视频选项，分别核对重置、取消、重新打开、自定义联动、保存与重启。通过控件点击触发，仍需手动检查不同字号、分辨率和手柄焦点。
 
+#### 合作模式存档边界
+
+运行 [check-c2-save-rejection.ps1](../scripts/check-c2-save-rejection.ps1) -Run quality1，核对未启作弊时的原生拒绝与存档目录前后摘要。当前 [服务端](../src/game/server/cstrike/cs_gameinterface.cpp)限定最小、默认、最大槽位均为 18。即使指定 -maxplayers 1，本地合作仍走[多人存读限制](../src/engine/host_saverestore.cpp)。保持现有存档文件，不为通过测试开启作弊或修改槽位。另验 EMS 跨进程读回与[战役玩家状态交接](../src/game/server/terror/playerchangelevel.cpp)，两者均不能代替真实 .sav 读回。
+
 #### 正常战役事件与反例
 
 R 选项以 `-condebug` 记录控制台，进程退出后归档并恢复原有 `console.log`。运行时保留命令窗口，不要同时启动第二个客户端。Release 隐藏了 `con_logfile` 和 `net_showevents`，因此[事件分发器](../src/engine/gameeventmanager.cpp)只对已有的指定服务端事件复用原日志输出，不注册监听、不创建事件。额外的[只读观测](../src/public/c1_campaign_audit.h)仅在本地监听服同时指定 `-localbaseline -insecure -c1audit` 时启用。[引擎](../src/engine/sv_main.cpp)按图记录合作模式、局域网、测试脚本、当前作弊状态及本进程是否曾尝试开启作弊。即使同一帧里开关作弊，也会留下独立记录。观测不更改开关、玩法、存档或协议。
