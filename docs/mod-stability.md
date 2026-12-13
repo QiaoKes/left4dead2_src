@@ -22,7 +22,7 @@
 | --- | --- | --- |
 | VPK 数量、覆盖和脚本冲突 | [文件系统](../src/filesystem/basefilesystem.h)用动态容器 `m_VPKFiles`，[挂载](../src/filesystem/basefilesystem.cpp)支持前插或尾插。[会话管理](../src/engine/filesystem_engine.cpp)会按情况重排。未发现能将包数直接换算成崩溃阈值的依据 | 记录有效来源、相同路径、配套文件和优先级。区分订阅数、挂载数、实际加载内容。只有纹理的包也可产生显存压力 |
 | 动态索引与顶点 | [共享常量](../src/public/materialsystem/imesh.h)为 32,768 个索引条目，普通动态顶点预算 1.5 MiB，换图小缓冲 384 KiB。[DX9](../src/materialsystem/shaderapidx9/meshdx8.cpp)有对应提示。DX11 立即路径已按输入布局报告单批预算，详细范围见[动态网格容量](#动态网格容量) | 按渲染路径、步长、顶点数和索引条目分批。单批索引数、16 位索引值域、模型总面数和显存分别统计 |
-| 密集模型与贴花 | [StudioRender](../src/studiorender/r_studiodecal.cpp)在新增前按 LOD、材质清理超过 2,048 个历史索引的贴花，随后才生成当前贴花。PC 路径还按网格与顶点数分配栈临时区。[构建计数](../src/studiorender/studiorender.h)中有 16 位字段 | 先量化单次新增量与栈需求，再对构建和提交分别限界。历史清理无法单独证明新的一次投影可容纳。不能只在末端增大 GPU 缓冲 |
+| 密集模型与贴花 | [StudioRender](../src/studiorender/r_studiodecal.cpp)在新增前按 LOD、材质清理超过 2,048 个历史索引的贴花，随后才生成当前贴花。[投影临时区](#模型贴花的投影与回收)已移出线程栈。[构建计数](../src/studiorender/studiorender.h)中有 16 位字段 | 已量化单次新增量，待复核极限提交和分批。历史清理无法单独证明新的一次投影可容纳。不能只在末端增大 GPU 缓冲 |
 | `0xC00000FD` | 表示栈溢出。附件的 DX9 `DrawInstances` 调用栈不能定位本分支的确切原因。[DX11 实例路径](../src/materialsystem/shaderapidx11/scene_submit.inl)按相邻状态合并刚体，有单批限制 | 获取同构建转储和线程栈，分别追查临时数组、递归与实例批次。大临时区按生命周期分配和复用。不要把加大线程栈当作唯一修复 |
 | 骨骼、形变与模型格式 | [桌面常量](../src/public/studio.h)为 128 骨骼、7 位骨骼编号、每网格 10,000 个 flex 顶点。DX11 的 [C++ 上限](../src/materialsystem/shaderapidx11/dx11_model.h)和 [HLSL 矩阵数组](../src/materialsystem/shaderapidx11/model.hlsl)也是 128。超出当前调色板范围的实例会被跳过 | 先检查资产导出、LOD、重映射和失败提示。附件中的外部编译器 127 和实验版 256 不能代表本项目已支持。若要扩展，另验动画、附件、布娃娃、伤口、批绘制和工具链 |
 | 缓存、地址空间与音频 | [启动内存预算](../src/engine/sys_dll.cpp)中客户端 `mem_max_heapsize` 初值 256 MiB。[分配逻辑](../src/engine/zone.cpp)会扣除 Hunk 使用量。[DataCache](../src/datacache/datacache.cpp)还有独立变量与限制。x64 已缓解进程地址空间压力 | 记录实际预算、命中、逐出、内存提交、纹理驻留、音频和换图释放。不能将 256 MiB 当作进程内存上限，也不直接套用附件的 2 GiB 配置 |
@@ -96,6 +96,26 @@ node --test tests/runtime/c1-density-evidence.test.cjs
 - [图像复核](../scripts/measure-c1-density.ps1)可用 `-Directory` 传入本轮 `build/perf/install-c3dense1/density_<编号>` 重算。1280×720 图像每隔 4 像素采样，避开 HUD 和右侧队友轮廓。任一颜色通道变化至少 16、移除后各通道与基准相差不超过 8，计为可恢复点。模型区至少 300 点、贴花区至少 100 点，且均需多于残留点。每处贴花另有互不重叠的 18×8 采样窗口，至少恢复 16 点。报告同时列出本段可用的 DX11 显存和逐批次平均每帧绘制数。
 
 样板 `c3dense1` 首轮 `e99319c140` 只完成第一个进程，结束标记检查的 PowerShell 参数绑定错误已修。该轮和 `14f6d603c2` 的 32 单位间距都只留下两处目标贴花。后者开场还有四个场景贴花，按动态总数会误判。现先清理背景，再以 72 单位间距逐枚激活并核对坐标。复测 `40d3a81c01` 两进程均退出 0，15 张截图通过，三次街道检查均有六处独立贴花落在面 2821，每处裁剪为四顶点。首次、返回、重启的模型区恢复点为 342、440、394，贴花区为 3,952、3,989、3,962，单处最少恢复 118 点。显存样本分别为 225、240、223 MiB。换图后增加 15 MiB，短场景不足以区分缓存驻留和长期泄漏。
+
+### 模型贴花的投影与回收
+
+~~~powershell
+xmake build -j 3 launcher_install
+./scripts/check-visual.ps1 -Scene studio_decal -StudioSurvivor
+./scripts/check-visual.ps1 -Scene studio_decal
+python scripts/measure-studio-decal.py a156599ae6 4c1822d41f
+~~~
+
+[固定场景](../tests/runtime/studio_decal.txt)在街道庭院放置实体模型，依次采集初始画面、投一次、原位再投、切换模型贴花线框、恢复普通材质、清除。两次投影使用原版 DLC3 的 graffiti_helpfood。BSP 计数每次均为零。模型区跟踪同一像素的变化和恢复。[复核脚本](../scripts/measure-studio-decal.py)另读 -tracestudiodecals 的投影、逐 LOD 追加量和 StudioRender 模块摘要。
+
+| 模型 | 骨骼 | 投影槽与顶点 | 两个临时数组合计 | 每次新增索引 | 第二次后的索引总量 |
+| --- | --- | --- | --- | --- | --- |
+| Nick 固定姿势 | 85 | 18、15,506 | 186,504 字节 | LOD 3 为 14,388，LOD 2 和 1 各 13,722 | 三层各自保留最新一次 |
+| 安全屋门 | 3 | 1、2,346 | 28,176 字节 | LOD 1 为 1,011 | 2,022 |
+
+2,048 是新增前的历史清理阈值。Nick 的一次投影已超过这个值，再次投影时旧贴花被回收。门保留两次投影。Nick 和门的同点恢复分别为 1,097、3,759。DX11 跳过 Wireframe_DX9 的调试绘制，切换时只观察到普通材质消失及恢复，线框本身未通过。固定角色使用多骨骼模型，未验证每个被投影顶点的权重或运动时的变形。
+
+[投影边界](../src/studiorender/decal_projection.h)保留跨 LOD 少于 255 个槽、网格局部索引 16 位的约束。网格表与投影顶点由函数作用域内的 CUtlMemory 持有，投影失败时不进入历史清理。追加前检查材质顶点链表的 16 位索引，失败时移除当前未完成层的新顶点和索引，并记录模型与 LOD。既有历史清理顺序不变。[渲染测试](../tests/render/render_tests.cpp)验证计数和范围边界，尚未用真实超限模型触发回收分支，也未对超过单次提交容量的几何做分批。
 
 ## 优先修复的客户端路径
 

@@ -18,6 +18,9 @@
 #include "bitvec.h"
 
 #include "tier0/vprof.h"
+#include "tier0/icommandline.h"
+#include "tier1/utlmemory.h"
+#include "decal_projection.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -455,6 +458,11 @@ inline unsigned short CStudioRender::AddVertexToDecal( DecalBuildInfo_t& build, 
 		DecalVertexList_t& decalVertexList = build.m_pDecalMaterial->m_Vertices;
 
 		DecalVertexList_t::IndexType_t v;
+		if ( !StudioDecal::CanAppend( decalVertexList.Count() ) )
+		{
+			build.m_AppendFailed = true;
+			return 0;
+		}
 		v = decalVertexList.AddToTail();
 		g_nTotalDecalVerts++;
 
@@ -521,6 +529,11 @@ inline unsigned short CStudioRender::AddVertexToDecal( DecalBuildInfo_t& build, 
 	Assert( (vert.m_TexCoord[1] >= -1e-3) && (vert.m_TexCoord[1] - 1.0f < 1e-3) );
 
 	// Must create a new vertex...
+	if ( !StudioDecal::CanAppend( decalVertexList.Count() ) )
+	{
+		build.m_AppendFailed = true;
+		return 0;
+	}
 	DecalVertexList_t::IndexType_t idx = decalVertexList.AddToTail(vert);
 	g_nTotalDecalVerts++;
 	if (build.m_FirstVertex == decalVertexList.InvalidIndex())
@@ -721,6 +734,13 @@ void CStudioRender::AddDecalToMesh( DecalBuildInfo_t& build )
 				for (int i = 0; i < pStrip->numIndices; i += 3)
 				{
 					int idx = pStrip->indexOffset + i;
+					if ( pGroup->m_pIndices[idx] >= pGroup->m_NumVertices ||
+						pGroup->m_pIndices[idx+1] >= pGroup->m_NumVertices ||
+						pGroup->m_pIndices[idx+2] >= pGroup->m_NumVertices )
+					{
+						build.m_AppendFailed = true;
+						return;
+					}
 					int i1  = pGroup->MeshIndex(idx+0);
 					int i2  = pGroup->MeshIndex(idx+1);
 					int i3  = pGroup->MeshIndex(idx+2);
@@ -729,6 +749,7 @@ void CStudioRender::AddDecalToMesh( DecalBuildInfo_t& build )
 					int gi3 = pGroup->m_pIndices[idx+2];
 
 					AddTriangleToDecal( build, i1, i2, i3, gi1, gi2, gi3 );
+					if ( build.m_AppendFailed ) return;
 				}
 			}
 		}
@@ -764,6 +785,7 @@ bool CStudioRender::AddDecalToModel( DecalBuildInfo_t& buildInfo )
 #endif // NEW_360_DECALS
 
 		AddDecalToMesh( buildInfo );
+		if ( buildInfo.m_AppendFailed ) return false;
 		++buildInfo.m_nGlobalMeshIndex;
 	}
 	return true;
@@ -980,12 +1002,12 @@ int CStudioRender::ComputeTotalMeshCount( int iRootLOD, int iMaxLOD, int body ) 
 	{
 		mstudiomodel_t *pSubModel;
 		R_StudioSetupModel( k, body, &pSubModel, m_pStudioHdr );
+		if ( pSubModel->nummeshes < 0 || pSubModel->nummeshes > 254 - nMeshCount )
+			return 255;
 		nMeshCount += pSubModel->nummeshes;
 	}
 
-	nMeshCount *= iMaxLOD-iRootLOD+1;
-
-	return nMeshCount;
+	return StudioDecal::MeshSlots( nMeshCount, iMaxLOD - iRootLOD + 1 );
 }
 
 
@@ -1041,6 +1063,8 @@ int CStudioRender::ComputeVertexAllocation( int iMaxLOD, int body, studiohwdata_
 				if ( addDecal )
 				{
 					pMeshVertices[nCurrMesh].m_nIndex = nVertexCount;
+					if ( !StudioDecal::ValidMeshVertices( pMesh->numvertices ) )
+						return -1;
 					nVertexCount += pMesh->numvertices;
 				}
 				else
@@ -1130,10 +1154,16 @@ bool CStudioRender::ProjectDecalsOntoMeshes( DecalBuildInfo_t& build, int nMeshC
 			for ( int  strip = 0; strip < pGroup->m_NumStrips; strip++ )
 			{
 				int stripStart = pGroup->m_pStripData[ strip ].vertOffset;
-				int stripEnd   = pGroup->m_pStripData[ strip ].numVerts + stripStart;
+				const int stripCount = pGroup->m_pStripData[ strip ].numVerts;
+				if ( !StudioDecal::ValidStrip( stripStart, stripCount, pGroup->m_NumVertices ) ||
+					( stripCount && !pGroup->m_pGroupIndexToMeshIndex ) )
+					return false;
+				const int stripEnd = stripStart + stripCount;
 				for ( int v = stripStart; v < stripEnd; v++ )
 				{
 					int nMeshIndex = pGroup->m_pGroupIndexToMeshIndex[ v ];
+					if ( !StudioDecal::ValidProjectionIndex( bitVecOffset, nMeshIndex, meshVertexInfo.m_pMesh->numvertices, nVertexCount ) )
+						return false;
 
 					// The mapping of meshgroup verts to mesh verts is many-to-one and non-trivial - use a bitvec to avoid processing verts multiple times:
 					if ( meshBitVec.IsBitSet( bitVecOffset + nMeshIndex ) )
@@ -1297,33 +1327,50 @@ void CStudioRender::AddDecal( StudioDecalHandle_t hDecal, const StudioRenderCont
 	// re-projection of the same meshes when they appear in multiple LODs
 	int nMeshCount = ComputeTotalMeshCount( list.m_pHardwareData->m_RootLOD, iMaxLOD-1, body );
 
-	// NOTE: This is a consequence of the sizeof (m_UniqueID)
-	if ( nMeshCount >= 255 )
-	{
-		Warning("Unable to apply decals to model (%s), it has more than 255 unique meshes!\n", m_pStudioHdr->pszName() );
+	// Keep model-sized scratch off the render stack. Both buffers must
+	// survive all LODs, but no projected vertex escapes this call.
+	auto resetContext = [this]() {
 		m_pStudioHdr = NULL;
 		m_pRC = NULL;
 		m_pBoneToWorld = NULL;
+	};
+	if ( nMeshCount <= 0 || nMeshCount >= 255 )
+	{
+		if ( nMeshCount >= 255 )
+			Warning( "Unable to apply decals to model (%s): too many mesh slots across LODs\n", m_pStudioHdr->pszName() );
+		resetContext();
 		return;
 	}
 
-	int nVertexInfoCount;
-	if ( !IsX360() )
+	CUtlMemory<MeshVertexInfo_t> meshes( 0, nMeshCount );
+	buildInfo.m_pMeshVertices = meshes.Base();
+	if ( !buildInfo.m_pMeshVertices )
 	{
-		buildInfo.m_pMeshVertices = (MeshVertexInfo_t*)stackalloc( nMeshCount * sizeof(MeshVertexInfo_t) );	
-		nVertexInfoCount = ComputeVertexAllocation( iMaxLOD, body, list.m_pHardwareData, buildInfo.m_pMeshVertices );
-		buildInfo.m_pVertexBuffer = (DecalBuildVertexInfo_t*)stackalloc( nVertexInfoCount * sizeof(DecalBuildVertexInfo_t) );
+		Warning( "Unable to allocate decal mesh slots for %s\n", m_pStudioHdr->pszName() );
+		resetContext();
+		return;
 	}
-	else
+	const int nVertexInfoCount = ComputeVertexAllocation( iMaxLOD, body, list.m_pHardwareData, buildInfo.m_pMeshVertices );
+	if ( nVertexInfoCount <= 0 )
 	{
-		// Don't allocate on the stack
-		buildInfo.m_pMeshVertices = (MeshVertexInfo_t*)malloc( nMeshCount * sizeof(MeshVertexInfo_t) );	
-		nVertexInfoCount = ComputeVertexAllocation( iMaxLOD, body, list.m_pHardwareData, buildInfo.m_pMeshVertices );
-		buildInfo.m_pVertexBuffer = (DecalBuildVertexInfo_t*)malloc( nVertexInfoCount * sizeof(DecalBuildVertexInfo_t) );
+		if ( nVertexInfoCount < 0 )
+			Warning( "Invalid decal mesh vertex count on %s\n", m_pStudioHdr->pszName() );
+		resetContext();
+		return;
 	}
-
-	// Project all mesh vertices
-	ProjectDecalsOntoMeshes( buildInfo, nMeshCount, nVertexInfoCount );
+	CUtlMemory<DecalBuildVertexInfo_t> vertices( 0, nVertexInfoCount );
+	buildInfo.m_pVertexBuffer = vertices.Base();
+	if ( !buildInfo.m_pVertexBuffer || !ProjectDecalsOntoMeshes( buildInfo, nMeshCount, nVertexInfoCount ) )
+	{
+		Warning( "Unable to project decal vertices on %s\n", m_pStudioHdr->pszName() );
+		resetContext();
+		return;
+	}
+	static const bool trace = CommandLine()->FindParm( "-tracestudiodecals" ) != 0;
+	if ( trace )
+		Msg( "STUDIO_DECAL_BUILD model=%s bones=%d meshes=%d vertices=%d scratch=%zu\n",
+			m_pStudioHdr->pszName(), m_pStudioHdr->numbones, nMeshCount, nVertexInfoCount,
+			nMeshCount * sizeof( MeshVertexInfo_t ) + nVertexInfoCount * sizeof( DecalBuildVertexInfo_t ) );
 
 	if ( IsX360() )
 	{
@@ -1391,6 +1438,7 @@ void CStudioRender::AddDecal( StudioDecalHandle_t hDecal, const StudioRenderCont
 		// Set up info needed for vertex sharing
 		buildInfo.m_FirstVertex = buildInfo.m_pDecalMaterial->m_Vertices.InvalidIndex();
 		buildInfo.m_VertexCount = 0;
+		buildInfo.m_AppendFailed = false;
 
 		int prevIndexCount = buildInfo.m_pDecalMaterial->m_Indices.Count();
 
@@ -1407,7 +1455,17 @@ void CStudioRender::AddDecal( StudioDecalHandle_t hDecal, const StudioRenderCont
 		}
 
 		if ( k != m_pStudioHdr->numbodyparts )
-			continue;
+		{
+			// Discard only this incomplete LOD. Earlier history and complete
+			// LODs must keep their exact index and vertex ranges.
+			DecalMaterial_t &material = *buildInfo.m_pDecalMaterial;
+			material.m_Indices.RemoveMultipleFromTail( material.m_Indices.Count() - prevIndexCount );
+			for ( int v = 0; v < buildInfo.m_VertexCount; ++v )
+				material.m_Vertices.Remove( material.m_Vertices.Tail() );
+			g_nTotalDecalVerts -= buildInfo.m_VertexCount;
+			Warning( "Unable to append decal geometry on %s lod=%d vertices=%d\n", m_pStudioHdr->pszName(), i, (int)buildInfo.m_VertexCount );
+			break;
+		}
 
 		// Add this to the list of decals in this material
 		if ( buildInfo.m_VertexCount )
@@ -1421,6 +1479,10 @@ void CStudioRender::AddDecal( StudioDecalHandle_t hDecal, const StudioRenderCont
 			Decal_t& decal = buildInfo.m_pDecalMaterial->m_Decals[decalIndex];
 			decal.m_VertexCount = buildInfo.m_VertexCount;
 			decal.m_IndexCount = decalIndexCount;
+			if ( trace )
+				Msg( "STUDIO_DECAL_ADD model=%s lod=%d vertices=%d indices=%d total_indices=%d\n",
+					m_pStudioHdr->pszName(), i, (int)buildInfo.m_VertexCount, decalIndexCount,
+					buildInfo.m_pDecalMaterial->m_Indices.Count() );
 			decal.m_FadeStartTime = fadeStartTime;
 			decal.m_FadeDuration = fadeDuration; 
 			decal.m_Flags = flags;
@@ -1445,15 +1507,7 @@ void CStudioRender::AddDecal( StudioDecalHandle_t hDecal, const StudioRenderCont
 		++m_nDecalId;
 	}
 
-	if ( IsX360() )
-	{
-		free( buildInfo.m_pMeshVertices );
-		free( buildInfo.m_pVertexBuffer );
-	}
-
-	m_pStudioHdr = NULL;
-	m_pRC = NULL;
-	m_pBoneToWorld = NULL;
+	resetContext();
 }
 
 

@@ -8,9 +8,34 @@
 #include "vtf/vtf.h"
 #include "../../src/materialsystem/ishadersystem.h"
 #include "../../src/materialsystem/dx11_decal.h"
+#include "../../src/studiorender/decal_projection.h"
 #include "materialsystem/imesh.h"
 #include "shaderapi/ishaderapi.h"
 #include "texture_group_names.h"
+
+TEST(StudioDecal, ProjectionBoundsAreMeshLocalAcrossLods)
+{
+    using namespace StudioDecal;
+    EXPECT_EQ( MeshSlots( 127, 2 ), 254 );
+    EXPECT_EQ( MeshSlots( 85, 3 ), 255 );
+    EXPECT_EQ( MeshSlots( INT_MAX, 2 ), 255 );
+    EXPECT_EQ( MeshSlots( 1, 0 ), 0 );
+    EXPECT_FALSE( ValidMeshVertices( -1 ) );
+    EXPECT_TRUE( ValidMeshVertices( 65536 ) );
+    EXPECT_FALSE( ValidMeshVertices( 65537 ) );
+    EXPECT_TRUE( ValidProjectionIndex( 65536, 65535, 65536, 131072 ) );
+    EXPECT_FALSE( ValidProjectionIndex( 0, 100, 100, 400 ) );
+    EXPECT_FALSE( ValidProjectionIndex( 65536, 65535, 65536, 131071 ) );
+    EXPECT_FALSE( ValidProjectionIndex( INT_MAX, 1, 2, INT_MAX ) );
+    EXPECT_TRUE( ValidStrip( 10, 6, 16 ) );
+    EXPECT_FALSE( ValidStrip( -1, 1, 16 ) );
+    EXPECT_FALSE( ValidStrip( 10, -1, 16 ) );
+    EXPECT_FALSE( ValidStrip( 10, 7, 16 ) );
+    EXPECT_FALSE( ValidStrip( 10, INT_MAX, INT_MAX ) );
+    EXPECT_TRUE( CanAppend( 65534 ) );
+    EXPECT_FALSE( CanAppend( 65535 ) );
+    EXPECT_FALSE( CanAppend( 65536 ) );
+}
 
 TEST(Bitmap, DxtRoundTripIncludesSmallMipLevels)
 {

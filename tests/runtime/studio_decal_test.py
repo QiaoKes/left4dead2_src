@@ -20,6 +20,20 @@ def trace():
 
 
 class StudioDecalTests(unittest.TestCase):
+    def test_projected_door_retains_both_marks(self):
+        model = 'props_doors/checkpoint_door_02.mdl'
+        build = f'STUDIO_DECAL_BUILD model={model} bones=3 meshes=1 vertices=2346 scratch=28176'
+        add = f'STUDIO_DECAL_ADD model={model} lod=1 vertices=462 indices=1011 total_indices='
+        log = '\n'.join(['PANEL_before', build, add+'1011', 'PANEL_single', build, add+'2022',
+                         'PANEL_double', 'PANEL_wire', 'PANEL_restored', 'PANEL_clear'])
+        check = suite['projection']
+        self.assertEqual(check(log, 'models/'+model)['scratchBytes'], 28176)
+        for broken in [log.replace('2022', '1011'), log.replace('28176', '0'),
+                       log.replace('lod=1', 'lod=0'), log.replace(build, '', 1),
+                       log + '\nUnable to append decal geometry']:
+            with self.assertRaises(ValueError):
+                check(broken, 'models/'+model)
+
     def test_capture(self):
         self.assertEqual(suite['inspect'](trace(), RUN), 'models/survivors/survivor_gambler.mdl')
 

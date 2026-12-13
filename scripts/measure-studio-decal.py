@@ -1,4 +1,5 @@
 """Replay a fixed model decal sequence. Wire mode alone does not prove a wireframe draw."""
+import csv
 import json
 from pathlib import Path
 import re
@@ -65,6 +66,35 @@ def metrics(images):
                 singleToDouble=int((diff(single, double) >= 16).sum()))
 
 
+def projection(log, model):
+    name = model.removeprefix('models/')
+    if re.search(r'Unable to (?:allocate decal|project decal|append decal)|Invalid decal mesh', log):
+        raise ValueError('StudioRender projection failure')
+    # These are stock LODs for this camera and profile. A replacement or
+    # different root LOD needs its own reference, even if the mark is visible.
+    if name == 'survivors/survivor_gambler.mdl':
+        build = (85, 18, 15506)
+        geometry = [(3, 3651, 14388), (2, 3581, 13722), (1, 3581, 13722)]
+    else:
+        build = (3, 1, 2346)
+        geometry = [(1, 462, 1011)]
+    bones, slots, vertices = build
+    scratch = slots * 24 + vertices * 12
+    events = [line.strip().lower() for line in log.splitlines()
+              if line.startswith(('PANEL_', 'STUDIO_DECAL_BUILD ', 'STUDIO_DECAL_ADD '))]
+    expected = ['panel_before']
+    for i, phase in enumerate(('single', 'double')):
+        expected.append(f'studio_decal_build model={name} bones={bones} meshes={slots} vertices={vertices} scratch={scratch}')
+        for lod, count, indices in geometry:
+            total = indices * (2 if i and indices <= 2048 else 1)
+            expected.append(f'studio_decal_add model={name} lod={lod} vertices={count} indices={indices} total_indices={total}')
+        expected.append('panel_' + phase)
+    expected.extend(['panel_wire', 'panel_restored', 'panel_clear'])
+    if events != expected:
+        raise ValueError('Mismatched projection, LOD or retained indices')
+    return dict(scratchBytes=scratch, projectedVertices=vertices, maxAddedIndices=max(t[2] for t in geometry))
+
+
 def measure(run):
     if not re.fullmatch('[0-9a-f]{10}', run):
         raise ValueError('Expected ten-digit studio_decal ID')
@@ -77,7 +107,15 @@ def measure(run):
     if (read('exit.txt').strip() != '0' or 'ShaderAPI: connected shaderapidx11.dll' not in game or
             'DX11: quality=3 pbr=1 ibl=1 gtao=1 ssgi=1 ssr=1 smaa=2' not in game):
         raise ValueError('Incomplete DX11 Ultra capture')
-    model = inspect(read('console.log'), run)
+    log = read('console.log')
+    model = inspect(log, run)
+    extra = {}
+    if '-tracestudiodecals' in read('args.txt') or 'STUDIO_DECAL_BUILD ' in log:
+        hashes = list(csv.DictReader(read('studio-hash.csv').splitlines()))
+        if (len(hashes) != 1 or Path(hashes[0]['Path']).name != 'studiorender.dll'
+                or not re.fullmatch('[A-Fa-f0-9]{64}', hashes[0]['Hash'])):
+            raise ValueError('Missing StudioRender digest')
+        extra = dict(studioHash=hashes[0]['Hash'], **projection(log, model))
     scenario = read('scenario.txt').replace('jpeg vis_' + run + '_', 'jpeg ')
     template = (ROOT / 'tests/runtime/studio_decal.txt').read_text(encoding='ascii')
     marker = 'echo PANEL_before'
@@ -95,7 +133,7 @@ def measure(run):
                 raise ValueError('Empty model region: ' + phase)
             images.append(roi)
     skipped = re.findall(r'^DX11: skipped (\d+) draws for Wireframe_DX9', game, re.M)
-    return dict(run=run, model=model, wireframeDrawsSkipped=sum(map(int, skipped)), **metrics(images))
+    return dict(run=run, model=model, wireframeDrawsSkipped=sum(map(int, skipped)), **extra, **metrics(images))
 
 
 if __name__ == '__main__':

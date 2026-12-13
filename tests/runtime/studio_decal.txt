@@ -1,0 +1,86 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 2
+director_stop
+sb_stop 1
+ent_remove_all infected
+god 1
+r_drawviewmodel 0
+cl_drawhud 0
+r_drawparticles 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 2300 4890 444
+setang_exact 6 -90 0
+Test_Wait 2
+r_cleardecals
+r_modelwireframedecal 0
+script ::panel <- SpawnEntityFromTable("prop_dynamic_override",{targetname="panel",model="models/props_doors/checkpoint_door_02.mdl",origin=Vector(2326,4770,501),angles="0 90 0",solid=6})
+script ::Mark <- function(){SpawnEntityFromTable("info_projecteddecal",{origin=Vector(2300,4810,490),angles="0 -90 0",distance=48,texture="decals/graffiti_helpfood",targetname="mark"})}
+Test_Wait 2
+script printl("PANEL "+panel.GetModelName()+" "+panel.GetOrigin())
+Test_Wait 1
+echo PANEL_before
+r_modelwireframedecal
+r_printdecalinfo detail
+getpos
+jpeg panel_before 100
+Test_Wait 0.3
+script Mark()
+Test_Wait 0.5
+ent_fire mark Activate
+Test_Wait 1
+echo PANEL_single
+r_modelwireframedecal
+r_printdecalinfo detail
+getpos
+jpeg panel_single 100
+Test_Wait 0.3
+script Mark()
+Test_Wait 0.5
+ent_fire mark Activate
+Test_Wait 1
+echo PANEL_double
+r_modelwireframedecal
+r_printdecalinfo detail
+getpos
+jpeg panel_double 100
+Test_Wait 0.3
+r_modelwireframedecal 1
+Test_Wait 1
+echo PANEL_wire
+r_modelwireframedecal
+r_printdecalinfo detail
+getpos
+jpeg panel_wire 100
+Test_Wait 0.3
+r_modelwireframedecal 0
+Test_Wait 1
+echo PANEL_restored
+r_modelwireframedecal
+r_printdecalinfo detail
+getpos
+jpeg panel_restored 100
+Test_Wait 0.3
+r_cleardecals
+Test_Wait 1
+echo PANEL_clear
+r_modelwireframedecal
+r_printdecalinfo detail
+getpos
+jpeg panel_clear 100
+Test_Wait 0.3
+r_drawparticles 1
+mat_force_tonemap_scale 0
+cl_drawhud 1
+echo STUDIO_DECAL_END
+disconnect
+Test_Wait 1
+quit

@@ -2,7 +2,7 @@
 # Run one isolated visual check. Screenshots are never performance samples.
 [CmdletBinding()]
 param(
-    [ValidateSet('mall_glass','smoke_fire','smoke_occlusion','smoke_roof','smaa_edges','smaa_motion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','survivor_motion','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
+    [ValidateSet('studio_decal','mall_glass','smoke_fire','smoke_occlusion','smoke_roof','smaa_edges','smaa_motion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','survivor_motion','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
     [string]$Scene='smoke_fire',
     [ValidateRange(0,3)][int]$Quality=3,
     [ValidateSet('stock','coverage','gray','legacy-props','world','world-gray','world-vtf',
@@ -14,6 +14,7 @@ param(
     [switch]$PrecacheTrace,
     [switch]$ParticleTrace,
     [switch]$SmokeOblique,
+    [switch]$StudioSurvivor,
     [switch]$SmokeSweep,
     [ValidateSet('off','probe','full','confidence')][string]$ShelfReflection,
     [switch]$SmokeLegacy,
@@ -64,6 +65,11 @@ if ($Scene -in 'smaa_edges','smaa_motion') {
     throw 'Use -Scene smaa_edges or smaa_motion or survivor_motion for the SMAA comparison.'
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
+if ($StudioSurvivor -and $Scene -ne 'studio_decal') { throw 'Use -Scene studio_decal for model decals.' }
+if ($Scene -eq 'studio_decal') {
+    if ($Pack -ne 'stock' -or $Effect -ne 'preset' -or $Width -ne 1280 -or $Height -ne 720 -or $Dx9 -or $Quality -ne 3) { throw 'Use stock DX11 Ultra model decals at 1280x720.' }
+    $flags+=' -nomouse -tracestudiodecals -tracevpk materials\decals\graffiti_helpfood.vmt'
+}
 if ($Scene -eq 'mall_glass') {
     if ($Dx9 -or $Quality -ne 3 -or $Pack -ne 'stock' -or $Effect -ne 'preset' -or $Width -ne 1280 -or $Height -ne 720) { throw 'Use the isolated Ultra glass scene at 1280x720.' }
     $flags+=' -nomouse -dx11order -dx11tracetexture glass/hotel_glass001 -tracevpk materials\glass\hotel_glass001.vmt'
@@ -168,6 +174,19 @@ if ($NoSoundPrecache) {
 $id='vis_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $out=(New-Item -ItemType Directory "$root/build/perf/$Scene-$id").FullName
 $source=Get-Content -LiteralPath "$root/tests/runtime/$Scene.txt" -Raw
+if ($StudioSurvivor) {
+    $source=$source.Replace('props_doors/checkpoint_door_02.mdl','survivors/survivor_gambler.mdl').Replace('2326,4770,501','2300,4770,448').Replace('distance=48','distance=60')
+    $source=$source.Replace('solid=6','solid=6,DefaultAnim="Heal_Self_Standing_06"')
+    $freeze=@'
+script NetProps.SetPropInt(panel,"m_bClientSideAnimation",0)
+ent_fire panel SetPlaybackRate 0
+script NetProps.SetPropInt(panel,"m_fEffects",NetProps.GetPropInt(panel,"m_fEffects") | 8)
+script NetProps.SetPropFloat(panel,"m_flCycle",0.125)
+script NetProps.SetPropInt(panel,"m_nNewSequenceParity",(NetProps.GetPropInt(panel,"m_nNewSequenceParity")+1)%8)
+Test_Wait 1
+'@
+    $source=$source.Replace('script printl("PANEL ', $freeze+"`n"+'script printl("PANEL ')
+}
 if ($SmokeOblique) {
     $side=(Get-Content -Raw "$root/tests/runtime/smoke_side.txt").TrimEnd()
     if ($SmokeSweep) {
@@ -354,6 +373,9 @@ if ($Pack -like 'world*') {
     Copy-Item "$root/build/perf/fixtures/$folder/manifest.json" "$out/manifest.json"
 }
 $command | Set-Content "$out/args.txt"
+if ($Scene -eq 'studio_decal') {
+    Get-FileHash -LiteralPath "$stage/bin/studiorender.dll" | Export-Csv "$out/studio-hash.csv"
+}
 Get-FileHash -LiteralPath "$stage/bin/engine.dll","$stage/bin/shaderapidx11.dll","$stage/bin/materialsystem.dll","$mod/bin/client.dll","$mod/bin/server.dll","$stage/bin/stdshader_dx9.dll" | Export-Csv "$out/hashes.csv"
 if (Test-Path $cfg) { Copy-Item $cfg "$out/before.cfg" }
 $p=$null

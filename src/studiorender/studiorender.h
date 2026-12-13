@@ -360,6 +360,7 @@ private:
 		DecalVertexList_t::IndexType_t	m_FirstVertex;
 		unsigned short					m_VertexCount;
 		bool							m_UseClipVert;
+		bool							m_AppendFailed;
 		bool							m_NoPokeThru;
 	};
 
