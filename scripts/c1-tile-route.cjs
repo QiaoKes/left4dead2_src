@@ -10,7 +10,10 @@ const {verifySources,collect}=require('./c1-tile.cjs');
 const {inspect}=require('./remix-evidence.cjs');
 const {entityLump}=require('./check-c1-sources.cjs');
 const route=path.resolve(__dirname,'../tests/runtime/c1_tile_route.txt');
-const manifest='7e657696c821fab6e72b987b62045a575b9162521f1cebba3b0bce5c1dfa32d7';
+const manifests=new Map([
+    ['7e657696c821fab6e72b987b62045a575b9162521f1cebba3b0bce5c1dfa32d7',51],
+    ['dd1762fb3338b04720749ab0de528e0f9f729de2f8a92dd82a8a6ca1f51e8d36',55]
+]);
 
 // Read only the rectangle and corner elevations. Versions 16/14 have the
 // CNavArea and TerrorNavArea layout used by the two stock update NAVs.
@@ -145,10 +148,11 @@ function recorded(file) {
 function evidence(root,log,shots,targets) {
     positions(log,shots);
     const read=name=>fs.readFileSync(path.join(root,name));
-    assert.equal(createHash('sha256').update(read('materials.kv')).digest('hex'),manifest);
+    const manifest=createHash('sha256').update(read('materials.kv')).digest('hex');
+    assert(manifests.has(manifest),'Unexpected tile preview manifest');
     const {imported,skipped}=JSON.parse(read('report.json'));
     assert.deepEqual(skipped,[]);
-    assert.equal(imported.length,51);
+    assert.equal(imported.length,manifests.get(manifest));
     const tiles=imported.filter(r=>r.material.startsWith('maps/'));
     const deps=rows=>rows.map(({material,dependencies})=>({material,dependencies}));
     assert.deepEqual(deps(tiles),deps(collect().materials));

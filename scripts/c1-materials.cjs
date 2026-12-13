@@ -22,15 +22,27 @@ const manifests = {
     'soft-v1':'2d3456690cd97490903d15529ba61b033d2c1307781a19e0dee9aa60ea12b80d',
     'soft-v1-tile':'7e657696c821fab6e72b987b62045a575b9162521f1cebba3b0bce5c1dfa32d7',
     'soft-v2':'187e87829d037697e0ace9110cf996943bd5ecccb4ac77657c0380945c01039d',
-    'soft-v2-tile':'80fc21bf78b49e87031c9339f7edbcf3982c1165de9ec19672a823fad1ff4973'
+    'soft-v2-tile':'80fc21bf78b49e87031c9339f7edbcf3982c1165de9ec19672a823fad1ff4973',
+    'bsp-bc5-v1':'ed2a48f49309674df6ebf001aa2436f8f5cf67db540566cd01c5b196e5e5f590',
+    'bsp-tile-bc5-v1':'858cd5e3662d2e79c45d6155cc27d3e53633146d0150df2b44b89f855f263df5',
+    'soft-v1-bc5-v1':'64aa02242d2ee1719bd0ba2b780c9c4894ab9cec4f378e00e7a1a545a6686926',
+    'soft-v1-tile-bc5-v1':'dd1762fb3338b04720749ab0de528e0f9f729de2f8a92dd82a8a6ca1f51e8d36',
+    'soft-v2-bc5-v1':'82bd0eab74465ca118f800b055c67b175f88915c831234f834a043a0e10005ec',
+    'soft-v2-tile-bc5-v1':'920995f51054fdfa89e0c444c440edcb1030839446a96a16983c4711850534a3'
 };
 
-function variant({probeMode,tile,surface}) {
+function counts({tile,survivor}) {
+    const extra=survivor?4:0;
+    return {materials:(tile?51:27)+extra,files:(tile?46:45)+extra};
+}
+
+function variant({probeMode,tile,surface,survivor}) {
     assert(['bsp','fixed'].includes(probeMode));
     assert(tile===undefined || /^[a-z0-9][a-z0-9-]{0,35}$/.test(tile));
     assert(surface===undefined || ['soft-v1','soft-v2'].includes(surface));
-    assert(probeMode==='bsp'||(!surface&&!tile),'Fixed probe is a historical comparison only');
-    return (surface||probeMode)+(tile?'-tile':'');
+    assert(survivor===undefined || survivor==='bc5-v1');
+    assert(probeMode==='bsp'||(!surface&&!tile&&!survivor),'Fixed probe is a historical comparison only');
+    return (surface||probeMode)+(tile?'-tile':'')+(survivor?'-'+survivor:'');
 }
 
 function select(row,folder,mode='bsp') {
@@ -53,30 +65,32 @@ function select(row,folder,mode='bsp') {
 }
 
 function prepare(root,options) {
-    const {probeMode:mode,surface,tile}=options;
+    const {probeMode:mode,surface,tile,survivor}=options;
     const key=variant(options);
-    const inputs=['remix-batch-m2-xy/local','remix-batch-m2-xy/stock/local',
-        surface?'courtyard-packs/'+surface+'/soft/local':'courtyard-packs/channels-v1/bc4-half/local'];
-    if (tile) inputs.push('c1-tile-'+tile+'/local');
+    const inputs=[['remix-batch-m2-xy/local',22,18],['remix-batch-m2-xy/stock/local',8,8],
+        [surface?'courtyard-packs/'+surface+'/soft/local':'courtyard-packs/channels-v1/bc4-half/local',1,1]];
+    if (tile) inputs.push(['c1-tile-'+tile+'/local',24,24]);
+    if (survivor) inputs.push(['survivor-pbr-body-'+survivor+'/local',4,4]);
     const materials=[], sources=[];
-    for (const [i,folder] of inputs.entries()) {
+    for (const [folder,total,kept] of inputs) {
         const file=path.join(perf,folder,'report.json');
         const {revision,imported,skipped}=json(file);
         assert.deepEqual(skipped,[]);
-        assert.equal(imported.length,[22,8,1,24][i]);
-        if (i===3) {
+        assert.equal(imported.length,total);
+        if (folder.startsWith('survivor-pbr-')) require('./survivor-normal.cjs').validatePack(path.join(perf,folder));
+        if (folder.startsWith('c1-tile-')) {
             assert.equal(revision,'stock-c1-tile-ssbump-v2');
             assert.equal(sha(fs.readFileSync(path.join(perf,folder,'materials.kv'))),require('./c1-tile.cjs').manifestHash);
         }
         const selected=imported.map(row=>select(row,folder,mode)).filter(Boolean);
-        assert.equal(selected.length,[18,8,1,24][i]);
+        assert.equal(selected.length,kept);
         sources.push({folder,revision,sha256:sha(fs.readFileSync(file)),materials:selected.map(r=>r.material)});
         materials.push(...selected);
     }
     const stage=path.join(root,'staging');
     const result=build(perf,{revision:'c1quick01-'+key,materials},stage);
     assert.deepEqual(result.skipped,[]);
-    assert.equal(result.imported.length,tile?51:27);
+    assert.equal(result.imported.length,counts(options).materials);
     const files=new Set();
     for (const {values,maps:images} of result.imported) {
         for (const [key,info] of Object.entries(images)) {
@@ -85,7 +99,7 @@ function prepare(root,options) {
             files.add(file);
         }
     }
-    assert.equal(files.size,tile?46:45);
+    assert.equal(files.size,counts(options).files);
     const digest=sha(fs.readFileSync(path.join(stage,'materials.kv')));
     assert.equal(digest,manifests[key],'Changed C1 candidate selection or DDS');
     write(path.join(root,'sources.json'),{manifest:digest,...options,sources,excluded});
@@ -311,13 +325,13 @@ function verify(root) {
     const local=path.join(root,'local');
     for (const dir of [root,local]) assert.equal(fs.realpathSync(dir),dir);
     const sources=json(path.join(root,'sources.json'));
-    const {manifest,tile}=sources;
+    const {manifest}=sources;
     assert.equal(manifest,manifests[variant(sources)]);
     const kv=fs.readFileSync(path.join(local,'materials.kv'));
     assert.equal(sha(kv),manifest);
     const {imported,skipped}=json(path.join(local,'report.json'));
     assert.deepEqual(skipped,[]);
-    assert.equal(imported.length,tile?51:27);
+    assert.equal(imported.length,counts(sources).materials);
     assert.deepEqual(sources.sources.flatMap(s=>s.materials),imported.map(r=>r.material));
     assert.deepEqual(sources.excluded,excluded);
     const parsed=parseVmt(kv);
@@ -334,7 +348,7 @@ function verify(root) {
             files.add(file);
         }
     }
-    assert.equal(files.size,tile?46:45);
+    assert.equal(files.size,counts(sources).files);
     return {sources,imported};
 }
 
@@ -443,27 +457,51 @@ function options(flags) {
     if (flags.length===1 && flags[0]==='--fixed') result.probeMode='fixed';
     else for (let i=0;i<flags.length;i+=2) {
         const key=flags[i].slice(2);
-        assert(['--tile','--surface'].includes(flags[i]) && !Object.hasOwn(result,key) && flags[i+1],
-            'Usage: node scripts/c1-materials.cjs run-name [--tile hdr01] [--surface soft-v2]');
+        assert(['--tile','--surface','--survivor'].includes(flags[i]) && !Object.hasOwn(result,key) && flags[i+1],
+            'Usage: node scripts/c1-materials.cjs run-name [--tile hdr01] [--surface soft-v2] [--survivor bc5-v1]');
         result[key]=flags[i+1];
     }
     variant(result);
     return result;
 }
 
+function survivorEvidence(log,bodies,rows) {
+    const reviewed=require('./survivor-pbr.cjs').mapping();
+    assert.deepEqual(bodies.map(({material,dependencies})=>({material,dependencies})),
+        reviewed.map(({material,dependencies})=>({material,dependencies})));
+    const drawn=rows.filter(r=>r.status==='drawn').map(r=>r.material);
+    assert.equal(rows.length,4);
+    assert(rows.every(r=>['bound','drawn'].includes(r.status)));
+    assert(drawn.length>=3,'Expected at least three survivor body draws');
+    // The model pipeline reports only the first skinned draw per pass.
+    const passes=new Set();
+    for (const line of log.split(/\r?\n/)) {
+        if (!line.startsWith('DX11_PBR skinned=')) continue;
+        const m=/^DX11_PBR skinned=(\S+) projector=([01]) instance_palette=[01] normal=1 ibl=([01])$/.exec(line);
+        assert(m && drawn.includes(m[1]) && !(m[2]==='1' && m[3]==='1'),line);
+        passes.add(m[2]);
+    }
+    assert(passes.has('0'),'Missing skinned survivor base draw');
+    return {drawn,base:true,projector:passes.has('1')};
+}
+
 function checkBindings(log,imported,report) {
     const tiles=imported.filter(r=>r.material.startsWith('maps/'));
+    const isBody=r=>r.material.startsWith('models/survivors/');
+    const bodies=imported.filter(isBody);
     assert([0,24].includes(tiles.length));
-    assert.equal(imported.length,27+tiles.length);
+    const expected=counts({tile:tiles.length,survivor:bodies.length});
+    assert.equal(imported.length,expected.materials);
     assert.equal(report.selected,imported.length);
-    assert.equal(report.uploads,tiles.length?46:45);
-    const regular=report.rows.filter(r=>!r.material.startsWith('maps/'));
+    assert.equal(report.uploads,expected.files);
+    const regular=report.rows.filter(r=>!r.material.startsWith('maps/')&&!isBody(r));
     assert.equal(regular.length,27);
     for (const row of regular) assert.equal(row.status,'drawn',row.material);
+    if (bodies.length) report.survivors=survivorEvidence(log,bodies,report.rows.filter(isBody));
     if (tiles.length) {
         report.verifiedPatches=require('./c1-tile.cjs').verifySources(log,tiles,report.rows);
-        report.boundOnly=report.rows.filter(r=>r.status==='bound').map(r=>r.material);
     }
+    if (tiles.length||bodies.length) report.boundOnly=report.rows.filter(r=>r.status==='bound').map(r=>r.material);
     return report;
 }
 
@@ -476,6 +514,7 @@ function match(local,file) {
     assert.deepEqual(skipped,[]);
     assert.equal(revision,'c1quick01-'+key);
     const fields=parseVmt(fs.readFileSync(path.join(root,'materials.kv'))).fields;
+    assert.deepEqual(imported.map(r=>r.material),Object.keys(fields).filter(k=>k!=='version'));
     for (const row of imported) {
         assert.deepEqual({...fields[row.material]},Object.fromEntries(Object.entries(row.values).map(([k,v])=>[k,String(v)])));
         assert.equal(row.values.source_digest,sourceDigest(row.material,row.dependencies));

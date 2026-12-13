@@ -50,6 +50,7 @@ try {
     Assert-RuntimeFiles $root $files $sentinels
 }
 if (!(Select-String -LiteralPath "$dir/game.log" -SimpleMatch -Pattern 'ShaderAPI: connected shaderapidx11.dll' -Quiet)) { throw 'Unexpected backend' }
+if (!(Select-String -LiteralPath "$dir/game.log" -SimpleMatch -Pattern 'DX11: quality=3 pbr=1 ibl=1 gtao=1 ssgi=1 ssr=1' -Quiet)) { throw 'Unexpected effective DX11 settings' }
 foreach ($shot in $shots) {
     if (!(Get-Item "$dir/$($shot.Groups[1].Value).jpg").Length) { throw 'Missing screenshot' }
 }

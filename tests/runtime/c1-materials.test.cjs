@@ -107,3 +107,36 @@ test('base preview still requires all 27 draws and 45 distinct uploads',()=>{
     rows[0].status='bound';
     assert.throws(()=>checkBindings('',rows,report));
 });
+
+test('optional survivor pack is independent of surface and tile selection',()=>{
+    const body=['--survivor','bc5-v1'];
+    for (const flags of [[],['--surface','soft-v1'],['--tile','hdr01','--surface','soft-v2']])
+        assert.deepEqual(options([...body,...flags]),{...options(flags),survivor:'bc5-v1'});
+    for (const flags of [['--survivor'],['--survivor','bc5-v2'],['--fixed',...body],[...body,...body]])
+        assert.throws(()=>options(flags));
+});
+
+test('four bound outfits need three model draws and a normal-mapped skinned base pass',()=>{
+    const base=Array.from({length:27},(_,i)=>({material:'stock/'+i,status:'drawn'}));
+    const bodies=require('../../scripts/survivor-pbr.cjs').mapping();
+    const imported=[...base,...bodies];
+    const rows=[...base,...bodies.map(({material},i)=>({material,status:i===3?'bound':'drawn'}))];
+    const run=(log,uploads=49)=>checkBindings(log,imported,{selected:31,uploads,rows}).survivors;
+    const pass='DX11_PBR skinned='+bodies[0].material+' projector=0 instance_palette=0 normal=1 ibl=0';
+    const both=pass+'\r\n'+pass.replace('projector=0','projector=1');
+    assert.equal(run(pass).drawn.length,3);
+    assert.equal(run(pass).projector,false);
+    assert.equal(run(both).projector,true);
+    assert.throws(()=>run(pass,48));
+    for (const log of ['',pass.replace('normal=1','normal=0'),pass.replace('projector=0','projector=1'),
+        pass.replace(bodies[0].material,bodies[3].material),both.replaceAll('ibl=0','ibl=1')])
+        assert.throws(()=>run(log));
+    for (const i of [0,27,30]) {
+        const status=rows[i].status;
+        rows[i].status=i===30?'unseen':'bound';
+        assert.throws(()=>run(pass));
+        rows[i].status=status;
+    }
+    bodies[2].dependencies[0].crc='00000000';
+    assert.throws(()=>run(pass));
+});

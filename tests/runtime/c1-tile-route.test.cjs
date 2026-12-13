@@ -3,9 +3,26 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const {cameras,positions}=require('../../scripts/c1-tile-route.cjs');
+const {cameras,positions,navAreas}=require('../../scripts/c1-tile-route.cjs');
 const script=fs.readFileSync(path.join(__dirname,'c1_tile_route.txt'),'utf8').replaceAll('\r','');
 const shots=cameras(script);
+
+test('update NAV 16/14 reads four corner heights and checks area boundaries',()=>{
+    const b=Buffer.alloc(27+109);
+    b.writeUInt32LE(0xfeedface,0);
+    b.writeUInt32LE(16,4);
+    b.writeUInt32LE(14,8);
+    b.writeUInt32LE(1,23);
+    b.writeUInt32LE(47,27);
+    [0,0,10,25,50,12,14,16].forEach((n,i)=>b.writeFloatLE(n,35+4*i));
+    assert.deepEqual(navAreas(b),[{id:47,x:0,y:0,X:25,Y:50,height:13}]);
+    assert.throws(()=>navAreas(b.subarray(0,-1)));
+    for (const offset of [0,4,8,17,21,23,75]) {
+        const bad=Buffer.from(b);
+        bad[offset]++;
+        assert.throws(()=>navAreas(bad));
+    }
+});
 
 function transcript() {
     const lines=[];

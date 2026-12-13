@@ -13,7 +13,8 @@ $local="$root/enhanced/packs/local"
 $manifest=(Get-Content -Raw "$out/sources.json" | ConvertFrom-Json).manifest
 if ((Get-FileHash "$local/materials.kv").Hash -ne $manifest) { throw 'Changed preview pack' }
 $pack="$root/enhanced/packs"
-if ($manifest -ne '7e657696c821fab6e72b987b62045a575b9162521f1cebba3b0bce5c1dfa32d7') { throw 'Expected tile-soft01' }
+if ($manifest -notin @('7e657696c821fab6e72b987b62045a575b9162521f1cebba3b0bce5c1dfa32d7',
+    'dd1762fb3338b04720749ab0de528e0f9f729de2f8a92dd82a8a6ca1f51e8d36')) { throw 'Expected tile-soft01 or survivor01' }
 $id='tile_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $dir=(New-Item -ItemType Directory "$out/$id").FullName
 $log="$mod/console.log"

@@ -87,7 +87,7 @@ Get-Content "$stage/left4dead2/console.log" -Tail 150 | Select-String 'DX11:|COM
 
 ~~~powershell
 xmake build -j 2 launcher_install
-node scripts/c1-materials.cjs review1
+node scripts/c1-materials.cjs review1 --tile hdr01 --surface soft-v1 --survivor bc5-v1
 ./scripts/prepare-c1-preview.ps1 -Run review1 -Pack review1
 ./scripts/check-c1-preview.ps1 -Run review1 -Variant enhanced
 ./scripts/check-c1-preview.ps1 -Run review1 -Variant stock

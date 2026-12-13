@@ -304,6 +304,20 @@ node scripts/c1-tile-route.cjs "$dir/Game Root/enhanced/packs/local" "$dir/tile_
 
 商场 2775_-2876_-71 和中庭 -4989_-4432_336 各只有 3 个窄面，中庭 -2251_-4853_608 唯一的地砖面在围网后。三处向上的面与同高 NAV 无重叠，保留邻近观察角度。mall_corner 受门框和柱子遮挡，atrium_shop 隔着围网，atrium_storefront 有木板和提示遮挡。它们只作材质命中证据。比较地砖画质优先看 mall_hall、atrium_top_east 及加油口左侧。
 
+### 可选的四件幸存者服装
+
+在已完成[四件身体材质的离线审计](pbr-materials.md)并生成 survivor-pbr-body-bc5-v1 后，可给普通 C1 包追加 `--survivor bc5-v1`。组合前复核独立包清单、四组 VMT、主色与原法线来源及 2048²、12 级 BC5 内容。保留原主色和粗糙度 0.72。该选项与地砖、庭院表面可分别启用，历史固定探针包除外。未带地砖时共 31 项、49 张 DDS，带地砖时为 55 项、50 张 DDS。
+
+~~~powershell
+node scripts/c1-materials.cjs survivor01 --tile hdr01 --surface soft-v1 --survivor bc5-v1
+$dir='build/perf/install-c1preview11'
+node scripts/c1-materials.cjs --match "$dir/Game Root/enhanced/packs/local" "$dir/enhanced-c1_275221180f/console.log"
+~~~
+
+survivor01 清单 SHA-256 为 `dd1762fb3338b04720749ab0de528e0f9f729de2f8a92dd82a8a6ca1f51e8d36`。四图适用项 31、31、37、49，均匹配原资源依赖。模型不计入 301 个世界材质根。快验仍要求原 27 项全部绘制、24 项地砖绑定并核对来源，另要求四件服装绑定、至少三件模型绘制及基础蒙皮法线生效。引擎按基础和投影通道分别记录首次蒙皮绘制，只能按通道确认。若记录投影则要求法线开启且 IBL 关闭。地砖补充路线也接受此包，判据仍只覆盖 24 项地砖。
+
+隔离快验 275221180f 退出 0，55 项绑定、50 张 DDS 上传、41 项绘制。其中原 27 项、地砖 10 项、服装 4 项，余下 14 项均为地砖。基础蒙皮首条为 Nick，投影首条为 Rochelle，均有法线且 IBL 关闭。此结果只说明会话内绘制，服装近景和手电对照仍看独立样板。
+
 ## 刷纹混凝土实机对照
 
 [离线样板脚本](../scripts/remix-floor.cjs)只处理已审查的 717B3F9174312EB4。先用上面的 --all 生成审计结果，再运行以下命令。重试时更换 sample-v1 及下方目录名。脚本核对固定提交、单层唯一命中、原版 VMT、主色 CRC、地图直接引用和 BSP 内嵌覆盖，再从本地 Git 对象提取 hq_world 和三张原始 DDS，按与批量工具相同的步骤重编码法线。输出只在 build/perf，不进入安装包。
