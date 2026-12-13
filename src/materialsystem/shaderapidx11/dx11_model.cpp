@@ -24,7 +24,7 @@ namespace
 #include "ModelVS.inc"
 #include "ModelPS.inc"
 #include "ModelPbrPS.inc"
-#include "BrdfLut.inc"
+
 using Microsoft::WRL::ComPtr;
 
 struct ModelLight
@@ -45,18 +45,22 @@ struct alignas( 16 ) ModelConstants
 static_assert( sizeof( ModelSurface ) == 256 && offsetof( ModelConstants, lightCount ) == 560 );
 static_assert( offsetof( ModelConstants, surface ) == 624 + sizeof( ProjectorData ) );
 
+bool Failed( const char *operation, HRESULT hr )
+{
+    if ( SUCCEEDED( hr ) )
+        return false;
+    Warning( "DX11 VertexLitGeneric: %s failed (HRESULT 0x%08lX)\n", operation, static_cast<unsigned long>( hr ) );
+    return true;
+}
+
+#include "pbr_binding.inl"
+
 struct ModelPipeline
 {
     ID3D11Device *owner = nullptr;
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> ps;
-    ComPtr<ID3D11PixelShader> pbr;
-    ComPtr<ID3D11Buffer> pbrConstants;
-    ComPtr<ID3D11ShaderResourceView> brdf;
-    ComPtr<ID3D11SamplerState> brdfSampler;
-    bool pbrFailed = false, iblFailed = false;
-    unsigned long long pbrDraws = 0, iblDraws = 0;
-    std::set<std::string, std::less<>> drawn, probed, failed;
+    PbrPipeline material;
     ComPtr<ID3D11InputLayout> layout[2];
     ComPtr<ID3D11Buffer> constants, palette;
     bool reportedShadowWound = false, reportedBurn = false;
@@ -66,14 +70,6 @@ ModelPipeline pipeline;
 ModelConstants inherited{};
 float bones[ModelBoneLimit][12]{};
 bool paletteDirty = true;
-
-bool Failed( const char *operation, HRESULT hr )
-{
-    if ( SUCCEEDED( hr ) )
-        return false;
-    Warning( "DX11 VertexLitGeneric: %s failed (HRESULT 0x%08lX)\n", operation, static_cast<unsigned long>( hr ) );
-    return true;
-}
 
 bool CreatePipeline( ID3D11Device *device )
 {
@@ -119,85 +115,6 @@ bool CreatePipeline( ID3D11Device *device )
     return true;
 }
 
-bool Upload( ID3D11DeviceContext *context, ID3D11Buffer *buffer, const void *data, size_t size )
-{
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    if ( Failed( "Map(constants)", context->Map( buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped ) ) )
-        return false;
-    std::memcpy( mapped.pData, data, size );
-    context->Unmap( buffer, 0 );
-    return true;
-}
-
-struct PbrConstants
-{
-    float roughness, metallic;
-    unsigned flags;
-    float envScale;
-};
-static_assert( sizeof( PbrConstants ) == 16 );
-
-bool PrepareIbl( ID3D11Device *device )
-{
-    if ( pipeline.iblFailed ) return false;
-    if ( pipeline.brdfSampler ) return true;
-    pipeline.iblFailed = true;
-    D3D11_TEXTURE2D_DESC desc{};
-    desc.Width = desc.Height = 64;
-    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-    desc.Format = DXGI_FORMAT_R16G16_FLOAT;
-    desc.Usage = D3D11_USAGE_IMMUTABLE;
-    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    const D3D11_SUBRESOURCE_DATA data{ BrdfLut, sizeof( BrdfLut[0] ), 0 };
-    ComPtr<ID3D11Texture2D> table;
-    if ( Failed( "Create BRDF LUT", device->CreateTexture2D( &desc, &data, &table ) ) ||
-         Failed( "Create BRDF view", device->CreateShaderResourceView( table.Get(), nullptr, &pipeline.brdf ) ) )
-        return false;
-    D3D11_SAMPLER_DESC sampler{};
-    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sampler.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
-    sampler.ComparisonFunc = D3D11_COMPARISON_NEVER;
-    sampler.MaxAnisotropy = 1;
-    if ( Failed( "Create BRDF sampler", device->CreateSamplerState( &sampler, &pipeline.brdfSampler ) ) ) return false;
-    pipeline.iblFailed = false;
-    return true;
-}
-
-bool BindPbr( ID3D11Device *device, ID3D11DeviceContext *context, const ModelDraw &draw )
-{
-    if ( pipeline.pbrFailed || ( draw.pbrNormal && !draw.pbrNormal->PrepareLinear() ) ||
-         ( draw.pbrOrm && !draw.pbrOrm->PrepareLinear() ) ) return false;
-    if ( !pipeline.pbr )
-    {
-        D3D11_BUFFER_DESC desc{};
-        desc.ByteWidth = sizeof( PbrConstants );
-        desc.Usage = D3D11_USAGE_DYNAMIC;
-        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        if ( Failed( "Create PBR shader", device->CreatePixelShader( g_ModelPbrPS, sizeof( g_ModelPbrPS ), nullptr, &pipeline.pbr ) ) ||
-             Failed( "Create PBR buffer", device->CreateBuffer( &desc, nullptr, &pipeline.pbrConstants ) ) )
-        {
-            pipeline.pbrFailed = true;
-            return false;
-        }
-    }
-    const bool ibl = draw.pbrEnvironment && PrepareIbl( device );
-    const unsigned flags = ( draw.pbrNormal ? 1u : 0u ) | ( draw.pbrOrm ? 2u : 0u ) | ( ibl ? 4u : 0u );
-    const PbrConstants values{ draw.pbrRoughness, draw.pbrMetallic, flags, draw.pbrEnvScale };
-    if ( !Upload( context, pipeline.pbrConstants.Get(), &values, sizeof( values ) ) ) return false;
-    context->PSSetConstantBuffers( 2, 1, pipeline.pbrConstants.GetAddressOf() );
-    draw.pbrBase->Bind( context, 0 );
-    if ( draw.pbrNormal ) draw.pbrNormal->BindLinear( context, 7 );
-    if ( draw.pbrOrm ) draw.pbrOrm->BindLinear( context, 11 );
-    if ( ibl )
-    {
-        draw.pbrEnvironment->Bind( context, 12 );
-        context->PSSetShaderResources( 13, 1, pipeline.brdf.GetAddressOf() );
-        context->PSSetSamplers( 13, 1, pipeline.brdfSampler.GetAddressOf() );
-    }
-    context->PSSetShader( pipeline.pbr.Get(), nullptr, 0 );
-    return true;
-}
 }
 
 void SetModelBone( int slot, const float *poseToWorld )
@@ -334,14 +251,9 @@ bool DrawModel( const Texture &base, const ModelDraw &draw, const ModelVertex *v
     ID3D11Buffer *buffers[] = { pipeline.constants.Get(), pipeline.palette.Get() };
     context->VSSetConstantBuffers( 0, 2, buffers );
     context->PSSetConstantBuffers( 0, 1, buffers );
-    const bool pbr = draw.pbrBase && BindPbr( device, context, draw );
+    const bool pbr = draw.pbr.base && BindPbr( device, context, draw.pbr, pipeline.material, g_ModelPbrPS, sizeof( g_ModelPbrPS ) );
     if ( !pbr )
     {
-        if ( draw.pbrBase && pipeline.failed.find( draw.pbrName ) == pipeline.failed.end() )
-        {
-            pipeline.failed.emplace( draw.pbrName );
-            Warning( "DX11_PBR fallback=%s reason=shader_or_texture_binding\n", draw.pbrName );
-        }
         context->PSSetShader( pipeline.ps.Get(), nullptr, 0 );
         base.Bind( context, 0 );
     }
@@ -350,20 +262,7 @@ bool DrawModel( const Texture &base, const ModelDraw &draw, const ModelVertex *v
             context->PSSetShader( scene, nullptr, 0 );
     if ( !DrawTriangles( device, context, vertices, vertexCount, sizeof( ModelVertex ), indices, indexCount, format, draw.instances ) )
         return false;
-    if ( pbr )
-    {
-        const bool ibl = draw.pbrEnvironment && !pipeline.iblFailed;
-        const bool first = pipeline.drawn.find( draw.pbrName ) == pipeline.drawn.end();
-        const bool firstProbe = ibl && pipeline.probed.find( draw.pbrName ) == pipeline.probed.end();
-        if ( first ) pipeline.drawn.emplace( draw.pbrName );
-        if ( firstProbe ) pipeline.probed.emplace( draw.pbrName );
-        if ( first || firstProbe )
-            Msg( "DX11_PBR draw=%s roughness=%.3f metallic=%.3f normal=%d orm=%d ibl=%d levels=%d scale=%.1f\n",
-                 draw.pbrName, draw.pbrRoughness, draw.pbrMetallic, !!draw.pbrNormal, !!draw.pbrOrm, ibl,
-                 ibl ? draw.pbrEnvironment->Levels() : 0, draw.pbrEnvScale );
-        ++pipeline.pbrDraws;
-        if ( ibl ) ++pipeline.iblDraws;
-    }
+    if ( draw.pbr.base ) ReportPbrDraw( pipeline.material, draw.pbr, pbr, "model" );
     if ( !pipeline.reportedShadowWound && draw.wound && draw.surface.options[0] < 0 && draw.surface.options[3] > 0 )
     {
         Msg( "DX11: first wound shadow cutout, skinned=%d threshold=%.3f\n", draw.skinned, draw.surface.options[3] );
@@ -379,8 +278,7 @@ bool DrawModel( const Texture &base, const ModelDraw &draw, const ModelVertex *v
 
 void ReleaseModels()
 {
-    if ( pipeline.pbrDraws )
-        Msg( "DX11_PBR total_draws=%llu ibl_draws=%llu materials=%zu probed=%zu lut_bytes=%u\n", pipeline.pbrDraws, pipeline.iblDraws, pipeline.drawn.size(), pipeline.probed.size(), pipeline.brdf ? 64u * 64u * 4u : 0u );
+    ReportPbrTotals( pipeline.material, "model" );
     pipeline = {};
     inherited = {};
     std::memset( bones, 0, sizeof( bones ) );

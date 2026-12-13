@@ -24,7 +24,7 @@ struct SceneData
     ComPtr<ID3D11PixelShader> aoPS, giPS, ssrPS;
     ComPtr<ID3D11Buffer> effects;
     Snapshot lastDepth;
-    ComPtr<ID3D11PixelShader> shaders[3], composite;
+    ComPtr<ID3D11PixelShader> shaders[4], composite;
     ComPtr<ID3D11VertexShader> fullscreen;
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11BlendState> projected;
@@ -53,6 +53,7 @@ bool CreateSceneBuffers()
     if ( FAILED( d->CreatePixelShader( g_WorldScenePS, sizeof( g_WorldScenePS ), nullptr, &scene.shaders[0] ) ) ||
          FAILED( d->CreatePixelShader( g_ModelScenePS, sizeof( g_ModelScenePS ), nullptr, &scene.shaders[1] ) ) ||
          FAILED( d->CreatePixelShader( g_ModelPbrScenePS, sizeof( g_ModelPbrScenePS ), nullptr, &scene.shaders[2] ) ) ||
+         FAILED( d->CreatePixelShader( g_WorldPbrScenePS, sizeof( g_WorldPbrScenePS ), nullptr, &scene.shaders[3] ) ) ||
          FAILED( d->CreatePixelShader( g_SceneCompositePS, sizeof( g_SceneCompositePS ), nullptr, &scene.composite ) ) ||
          FAILED( d->CreateVertexShader( g_PostVS, sizeof( g_PostVS ), nullptr, &scene.fullscreen ) ) ) return false;
     D3D11_BLEND_DESC blend{};
@@ -174,6 +175,25 @@ bool CompositeOpaque()
     renderer.sceneCopy.current = renderer.depthCopy.current = false;
     scene.previous = camera;
     ++scene.frames;
+#ifdef L4D2_RENDERDOC_CAPTURE
+    // The RenderDoc launcher owns the DLL. Never load it from game search paths.
+    static const int capture = CommandLine()->ParmValue( "-dx11capture", 0 );
+    static bool requested = false;
+    if ( !requested && capture > 0 && scene.frames == unsigned( capture ) &&
+         CommandLine()->FindParm( "-localbaseline" ) && CommandLine()->FindParm( "-insecure" ) )
+    {
+        requested = true;
+        auto module = GetModuleHandleW( L"renderdoc.dll" );
+        auto getApi = module ? reinterpret_cast<pRENDERDOC_GetAPI>( GetProcAddress( module, "RENDERDOC_GetAPI" ) ) : nullptr;
+        RENDERDOC_API_1_0_0 *api = nullptr;
+        if ( getApi && getApi( eRENDERDOC_API_Version_1_0_0, reinterpret_cast<void **>( &api ) ) == 1 && api )
+        {
+            api->TriggerCapture();
+            Msg( "DX11: requested RenderDoc capture after composite %u\n", scene.frames );
+        }
+        else Warning( "DX11: RenderDoc capture requested without active launcher\n" );
+    }
+#endif
     GpuStage( Stage::Scene );
     BindTarget( nullptr, nullptr, true );
     return true;

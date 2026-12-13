@@ -6,6 +6,10 @@
 #include "tier1/utlbuffer.h"
 #include "vgui/ilocalize.h"
 #include "vtf/vtf.h"
+#include "../../src/materialsystem/ishadersystem.h"
+#include "materialsystem/imesh.h"
+#include "shaderapi/ishaderapi.h"
+#include "texture_group_names.h"
 
 TEST(Bitmap, DxtRoundTripIncludesSmallMipLevels)
 {
@@ -123,6 +127,106 @@ struct RenderModule
 
 using Module = std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)>;
 
+TEST(DX11Mesh, ImmediateBudgetMatchesActualLocksAndLevelTransitions)
+{
+    Module library(LoadLibraryA("shaderapidx11.dll"), FreeLibrary);
+    ASSERT_NE(library, nullptr);
+    auto factory = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(library.get(), CREATEINTERFACE_PROCNAME));
+    ASSERT_NE(factory, nullptr);
+    auto* api = static_cast<IShaderAPI*>(factory(SHADERAPI_INTERFACE_VERSION, nullptr));
+    auto* device = static_cast<IShaderDevice*>(factory(SHADER_DEVICE_INTERFACE_VERSION, nullptr));
+    ASSERT_NE(api, nullptr);
+    ASSERT_NE(device, nullptr);
+    IMesh* ui = api->GetDynamicMesh(nullptr, 0);
+    ASSERT_NE(ui, nullptr);
+    EXPECT_EQ(api->GetCurrentDynamicVBSize(), DYNAMIC_VERTEX_BUFFER_MEMORY);
+    for (bool transition : {false, true, false})
+    {
+        api->DestroyVertexBuffers(transition);
+        int budget = transition ? DYNAMIC_VERTEX_BUFFER_MEMORY_SMALL : DYNAMIC_VERTEX_BUFFER_MEMORY;
+        EXPECT_EQ(api->GetCurrentDynamicVBSize(), budget);
+        EXPECT_EQ(api->GetMaxIndicesToRender(), INDEX_BUFFER_SIZE);
+        int vertices = 0, indices = 0;
+        api->GetMaxToRender(ui, transition, &vertices, &indices);
+        ASSERT_EQ(vertices, budget / 64);
+        ASSERT_EQ(indices, INDEX_BUFFER_SIZE);
+        EXPECT_EQ(api->GetMaxVerticesToRender(nullptr), vertices);
+        for (int delta : {-1, 0, 1})
+        {
+            MeshDesc_t desc{};
+            ui->LockMesh(vertices + delta, indices + delta, desc);
+            ASSERT_EQ(desc.m_ActualVertexSize, 64);
+            EXPECT_EQ(desc.m_nIndexSize, 1);
+            desc.m_pIndices[indices + delta - 1] = 0;
+            ui->UnlockMesh(vertices + delta, indices + delta, desc);
+            EXPECT_EQ(ui->VertexCount(), vertices + delta);
+            EXPECT_EQ(ui->IndexCount(), indices + delta);
+        }
+    }
+    for (auto group : {TEXTURE_GROUP_STATIC_VERTEX_BUFFER_WORLD, TEXTURE_GROUP_STATIC_VERTEX_BUFFER_MODELS})
+    {
+        auto* mesh = device->CreateStaticMesh(VERTEX_POSITION, group);
+        ASSERT_NE(mesh, nullptr);
+        MeshDesc_t desc{};
+        mesh->LockMesh(3, 0, desc);
+        int stride = desc.m_ActualVertexSize;
+        mesh->UnlockMesh(3, 0, desc);
+        int vertices = 0, indices = 0;
+        api->GetMaxToRender(mesh, false, &vertices, &indices);
+        EXPECT_EQ(stride, !strcmp(group, TEXTURE_GROUP_STATIC_VERTEX_BUFFER_WORLD) ? 40 : 64);
+        if (stride > 0) EXPECT_EQ(vertices, DYNAMIC_VERTEX_BUFFER_MEMORY / stride);
+        EXPECT_EQ(indices, INDEX_BUFFER_SIZE);
+        device->DestroyStaticMesh(mesh);
+    }
+}
+
+TEST(DX11Pbr, WorldAndRigidShadersExposeTheSameV1TextureMask)
+{
+    Module library(LoadLibraryA("stdshader_dx9.dll"), FreeLibrary);
+    ASSERT_NE(library, nullptr);
+    auto factory = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(library.get(), CREATEINTERFACE_PROCNAME));
+    ASSERT_NE(factory, nullptr);
+    auto* shaders = static_cast<IShaderDLLInternal*>(factory(SHADER_DLL_INTERFACE_VERSION, nullptr));
+    ASSERT_NE(shaders, nullptr);
+    for (const char* name : {"LightmappedGeneric", "VertexLitGeneric"})
+    {
+        SCOPED_TRACE(name);
+        IShader* shader = nullptr;
+        for (int i = 0; i < shaders->ShaderCount(); ++i)
+            if (!_stricmp(shaders->GetShader(i)->GetName(), name))
+                shader = shaders->GetShader(i);
+        ASSERT_NE(shader, nullptr);
+        auto index = [shader](const char* field) {
+            for (int i = 0; i < shader->GetParamCount(); ++i)
+                if (!_stricmp(shader->GetParamInfo(i).m_pName, field))
+                    return i;
+            return -1;
+        };
+        if (!_stricmp(name, "LightmappedGeneric"))
+        {
+            ASSERT_GE(index("$pbrprobe"), 0);
+            EXPECT_EQ(shader->GetParamInfo(index("$pbrprobe")).m_Type, SHADER_PARAM_TYPE_TEXTURE);
+        }
+        // InitPbr constructs bits 0..3 from the consecutive texture indices.
+        const int base = index("$pbrbasecolor");
+        ASSERT_GE(base, 0);
+        ASSERT_EQ(index("$pbrnormal"), base + 1);
+        ASSERT_EQ(index("$pbrorm"), base + 2);
+        ASSERT_EQ(index("$pbrroughnessmap"), base + 3);
+        for (int i = base; i <= base + 3; ++i)
+            EXPECT_EQ(shader->GetParamInfo(i).m_Type, SHADER_PARAM_TYPE_TEXTURE);
+        for (const char* scalar : {"$pbrroughness", "$pbrmetallic"})
+        {
+            ASSERT_GE(index(scalar), 0);
+            EXPECT_EQ(shader->GetParamInfo(index(scalar)).m_Type, SHADER_PARAM_TYPE_FLOAT);
+        }
+        ASSERT_GE(index("$pbrversion"), 0);
+        EXPECT_STREQ(shader->GetParamInfo(index("$pbrversion")).m_pDefaultValue, "0");
+        ASSERT_GE(index("$dx11pbrstate"), 0);
+        EXPECT_TRUE(shader->GetParamInfo(index("$dx11pbrstate")).m_nFlags & SHADER_PARAM_NOT_EDITABLE);
+    }
+}
+
 class RenderModules : public ::testing::TestWithParam<RenderModule> {};
 
 TEST_P(RenderModules, ExportsOriginalSourceInterface)
@@ -214,4 +318,40 @@ TEST(DX11Quality, ScreenEffectsRespectPresetAndOverrides)
     EXPECT_TRUE(reflection.ssr);
     EXPECT_FALSE(reflection.ssgi);
     EXPECT_FALSE(DX11Quality::Resolve(3, 1, 0, -1, -1, 1).ssr);
+}
+
+#include "materialsystem/dx11_world_uv.h"
+
+TEST(WorldDetail, OnlyOrdinaryModulationWithValidParameters)
+{
+    EXPECT_TRUE(DX11::IsWorldDetail(0, false, false, 4.f, 1.f));
+    EXPECT_TRUE(DX11::IsWorldDetail(0, false, false, 2.f, .6f));
+    EXPECT_TRUE(DX11::IsWorldDetail(0, false, false, 1.f, 0.f));
+    EXPECT_FALSE(DX11::IsWorldDetail(1, false, false, 4.f, 1.f));
+    EXPECT_FALSE(DX11::IsWorldDetail(0, true, false, 4.f, 1.f));
+    EXPECT_FALSE(DX11::IsWorldDetail(0, false, true, 4.f, 1.f));
+    EXPECT_FALSE(DX11::IsWorldDetail(0, false, false, 0.f, 1.f));
+    EXPECT_FALSE(DX11::IsWorldDetail(0, false, false, 4.f, -1.f));
+    EXPECT_FALSE(DX11::IsWorldDetail(0, false, false, 4.f, 1.5f));
+}
+
+TEST(WorldPbr, ResolutionScalePreservesBspTiling)
+{
+    float m[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    for (float scale : {1.f, 2.f, 4.f, 8.f})
+    {
+        m[0] = m[5] = scale;
+        ASSERT_TRUE(DX11::IsWorldUvScale(m));
+        EXPECT_FLOAT_EQ(128.f / (512.f * scale) * m[0], .25f);
+    }
+    for (int index : {1, 3, 4, 7, 12})
+    {
+        m[index] = .5f;
+        EXPECT_FALSE(DX11::IsWorldUvScale(m));
+        m[index] = 0;
+    }
+    m[0] = 0;
+    EXPECT_FALSE(DX11::IsWorldUvScale(m));
+    m[0] = -1;
+    EXPECT_FALSE(DX11::IsWorldUvScale(m));
 }

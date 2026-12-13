@@ -7,7 +7,7 @@
     }
 
     ShaderAPITextureHandle_t CreateTexture( int width, int height, int depth, ImageFormat format,
-                                            int levels, int, int flags, const char *, const char * ) override
+                                            int levels, int, int flags, const char *name, const char * ) override
     {
         if ( width < 1 || height < 1 )
             return INVALID_SHADERAPI_TEXTURE_HANDLE;
@@ -17,6 +17,10 @@
         entry->height = height;
         entry->format = format;
         entry->levels = levels > 0 ? levels : ImageLoader::GetNumMipMapLevels( width, height );
+        // Report the actual allocation requested after MaterialSystem applies mip limits.
+        static const char *trace = CommandLine()->ParmValue( "-dx11tracetexture", "" );
+        if ( *trace && name && !V_stricmp( trace, name ) )
+            Msg( "DX11_TEXTURE name=%s size=%dx%d levels=%d format=%d\n", name, width, height, entry->levels, int( format ) );
         entry->flags = flags;
         entry->samplerFlags = ( flags & TEXTURE_CREATE_UNFILTERABLE_OK ) ? TEXTUREFLAGS_POINTSAMPLE : 0;
         if ( !s_freeUIHandles.Count() )
@@ -61,7 +65,7 @@
     bool IsTextureResident( ShaderAPITextureHandle_t handle ) override
     {
         const auto *record = UIRecord( handle );
-        return record && ( record->depth > 1 ? record->correction.slices == ~0u : UITexture( handle ) != nullptr );
+        return record && !record->warned && ( record->depth > 1 ? record->correction.slices == ~0u : UITexture( handle ) != nullptr );
     }
     void ModifyTexture( ShaderAPITextureHandle_t handle ) override { s_modifyTexture = handle; }
 

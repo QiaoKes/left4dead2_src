@@ -77,7 +77,33 @@ TEST(TemporalReprojection, SmallTurnReprojectsAndLargeTurnResets)
     current.view[0][2] = 1;
     current.view[2][0] = -1;
     EXPECT_FALSE(DX11::BuildTemporalReprojection(current, previous, params));
-    EXPECT_EQ(params.depth[1], 0);
+    for (float value : params.clipToPrevious) EXPECT_EQ(value, 0.f);
+    EXPECT_EQ(params.depth[3], 0.f);
+}
+
+TEST(TemporalReprojection, HistoryResetKeepsCurrentViewportDepthRange)
+{
+    auto current = MakeView(42);
+    current.minZ = .125f;
+    current.maxZ = .875f;
+    DX11::TemporalReprojection params;
+    EXPECT_FALSE(DX11::BuildTemporalReprojection(current, {}, params));
+    EXPECT_FLOAT_EQ(params.depth[0], current.minZ);
+    EXPECT_FLOAT_EQ(params.depth[1], current.maxZ);
+
+    auto previous = current;
+    --previous.frame;
+    ASSERT_TRUE(DX11::BuildTemporalReprojection(current, previous, params));
+    current.maxZ = .625f;
+    EXPECT_FALSE(DX11::BuildTemporalReprojection(current, previous, params));
+    EXPECT_FLOAT_EQ(params.depth[0], current.minZ);
+    EXPECT_FLOAT_EQ(params.depth[1], current.maxZ);
+    for (float value : params.clipToPrevious) EXPECT_EQ(value, 0.f);
+    for (float value : params.guard) EXPECT_EQ(value, 0.f);
+
+    current.minZ = current.maxZ;
+    EXPECT_FALSE(DX11::BuildTemporalReprojection(current, previous, params));
+    for (float value : params.depth) EXPECT_EQ(value, 0.f);
 }
 
 TEST(TemporalReprojection, RejectsStaleInvalidOrIncompatibleViews)

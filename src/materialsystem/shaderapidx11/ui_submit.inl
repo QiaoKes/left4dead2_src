@@ -431,6 +431,13 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
             }
         }
     }
+    // World detail sprites share UnlitGeneric with orthographic HUD draws.
+    // Test them against the scene without occluding later transparent draws.
+    const auto &projection = s_uiTransform.current[MATERIAL_PROJECTION];
+    if ( draw.effect == Effect::Plain && draw.translucent && !draw.additive &&
+         projection[2][3] != 0 && projection[3][3] == 0 &&
+         !material->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) )
+        draw.depth = DX11::DepthMode::ReadOnly;
     draw.alphaTest = material->GetMaterialVarFlag( MATERIAL_VAR_ALPHATEST );
     if ( draw.alphaTest )
     {

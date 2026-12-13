@@ -10,6 +10,8 @@
 #include <cstddef>
 #include <cstring>
 #include <utility>
+#include <set>
+#include <string>
 #include "dx11_texture.h"
 #include "tier0/dbg.h"
 
@@ -19,6 +21,7 @@ namespace
 {
 #include "WorldVS.inc"
 #include "WorldPS.inc"
+#include "WorldPbrPS.inc"
 
 using Microsoft::WRL::ComPtr;
 
@@ -35,18 +38,10 @@ struct alignas( 16 ) WorldConstants
     ProjectorData projector;
     float bumpTransform[2][4];
     float envTint[3], fresnel;
+    float detailTintBlend[4];
+    float detailScale, padding[3];
 };
-static_assert( sizeof( WorldConstants ) == 240 + sizeof( ProjectorData ) );
-
-struct WorldPipeline
-{
-    ID3D11Device *owner = nullptr;
-    ComPtr<ID3D11VertexShader> vs;
-    ComPtr<ID3D11PixelShader> ps;
-    ComPtr<ID3D11InputLayout> layout;
-    ComPtr<ID3D11Buffer> constants;
-};
-WorldPipeline world;
+static_assert( sizeof( WorldConstants ) == 272 + sizeof( ProjectorData ) );
 
 bool Failed( const char *operation, HRESULT hr )
 {
@@ -55,6 +50,20 @@ bool Failed( const char *operation, HRESULT hr )
     Warning( "DX11 LightmappedGeneric: %s failed (HRESULT 0x%08lX)\n", operation, static_cast<unsigned long>( hr ) );
     return true;
 }
+
+#include "pbr_binding.inl"
+
+struct WorldPipeline
+{
+    ID3D11Device *owner = nullptr;
+    ComPtr<ID3D11VertexShader> vs;
+    ComPtr<ID3D11PixelShader> ps;
+    ComPtr<ID3D11InputLayout> layout;
+    ComPtr<ID3D11Buffer> constants;
+    PbrPipeline material;
+    std::set<std::string, std::less<>> missingProbe;
+};
+WorldPipeline world;
 
 bool CreateWorld( ID3D11Device *device )
 {
@@ -129,6 +138,14 @@ bool DrawLightmapped( const Texture &base, const Texture &lightmap, const WorldD
     data.flags |= ( draw.ssBump ? 64u : 0u ) | ( draw.linearBump ? 128u : 0u ) |
                   ( draw.linearBump2 ? 256u : 0u ) | ( draw.baseAlphaMask ? 512u : 0u ) |
                   ( draw.normalAlphaMask ? 1024u : 0u ) | ( draw.vertexAlpha ? 2048u : 0u );
+    if ( draw.detail )
+    {
+        // t14 is the projector shadow map. Mode 0 needs the unmodified
+        // encoded values (0.5 is neutral), including during texture filtering.
+        draw.detail->BindLinear( context, 15 );
+        std::memcpy( data.detailTintBlend, draw.detailTintBlend, sizeof( data.detailTintBlend ) );
+        data.detailScale = draw.detailScale;
+    }
     if ( projected )
     {
         if ( !draw.model || !draw.projector.cookie )
@@ -138,24 +155,38 @@ bool DrawLightmapped( const Texture &base, const Texture &lightmap, const WorldD
     }
     data.lightmapScale = draw.lightmapScale;
     data.alphaReference = draw.alphaTest ? draw.alphaRef : -1.f;
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    if ( Failed( "Map(b0)", context->Map( world.constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped ) ) )
-        return false;
-    std::memcpy( mapped.pData, &data, sizeof( data ) );
-    context->Unmap( world.constants.Get(), 0 );
+    if ( !Upload( context, world.constants.Get(), &data, sizeof( data ) ) ) return false;
     context->IASetInputLayout( world.layout.Get() );
     context->VSSetShader( world.vs.Get(), nullptr, 0 );
-    auto *scene = draw.translucent ? nullptr : SceneShader( SceneVariant::World, projected );
-    context->PSSetShader( scene ? scene : world.ps.Get(), nullptr, 0 );
+    const bool pbr = draw.pbr.base && BindPbr( device, context, draw.pbr, world.material, g_WorldPbrPS, sizeof( g_WorldPbrPS ) );
+    if ( !pbr )
+    {
+        context->PSSetShader( world.ps.Get(), nullptr, 0 );
+        base.Bind( context, 0 );
+    }
+    if ( !draw.translucent )
+        if ( auto *scene = SceneShader( pbr ? SceneVariant::WorldPbr : SceneVariant::World, projected ) )
+            context->PSSetShader( scene, nullptr, 0 );
     context->VSSetConstantBuffers( 0, 1, world.constants.GetAddressOf() );
     context->PSSetConstantBuffers( 0, 1, world.constants.GetAddressOf() );
-    base.Bind( context, 0 );
     lightmap.Bind( context, 1 );
-    return DrawTriangles( device, context, vertices, vertexCount, sizeof( WorldVertex ), indices, indexCount, format );
+    if ( !DrawTriangles( device, context, vertices, vertexCount, sizeof( WorldVertex ), indices, indexCount, format ) ) return false;
+    if ( draw.pbr.base ) ReportPbrDraw( world.material, draw.pbr, pbr, "world" );
+    // ORM may contain metal pixels. Never sample or scan it on the CPU.
+    if ( pbr && !projected && ( draw.pbr.metallic > 0 || draw.pbr.orm ) &&
+         ( !draw.pbr.environment || world.material.iblFailed ) &&
+         world.missingProbe.find( draw.pbr.name ) == world.missingProbe.end() )
+    {
+        world.missingProbe.emplace( draw.pbr.name );
+        Warning( "DX11_PBR world=%s reason=no_active_probe metallic=%.3f orm=%d reflection=off\n",
+                 draw.pbr.name, draw.pbr.metallic, !!draw.pbr.orm );
+    }
+    return true;
 }
 
 void ReleaseWorld()
 {
+    ReportPbrTotals( world.material, "world" );
     world = {};
 }
 }

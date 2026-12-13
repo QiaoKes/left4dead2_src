@@ -16,7 +16,8 @@ struct TemporalView
     float minZ = 0, maxZ = 1;
 };
 
-// Matches reprojection.hlsli. Zero initialization disables history reads.
+// Matches reprojection.hlsli. Even when history is invalid, the current
+// viewport depth range is needed by AO, GI, SSR and the depth debug view.
 struct alignas(16) TemporalReprojection
 {
     float clipToPrevious[16]{};
@@ -29,9 +30,11 @@ inline bool BuildTemporalReprojection( const TemporalView &current, const Tempor
                                        TemporalReprojection &out )
 {
     out = {};
+    if ( !( current.minZ >= 0 && current.minZ < current.maxZ && current.maxZ <= 1 ) ) return false;
+    out.depth[0] = current.minZ;
+    out.depth[1] = current.maxZ;
     if ( !current.width || !current.height || current.width != previous.width || current.height != previous.height ||
          current.epoch != previous.epoch || current.frame != previous.frame + 1u ||
-         !( current.minZ >= 0 && current.minZ < current.maxZ && current.maxZ <= 1 ) ||
          current.minZ != previous.minZ || current.maxZ != previous.maxZ ) return false;
 
     // ShaderAPI already holds transposed Source matrices. Only accept conventional
@@ -71,8 +74,6 @@ inline bool BuildTemporalReprojection( const TemporalView &current, const Tempor
     const VMatrix clip = inverseProjection * relative * previous.projection;
     for ( int i = 0; i < 16; ++i ) if ( !std::isfinite( clip.Base()[i] ) ) return false;
     std::memcpy( out.clipToPrevious, clip.Base(), sizeof( out.clipToPrevious ) );
-    out.depth[0] = current.minZ;
-    out.depth[1] = current.maxZ;
     out.depth[2] = -p[2][2];
     out.depth[3] = -p[3][2];
     out.guard[0] = 0.5f / current.width;

@@ -206,6 +206,41 @@ void UISubmitWorld( IMaterial *material, const DX11::WorldVertex *vertices, unsi
         const float fix = UIFloat( material, "$ssbumpmathfix", 0 );
         draw.ssBumpScale = fix > 0 ? 0.57735027f * fix : 1.f;
     }
+    const bool singleLayer = !draw.second && !V_stricmp( material->GetShaderName(), "LightmappedGeneric" );
+    bool detailReady = true;
+    if ( auto *detail = singleLayer ? UIParameter( material, "$detail" ) : nullptr )
+    {
+        auto *source = detail->IsTexture() ? detail->GetTextureValue() : nullptr;
+        draw.detailScale = UIFloat( material, "$detailscale", 4.f );
+        const float factor = UIFloat( material, "$detailblendfactor", 1.f );
+        auto *mode = UIParameter( material, "$detailblendmode" );
+        detailReady = source && !source->IsError() && DX11::IsWorldDetail(
+            mode ? mode->GetIntValue() : 0, UIFloat( material, "$detail_alpha_mask_base_texture", 0 ) != 0,
+            ( source->GetFlags() & TEXTUREFLAGS_SSBUMP ) != 0, draw.detailScale, factor );
+        if ( detailReady && factor > 0.f )
+        {
+            const auto *texture = UITextureParameter( material, detail, "$detailframe" );
+            detailReady = texture && texture->PrepareLinear();
+            if ( detailReady )
+            {
+                draw.detail = texture;
+                if ( auto *tint = UIParameter( material, "$detailtint" ); tint && tint->GetType() == MATERIAL_VAR_TYPE_VECTOR )
+                    tint->GetVecValue( draw.detailTintBlend, 3 );
+                draw.detailTintBlend[3] = factor;
+                static const char *trace = CommandLine()->ParmValue( "-dx11tracetexture", "" );
+                static bool reported = false;
+                if ( !reported && *trace && !V_stricmp( material->GetName(), trace ) )
+                {
+                    Msg( "DX11_DETAIL material=%s texture=%s mode=0 scale=%.3f factor=%.3f linear=1\n",
+                         material->GetName(), source->GetName(), draw.detailScale, factor );
+                    reported = true;
+                }
+            }
+        }
+    }
+    if ( DX11Quality::Pbr() && !s_projectorDepthPass && !draw.translucent && !draw.alphaTest &&
+         singleLayer && detailReady && !draw.ssBump && !draw.vertexAlpha )
+        ScenePbrMaterial( material, draw.pbr );
     if ( auto *env = UIParameter( material, "$envmap" ); !draw.projector.Active() && env && env->IsTexture() )
     {
         auto *texture = static_cast<ITextureInternal *>( env->GetTextureValue() );
@@ -228,6 +263,21 @@ void UISubmitWorld( IMaterial *material, const DX11::WorldVertex *vertices, unsi
             draw.mask = layer( "$envmapmask", "$envmapmaskframe" );
             draw.normalAlphaMask = material->GetMaterialVarFlag( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK );
             draw.baseAlphaMask = material->GetMaterialVarFlag( MATERIAL_VAR_BASEALPHAENVMAPMASK );
+        }
+    }
+    if ( draw.pbr.base && !draw.projector.Active() && DX11Quality::Ibl() )
+    {
+        // Use only material-owned probes. A global local cube may belong to a previous prop.
+        auto *probe = UIParameter( material, "$pbrprobe" );
+        if ( !probe ) probe = UIParameter( material, "$envmap" );
+        const auto *cube = UITextureParameter( material, probe, "$envmapframe" );
+        if ( cube && cube->IsCube() && !probe->GetTextureValue()->IsError() )
+        {
+            draw.pbr.environment = cube;
+            const auto format = probe->GetTextureValue()->GetImageFormat();
+            if ( format == IMAGE_FORMAT_RGBA16161616 ||
+                 ( format == IMAGE_FORMAT_RGBA16161616F && SceneIntegerHDR() ) )
+                draw.pbr.envScale = 16.f;
         }
     }
     static bool reportedLayer[3]{};
@@ -332,8 +382,16 @@ void SceneModelSurface( IMaterial *material, DX11::ModelDraw &draw )
     draw.normal = UITextureParameter( material, normal, "$bumpframe" );
     if ( draw.normal )
         surface.options[0] = normal->GetTextureValue()->GetImageFormat() == IMAGE_FORMAT_ATI2N ? 2.f : 1.f;
-    if ( !infected && !UIFloat( material, "$phong", 0 ) )
-        return;
+    if ( !infected )
+    {
+        // Low shader settings can leave $phong in the VMT without loading
+        // its normal-alpha mask. Never replace a missing mask with solid white.
+        static ConVarRef phongEnabled( "mat_phong", true );
+        if ( ( phongEnabled.IsValid() && !phongEnabled.GetBool() ) ||
+             !UIFloat( material, "$phong", 0 ) ||
+             ( !draw.normal && !UIFloat( material, "$basemapalphaphongmask", 0 ) ) )
+            return;
+    }
     auto vector = [material]( const char *name, float *result ) {
         auto *param = UIParameter( material, name );
         if ( param && param->GetType() == MATERIAL_VAR_TYPE_VECTOR )
@@ -486,12 +544,12 @@ void UISubmitModel( IMaterial *material, const DX11::ModelVertex *vertices, unsi
     draw.glow = !V_stricmp( material->GetName(), "dev/glow_color" );
     draw.ignoreDepth = draw.glow && material->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ );
     if ( !draw.glow ) SceneModelSurface( material, draw );
-    if ( DX11Quality::Pbr() && !s_projectorDepthPass && !draw.glow && !draw.translucent && !draw.alphaTest )
+    if ( DX11Quality::Pbr() && !s_projectorDepthPass && !draw.glow && !draw.translucent && !draw.alphaTest &&
+         !draw.skinned && !V_stricmp( material->GetShaderName(), "VertexLitGeneric" ) )
     {
-        ScenePbrMaterial( material, draw );
-        if ( draw.pbrBase )
+        ScenePbrMaterial( material, draw.pbr );
+        if ( draw.pbr.base )
         {
-            draw.pbrName = material->GetName();
             if ( DX11Quality::Ibl() && !draw.projector.Active() )
             {
                 // The queued static-prop path supplies a probe per instance.
@@ -501,13 +559,13 @@ void UISubmitModel( IMaterial *material, const DX11::ModelVertex *vertices, unsi
                 const auto *cube = local ? SceneTexture( local ) : UITexture( s_localEnvCube );
                 if ( cube && cube->IsCube() )
                 {
-                    draw.pbrEnvironment = cube;
+                    draw.pbr.environment = cube;
                     const auto format = local ? local->GetImageFormat() : UIRecord( s_localEnvCube )->format;
                     // Integer HDR also quantizes FP16 file probes through the
                     // UNORM path. Match world reflections without touching LDR.
                     if ( format == IMAGE_FORMAT_RGBA16161616 ||
                          ( format == IMAGE_FORMAT_RGBA16161616F && SceneIntegerHDR() ) )
-                        draw.pbrEnvScale = 16.f;
+                        draw.pbr.envScale = 16.f;
                 }
             }
         }

@@ -33,8 +33,8 @@ uint SceneClass(float4 surface)
     return (uint)round(surface.a * 255);
 }
 
-// Source's row-vector camera faces down -Z. When history was reset, temporal
-// may be zeroed. In that case the main viewport uses the full depth range.
+// Source's row-vector camera faces down -Z. A camera cut invalidates the
+// history transform but preserves the current viewport's depth range.
 float3 SceneViewPosition(float2 uv, float rawDepth)
 {
     float span = temporal.depth.y - temporal.depth.x;
@@ -44,16 +44,28 @@ float3 SceneViewPosition(float2 uv, float rawDepth)
     return p.xyz / max(p.w, 1e-8);
 }
 
+bool SceneIsWorld(uint materialClass)
+{
+    return materialClass == 1 || materialClass == 4;
+}
+
 // Until model motion vectors are available only static BSP may use history.
-bool SceneHistory(float2 uv, float rawDepth, uint materialClass, out float2 historyUv)
+bool SceneHistory(float2 uv, float rawDepth, uint materialClass, out float2 historyUv,
+                  out float expectedDepth)
 {
     historyUv = 0;
-    if (!historyValid || materialClass != 1) return false;
-    float expectedDepth;
+    expectedDepth = 0;
+    if (!historyValid || !SceneIsWorld(materialClass)) return false;
     if (!TemporalProject(temporal, uv, rawDepth, historyUv, expectedDepth)) return false;
     int3 pixel = ScenePixel(historyUv);
     return TemporalAccept(temporal, expectedDepth, previousDepth.Load(pixel).r,
-                          true, SceneClass(previousSurface.Load(pixel)) == 1);
+                          true, SceneClass(previousSurface.Load(pixel)) == materialClass);
+}
+
+bool SceneHistory(float2 uv, float rawDepth, uint materialClass, out float2 historyUv)
+{
+    float expectedDepth;
+    return SceneHistory(uv, rawDepth, materialClass, historyUv, expectedDepth);
 }
 
 #endif

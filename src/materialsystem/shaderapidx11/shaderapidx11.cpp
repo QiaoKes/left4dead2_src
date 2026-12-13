@@ -436,6 +436,31 @@ public:
 #include "post_api.inl"
 #include "ui_texture_api.inl"
 
+    int GetCurrentDynamicVBSize() override { return m_dynamicVertexBytes; }
+    void DestroyVertexBuffers( bool exitingLevel ) override
+    {
+        // CPU scratch and the streaming GPU buffers grow on demand. This
+        // budget only guides batch builders; it is not an allocation limit.
+        m_dynamicVertexBytes = exitingLevel ? DYNAMIC_VERTEX_BUFFER_MEMORY_SMALL : DYNAMIC_VERTEX_BUFFER_MEMORY;
+    }
+    int GetMaxIndicesToRender() override { return INDEX_BUFFER_SIZE; }
+    int GetMaxVerticesToRender( IMaterial *material ) override
+    {
+        const int stride = DynamicVertexBytes( MaterialLayout( material ), material );
+        return MIN( 65535, m_dynamicVertexBytes / stride );
+    }
+    void GetMaxToRender( IMesh *mesh, bool, int *vertices, int *indices ) override
+    {
+        // Each LockMesh starts at zero, so flushing cannot clear additional room.
+        auto *source = dynamic_cast<CUIMesh *>( mesh );
+        const int stride = source ? source->SourceVertexBytes() : sizeof( DX11::Vertex );
+        *vertices = MIN( 65535, m_dynamicVertexBytes / stride );
+        *indices = GetMaxIndicesToRender();
+    }
+
+private:
+    int m_dynamicVertexBytes = DYNAMIC_VERTEX_BUFFER_MEMORY;
+public:
     IMesh *GetDynamicMesh( IMaterial *material, int, bool, IMesh *vertices, IMesh *indices ) override
     {
         return UIGetMesh( material, vertices, indices );

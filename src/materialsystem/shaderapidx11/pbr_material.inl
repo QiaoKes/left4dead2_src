@@ -1,8 +1,7 @@
 // The shader initialization owns validation and loading. Resolve current GPU
 // handles from material-owned textures so refresh/device reset cannot stale them.
-void ScenePbrMaterial( IMaterial *material, DX11::ModelDraw &draw )
+void ScenePbrMaterial( IMaterial *material, DX11::PbrDraw &draw )
 {
-    if ( draw.skinned || V_stricmp( material->GetShaderName(), "VertexLitGeneric" ) ) return;
     auto *state = UIParameter( material, "$dx11pbrstate" );
     const int mask = state ? state->GetIntValue() : 0;
     if ( !( mask & 1 ) ) return;
@@ -12,13 +11,18 @@ void ScenePbrMaterial( IMaterial *material, DX11::ModelDraw &draw )
     const auto *base = texture( "$pbrbasecolor" );
     const auto *normal = ( mask & 2 ) ? texture( "$pbrnormal" ) : nullptr;
     const auto *orm = ( mask & 4 ) ? texture( "$pbrorm" ) : nullptr;
-    if ( !base || ( ( mask & 2 ) && !normal ) || ( ( mask & 4 ) && !orm ) ) return;
-    draw.pbrBase = base;
-    draw.pbrNormal = normal;
-    draw.pbrOrm = orm;
+    const auto *roughnessMap = ( mask & 8 ) ? texture( "$pbrroughnessmap" ) : nullptr;
+    if ( !base || ( ( mask & 2 ) && !normal ) || ( ( mask & 4 ) && !orm ) ||
+         ( ( mask & 8 ) && !roughnessMap ) || ( orm && roughnessMap ) ) return;
+    draw.name = material->GetName();
+    draw.base = base;
+    draw.normal = normal;
+    draw.orm = orm;
+    draw.roughnessMap = roughnessMap;
+    draw.bc5 = ( mask & 16 ) != 0;
     if ( !orm )
     {
-        draw.pbrRoughness = UIFloat( material, "$pbrroughness", 0.5f );
-        draw.pbrMetallic = UIFloat( material, "$pbrmetallic", 0.f );
+        if ( !roughnessMap ) draw.roughness = UIFloat( material, "$pbrroughness", 0.5f );
+        draw.metallic = UIFloat( material, "$pbrmetallic", 0.f );
     }
 }

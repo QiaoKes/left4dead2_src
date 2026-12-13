@@ -1,7 +1,9 @@
 #pragma once
 
 #include "dx11_mesh.h"
+#include "dx11_pbr.h"
 #include "dx11_projector.h"
+#include "materialsystem/dx11_world_uv.h"
 
 namespace DX11
 {
@@ -29,6 +31,9 @@ struct WorldDraw
     float bumpTransform[2][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 } };
     const Texture *second = nullptr, *bump = nullptr, *bump2 = nullptr, *blend = nullptr;
     const Texture *environment = nullptr, *mask = nullptr;
+    const Texture *detail = nullptr;
+    float detailTintBlend[4] = { 1, 1, 1, 1 };
+    float detailScale = 4.f;
     float envTint[3] = { 1, 1, 1 };
     float fresnel = 1.f, ssBumpScale = 1.f;
     bool ssBump = false, linearBump = false, linearBump2 = false;
@@ -38,6 +43,7 @@ struct WorldDraw
     bool alphaTest = false;
     float alphaRef = 0.5f;
     bool translucent = false;
+    PbrDraw pbr;
 };
 
 bool DrawLightmapped( const Texture &base, const Texture &lightmap, const WorldDraw &draw,

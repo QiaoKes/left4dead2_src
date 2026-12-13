@@ -97,7 +97,8 @@ void UIWriteTexture( int face, int level, int x, int y, int width, int height, I
     auto &texture = entry->texture;
     if ( !texture.Levels() )
         texture.CreateMutable( DX11::Device(), entry->width, entry->height, entry->levels,
-                               format, true, entry->samplerFlags, cube );
+                               format, format != IMAGE_FORMAT_BC7 || ( entry->flags & TEXTURE_CREATE_SRGB ),
+                               entry->samplerFlags, cube );
     if ( !texture.UpdateMip( DX11::Context(), level, x, y, width, height, format,
                              static_cast<const unsigned char *>( pixels ), stride, face ) && !entry->warned )
     {

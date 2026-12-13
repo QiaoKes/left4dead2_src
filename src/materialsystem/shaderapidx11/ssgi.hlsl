@@ -59,7 +59,7 @@ float4 SsgiPS(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     float phase = float(seed & 0x00ffffffu) / 16777216.0;
     // Restrict the temporal rotation to one sampling sector. Wholesale pattern
     // changes would flicker at thin emitters whenever a frame has no hits.
-    if (materialClass == 1) phase += frac((frameNumber & 7) * 0.375) / samples;
+    if (SceneIsWorld(materialClass)) phase += frac((frameNumber & 7) * 0.375) / samples;
     float2 axis;
     sincos(phase * 6.2831853, axis.y, axis.x);
     float3 bounce = 0;
@@ -76,14 +76,21 @@ float4 SsgiPS(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     // and check the actual half-resolution history texel at silhouettes.
     [branch] if (!any(bounce > 0)) return float4(0, 0, 0, min(-p.z, 65504.0));
     float2 historyUv;
-    [branch] if (SceneHistory(uv, raw, materialClass, historyUv))
+    float expectedDepth;
+    [branch] if (SceneHistory(uv, raw, materialClass, historyUv, expectedDepth))
     {
-        int2 oldPixel = ScenePixel(historyUv).xy >> 1;
+        // Representatives are centered at 1.5, 3.5, ... full-resolution pixels.
+        // Using the containing 2x2 tile switches samples half a pixel too early.
+        // For an odd extent the final tile has only one full-resolution pixel.
+        float2 projected = historyUv * dimensions.xy;
+        int2 last = int2(dimensions.xy) - 1;
+        int2 oldPixel = projected >= last ? last >> 1 : int2(max(projected - 0.5, 0) * 0.5);
         float4 old = previousSsgi.Load(int3(oldPixel, 0));
-        int2 full = min(oldPixel * 2 + 1, int2(dimensions.xy) - 1);
+        int2 full = min(oldPixel * 2 + 1, last);
         float4 oldSurface = previousSurface.Load(int3(full, 0));
-        float oldDepth = -SceneViewPosition(historyUv, previousDepth.Load(ScenePixel(historyUv)).r).z;
-        if (TemporalAcceptLinear(temporal, oldDepth, old.a, true, SceneClass(oldSurface) == 1) &&
+        // Compare both depths directly to the reprojected receiver. Chaining
+        // the tolerances through the full-resolution texel admits a second layer.
+        if (TemporalAcceptLinear(temporal, expectedDepth, old.a, true, SceneClass(oldSurface) == materialClass) &&
             dot(DecodeSceneNormal(surface.xy), DecodeSceneNormal(oldSurface.xy)) > 0.9)
         {
             float3 limited = clamp(old.rgb, 0.25 * bounce, 2 * bounce);

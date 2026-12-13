@@ -29,6 +29,8 @@ rule("dx11.sm5")
                 table.insert(deps, path.join(target:scriptdir(), "fog.hlsli"))
             elseif source == "world.hlsl" or source == "model.hlsl" then
                 table.insert(deps, path.join(target:scriptdir(), "lighting_split.hlsli"))
+                table.insert(deps, path.join(target:scriptdir(), "pbr_common.hlsli"))
+                table.insert(deps, path.join(target:scriptdir(), "pbr_channels.hlsli"))
                 if source == "model.hlsl" then
                     table.insert(deps, path.join(target:scriptdir(), "pbr.hlsli"))
                 end
@@ -52,6 +54,8 @@ rule("dx11.sm5")
         compile("unlit.hlsl", "EffectPS", "ps_5_0")
         compile("world.hlsl", "WorldVS", "vs_5_0")
         compile("world.hlsl", "WorldPS", "ps_5_0")
+        compile("world.hlsl", "WorldPbrPS", "ps_5_0")
+        compile("world.hlsl", "WorldPbrScenePS", "ps_5_0")
         compile("world.hlsl", "WorldScenePS", "ps_5_0")
         compile("model.hlsl", "ModelScenePS", "ps_5_0")
         compile("model.hlsl", "ModelPbrScenePS", "ps_5_0")

@@ -1,5 +1,6 @@
 #pragma once
 #include "dx11_mesh.h"
+#include "dx11_pbr.h"
 #include "dx11_projector.h"
 
 class Vector4D;
@@ -63,9 +64,7 @@ struct ModelDraw
     bool translucent = false;
     bool alphaTest = false;
     float alphaRef = 0.5f;
-    const Texture *pbrBase = nullptr, *pbrNormal = nullptr, *pbrOrm = nullptr, *pbrEnvironment = nullptr;
-    float pbrRoughness = 0.5f, pbrMetallic = 0, pbrEnvScale = 1;
-    const char *pbrName = nullptr;
+    PbrDraw pbr;
 };
 
 // LoadBoneMatrix supplies Source matrix3x4_t rows, already in world space.

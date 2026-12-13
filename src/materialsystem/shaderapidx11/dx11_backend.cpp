@@ -12,6 +12,9 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_5.h>
+#ifdef L4D2_RENDERDOC_CAPTURE
+#include <renderdoc_app.h>
+#endif
 #include "dx11_order.h"
 #include "dx11_scene.h"
 #include "dx11_reprojection.h"
@@ -21,6 +24,7 @@
 #include "SsgiPS.inc"
 #include "SsrPS.inc"
 #include "WorldScenePS.inc"
+#include "WorldPbrScenePS.inc"
 #include "ModelScenePS.inc"
 #include "ModelPbrScenePS.inc"
 #include <algorithm>

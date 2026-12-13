@@ -62,6 +62,20 @@ struct RopeControls { float point[4][4]; };
 // separate from the GPU vertices until the material's orientation is known.
 struct SpriteControls { float tex[8][4]; };
 
+// The immediate mesh allocates a separate control stream for sprites and
+// ropes. Account for both writes when callers split dynamic batches.
+int DynamicVertexBytes( MeshLayout layout, IMaterial *material )
+{
+    if ( layout == MeshLayout::World ) return sizeof( DX11::WorldVertex );
+    if ( layout == MeshLayout::Model ) return sizeof( StudioInput );
+    int bytes = sizeof( DX11::Vertex );
+    if ( material && !V_stricmp( material->GetShaderName(), "SpriteCard" ) && material->IsSpriteCard() )
+        bytes += sizeof( SpriteControls );
+    else if ( material && !V_stricmp( material->GetShaderName(), "SplineRope" ) )
+        bytes += sizeof( RopeControls );
+    return bytes;
+}
+
 void ExpandSpriteCards( IMaterial *material, DX11::Vertex *vertices, const SpriteControls *controls, int count )
 {
     const auto &view = s_uiTransform.current[MATERIAL_VIEW];
@@ -232,6 +246,15 @@ public:
     }
 
     void SetPrimitiveType( MaterialPrimitiveType_t type ) override { m_type = type; }
+    int SourceVertexBytes() const
+    {
+        if ( m_vertexSource->m_lighting )
+            return m_vertexSource->m_lighting == VERTEX_NORMAL ? 12 : 4;
+        // A borrowed static stream can outlive its original material. Its
+        // control data has already been expanded by UnlockMesh.
+        return DynamicVertexBytes( m_vertexSource->m_layout,
+                                   m_vertexSource->IsDynamic() ? m_vertexSource->m_material : nullptr );
+    }
     int VertexCount() const override { return m_vertexSource->m_vertexCount; }
     int IndexCount() const override { return m_indexSource->m_indexCount; }
     MaterialIndexFormat_t IndexFormat() const override { return MATERIAL_INDEX_FORMAT_16BIT; }

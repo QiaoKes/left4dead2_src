@@ -15,7 +15,7 @@ float4 SsrPS(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
     int3 pixel = int3(position.xy, 0);
     float4 surface = sceneSurface.Load(pixel);
-    if (SceneClass(surface) != 3 || surface.z >= 0.65) return 0;
+    if ((SceneClass(surface) != 3 && SceneClass(surface) != 4) || surface.z >= 0.65) return 0;
     if (!any(sceneReflectionWeight.Load(pixel).rgb > 0)) return 0;
 
     float2 range = temporal.depth.y > temporal.depth.x ? temporal.depth.xy : float2(0, 1);
