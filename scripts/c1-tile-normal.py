@@ -28,6 +28,19 @@ def directions(rgb):
     return v / norm
 
 
+def reflection_mask(alpha):
+    # c1-tile.cjs checks all three tint channels against the stock VMT.
+    # PbrReflectionMask saturates tint * source.a, before probe sampling.
+    mask = alpha.astype(np.float64) * (.125 / 255)
+    return dict(alphaSha256=hashlib.sha256(alpha.tobytes()).hexdigest(),
+                distinctAlpha=int(np.unique(alpha).size),
+                zeroTexels=int(np.count_nonzero(alpha == 0)),
+                opaqueTexels=int(np.count_nonzero(alpha == 255)),
+                mean=round(float(mask.mean()), 9),
+                # The mean minimizes RMS error over all constant masks.
+                constantRms=round(float(mask.std()), 9))
+
+
 def convert_level(block, n):
     if n < 1 or n > 512 or n & (n-1) or len(block) != max(4, n)**2:
         raise ValueError('Invalid DXT5 level')
@@ -46,7 +59,8 @@ def convert_level(block, n):
     if not 0 <= rms <= 2:
         raise ValueError('Excessive BC5 angular error')
     return encoded, dict(width=n, rmsDegrees=round(rms, 6), maxDegrees=round(float(angle.max()), 6),
-                         alphaRange=[int(rgba[..., 3].min()), int(rgba[..., 3].max())])
+                         alphaRange=[int(rgba[..., 3].min()), int(rgba[..., 3].max())],
+                         reflectionMask=reflection_mask(rgba[..., 3]))
 
 
 def convert(data):

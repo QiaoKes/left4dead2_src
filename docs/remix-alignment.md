@@ -250,10 +250,12 @@ node scripts/remix-evidence.cjs "$dir/Game Root/enhanced/packs/local" "$dir/enha
 沿用上文的 Node、Python、xxhash、Pillow、NumPy 和 ispc_texcomp 环境。每次指定新名称。hdr01 与 hdr02 分别重建，audit.json 字节相同。独立挂载根为 build/perf/c1-tile-hdr01，清单 SHA-256 为 `d727afa66d6501f716a122514e5ff103fabf23de14d25e546bd9ed8495f4e0e3`，唯一一张 DDS 为 `280d9072101d88e9e1d3c06680c37babea2af7487e21798dbf9c1ca0a0caa2e7`。早期 pilot01 只含五项依赖，留作不匹配对照。
 
 ~~~powershell
-node scripts/c1-tile.cjs hdr01 $py
+node scripts/c1-tile.cjs mask01 $py
 & $py tests/resources/test_c1_tile_normal.py
 node --test tests/runtime/c1-tile.test.cjs tests/runtime/c1-materials.test.cjs tests/runtime/remix-evidence.test.cjs tests/runtime/import-pbr.test.cjs
 ~~~
+
+mask01 在 `audit.json` 的 `normal.levels[].reflectionMask` 中逐级记录 Pillow 解码后按行排列的 Alpha 字节 SHA-256、不同值数量、两端计数和乘 tint 后的统计。顶级 262144 个纹素有 254 种值，其中 2715 个为 0，39 个为 255。按 [PbrReflectionMask](../src/materialsystem/shaderapidx11/pbr_channels.hlsli) 计算的单通道均值为 0.038023848。用均值替代整层遮罩时 RMS 误差为 0.012432489，这是所有常量能达到的最小误差。直到 1² 该误差才降为零。此值反映纹素差异，不能据此推算屏幕亮度或 GPU 过滤误差。与 hdr01 逐字节比较，normal.dds 和 local 下三个文件一致，去掉新增统计后两份审计内容一致。
 
 带 -tracevpk 和 -dx11stats 实机采集后，把实际挂载的 local 与对应 console.log 传给 `node scripts/c1-tile.cjs --match $local $log`。检查器重读 BSP、清单和 DDS，按序比较六条 PBR_SOURCE、PBR_DIGEST 和 PBR_PACK，并要求两个重点 Patch 都有 DX11_PBR 绘制记录。整段日志中的绘制次数不能换算为画面覆盖率。
 
