@@ -194,6 +194,8 @@ static bool Bind( IMaterial *material, const Pack &pack, const Inputs &input, De
     auto *roughness = Var( material, "$pbrroughness" );
     auto *metallic = Var( material, "$pbrmetallic" );
     auto *probe = Var( material, "$pbrprobe" );
+    auto *original = input.originalAlbedo ? Var( material, "$dx11originalalbedo" ) : nullptr;
+    if ( input.originalAlbedo && !original ) return false;
     if ( !version || !roughness || !metallic || ( input.probe && !probe ) ) return false;
     for ( auto &slot : slots )
     {
@@ -229,6 +231,7 @@ static bool Bind( IMaterial *material, const Pack &pack, const Inputs &input, De
         }
         else slot.var->SetTextureValue( slot.texture );
     }
+    if ( original ) original->SetIntValue( 1 );
     if ( input.probe ) probe->SetStringValue( input.probe );
     roughness->SetFloatValue( input.roughness );
     metallic->SetFloatValue( input.metallic );

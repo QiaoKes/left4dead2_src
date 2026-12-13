@@ -379,6 +379,7 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 		VertexLitGeneric_DX9_Vars_t vars;
 		SetupVars( vars );
 		InitParamsVertexLitGeneric_DX9( this, params, pMaterialName, true, vars );
+		params[DX11ORIGINALALBEDO]->SetIntValue( 0 );
 		if ( !params[PBRROUGHNESS]->IsDefined() ) params[PBRROUGHNESS]->SetFloatValue( 0.5f );
 
 		// Cloak Pass

@@ -198,6 +198,7 @@ END_SHADER_PARAMS
 	{
 		SetupVars( s_info );
 		InitParamsLightmappedGeneric_DX9( this, params, pMaterialName, s_info );
+		params[DX11ORIGINALALBEDO]->SetIntValue( 0 );
 		if ( !params[PBRROUGHNESS]->IsDefined() ) params[PBRROUGHNESS]->SetFloatValue( 0.5f );
 	}
 

@@ -3,6 +3,27 @@
 
 namespace
 {
+TEST( PbrPack, OriginalAlbedoRequiresExclusiveExplicitSelectionAndEnhancement )
+{
+    KeyValues::AutoDelete entry( "carpet" );
+    PbrPack::Inputs result;
+    entry->SetInt( "original_albedo", 1 );
+    entry->SetString( "source_digest", "crc32:c8041e2b" );
+    EXPECT_FALSE( PbrPack::ReadInputs( *entry, true, result ) );
+    entry->SetFloat( "roughness", .37f );
+    ASSERT_TRUE( PbrPack::ReadInputs( *entry, false, result ) );
+    EXPECT_TRUE( result.originalAlbedo );
+    EXPECT_EQ( result.albedo, nullptr );
+    entry->SetInt( "original_albedo", 0 );
+    EXPECT_FALSE( PbrPack::ReadInputs( *entry, false, result ) );
+    entry->SetString( "original_albedo", "1" );
+    EXPECT_FALSE( PbrPack::ReadInputs( *entry, false, result ) );
+    entry->SetInt( "original_albedo", 1 );
+    entry->SetString( "albedo", "a.dds" );
+    EXPECT_FALSE( PbrPack::ReadInputs( *entry, true, result ) );
+    EXPECT_TRUE( result.originalAlbedo );
+}
+
 TEST( PbrPack, RejectsMalformedSourceDigestWithoutChangingOutput )
 {
     KeyValues::AutoDelete entry( "floor" );

@@ -83,6 +83,7 @@ bool VisitTextureSources( KeyValues &vmt, int count, TextureAt textureAt, Visit 
 
 struct Inputs
 {
+    bool originalAlbedo = false;
     const char *albedo = nullptr, *normal = nullptr, *roughnessMap = nullptr, *orm = nullptr;
     const char *detail = nullptr, *probe = nullptr;
     float roughness = .5f, metallic = 0.f, scale = 1.f, factor = 1.f;
@@ -93,12 +94,13 @@ inline bool ReadInputs( KeyValues &entry, bool world, Inputs &out )
     Inputs result;
     unsigned seen = 0;
     const char *fields[] = { "source_digest", "albedo", "normal", "roughness", "orm",
-                            "metallic", "detail", "detail_scale", "detail_factor", "probe" };
+                            "metallic", "detail", "detail_scale", "detail_factor", "probe", "original_albedo" };
+    constexpr unsigned fieldCount = sizeof( fields ) / sizeof( fields[0] );
     for ( auto *key = entry.GetFirstSubKey(); key; key = key->GetNextKey() )
     {
         unsigned i = 0;
-        while ( i < 10 && V_stricmp( fields[i], key->GetName() ) ) ++i;
-        if ( i == 10 || ( seen & ( 1u << i ) ) || key->GetDataType() == KeyValues::TYPE_NONE ) return false;
+        while ( i < fieldCount && V_stricmp( fields[i], key->GetName() ) ) ++i;
+        if ( i == fieldCount || ( seen & ( 1u << i ) ) || key->GetDataType() == KeyValues::TYPE_NONE ) return false;
         seen |= 1u << i;
     }
     // A manifest entry is selected by the digest before channel binding. Keep
@@ -126,7 +128,15 @@ inline bool ReadInputs( KeyValues &entry, bool world, Inputs &out )
         value = entry.GetString( key );
         return Relative( value ) && !V_stricmp( V_GetFileExtension( value ) ? V_GetFileExtension( value ) : "", "dds" );
     };
-    if ( !image( "albedo", result.albedo ) || !result.albedo || !image( "normal", result.normal ) ||
+    if ( auto *original = entry.FindKey( "original_albedo" ) )
+    {
+        if ( original->GetDataType() != KeyValues::TYPE_INT || original->GetInt() != 1 ||
+             entry.FindKey( "albedo" ) || !entry.FindKey( "source_digest" ) ||
+             !( entry.FindKey( "normal" ) || entry.FindKey( "roughness" ) || entry.FindKey( "metallic" ) ||
+                entry.FindKey( "orm" ) || entry.FindKey( "detail" ) ) ) return false;
+        result.originalAlbedo = true;
+    }
+    if ( !image( "albedo", result.albedo ) || !( result.albedo || result.originalAlbedo ) || !image( "normal", result.normal ) ||
          !image( "orm", result.orm ) || !image( "detail", result.detail ) ) return false;
     if ( result.orm && entry.FindKey( "roughness" ) ) return false;
     if ( entry.GetDataType( "roughness" ) == KeyValues::TYPE_STRING )

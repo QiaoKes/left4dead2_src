@@ -178,9 +178,16 @@ function build(root, config, out) {
                     delete fields.fallback;
                 }
             } else fields = row.fields;
-            check(fields && fields.albedo && !(fields.orm && fields.roughness !== undefined), 'Missing albedo or conflicting roughness');
+            check(fields && !(fields.orm && fields.roughness !== undefined), 'Missing fields or conflicting roughness');
+            if (Object.hasOwn(fields, 'original_albedo')) {
+                check(fields.original_albedo === 1 && !Object.hasOwn(fields, 'albedo') &&
+                    ['normal','roughness','metallic','orm','detail'].some(k => Object.hasOwn(fields, k)),
+                    'Invalid original albedo selection or missing enhancement');
+                values.original_albedo = 1;
+            } else check(fields.albedo, 'Missing albedo');
             const maps = {}, copies = [];
             for (const [channel, value] of Object.entries(fields)) {
+                if (channel === 'original_albedo') continue;
                 if (channel === 'probe') {
                     check(typeof value === 'string' && /^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/.test(value) &&
                         value !== 'env_cubemap' && value.length < 240, 'Invalid probe');
@@ -195,6 +202,8 @@ function build(root, config, out) {
                 } else {
                     check(['albedo', 'normal', 'roughness', 'orm', 'detail'].includes(channel) &&
                         typeof value === 'string' && /\.dds$/i.test(value), 'Unsupported channel: ' + channel);
+                    check(channel !== 'normal' || !/\.n\.rtex\.dds$/i.test(value),
+                        'Remix normals require offline conversion to BC5 XY');
                     const data = readAsset(id ? layerRoot : root, value);
                     const info = layout(data, channel);
                     maps[channel] = { file: value, ...info };

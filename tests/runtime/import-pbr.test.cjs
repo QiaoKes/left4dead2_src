@@ -62,6 +62,23 @@ test('manual mapping, scalar zero and unmapped USD audit', t => {
     assert.equal(result.imported[0].values.roughness, 0);
     assert.equal(result.skipped[0].reason, 'unmapped');
 });
+test('original albedo is explicit and exclusive, with a real enhancement and no copied base', t => {
+    for (const extra of [{roughness:0},{normal:'n.dds',roughness:'r.dds'}]) {
+        const {imported,out} = fixture(t,{fields:{original_albedo:1,...extra}});
+        assert.equal(imported[0].values.original_albedo,1);
+        assert.equal(imported[0].values.source_digest,'crc32:8203c760');
+        const kv = fs.readFileSync(path.join(out,'materials.kv'),'utf8');
+        assert.match(kv,/"original_albedo" "1"/);
+        assert.doesNotMatch(kv,/"albedo"/);
+        assert.equal(fs.readdirSync(out).filter(f=>f.endsWith('.dds')).length,extra.normal ? 2 : 0);
+    }
+    for (const fields of [{roughness:0},{original_albedo:1},{original_albedo:1,probe:'maps/test'},
+        {original_albedo:1,albedo:'a.dds',roughness:0},{original_albedo:1,albedo:'',roughness:0},
+        ...[0,2,true,'1'].map(original_albedo=>({original_albedo,normal:'n.dds'}))])
+        assert.equal(fixture(t,{fields}).imported.length,0);
+    const noBase = shader.replace('asset inputs:diffuse_texture = @./a.dds@','');
+    assert.equal(fixture(t,{id:'mat_AB'},noBase).imported.length,0);
+});
 test('unsupported USD semantics or color metadata reject the entire candidate', t => {
     for (const line of ['asset inputs:height_texture = @./h.dds@', 'float inputs:metallic_constant = 1',
         'float inputs:metallic_constant.connect = </other>','float inputs:reflection_roughness_constant = -1']) {

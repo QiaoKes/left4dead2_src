@@ -41,6 +41,10 @@
 		if ( orm && roughnessMap ) return reject( "orm_and_roughness_map" );
 		if ( !orm && ( ( !roughnessMap && !scalar( PBRROUGHNESS ) ) || !scalar( PBRMETALLIC ) ) )
 			return reject( "scalar" );
+		// Pack selection precedes legacy texture loading. Share the actual resolved
+		// texture here, including on reload, and validate it like any other input.
+		if ( params[DX11ORIGINALALBEDO]->GetIntValue() )
+			params[PBRBASECOLOR]->SetTextureValue( params[BASETEXTURE]->GetTextureValue() );
 		int mask = 0;
 		for ( int i = PBRBASECOLOR; i <= PBRROUGHNESSMAP; ++i )
 		{
