@@ -175,6 +175,7 @@ if ($Scene -eq 'smaa_motion') {
     $source=$source.Replace('// SWEEP',($sweep -join "`n"))
 }
 if ($DdsExpected -eq 'props') {
+    $flags+=' -nomouse'
     $source=($source -split 'echo REMIX_BATCH_STREETS')[0]+"echo REMIX_BATCH_END`ndisconnect`nTest_Wait 1`nquit`n"
 }
 if ($Scene -eq 'courtyard_light') {
@@ -563,9 +564,15 @@ try {
         }
         if ($DdsExpected -eq 'props') {
             $report=node "$PSScriptRoot/remix-evidence.cjs" "$PbrPackRoot/local" $log | ConvertFrom-Json
-            if ($LASTEXITCODE -or $report.materials -ne 4 -or $report.drawn -ne 4 -or $report.uploads -notin 8,12) {
+            if ($LASTEXITCODE -or $report.materials -ne 4 -or $report.drawn -ne 4 -or
+                $events -match '(?m)AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: ') {
                 throw 'Incomplete hotel prop diagnostic'
             }
+            if ((Split-Path -Leaf $PbrPackRoot) -match '^remix-(shelf-no-normal|shelf-no-orm)-m2-xy$') {
+                $mode=$Matches[1]
+                node "$PSScriptRoot/remix-props.cjs" --replay $mode $log > "$out/props.json"
+                if ($LASTEXITCODE -or $report.uploads -ne 7) { throw 'Invalid isolated shelf channels' }
+            } elseif ($report.uploads -notin 8,12) { throw 'Unexpected hotel prop uploads' }
         } elseif ($DdsExpected) {
             $draw=@($worldDraw.Line) -match "draw=$sample "
             if ($DdsExpected -eq 'fallback') {
