@@ -1,6 +1,6 @@
 # DX11 SMAA 1x 接入方案
 
-**交接状态（2026-12-14）**　主线基准 `fda5c01` 没有 SMAA 源码。本文记录技术选择、试验依据和下一轮开发任务。下文的新参数、菜单和 v2 配置是设计目标，当前主线不支持。实际排期以[进度页](progress.md#下一步)为准。
+已接入原生 DX11。当前验证范围见[进度页](progress.md#当前状态)。上游源码和查找表随仓库提供，构建不依赖旧试验目录。
 
 ## 选择与范围
 
@@ -10,7 +10,7 @@ C1 要先改善模型轮廓、栏杆与斜线的阶梯感，保留原生分辨�
 
 ## 开发顺序与分工
 
-三路可并行。先约定设置值与诊断格式，渲染和菜单分别以关闭路径、旧配置为基线。主线在同一构建上汇总证据。
+渲染和菜单分别以关闭路径、旧配置为基线。验证时按模块摘要区分构建。
 
 | 工作 | 入口与做法 | 通过条件 |
 | --- | --- | --- |
@@ -23,6 +23,8 @@ C1 要先改善模型轮廓、栏杆与斜线的阶梯感，保留原生分辨�
 
 固定参考 [iryoku/smaa 71c806a](https://github.com/iryoku/smaa/tree/71c806a838bdd7d517df19192a20f0c61b3ca29d)。取 SMAA.hlsl、Textures/AreaTex.h、Textures/SearchTex.h，保留[上游许可与署名](https://github.com/iryoku/smaa/blob/71c806a838bdd7d517df19192a20f0c61b3ca29d/LICENSE.txt)。目标为 Windows x64、D3D11、Shader Model 5。用 Windows SDK 的 FXC 在构建时生成 DXBC，把着色器和查找表嵌入 shaderapidx11.dll。跟踪包含文件变化，运行时不下载或编译，不增加安装入口。
 
+[本地上游副本](../src/materialsystem/shaderapidx11/thirdparty/smaa/SMAA.hlsl)保留算法与原许可，仅将两个 Effect 采样器声明改成 s0 线性、s1 点采样寄存器，并整理行末空白。两张表沿用上游字节。[适配层](../src/materialsystem/shaderapidx11/post_smaa.hlsl)在像素阶段计算仿射偏移，复用 PostVS。三个入口都要保留首个 SV_Position 参数，确保 TEXCOORD0 与顶点输出同在寄存器 1。High 和 Ultra 各编译边缘和权重入口，共用不依赖预设的邻域混合。
+
 在主视图 Engine_Post → FinishScene → ResolvePost 内，复用现有全屏三角形。保持 FP16 场景、曝光、Bloom、调色和色调映射顺序。合成后、HUD 前执行。跳过非主视图、纯复制、关闭后处理和场景调试输出。3.5 的 SSGI 等光照历史与此路径独立，勿将抗锯齿后的整帧反馈到光照历史。
 
 1. **边缘检测**。合成到 RGBA8 typeless 纹理的 sRGB 渲染视图。用普通 UNORM 视图读编码颜色做亮度检测。清空 RG8 边缘目标后再绘制，防止丢弃像素留下上一帧的边。
@@ -33,20 +35,21 @@ C1 要先改善模型轮廓、栏杆与斜线的阶梯感，保留原生分辨�
 
 ## 设置契约
 
-[预设表](visual-upgrade.md#玩家画质设置)定义建议映射。拟用 `-dx11smaa 0/1/2` 分别表示关闭、High、Ultra。档 0/1 默认关、2 默认 High、3 默认 Ultra。允许单独覆盖，不要求 PBR、IBL、GTAO、SSGI 或 SSR 开启。预览入口 E/B/R 固定档 3，S 使用保存设置。空包只撤资源，不能用来证明抗锯齿关闭。
+[预设表](visual-upgrade.md#玩家画质设置)定义建议映射。使用 `-dx11smaa 0/1/2` 分别表示关闭、High、Ultra。档 0/1 默认关、2 默认 High、3 默认 Ultra。允许单独覆盖，不要求 PBR、IBL、GTAO、SSGI 或 SSR 开启。预览入口 E/B/R 固定档 3，S 使用保存设置。空包只撤资源，不能用来证明抗锯齿关闭。
 
-DX11 下拟用原抗锯齿行进入画质设置，清楚显示当前模式和重启提示。保留原 mat_antialias、mat_aaquality 值供 DX9 使用。拟将 v1 六位记录升级为 v2 七位，末位为 SMAA。旧记录按预设补齐，仅显式保存时升级。例：`v1 211110` 继承 High，写为 `v2 2111101`，均以 LF 结束。校验越界、截断、额外内容、写入失败、依赖联动和重启恢复。
+DX11 下使用原抗锯齿行进入画质设置，清楚显示当前模式和重启提示。保留原 mat_antialias、mat_aaquality 值供 DX9 使用。将 v1 六位记录升级为 v2 七位，末位为 SMAA。旧记录按预设补齐，仅显式保存时升级。例：`v1 211110` 继承 High，写为 `v2 2111101`，均以 LF 结束。校验越界、截断、额外内容、写入失败、依赖联动和重启恢复。
 
-## 本机试验与复验边界
+## 实机复验
 
-本轮试验源码和驱动已撤回，未提交。以下仅为本机遗留的临时证据，不随 Git 分发。下一位开发者须从主线重新接入并重建，不能把现存 build 目录的 DLL 当成主线构建。旧的 install-c1preview11 仍是原先的 55 项预览。
+在隔离 Release 目录已准备好原版资源后运行。三档按关、High、Ultra 顺序将每轮输出的十位编号传给[图像检查](../scripts/measure-smaa.py)，需要 NumPy 和 Pillow。每档保存带 HUD、重复帧及无 HUD 三张图。只比较同分辨率、模块摘要、参数和机位脚本一致的样本。
 
-| 本地位置（相对 build/perf） | 可复用内容 |
-| --- | --- |
-| smaa-upstream | 上述固定版本的上游仓库，使用前核对提交与许可 |
-| smaa_edges-vis_ce3aacf345 | 关，日志 mode=0、passes=0 |
-| smaa_edges-vis_deab2b15b8 | High，日志 mode=1、passes=3 |
-| smaa_edges-vis_528a0c1709 | Ultra，日志 mode=2、passes=3 |
-| install-c1smaa13 | 临时程序包 SHA-256 为 EA15829555B0674936735FABB6114CF0514AE3C076CDFBAD9E413C69E5AA05D9。menu_055030d152/edit 在操作中人工停止，退出 -1，保存与重启未验 |
+~~~powershell
+xmake build -j 3 launcher_install
+foreach ($mode in 0,1,2) { ./scripts/check-visual.ps1 -Scene smaa_edges -Quality 3 -Smaa $mode }
+python scripts/measure-smaa.py 174a9b9ddd 8bc25af40d 0caec9c484
+foreach ($mode in 0,1,2) { ./scripts/check-visual.ps1 -Scene smaa_edges -Quality 3 -Smaa $mode -Width 2560 -Height 1440 }
+python scripts/measure-smaa.py 8646cd71b6 e32dff0f71 cdda4358a5
+foreach ($mode in 0,2) { ./scripts/check-visual.ps1 -Scene smaa_motion -Smaa $mode }
+~~~
 
-三轮均在街道 1280×720、档 3、眼位 (815, 3210, 639)、角度 (8, 2, 0) 采集，退出 0，每轮有带 HUD、重复帧和无 HUD 三图。先看归档中的 scenario.txt、args.txt、hashes.csv 和 console.log。拟沿用日志样式 `DX11_SMAA mode=2 size=1280x720 passes=3`。执行遍数只说明走到了该路径，未证明画面改善。复验须补 2560×1440、角色运动、转身、透明植被和高反差细线，排除整体变糊或 HUD 受影响。脚本取景不计入 I2 正常战役。
+街道眼位 (815, 3210, 639)，角度 (8, 2, 0)，曝光固定为 1。检查天空与路面亮度差可排除只有 HUD 的空白帧。准星覆盖取带 HUD 与无 HUD 的中心亮度差，电线区水平二阶差分均值反映相邻像素突变。该指标也会随模糊降低，必须结合原图看细线是否保留。运动场景另查树篱转身与窗口尺寸往返。脚本取景不计入 I2。旧试验 c1smaa13 及 c1preview11 不作为新实现的验证依据。

@@ -84,7 +84,7 @@
 ### 启动与兼容策略
 
 - **当前构建**同时装配两个后端。Windows x64 启动器和 MaterialSystem 默认使用 DX11。默认进入[原版主菜单](build.md#dx11-主菜单)，`-dx11preview` 可单独复测材质。独立的 [DX9 基线提交](https://github.com/QiaoKes/left4dead2_src/commit/0a1f91fc2f6550f1fbbc759adf7364dcaaffc7af) 保留原来的启动行为。
-- **开发对照与玩家设置**　[启动器](../src/launcher/launcher.cpp)优先使用本次显式参数，再读[已保存的画质](../src/public/materialsystem/dx11_profile.h)。两者均无有效设置时才用内置档 0。显式 `-dx11quality` 替换整份保存值，单项参数覆盖相应选项，命令行不写回。档 0 关闭增强，档 1 开 PBR、IBL，档 2 加 GTAO、SSGI，档 3 提高 SSGI 采样并加 SSR。[SMAA 1x](smaa.md)计划按[画质设置表](visual-upgrade.md#玩家画质设置)独立控制。C1 用显式档 3 作增强与空包对照，另验保存值。3.7 才在配套资源和旧 Mod 通过检查后调整新安装的内置默认值，保留已有选择。
+- **开发对照与玩家设置**　[启动器](../src/launcher/launcher.cpp)优先使用本次显式参数，再读[已保存的画质](../src/public/materialsystem/dx11_profile.h)。两者均无有效设置时才用内置档 0。显式 `-dx11quality` 替换整份保存值，单项参数覆盖相应选项，命令行不写回。档 0 关闭增强，档 1 开 PBR、IBL，档 2 加 GTAO、SSGI，档 3 提高 SSGI 采样并加 SSR。[SMAA 1x](smaa.md)按[画质设置表](visual-upgrade.md#玩家画质设置)独立控制。C1 用显式档 3 作增强与空包对照，另验保存值。3.7 才在配套资源和旧 Mod 通过检查后调整新安装的内置默认值，保留已有选择。
 - **逐材质兼容**　同一帧允许墙面使用 PBR、旧 Mod 使用原有着色器、烟火使用粒子着色器。找不到有效增强数据只影响当前材质。开启最高档无法生成缺少的贴图。增强失败必须可定位，不能静默算作已升级。
 - **迁移期对照**使用 `-shaderapi shaderapidx9.dll` 显式启动已装配的 DX9 后端，便于定位黑屏、缺材质、Mod 差异及性能回退。保留已有的显式后端选择和无渲染模式，不新增自动重试、运行中热切换或 DX9 画质功能。
 - **故障处理**缺少 DX11 模块、设备创建失败或功能级别不足时，报告请求的后端、失败阶段及可用的错误信息，停止启动。已装配 DX9 时可提示手动重启。禁止将 DX9 或软件设备的结果计为 DX11 硬件验收通过。

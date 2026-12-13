@@ -1,5 +1,9 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run)
+param(
+    [Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run,
+    [ValidateSet(720,1440)][int]$Height=720
+)
+$Width=[int]($Height*16/9)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/runtime-files.ps1"
 if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'Client already running' }
@@ -19,7 +23,7 @@ $log="$mod/console.log"
 $profile="$mod/cfg/dx11_quality.txt"
 $scenario="$mod/testscripts/$id.txt"
 if (Test-Path $scenario) { throw 'Scenario name collision' }
-$command="-game left4dead2 -localbaseline -insecure -dx11menutest -windowed -noborder -w 1280 -h 720 -novid -nojoy -nomouse -nobreakpad -testscript $id.txt -perfbackground -condebug +sv_lan 1"
+$command="-game left4dead2 -localbaseline -insecure -dx11menutest -windowed -noborder -w $Width -h $Height -novid -nojoy -nomouse -nobreakpad -testscript $id.txt -perfbackground -condebug +sv_lan 1"
 $command | Set-Content "$dir/args.txt"
 Get-FileHash "$out/runtime.zip",$driver,"$root/bin64/gameui.dll" | Export-Csv "$dir/hashes.csv"
 Write-Output $dir
@@ -59,7 +63,7 @@ try {
         foreach ($name in $plan.shots) {
             $bitmap=[Drawing.Bitmap]::new("$pass/$name.jpg")
             try {
-                if ($bitmap.Width -ne 1280 -or $bitmap.Height -ne 720) { throw "Unexpected size for $name" }
+                if ($bitmap.Width -ne $Width -or $bitmap.Height -ne $Height) { throw "Unexpected size for $name" }
             } finally { $bitmap.Dispose() }
         }
         Write-Output "$phase passed ($($plan.shots.Count) screenshots)"

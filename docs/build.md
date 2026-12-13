@@ -98,9 +98,9 @@ $off = (Get-Item "$out/stock-c1_*").Name.Split('_')[-1]
 node scripts/c1-stability.cjs "$out/enhanced-c1_$on" "$out/stock-c1_$off"
 ~~~
 
-每轮单独归档。再次测试后按日志指定本次的两个十位编号。输出的 Compare 页面只引用同一份 ZIP、相同脚本的本地截图，排除四张可变化的出生视角。两个进程均使用 DX11 档 3。stock 显式选择空包根，原版材质仍使用当前 DX11 渲染。看挂袍时注意烟雾与教学提示，商场暗墙只作手电近景，另看扶梯大厅。程序 ZIP 不含本地成品或原版游戏数据。
+每轮单独归档。再次测试后按日志指定本次的两个十位编号。输出的 Compare 页面只引用同一份 ZIP、相同脚本的本地截图，排除四张可变化的出生视角。两个进程均使用 DX11 档 3，要求日志确认 Ultra 三遍。单独切换抗锯齿见 [SMAA 实机复验](smaa.md#实机复验)。stock 显式选择空包根，原版材质仍使用当前 DX11 渲染。看挂袍时注意烟雾与教学提示，商场暗墙只作手电近景，另看扶梯大厅。程序 ZIP 不含本地成品或原版游戏数据。
 
-退出测试进程后打开样板外层的 [Play-C1.cmd](../tests/runtime/Play-C1.cmd)。数字 1～4 选章节，E 选增强，B 选空包，两者固定档 3。S 载入增强包并使用已保存的画质，尚未设置时为档 0。进入「视频 → 高级 → DX11」，点预设循环选档或单独调整各项，保存后退出再选 S。R 从酒店开始一局增强合作战役，日志位置为 `Game Root/left4dead2/c1-session-*.log`。日志可能包含玩家名和本地信息，留在隔离目录。完成后对单份记录执行 `node scripts/c1-campaign-evidence.cjs "<日志路径>"`。
+退出测试进程后打开样板外层的 [Play-C1.cmd](../tests/runtime/Play-C1.cmd)。数字 1～4 选章节，E 选增强，B 选空包，两者固定档 3。S 载入增强包并使用已保存的画质，尚未设置时为档 0。进入「视频 → 高级 → 抗锯齿模式」，点预设循环选档或单独调整各项，保存后退出再选 S。R 从酒店开始一局增强合作战役，日志位置为 `Game Root/left4dead2/c1-session-*.log`。日志可能包含玩家名和本地信息，留在隔离目录。完成后对单份记录执行 `node scripts/c1-campaign-evidence.cjs "<日志路径>"`。
 
 #### 画质设置回归
 
@@ -110,6 +110,7 @@ node scripts/c1-stability.cjs "$out/enhanced-c1_$on" "$out/stock-c1_$off"
 ./scripts/package-runtime.ps1 -Run quality1 -PrepareGame
 ./scripts/check-dx11-profile.ps1 -Run quality1
 ./scripts/check-dx11-menu.ps1 -Run quality1
+./scripts/check-dx11-menu.ps1 -Run quality1 -Height 1440
 ~~~
 
 测试从主菜单进入原生高级视频选项，分别核对重置、取消、重新打开、自定义联动、保存与重启。通过控件点击触发，仍需手动检查不同字号、分辨率和手柄焦点。
