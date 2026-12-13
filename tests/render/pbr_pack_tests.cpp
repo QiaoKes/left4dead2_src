@@ -39,6 +39,40 @@ TEST( WorldProbes, CachesMissesAndInvalidatesBorrowedTexturesOnMapChange )
     EXPECT_EQ( b.queries, 2 );
 }
 
+TEST( WorldProbes, CollidingFacesDoNotRepeatQueriesOrExhaustTheMapTrace )
+{
+    // All five points have the same low ten FNV-1a bits on Windows x64.
+    const float points[][3] = { {33,2,3}, {454,2,3}, {969,2,3}, {1175,2,3}, {2206,2,3} };
+    auto lookup = []( const void *owner, const float *point ) -> ITexture * {
+        return point[0] == 33 ? reinterpret_cast<ITexture *>( const_cast<void *>( owner ) ) : nullptr;
+    };
+    DX11::WorldProbes probes;
+    probes.SetWorld( points, lookup );
+    bool miss = false;
+    for ( int pass = 0; pass < 2; ++pass )
+        for ( int i = 0; i < 4; ++i )
+        {
+            EXPECT_EQ( probes.Find( points[i], miss ), lookup( points, points[i] ) );
+            EXPECT_EQ( miss, pass == 0 );
+            EXPECT_EQ( probes.FirstReport( points[i] ), pass == 0 );
+        }
+    probes.Find( points[4], miss );
+    EXPECT_TRUE( miss );
+    EXPECT_EQ( probes.Find( points[0], miss ), lookup( points, points[0] ) );
+    EXPECT_TRUE( miss );
+    EXPECT_FALSE( probes.FirstReport( points[0] ) );
+    for ( int i = 0; i < 93; ++i )
+    {
+        const float point[3] = { float( i ), 0, 0 };
+        EXPECT_EQ( probes.FirstReport( point ), i < 92 );
+    }
+    // CModelLoader reuses one worldbrushdata_t across maps.
+    probes.SetWorld( points, lookup );
+    EXPECT_TRUE( probes.FirstReport( points[0] ) );
+    probes.Find( points[0], miss );
+    EXPECT_TRUE( miss );
+}
+
 TEST( WorldProbes, SplitsFacesOnAnchorOrEdgeChange )
 {
     const unsigned short indices[] = { 6,7,8, 6,8,9, 6,9,10, 6,12,13, 15,13,14 };

@@ -152,12 +152,10 @@ ITexture *SceneFaceProbe( IMaterial *material, const DX11::WorldVertex *vertices
     bool miss;
     auto *sample = s_worldProbes.Find( center.Base(), miss );
     static const char *trace = CommandLine()->ParmValue( "-dx11tracetexture", "" );
-    static unsigned reports = 0;
-    if ( miss && reports < 96 && *trace && V_stristr( material->GetName(), trace ) )
+    if ( *trace && V_stristr( material->GetName(), trace ) && s_worldProbes.FirstReport( center.Base() ) )
     {
-        ++reports;
-        Msg( "DX11_PROBE material=%s position=%.1f,%.1f,%.1f source=%s\n",
-             material->GetName(), center.x, center.y, center.z, sample ? sample->GetName() : "none" );
+        Msg( "DX11_PROBE material=%s position=%.1f,%.1f,%.1f source=%s cached=%d\n",
+             material->GetName(), center.x, center.y, center.z, sample ? sample->GetName() : "none", !miss );
     }
     return sample;
 }
@@ -296,7 +294,9 @@ void UISubmitWorld( IMaterial *material, bool staticWorld, const DX11::WorldVert
     {
         // Explicit overrides win. Never borrow the mutable local cube of a previous prop.
         auto *probe = UIParameter( material, "$pbrprobe" );
-        if ( !probe ) probe = UIParameter( material, "$envmap" );
+        // GetTextureValue resolves env_cubemap to the mutable render-context
+        // texture. Only an actual named cube may override the BSP face lookup.
+        if ( !probe && !material->UsesEnvCubemap() ) probe = UIParameter( material, "$envmap" );
         if ( !probe && staticWorld && DX11::IsMainTarget() && s_worldProbes.Active() &&
              s_uiTransform.current[MATERIAL_MODEL].IsIdentity() && indexCount && indexCount % 3 == 0 )
         {

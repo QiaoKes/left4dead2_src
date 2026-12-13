@@ -23,6 +23,7 @@
 #include "avi/iavi.h"
 #include "avi/ibik.h"
 #include "materialsystem/itexture.h"
+#include "materialsystem/materialsystemutil.h"
 #include "shaderapi/iworldprobe.h"
 #include "overlay.h"
 #include "utldict.h"
@@ -369,6 +370,7 @@ private:
 	CUtlVector<model_t>	m_InlineModels;
 
 	model_t				*m_pWorldModel;
+	CTextureReference	m_DefaultCubemap;
 
 public: // HACKHACK
 	worldbrushdata_t	m_worldBrushData;
@@ -2472,7 +2474,7 @@ void Mod_LoadLeafWaterData( void )
 static ITexture *LookupWorldProbe( const void *owner, const float *point )
 {
 	const auto *map = static_cast<const worldbrushdata_t *>( owner );
-	if ( map != host_state.worldbrush || !CM_NumClusters() )
+	if ( map != host_state.worldbrush || CM_NumClusters() <= 0 || CM_NumClusters() > MAX_MAP_LEAFS )
 		return nullptr;
 
 	const Vector center( point[0], point[1], point[2] );
@@ -2507,7 +2509,7 @@ static ITexture *LookupWorldProbe( const void *owner, const float *point )
 	return best;
 }
 
-void Mod_LoadCubemapSamples( void )
+void Mod_LoadCubemapSamples( CTextureReference &fallback )
 {
 	char textureName[512];
 	char loadName[ MAX_PATH ];
@@ -2590,7 +2592,8 @@ void Mod_LoadCubemapSamples( void )
 		{
 			pTexture = materials->FindTexture( "engine/defaultcubemap", TEXTURE_GROUP_CUBE_MAP, true );
 		}
-		pTexture->IncrementReferenceCount();
+		// A map without samples has no entry for the unload loop to release.
+		fallback.Init( pTexture );
 		pRenderContext->BindLocalCubemap( pTexture );
 	}
 }
@@ -4684,7 +4687,7 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 	}
 
 	COM_TimestampedLog( "  Mod_LoadCubemapSamples" );
-	Mod_LoadCubemapSamples();
+	Mod_LoadCubemapSamples( m_DefaultCubemap );
 
 	COM_TimestampedLog( "  Mod_LoadGameLumpDict" );
 	Mod_LoadGameLumpDict();
@@ -4722,6 +4725,10 @@ void CModelLoader::Map_UnloadCubemapSamples( model_t *mod )
 {
 	if ( auto *probes = static_cast<IWorldProbe *>( materials->QueryInterface( WORLD_PROBE_VERSION ) ) )
 		probes->ClearWorld( mod->brush.pShared );
+	// The render context borrows the local cube, including the zero-sample fallback.
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->BindLocalCubemap( nullptr );
+	m_DefaultCubemap.Shutdown();
 	int i;
 	for ( i=0 ; i < mod->brush.pShared->m_nCubemapSamples ; i++ )
 	{
