@@ -40,8 +40,12 @@ struct alignas( 16 ) DrawConstants
     unsigned noFresnel, secondaryKind;
     float waterLightScale, padding[3];
     float flow[4], flowScroll[4];
+    float addBaseTexture2, addSelf, particleFog;
+    unsigned blendFrames;
+    unsigned particleFlags, paddingParticle[3];
 };
-static_assert( sizeof( DrawConstants ) == 272 && offsetof( DrawConstants, baseUV ) == 96 );
+static_assert( sizeof( DrawConstants ) == 304 && offsetof( DrawConstants, baseUV ) == 96 &&
+               offsetof( DrawConstants, addBaseTexture2 ) == 272 );
 
 struct UnlitPipeline
 {
@@ -77,6 +81,8 @@ bool CreateUnlit( ID3D11Device *device )
     const D3D11_INPUT_ELEMENT_DESC elements[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof( Vertex, position ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "TEXCOORD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof( Vertex, uv ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof( Vertex, particle ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof( Vertex, sequence ), D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof( Vertex, color ), D3D11_INPUT_PER_VERTEX_DATA, 0 }
     };
     if ( Failed( "CreateInputLayout", device->CreateInputLayout(
@@ -111,6 +117,11 @@ bool BindUnlit( ID3D11Device *device, ID3D11DeviceContext *context, const UnlitD
     data.baseUV = draw.baseUV;
     data.secondaryUV = draw.secondaryUV;
     data.effect = draw.effect;
+    data.addBaseTexture2 = draw.addBaseTexture2;
+    data.addSelf = draw.addSelf;
+    data.particleFog = draw.particleFog;
+    data.blendFrames = draw.blendFrames;
+    data.particleFlags = draw.particleFlags;
     data.refractAmount = draw.refractAmount;
     data.featherDistance = draw.featherDistance;
     data.linearNormal = draw.linearNormal;

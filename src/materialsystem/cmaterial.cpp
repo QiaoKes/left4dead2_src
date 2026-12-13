@@ -2953,11 +2953,18 @@ bool CMaterial::IsVertexLit()
 bool CMaterial::IsSpriteCard()
 {
 	Precache();
-	// Use the existing CPU billboard expansion until the packed sprite
-	// vertex stream has a native DX11 input layout.
+	// DX11 expands the standard sheet stream. Spline/trail shaders supply
+	// control points in the same slots and still need their old CPU path.
 	if ( ( GetMaterialVarFlags2() & MATERIAL_VAR2_IS_SPRITECARD ) &&
 	     MaterialSystem()->QueryInterface( SHADER_PREVIEW_VERSION ) )
-		return false;
+	{
+		if ( V_stricmp( GetShaderName(), "SpriteCard" ) )
+			return false;
+		bool found = false;
+		IMaterialVar *spline = FindVar( "$splinetype", &found, false );
+		if ( found && spline->GetIntValue() )
+			return false;
+	}
 	if (IsValidRenderState())
 	{
 		return ( GetMaterialVarFlags2() & MATERIAL_VAR2_IS_SPRITECARD ) != 0;

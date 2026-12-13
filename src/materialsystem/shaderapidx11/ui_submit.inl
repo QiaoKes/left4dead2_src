@@ -293,12 +293,34 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
         if ( !draw.translucent && draw.depth == DX11::DepthMode::ReadOnly )
             draw.depth = DX11::DepthMode::ReadWrite;
         draw.effect = UIFloat( material, "$mod2x", 0 ) ? Effect::Modulate : Effect::Particle;
+        const bool card = !V_stricmp( shader, "Spritecard" );
+        const bool spline = card && UIFloat( material, "$splinetype", 0 ) != 0;
+        if ( card && draw.effect == Effect::Particle )
+        {
+            draw.addBaseTexture2 = UIFloat( material, "$addbasetexture2", 0 );
+            draw.addSelf = UIFloat( material, "$addself", 0 );
+            draw.addOverBlend = UIFloat( material, "$addoverblend", 0 ) != 0;
+            draw.blendFrames = !spline && UIFloat( material, "$blendframes", 1 ) != 0;
+            if ( !spline )
+            {
+                if ( UIFloat( material, "$dualsequence", 0 ) )
+                {
+                    const int mode = int( UIFloat( material, "$sequence_blend_mode", 0 ) );
+                    draw.particleFlags = 1u | ( unsigned( mode >= 0 && mode <= 2 ? mode : 0 ) << 3 );
+                    if ( UIFloat( material, "$maxlumframeblend2", 0 ) ) draw.particleFlags |= 4u;
+                }
+                if ( UIFloat( material, "$maxlumframeblend1", 0 ) ) draw.particleFlags |= 2u;
+            }
+            draw.particleFog = UIFloat( material, "$vertexfogamount", 0 );
+            if ( draw.particleFog != 0 ) BindEnvironment( material );
+            draw.secondary = UITextureParameter( material, UIParameter( material, "$ramptexture" ), "$frame" );
+        }
         const float scale = UIFloat( material, "$overbrightfactor", 1 );
         for ( int i = 0; i < 3; ++i )
             draw.tint[i] *= scale;
         static ConVarRef feather( "mat_depthfeather_enable", true );
         static const bool depthEnabled = !CommandLine()->FindParm( "-nodepthtexture" );
-        if ( draw.effect == Effect::Particle && draw.depth == DX11::DepthMode::ReadOnly &&
+        if ( draw.effect == Effect::Particle && !spline && draw.depth == DX11::DepthMode::ReadOnly &&
              depthEnabled && ( !feather.IsValid() || feather.GetBool() ) &&
              UIFloat( material, "$depthblend", 0 ) && UIDepthSnapshot( draw ) )
         {

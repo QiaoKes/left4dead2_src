@@ -1,0 +1,44 @@
+// Isolated local listen server. Same camera and exposure on DX9 and DX11.
+// Stock fire_01.pcf, no external VScript or fixture pack required.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 3
+sv_cheats 1
+unpause
+Test_Wait 1
+director_stop
+sb_stop 1
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+r_drawparticles 1
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 2270.051514 5111.726562 448.03125
+setang_exact 5 0 0
+Test_Wait 1
+getpos
+echo SMOKE_FIRE_CONTROL
+jpeg smoke_fire_control 100
+Test_Wait 0.5
+// Left smoke plume and right flame in the clear area used by animation.txt.
+script printl(SpawnEntityFromTable("info_particle_system",{targetname="fixture_smoke",effect_name="smoke_medium_01",origin=Vector(2435,5155,452),start_active=1})!=null)
+script printl(SpawnEntityFromTable("info_particle_system",{targetname="fixture_fire",effect_name="env_fire_medium",origin=Vector(2435,5070,452),start_active=1})!=null)
+Test_Wait 1
+echo SMOKE_FIRE_EARLY
+jpeg smoke_fire_early 100
+Test_Wait 3
+getpos
+echo SMOKE_FIRE_SETTLED
+jpeg smoke_fire_settled 100
+Test_Wait 1
+jpeg smoke_fire_motion 100
+Test_Wait 1
+echo SMOKE_FIRE_END
+disconnect
+Test_Wait 1
+quit

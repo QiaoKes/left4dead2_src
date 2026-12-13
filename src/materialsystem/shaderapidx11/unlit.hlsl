@@ -18,6 +18,9 @@ cbuffer DrawConstants : register(b0)
     uint noFresnel, secondaryKind;
     float waterLightScale;
     float4 flow, flowScroll;
+    float addBaseTexture2, addSelf, particleFog;
+    uint blendFrames;
+    uint particleFlags;
 };
 
 Texture2D baseTexture : register(t0);
@@ -42,21 +45,35 @@ struct Interpolants
     float2 uv : TEXCOORD0;
     float2 uv2 : TEXCOORD1;
     float3 worldPosition : TEXCOORD2;
+    float4 particle : TEXCOORD3; // emissive UV, both animation frame fractions
+    float4 sequence : TEXCOORD4; // second sequence, current and next UVs
     float4 color : COLOR0;
 };
 
-Interpolants UnlitVS(float3 position : POSITION, float4 uv : TEXCOORD0, float4 color : COLOR0)
+Interpolants UnlitVS(float3 position : POSITION, float4 uv : TEXCOORD0, float4 color : COLOR0,
+                     float4 particle : TEXCOORD1, float4 sequence : TEXCOORD2)
 {
     Interpolants output;
     output.position = mul(float4(position, 1.0), modelViewProjection);
     output.worldPosition = position;
+    output.particle = particle;
+    output.sequence = sequence;
     float4 coord = float4(uv.xy, 0, 1);
     output.uv = float2(dot(baseU, coord), dot(baseV, coord));
-    output.uv2 = effect == 6 ? uv.zw : float2(dot(secondaryU, coord), dot(secondaryV, coord));
+    output.uv2 = (effect == 6 || effect == 2) ? uv.zw : float2(dot(secondaryU, coord), dot(secondaryV, coord));
     // VGUI supplies display-encoded Color4ub values. Decode before
     // interpolation and leave glyph coverage and vertex alpha linear.
     float3 rgb = color.rgb <= 0.04045 ? color.rgb / 12.92 : pow(saturate((color.rgb + 0.055) / 1.055), 2.4);
     output.color = float4(effect == 9 ? color.rgb : rgb, color.a) * linearTint;
+    if (effect == 2)
+    {
+        // SpriteCard uses GammaToLinear(tint), not the VGUI sRGB curve.
+        output.color.rgb = pow(saturate(color.rgb), 2.2) * linearTint.rgb;
+        // DX9 applies unsquared radial fog to coverage, never to emitted RGB.
+        float radial = distance(position.xy, sceneEye.xy);
+        float fog = min(fogColorDensity.a, saturate((radial - fogRange.x) * fogRange.y));
+        output.color.a *= 1 - fog * particleFog;
+    }
     return output;
 }
 
@@ -91,6 +108,12 @@ float3 SkyTexel(int2 coord, int2 last)
     return RawChannels(packed.rgb) * packed.a;
 }
 
+float4 ParticleMaxLuminance(float4 a, float4 b, float fraction)
+{
+    float3 weights = float3(0.3, 0.59, 0.11);
+    return dot(a.rgb, weights) * (1 - fraction) > dot(b.rgb, weights) * fraction ? a : b;
+}
+
 float4 EffectPS(Interpolants input) : SV_Target
 {
     if (effect == 10) // dev/black_cheap seals the underwater fog far plane.
@@ -113,11 +136,51 @@ float4 EffectPS(Interpolants input) : SV_Target
     float4 result = texel * input.color;
     if (effect == 1) // UnlitTwoTexture
         result *= secondaryTexture.Sample(secondarySampler, input.uv2);
-    else if (effect == 2 && featherDistance > 0) // SpriteCard
+    else if (effect == 2) // SpriteCard
     {
-        float depth = sceneDepth.Load(int3(input.position.xy, 0));
-        float fade = saturate((EyeDistance(depth) - EyeDistance(input.position.z)) / featherDistance);
-        result.a *= inverseFade ? 1 - fade : fade;
+        if (blendFrames || (particleFlags & 2))
+        {
+            float4 next = baseTexture.Sample(baseSampler, input.uv2);
+            texel = (particleFlags & 2) ? ParticleMaxLuminance(texel, next, input.particle.z)
+                                        : lerp(texel, next, input.particle.z);
+        }
+        if (particleFlags & 1)
+        {
+            float4 a = baseTexture.Sample(baseSampler, input.sequence.xy);
+            float4 b = baseTexture.Sample(baseSampler, input.sequence.zw);
+            // DX9 selects max luminance with the first sequence's fraction,
+            // but interpolates the second sequence with its own fraction.
+            float4 other = (particleFlags & 4) ? ParticleMaxLuminance(a, b, input.particle.z)
+                                               : lerp(a, b, input.particle.w);
+            uint mode = (particleFlags >> 3) & 3;
+            if (mode == 0) texel = 0.5 * (texel + other);
+            else if (mode == 1) texel.rgb = other.rgb;
+            else if (mode == 2) texel.rgb = lerp(texel.rgb, other.rgb, other.a);
+        }
+        if (secondaryKind == 1)
+            texel.rgb = secondaryTexture.Sample(secondarySampler, texel.rg).rgb;
+        float coverage = input.color.a;
+        if (featherDistance > 0)
+        {
+            float depth = sceneDepth.Load(int3(input.position.xy, 0));
+            float fade = saturate((EyeDistance(depth) - EyeDistance(input.position.z)) / featherDistance);
+            coverage *= inverseFade ? 1 - fade : fade;
+        }
+        result = float4(texel.rgb * input.color.rgb, texel.a * coverage);
+        if (addBaseTexture2 != 0)
+        {
+            // Ramped cards supply their own base intensity instead of premultiplying.
+            if (secondaryKind != 1) result.rgb *= result.a;
+            float3 emission = baseTexture.Sample(baseSampler, input.particle.xy).rgb;
+            result.rgb += emission * input.color.rgb * (addBaseTexture2 * coverage);
+        }
+        else if (addSelf != 0)
+            result.rgb *= result.a * (1 + addSelf);
+        else if (result.a <= 0)
+            discard;
+        // SpriteCard overrides the generic material alpha test. The emissive
+        // layer can contribute even when the smoke layer has zero opacity.
+        return result;
     }
     else if (effect == 3) // DecalModulate: 50% grey is neutral for MOD2X.
     {
