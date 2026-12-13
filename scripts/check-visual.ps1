@@ -15,6 +15,7 @@ param(
     [switch]$NoSoundPrecache,
     [string]$ReferenceRoot,
     [string]$PbrPackRoot,
+    [string]$SurvivorPackRoot,
     [ValidateSet('orm','roughness','flat','constant','fallback','native','original','props')][string]$DdsExpected,
     [ValidateSet('base','detail','full')][string]$Surface,
     [switch]$CourtyardMotion,
@@ -43,6 +44,13 @@ $flags=switch ($Effect) {
     'off' { '-dx11pbr 0 -dx11gtao 0 -dx11ssgi 0' }
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
+if ($SurvivorPackRoot) {
+    if ($Scene -ne 'street_lighting' -or $Pack -ne 'stock' -or $Dx9 -or !$Quality -or $Effect -ne 'preset' -or
+        $PbrPackRoot -or $DdsExpected -or $ReadOnlyFixture -or $ReferenceRoot) { throw 'Use the isolated DX11 street preset for survivor PBR.' }
+    $SurvivorPackRoot=(Resolve-Path -LiteralPath $SurvivorPackRoot).Path
+    if ((Get-FileHash -LiteralPath "$SurvivorPackRoot/local/materials.kv").Hash -ne 'D5178242B2A2070F947432C8E014457114BBDDE4CEA9430C184A1CFD2B3FE073') { throw 'Unexpected survivor pack' }
+    $flags+=' -pbrpackroot "'+$SurvivorPackRoot+'" -tracevpk materials\models\survivors\gambler\gambler_body.vtf'
+}
 if ($DdsExpected -in 'original','props' -and $Scene -ne 'remix_batch') { throw 'Original albedo requires the hotel batch.' }
 $sample=if ($DdsExpected -eq 'props') { 'models/props_equipment/sleeping_bag1' } elseif ($DdsExpected -eq 'original') { 'buildings/carpet004' } elseif ($Scene -in 'remix_floor','remix_batch') { 'concrete/concrete_floor_10' } else { 'concrete/concrete_floor_02' }
 if ($ExpectPackRetry -and (!$PbrPackRoot -or $DdsExpected -notin 'roughness','orm')) { throw 'Retry requires a valid lower-priority DDS fixture.' }
@@ -223,6 +231,10 @@ try {
             throw 'Incomplete street camera or script evidence'
         }
         $expectedPoses=@('260 3050 582','2300 4890 512','2300 4890 512','2010 3705 617','815 3210 639')
+        if ($SurvivorPackRoot) {
+            node "$PSScriptRoot/survivor-pbr.cjs" --check $log > "$out/survivors.json"
+            if ($LASTEXITCODE) { throw 'Incomplete survivor PBR evidence' }
+        }
         foreach ($i in 0..($poses.Count-1)) {
             $xyz=[double[]](($poses[$i].Line -split ' ')[1..3] -replace ';setang','')
             if (($xyz -join ' ') -ne $expectedPoses[$i]) { throw "Unexpected street camera at capture $i" }

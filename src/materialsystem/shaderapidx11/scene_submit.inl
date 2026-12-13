@@ -608,19 +608,22 @@ void UISubmitModel( IMaterial *material, const DX11::ModelVertex *vertices, unsi
     draw.glow = !V_stricmp( material->GetName(), "dev/glow_color" );
     draw.ignoreDepth = draw.glow && material->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ );
     if ( !draw.glow ) SceneModelSurface( material, draw );
-    if ( DX11Quality::Pbr() && !s_projectorDepthPass && !draw.glow && !draw.translucent && !draw.alphaTest &&
-         !draw.skinned && !V_stricmp( material->GetShaderName(), "VertexLitGeneric" ) )
+    const auto *instance = s_studioBatch ? s_studioBatch->instance : s_boundModelColors;
+    if ( DX11Quality::Pbr() && !s_projectorDepthPass && !V_stricmp( material->GetShaderName(), "VertexLitGeneric" ) &&
+         draw.AllowsPbr( instance && instance->m_pWoundRenderData,
+                         draw.skinned && material->GetMaterialVarFlag( MATERIAL_VAR_SELFILLUM ) ) )
     {
         ScenePbrMaterial( material, draw.pbr );
+        if ( draw.skinned && draw.pbr.base && UIParameter( material, "$lightwarptexture" ) ) draw.pbr = {};
         if ( draw.pbr.base )
         {
             if ( DX11Quality::Ibl() && !draw.projector.Active() )
             {
                 // The queued static-prop path supplies a probe per instance.
                 // The global binding can still be the default black cube here.
-                const auto *instance = s_studioBatch ? s_studioBatch->instance : s_boundModelColors;
+                // A skinned draw must never inherit the previous prop's probe.
                 auto *local = instance ? const_cast<ITexture *>( instance->m_pEnvCubemap ) : nullptr;
-                const auto *cube = local ? SceneTexture( local ) : UITexture( s_localEnvCube );
+                const auto *cube = local ? SceneTexture( local ) : ( draw.skinned ? nullptr : UITexture( s_localEnvCube ) );
                 if ( cube && cube->IsCube() )
                 {
                     draw.pbr.environment = cube;

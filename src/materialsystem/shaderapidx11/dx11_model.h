@@ -65,6 +65,16 @@ struct ModelDraw
     bool alphaTest = false;
     float alphaRef = 0.5f;
     PbrDraw pbr;
+
+    // Shader type, material validation and the depth pass are checked by the
+    // submitter. An invalid wound atlas must still keep its actor on ModelPS.
+    bool AllowsPbr( bool hasWoundData, bool selfIllum ) const
+    {
+        if ( glow || translucent || alphaTest || hasWoundData || wound || burn ||
+             gradient || bloodColor[3] != 0 || surface.options[2] != 0 || surface.options[3] != 0 )
+            return false;
+        return !skinned || ( instances == 1 && !selfIllum );
+    }
 };
 
 // LoadBoneMatrix supplies Source matrix3x4_t rows, already in world space.

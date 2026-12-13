@@ -1,6 +1,6 @@
 # PBR 材质规范 v1 与独立增强包
 
-**引擎负责渲染，外部工具负责资源升级。** 本文约定 [DX11 阶段 2.6](roadmap.md#实施顺序) 的不透明刚性道具输入及 3.2 的单层世界材质试验。用 `-dx11quality 1` 启用，`-dx11ibl 0` 关闭探针反射，`-dx11pbr 0` 使用原材质着色。改变启动选项后重新启动客户端。更多世界表面、蒙皮、特殊材质和离线生产按[第三阶段计划](visual-upgrade.md)扩展。不得将计划中的输入视为已支持字段。
+**引擎负责渲染，外部工具负责资源升级。** 本文约定 [DX11 阶段 2.6](roadmap.md#实施顺序) 的不透明刚性道具输入、3.2 的单层世界材质试验及[普通蒙皮样板](#普通蒙皮样板)。用 `-dx11quality 1` 启用，`-dx11ibl 0` 关闭探针反射，`-dx11pbr 0` 使用原材质着色。改变启动选项后重新启动客户端。更多世界表面、特殊材质和离线生产按[第三阶段计划](visual-upgrade.md)扩展。不得将计划中的输入视为已支持字段。
 
 ## 职责边界
 
@@ -31,7 +31,7 @@
 
 ## VMT 字段
 
-v1 覆盖使用普通二维贴图、默认 UV0 的不透明 `VertexLitGeneric` 刚性道具和单层 `LightmappedGeneric` 世界表面。保留原着色器名和完整旧参数，扩展字段只决定 DX11 的增强路径。透明、裁剪、动画纹理、动态材质代理、旋转、偏移、翻转和其他着色器继续走原路径。单层世界表面允许[正向轴对齐缩放](../src/public/materialsystem/dx11_world_uv.h)，基础色、法线和 ORM 共用变换后的 UV，光照贴图独立。刚性模型和独立 bump 变换仍要求单位矩阵。单层世界允许普通单帧二维 $detail 的 mode 0 调制，使用变换后主色 UV 乘 $detailscale。遮罩、SSBump 细节与其他混合模式不进入此 PBR 路径。见[庭院完整样板](courtyard-surface.md)。
+v1 覆盖使用普通二维贴图、默认 UV0 的不透明 `VertexLitGeneric` 刚性道具、普通蒙皮和单层 `LightmappedGeneric` 世界表面。保留原着色器名和完整旧参数，扩展字段只决定 DX11 的增强路径。透明、裁剪、动画纹理、动态材质代理、旋转、偏移、翻转和其他着色器继续走原路径。单层世界表面允许[正向轴对齐缩放](../src/public/materialsystem/dx11_world_uv.h)，基础色、法线和 ORM 共用变换后的 UV，光照贴图独立。模型和独立 bump 变换仍要求单位矩阵。单层世界允许普通单帧二维 $detail 的 mode 0 调制，使用变换后主色 UV 乘 $detailscale。遮罩、SSBump 细节与其他混合模式不进入此 PBR 路径。见[庭院完整样板](courtyard-surface.md)。
 
 | 字段 | 要求与含义 |
 | --- | --- |
@@ -163,6 +163,21 @@ ORM 存在时使用三个贴图通道，忽略两个标量。省略 ORM 时环�
 先关闭实时 GI，用金属和非金属道具分别验证 ORM 与常量路径。在相同镜头、光源和曝光条件下改变粗糙度，观察环境反射与高光变化，到阶段 5 再测相对旧材质的 GPU 耗时和显存增量。在 DX11 下分别关闭 PBR、移除一张显式引用的增强贴图，均应恢复原材质并保持 DX11。若提供 DX9 对照构建，另行验证其原材质路径。用未扩展的旧 Mod 确认没有额外的 PBR 贴图查找、转换任务或资源写入。复用现有渲染测试和场景，不新增测试框架。
 
 独立切换 GI，核对材质选择和资源覆盖结果保持一致。旧材质继续沿用原有参数，场景间接光可能改变最终亮度。与 DX9 对照时关闭所有增强。[2.8 样例](dx11-acceptance.md)保留作回归，3.1 先做[轻量离线审计和按需成品](visual-upgrade.md#轻量离线工具与工作量)，3.7 统计可见覆盖，5.8 使用冻结的真实资源复测[性能目标](performance.md#参考机与目标)。贴图按[分辨率分级](visual-upgrade.md#高清资源选材)离线制作，尺寸不参与 PBR 优先级判断。
+
+## 普通蒙皮样板
+
+普通不透明 `VertexLitGeneric` 蒙皮复用原有骨骼调色板、顶点权重和切线变换。只有 v1 材质初始化通过的表面才使用增强像素着色。深度、发光轮廓、透明与裁剪、感染者、伤口数据或贴图、烧灼、血色、调色梯度及带自发光或 `$lightwarptexture` 的蒙皮保留原路径。伤口图缺失时仍按实例数据排除。蒙皮只接受当前实例的探针，手电叠加不重复采样环境光。
+
+[离线样板](../scripts/survivor-pbr.cjs)只选 Coach、Nick、Ellis 和 Rochelle 的四份身体材质。按挂载优先级核对 VMT、底色与原法线的来源和 CRC，其中 Nick 的底色来自 `update`。对照包复用原底色，粗糙度统一取 0.72，金属度 0，无 DDS。常量用于验证路径，不代表整张身体贴图各部位的实测参数。头部、眼睛、头发和附加状态材质均未进入清单。
+
+```powershell
+node --test tests/runtime/survivor-pbr.test.cjs
+node scripts/survivor-pbr.cjs body-v1
+pwsh -File scripts/check-visual.ps1 -Scene street_lighting -Quality 3
+pwsh -File scripts/check-visual.ps1 -Scene street_lighting -Quality 3 -SurvivorPackRoot build/perf/survivor-pbr-body-v1
+```
+
+每次制作使用新批次名。街道样板 `660b4df9f1` 留下 5 张图，4 份清单均命中并绘制，普通光照和手电分别记录 `DX11_PBR skinned=`。两条记录均使用全局骨骼调色板，未命中 IBL。日志只证明整场绘制，不能证明每帧可见、批实例骨骼、探针反射或特殊材质的画面质量。
 
 ## 第三阶段扩展约束
 

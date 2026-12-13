@@ -64,6 +64,7 @@ struct ModelPipeline
     ComPtr<ID3D11InputLayout> layout[2];
     ComPtr<ID3D11Buffer> constants, palette;
     bool reportedShadowWound = false, reportedBurn = false;
+    bool reportedSkinnedPbr[2]{};
 };
 
 ModelPipeline pipeline;
@@ -263,6 +264,13 @@ bool DrawModel( const Texture &base, const ModelDraw &draw, const ModelVertex *v
     if ( !DrawTriangles( device, context, vertices, vertexCount, sizeof( ModelVertex ), indices, indexCount, format, draw.instances ) )
         return false;
     if ( draw.pbr.base ) ReportPbrDraw( pipeline.material, draw.pbr, pbr, "model" );
+    if ( pbr && draw.skinned && !pipeline.reportedSkinnedPbr[draw.projector.Active()] )
+    {
+        Msg( "DX11_PBR skinned=%s projector=%d instance_palette=%d normal=%d ibl=%d\n",
+             draw.pbr.name, draw.projector.Active(), !!draw.instanceBones, !!draw.pbr.normal,
+             draw.pbr.environment && !pipeline.material.iblFailed );
+        pipeline.reportedSkinnedPbr[draw.projector.Active()] = true;
+    }
     if ( !pipeline.reportedShadowWound && draw.wound && draw.surface.options[0] < 0 && draw.surface.options[3] > 0 )
     {
         Msg( "DX11: first wound shadow cutout, skinned=%d threshold=%.3f\n", draw.skinned, draw.surface.options[3] );
