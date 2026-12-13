@@ -2,7 +2,7 @@
 # Run one isolated visual check. Screenshots are never performance samples.
 [CmdletBinding()]
 param(
-    [ValidateSet('smoke_fire','smoke_occlusion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
+    [ValidateSet('smoke_fire','smoke_occlusion','smaa_edges','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
     [string]$Scene='smoke_fire',
     [ValidateRange(0,3)][int]$Quality=3,
     [ValidateSet('stock','coverage','gray','legacy-props','world','world-gray','world-vtf',
@@ -25,7 +25,10 @@ param(
     [switch]$ExpectPackRetry,
     [switch]$PackReload,
     [ValidatePattern("^[a-zA-Z0-9_/-]+$")][string]$FloorTexture="concrete/concrete_floor_02",
-    [switch]$Dx9
+    [switch]$Dx9,
+    [ValidateSet(0,1,2)][int]$Smaa=0,
+    [ValidateSet(1280,2560)][int]$Width=1280,
+    [ValidateSet(720,1440)][int]$Height=720
 )
 $ErrorActionPreference='Stop'
 if ($ConflictFixture) { $ReadOnlyFixture=$true }
@@ -44,6 +47,10 @@ $flags=switch ($Effect) {
     'ao'  { '-dx11gtao 1 -dx11ssgi 0 -dx11ssr 0 -dx11scene 11' }
     'ssr' { '-dx11pbr 1 -dx11ibl 1 -dx11gtao 0 -dx11ssgi 0 -dx11ssr 1 -dx11scene 13' }
     'off' { '-dx11pbr 0 -dx11gtao 0 -dx11ssgi 0' }
+}
+if ($Scene -eq 'smaa_edges') {
+    if ($Dx9 -or $Quality -ne 3 -or $Pack -ne 'stock' -or $Effect -ne 'preset') { throw 'SMAA edges requires DX11 quality 3 stock preset.' }
+    $flags = "-dx11smaa $Smaa"
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
 if ($SmokeFade) {
@@ -187,7 +194,7 @@ $end=[regex]::Match($source,'(?m)^echo (\w+_END)\s*$').Groups[1].Value
 if (!$expected.Count -or !$end) { throw 'The test needs named screenshots and an end marker.' }
 $cfg="$mod/cfg/config.cfg"
 $log="$mod/console.log"
-$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats -dx11quality $Quality $flags +sv_lan 1"
+$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w $Width -h $Height -novid -nojoy -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats -dx11quality $Quality $flags +sv_lan 1"
 if ($ReferenceRoot) {
     $command=$command.Replace('-localbaseline',('-readonlyaddons "'+$ReferenceRoot+'"'))
 }
@@ -270,6 +277,22 @@ try {
             foreach ($i in 0..5) {
                 if ([math]::Abs($target[$i]-$actual[$i]) -gt .01) { throw "Unsettled smoke camera $pose" }
             }
+        }
+    }
+    if ($Scene -eq 'smaa_edges') {
+        $lines=Get-Content -LiteralPath $log
+        if (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURRED|^Unknown command: ' -Quiet) { throw 'SMAA scene reported a script or runtime error' }
+        $modeLine=Select-String -LiteralPath $log -Pattern '^DX11_SMAA mode=\d+ size=\d+x\d+ passes=\d+$' | Select-Object -Last 1
+        if (!$modeLine -or $modeLine.Line -notmatch ("^DX11_SMAA mode=$Smaa size=${Width}x${Height} passes=" + $(if ($Smaa) { '3' } else { '0' }) + '$')) {
+            throw "Unexpected SMAA diagnostic for mode $Smaa"
+        }
+        $poses=@($lines -match '^setpos .*;setang ')
+        if ($poses.Count -ne $expected.Count) { throw 'Missing SMAA camera evidence' }
+        $target=815,3210,639,8,2,0
+        foreach ($pose in $poses) {
+            $actual=[double[]](($pose -replace '^setpos |;setang','').Trim() -split '\s+')
+            if ($actual.Count -ne 6) { throw 'Invalid SMAA camera' }
+            foreach ($i in 0..5) { if ([math]::Abs($target[$i]-$actual[$i]) -gt .01) { throw 'Unsettled SMAA camera' } }
         }
     }
     if ($Scene -eq 'street_lighting') {
