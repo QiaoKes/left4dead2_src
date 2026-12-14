@@ -9,6 +9,7 @@
 #include <vector>
 #include "../../src/materialsystem/shaderapidx11/native_textures.h"
 #include "pixelwriter.h"
+#include "mathlib/mathlib.h"
 
 namespace
 {
@@ -925,6 +926,109 @@ TEST_F( NativeTexture, SmallTargetsShareOriginalDepthAndCopyOnlyLogicalPixels )
     ExpectBytes( copy, 0, 0, 2, std::as_bytes( std::span{ pixels } ) );
     ASSERT_EQ( S_OK, store.UnbindTargets( context.Get() ) );
     ExpectBytes( second, 0, 0, 2, std::as_bytes( std::span{ pixels } ) );
+}
+
+TEST_F( NativeTexture, ClearMrtUsesLinearViewsAndRejectsMissingStencilBeforeColorWrites )
+{
+    int first = 0, second = 0, depth = 0;
+    const TextureDesc desc{ 4, 3, 1, IMAGE_FORMAT_RGBA8888, false, true };
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, first ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, second ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 3, 1, IMAGE_FORMAT_NV_DST16, false, false, true }, depth ) );
+    const ColorTarget colors[]{ { first, true }, { second } };
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), colors, depth ) );
+    BufferClear clear{ { 0, 0, 4, 3 } };
+    clear.color = true;
+    clear.rgba = { 32, 64, 128, 123 };
+    ASSERT_EQ( S_OK, store.ClearBuffers( context.Get(), clear ) );
+    clear.rgba = { 8, 16, 24, 40 };
+    clear.stencil = true;
+    EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.ClearBuffers( context.Get(), clear ) );
+    clear.stencil = false;
+    clear.depth = true;
+    clear.viewport = { 1, 0, 3, 2 };
+    const DX11::CopyRect clip{ 0, 1, 3, 2 };
+    clear.scissor = &clip;
+    ASSERT_EQ( S_OK, store.ClearBuffers( context.Get(), clear ) );
+    EXPECT_TRUE( store.CurrentTargets( context.Get() ).colors[0].srgb );
+    ASSERT_EQ( S_OK, store.UnbindTargets( context.Get() ) );
+    std::array<uint32_t, 12> expected{};
+    expected.fill( 0x7b804020u );
+    expected[5] = expected[6] = 0x28181008u;
+    for ( int handle : { first, second } ) ExpectBytes( handle, 0, 0, 3, std::as_bytes( std::span{ expected } ) );
+}
+
+TEST_F( NativeTexture, LinearFramebufferClearQuantizesGammaTableButPreservesAlpha )
+{
+    MathLib_Init();
+    int target = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 1, 1, 1, IMAGE_FORMAT_RGBA8888, false, true }, target ) );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { target }, NoTarget, nullptr, nullptr, nullptr ) );
+    BufferClear clear{ { 0, 0, 1, 1 } };
+    clear.color = clear.linearFramebuffer = true;
+    clear.rgba = { 128, 242, 243, 77 };
+    ASSERT_EQ( S_OK, store.ClearBuffers( context.Get(), clear ) );
+    ASSERT_EQ( S_OK, store.UnbindTargets( context.Get() ) );
+    const std::array<uint8_t, 4> expected{ uint8_t( GammaToLinear( 128 * ( 1.f / 255.f ) ) * 255.f ),
+        uint8_t( GammaToLinear( 242 * ( 1.f / 255.f ) ) * 255.f ), 255, 77 };
+    ExpectBytes( target, 0, 0, 1, std::as_bytes( std::span{ expected } ) );
+}
+
+TEST_F( NativeTexture, PartialDepthAndStencilClearsPreserveOtherChannelsAndSharedBorder )
+{
+    int color = 0, depth = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 3, 1, IMAGE_FORMAT_RGBA8888, false, true }, color ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 6, 5, 1, IMAGE_FORMAT_NV_DST24, false, false, true }, depth ) );
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), {}, depth ) );
+    constexpr UINT both = D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL;
+    ASSERT_EQ( S_OK, store.ClearDepthStencil( context.Get(), { 0, 0, 6, 5 }, both, true, 0x63 ) );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { color }, depth, nullptr, nullptr, nullptr ) );
+    const D3D11_VIEWPORT original{ 0, 0, 4, 3, 0.25f, 0.75f };
+    context->RSSetViewports( 1, &original );
+    ASSERT_EQ( S_OK, store.ClearDepthStencil( context.Get(), { 1, 0, 3, 2 }, D3D11_CLEAR_DEPTH, false ) );
+    const DX11::CopyRect clip{ 0, 1, 3, 3 };
+    BufferClear state{ { 0, 0, 4, 3 }, &clip };
+    ASSERT_EQ( S_OK, store.ClearStencilRectangle( context.Get(), state, { -1, 0, 6, 5 }, 0xa5 ) );
+    EXPECT_EQ( S_FALSE, store.ClearStencilRectangle( context.Get(), state, { 3, 0, 2, 2 }, 0xff ) );
+    ASSERT_EQ( S_OK, store.ClearDepthStencil( context.Get(), { 2, 1, 1, 1 }, both, true ) );
+    EXPECT_EQ( E_INVALIDARG, store.ClearDepthStencil( context.Get(), { 2, 1, INT_MAX, 1 }, both, false ) );
+    EXPECT_EQ( E_INVALIDARG, store.ClearDepthStencil( context.Get(), { 4, 0, 1, 1 }, both, false ) );
+    UINT count = 1;
+    D3D11_VIEWPORT restored{};
+    context->RSGetViewports( &count, &restored );
+    EXPECT_EQ( 1u, count );
+    EXPECT_EQ( 0, std::memcmp( &original, &restored, sizeof( original ) ) );
+    EXPECT_EQ( color, store.CurrentTargets( context.Get() ).colors[0].handle );
+    ComPtr<ID3D11DepthStencilView> view;
+    context->OMGetRenderTargets( 0, nullptr, &view );
+    ASSERT_NE( nullptr, view.Get() );
+    ComPtr<ID3D11Resource> resource;
+    view->GetResource( &resource );
+    ASSERT_EQ( S_OK, store.UnbindTargets( context.Get() ) );
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = 6;
+    desc.Height = 5;
+    desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R24G8_TYPELESS;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    ASSERT_EQ( S_OK, device->CreateTexture2D( &desc, nullptr, &staging ) );
+    context->CopyResource( staging.Get(), resource.Get() );
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    ASSERT_EQ( S_OK, context->Map( staging.Get(), 0, D3D11_MAP_READ, 0, &mapped ) );
+    for ( UINT y = 0; y < 5; ++y )
+    {
+        auto *row = reinterpret_cast<const uint32_t *>( static_cast<const std::byte *>( mapped.pData ) + y * mapped.RowPitch );
+        for ( UINT x = 0; x < 6; ++x )
+        {
+            const uint32_t z = x >= 1 && x < 4 && y < 2 ? 0xffffffu : 0;
+            const uint32_t stencil = x < 3 && y >= 1 && y < 3 ? 0xa5000000u : 0x63000000u;
+            EXPECT_EQ( x == 2 && y == 1 ? 0u : ( z | stencil ), row[x] ) << x << ',' << y;
+        }
+    }
+    context->Unmap( staging.Get(), 0 );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.ClearDepthStencil( context.Get(), { 0, 0, 1, 1 }, both, false ) );
 }
 
 TEST_F( NativeTexture, ExpandedMrtPreservesOtherSlotOnDestroyAndWritesBackAfterClearState )

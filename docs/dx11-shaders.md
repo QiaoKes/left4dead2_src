@@ -4,7 +4,7 @@
 
 ## 2.1 资源复制
 
-[复制程序](../src/materialsystem/shaderapidx11/native_blit.hlsl)仅实现冻结版 PC 的线性 StretchRect，无材质组合。BlitVS 用 SV_VertexID 生成三角形。BlitPS 使用 t0、s0 和 b0 内的源起点、范围与尺寸倒数，线性视图保留颜色 Alpha。目的视口控制写区，采样中心限制在源矩形内。边缘行为待与冻结驱动逐像素比较。
+[复制程序](../src/materialsystem/shaderapidx11/native_blit.hlsl)仅实现冻结版 PC 的线性 StretchRect，无材质组合。BlitVS 用 SV_VertexID 生成三角形。BlitPS 使用 t0、s0 和 b0 内的源起点、范围与尺寸倒数，线性视图保留颜色 Alpha。目的视口控制写区，采样中心限制在源矩形内。边缘行为待与冻结驱动逐像素比较。局部深度或模板清除复用该 VS，禁用 PS 和颜色输出，用视口深度映射和 ALWAYS、REPLACE 状态独立写入选定通道。
 
 ## 从材质找到 Pass
 

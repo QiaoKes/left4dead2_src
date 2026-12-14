@@ -8,6 +8,7 @@
 #include <utility>
 #include <cstring>
 #include "pixelwriter.h"
+#include "mathlib/mathlib.h"
 
 namespace DX11
 {
@@ -783,6 +784,156 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
     return S_OK;
 }
 
+namespace
+{
+HRESULT LinearColorFormat( DXGI_FORMAT &format )
+{
+    switch ( format )
+    {
+    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: format = DXGI_FORMAT_R8G8B8A8_UNORM; break;
+    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: format = DXGI_FORMAT_B8G8R8A8_UNORM; break;
+    case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB: format = DXGI_FORMAT_B8G8R8X8_UNORM; break;
+    case DXGI_FORMAT_R8G8B8A8_UNORM:
+    case DXGI_FORMAT_B8G8R8A8_UNORM:
+    case DXGI_FORMAT_B8G8R8X8_UNORM:
+    case DXGI_FORMAT_B5G6R5_UNORM:
+    case DXGI_FORMAT_R8G8_SNORM:
+    case DXGI_FORMAT_R8G8B8A8_SNORM:
+    case DXGI_FORMAT_R32_FLOAT:
+    case DXGI_FORMAT_R16G16B16A16_UNORM:
+    case DXGI_FORMAT_R16G16B16A16_FLOAT:
+    case DXGI_FORMAT_R32G32B32A32_FLOAT: break;
+    default: return DXGI_ERROR_UNSUPPORTED;
+    }
+    return S_OK;
+}
+
+bool Intersect( CopyRect &rect, const CopyRect &clip )
+{
+    const auto right = std::min( int64_t( rect.x ) + rect.width, int64_t( clip.x ) + clip.width );
+    const auto bottom = std::min( int64_t( rect.y ) + rect.height, int64_t( clip.y ) + clip.height );
+    rect.x = std::max( rect.x, clip.x );
+    rect.y = std::max( rect.y, clip.y );
+    if ( right <= rect.x || bottom <= rect.y ) return false;
+    rect.width = int( right - rect.x );
+    rect.height = int( bottom - rect.y );
+    return true;
+}
+}
+
+HRESULT TextureStore::ClearStencilRectangle( ID3D11DeviceContext *context, const BufferClear &state,
+                                             const CopyRect &rectangle, UINT8 value )
+{
+    if ( !Owns( context ) ) return E_INVALIDARG;
+    CopyRect rect = state.viewport;
+    if ( !Intersect( rect, rectangle ) || ( state.scissor && !Intersect( rect, *state.scissor ) ) ) return S_FALSE;
+    return ClearDepthStencil( context, rect, D3D11_CLEAR_STENCIL, false, value );
+}
+
+HRESULT TextureStore::ClearBuffers( ID3D11DeviceContext *context, const BufferClear &clear )
+{
+    if ( !Owns( context ) ) return E_INVALIDARG;
+    CopyRect rect = clear.viewport;
+    if ( rect.x < 0 || rect.y < 0 || rect.width <= 0 || rect.height <= 0 ) return E_INVALIDARG;
+    if ( clear.scissor && !Intersect( rect, *clear.scissor ) ) return S_FALSE;
+    const UINT flags = ( clear.depth ? D3D11_CLEAR_DEPTH : 0u ) | ( clear.stencil ? D3D11_CLEAR_STENCIL : 0u );
+    if ( !clear.color ) return flags ? ClearDepthStencil( context, rect, flags, clear.reverseDepth ) : S_FALSE;
+
+    // Preflight every MRT before writing anything. A partial clear uses a
+    // linear color tile so that neither sRGB conversion nor padding leaks in.
+    struct Output
+    {
+        ComPtr<ID3D11Texture2D> surface, tile;
+        ComPtr<ID3D11RenderTargetView> linear;
+    } outputs[TargetCount];
+    ComPtr<ID3D11Device> device;
+    context->GetDevice( &device );
+    ID3D11RenderTargetView *raw[TargetCount]{};
+    context->OMGetRenderTargets( TargetCount, raw, nullptr );
+    ComPtr<ID3D11RenderTargetView> views[TargetCount];
+    for ( UINT i = 0; i < TargetCount; ++i ) views[i].Attach( raw[i] );
+    bool found = false;
+    for ( UINT i = 0; i < TargetCount; ++i )
+    {
+        if ( !views[i] ) continue;
+        found = true;
+        auto &output = outputs[i];
+        D3D11_RENDER_TARGET_VIEW_DESC view{};
+        views[i]->GetDesc( &view );
+        if ( view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || view.Texture2D.MipSlice ||
+             FAILED( LinearColorFormat( view.Format ) ) || FAILED( ResourceOf( views[i].Get() ).As( &output.surface ) ) )
+            return DXGI_ERROR_UNSUPPORTED;
+        D3D11_TEXTURE2D_DESC desc{};
+        output.surface->GetDesc( &desc );
+        UINT width = desc.Width, height = desc.Height;
+        if ( m_expanded[i].view.Get() == views[i].Get() )
+        {
+            const auto &logical = Find( m_expanded[i].handle )->desc;
+            width = logical.width;
+            height = logical.height;
+        }
+        if ( rect.x > int( width ) - rect.width || rect.y > int( height ) - rect.height ) return E_INVALIDARG;
+        if ( UINT( rect.width ) != desc.Width || UINT( rect.height ) != desc.Height ||
+             desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
+             desc.Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB )
+        {
+            D3D11_TEXTURE2D_DESC tile{};
+            tile.Width = rect.width;
+            tile.Height = rect.height;
+            tile.ArraySize = tile.MipLevels = tile.SampleDesc.Count = 1;
+            tile.Format = view.Format;
+            tile.BindFlags = D3D11_BIND_RENDER_TARGET;
+            const HRESULT hr = device->CreateTexture2D( &tile, nullptr, &output.tile );
+            if ( FAILED( hr ) ) return hr;
+        }
+        const HRESULT hr = device->CreateRenderTargetView( output.tile ? output.tile.Get() : output.surface.Get(),
+                                                            &view, &output.linear );
+        if ( FAILED( hr ) ) return hr;
+    }
+    if ( !found )
+    {
+        const auto *dummy = Find( m_bound.colors[0].handle );
+        if ( !dummy || dummy->desc.format != IMAGE_FORMAT_NV_NULL ) return DXGI_ERROR_INVALID_CALL;
+    }
+    if ( flags )
+    {
+        const HRESULT hr = ClearDepthStencil( context, rect, flags, clear.reverseDepth );
+        if ( FAILED( hr ) ) return hr;
+    }
+    float color[4]{};
+    for ( UINT i = 0; i < 4; ++i )
+    {
+        color[i] = clear.rgba[i] * ( 1.f / 255.f );
+        if ( i < 3 && clear.linearFramebuffer )
+            color[i] = int( GammaToLinear( color[i] ) * 255.f ) * ( 1.f / 255.f );
+    }
+    for ( auto &output : outputs )
+    {
+        if ( !output.linear ) continue;
+        context->ClearRenderTargetView( output.linear.Get(), color );
+        if ( output.tile ) context->CopySubresourceRegion( output.surface.Get(), 0, rect.x, rect.y, 0, output.tile.Get(), 0, nullptr );
+    }
+    return device->GetDeviceRemovedReason();
+}
+
+HRESULT TextureStore::ClearDepthStencil( ID3D11DeviceContext *context, const CopyRect &rect, UINT flags,
+                                         bool reverseDepth, UINT8 stencil )
+{
+    if ( !Owns( context ) ) return E_INVALIDARG;
+    ComPtr<ID3D11DepthStencilView> view;
+    context->OMGetRenderTargets( 0, nullptr, &view );
+    if ( !view ) return DXGI_ERROR_INVALID_CALL;
+    if ( rect.x < 0 || rect.y < 0 || rect.width <= 0 || rect.height <= 0 ) return E_INVALIDARG;
+    for ( const auto &color : CurrentTargets( context ).colors )
+    {
+        const auto *entry = Find( color.handle );
+        if ( entry && ( rect.x > int( entry->desc.width ) - rect.width ||
+                        rect.y > int( entry->desc.height ) - rect.height ) ) return E_INVALIDARG;
+    }
+    if ( !m_device ) context->GetDevice( &m_device );
+    return m_blitter.ClearDepthStencil( context, view.Get(), rect, flags, reverseDepth, stencil );
+}
+
 HRESULT TextureStore::CopyTargetToTexture( ID3D11DeviceContext *context, UINT slot, int handle,
                                            const CopyRect *src, const CopyRect *dst )
 {
@@ -818,23 +969,7 @@ HRESULT TextureStore::CopyTarget( ID3D11DeviceContext *context, UINT slot, int h
     if ( view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2DMS &&
          ( view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || view.Texture2D.MipSlice != 0 ) )
         return DXGI_ERROR_UNSUPPORTED;
-    switch ( view.Format )
-    {
-    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: view.Format = DXGI_FORMAT_R8G8B8A8_UNORM; break;
-    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: view.Format = DXGI_FORMAT_B8G8R8A8_UNORM; break;
-    case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB: view.Format = DXGI_FORMAT_B8G8R8X8_UNORM; break;
-    case DXGI_FORMAT_R8G8B8A8_UNORM:
-    case DXGI_FORMAT_B8G8R8A8_UNORM:
-    case DXGI_FORMAT_B8G8R8X8_UNORM:
-    case DXGI_FORMAT_B5G6R5_UNORM:
-    case DXGI_FORMAT_R8G8_SNORM:
-    case DXGI_FORMAT_R8G8B8A8_SNORM:
-    case DXGI_FORMAT_R32_FLOAT:
-    case DXGI_FORMAT_R16G16B16A16_UNORM:
-    case DXGI_FORMAT_R16G16B16A16_FLOAT:
-    case DXGI_FORMAT_R32G32B32A32_FLOAT: break;
-    default: return DXGI_ERROR_UNSUPPORTED; // No integer input/output signature in BlitPS.
-    }
+    if ( FAILED( LinearColorFormat( view.Format ) ) ) return DXGI_ERROR_UNSUPPORTED;
     ComPtr<ID3D11Texture2D> surface, texture;
     if ( FAILED( ResourceOf( target.Get() ).As( &surface ) ) || FAILED( entry->texture.As( &texture ) ) )
         return DXGI_ERROR_UNSUPPORTED;

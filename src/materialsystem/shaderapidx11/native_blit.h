@@ -17,7 +17,11 @@ public:
     HRESULT Copy( ID3D11DeviceContext *context, ID3D11Texture2D *source, DXGI_FORMAT sourceFormat,
                   ID3D11Texture2D *destination, DXGI_FORMAT destinationFormat,
                   const CopyRect *sourceRect, const CopyRect *destinationRect );
+    HRESULT ClearDepthStencil( ID3D11DeviceContext *context, ID3D11DepthStencilView *view,
+                               const CopyRect &rect, UINT flags, bool reverseDepth, UINT8 stencil );
 private:
+    HRESULT Execute( ID3D11DeviceContext *context, ID3D11Device *device );
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> m_clearStates[4];
     HRESULT Init( ID3D11Device *device );
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_commands;
     Microsoft::WRL::ComPtr<ID3D11VertexShader> m_vs;

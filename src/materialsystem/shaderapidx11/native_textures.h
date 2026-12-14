@@ -37,6 +37,15 @@ struct TextureUpload
     UINT z = 0, depth = 1, slicePitch = 0;
 };
 
+struct BufferClear
+{
+    CopyRect viewport{};
+    const CopyRect *scissor = nullptr; // null when the committed scissor test is disabled
+    std::array<unsigned char, 4> rgba{ 0, 0, 0, 255 };
+    bool color = false, depth = false, stencil = false;
+    bool reverseDepth = false, linearFramebuffer = false;
+};
+
 enum class TextureStage { Vertex, Pixel };
 
 struct ColorTarget
@@ -90,6 +99,12 @@ public:
     HRESULT SetTargets( ID3D11DeviceContext *context, std::span<const ColorTarget> colors,
                         int depthHandle, ID3D11RenderTargetView *backBuffer = nullptr,
                         ID3D11DepthStencilView *defaultDepth = nullptr );
+    HRESULT ClearBuffers( ID3D11DeviceContext *context, const BufferClear &clear );
+    HRESULT ClearStencilRectangle( ID3D11DeviceContext *context, const BufferClear &state,
+                                   const CopyRect &rectangle, UINT8 value );
+    // Rect is the committed viewport or its intersection with the stencil rectangle.
+    HRESULT ClearDepthStencil( ID3D11DeviceContext *context, const CopyRect &rect, UINT flags,
+                               bool reverseDepth, UINT8 stencil = 0 );
     HRESULT CopyTargetToTexture( ID3D11DeviceContext *context, UINT slot, int handle,
                                  const CopyRect *src = nullptr, const CopyRect *dst = nullptr );
     HRESULT CopyTextureToTarget( ID3D11DeviceContext *context, UINT slot, int handle,

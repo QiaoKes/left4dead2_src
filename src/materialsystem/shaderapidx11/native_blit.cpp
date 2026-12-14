@@ -155,8 +155,74 @@ HRESULT TextureBlitter::Copy( ID3D11DeviceContext *context, ID3D11Texture2D *sou
             cmd->CopySubresourceRegion( destination, 0, dst.x, dst.y, 0, intermediate.Get(), 0, nullptr );
         }
     }
+    return Execute( context, device.Get() );
+}
+
+HRESULT TextureBlitter::ClearDepthStencil( ID3D11DeviceContext *context, ID3D11DepthStencilView *view,
+                                          const CopyRect &rect, UINT flags, bool reverseDepth, UINT8 stencil )
+{
+    if ( !flags || ( flags & ~( D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL ) ) ) return E_INVALIDARG;
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};
+    view->GetDesc( &dsv );
+    if ( dsv.ViewDimension != D3D11_DSV_DIMENSION_TEXTURE2D || dsv.Texture2D.MipSlice || dsv.Flags )
+        return DXGI_ERROR_UNSUPPORTED;
+    if ( ( flags & D3D11_CLEAR_STENCIL ) && dsv.Format != DXGI_FORMAT_D24_UNORM_S8_UINT &&
+         dsv.Format != DXGI_FORMAT_D32_FLOAT_S8X24_UINT ) return DXGI_ERROR_UNSUPPORTED;
+    ComPtr<ID3D11Resource> resource;
+    view->GetResource( &resource );
+    ComPtr<ID3D11Texture2D> texture;
+    if ( FAILED( resource.As( &texture ) ) ) return DXGI_ERROR_UNSUPPORTED;
+    D3D11_TEXTURE2D_DESC desc{};
+    texture->GetDesc( &desc );
+    CopyRect checked{};
+    if ( !Bounds( &rect, desc, checked ) ) return E_INVALIDARG;
+    const float depth = reverseDepth ? 0.f : 1.f;
+    if ( UINT( rect.width ) == desc.Width && UINT( rect.height ) == desc.Height )
+    {
+        context->ClearDepthStencilView( view, flags, depth, stencil );
+        return S_OK;
+    }
+
+    // ClearDepthStencilView ignores the viewport. Draw without a color output
+    // or PS, mapping BlitVS's z=0 to the requested clear depth.
+    ComPtr<ID3D11Device> device;
+    context->GetDevice( &device );
+    HRESULT hr = Init( device.Get() );
+    if ( FAILED( hr ) ) return hr;
+    if ( !m_commands )
+    {
+        hr = device->CreateDeferredContext( 0, &m_commands );
+        if ( FAILED( hr ) ) return hr;
+    }
+    auto &state = m_clearStates[flags];
+    if ( !state )
+    {
+        D3D11_DEPTH_STENCIL_DESC settings{};
+        settings.DepthEnable = ( flags & D3D11_CLEAR_DEPTH ) != 0;
+        settings.DepthWriteMask = settings.DepthEnable ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+        settings.DepthFunc = D3D11_COMPARISON_ALWAYS;
+        settings.StencilEnable = ( flags & D3D11_CLEAR_STENCIL ) != 0;
+        settings.StencilReadMask = settings.StencilWriteMask = 0xff;
+        settings.FrontFace = { D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP,
+                               D3D11_STENCIL_OP_REPLACE, D3D11_COMPARISON_ALWAYS };
+        settings.BackFace = settings.FrontFace;
+        hr = device->CreateDepthStencilState( &settings, &state );
+        if ( FAILED( hr ) ) return hr;
+    }
+    const D3D11_VIEWPORT viewport{ float( rect.x ), float( rect.y ), float( rect.width ), float( rect.height ), depth, 1.f };
+    m_commands->RSSetViewports( 1, &viewport );
+    m_commands->OMSetRenderTargets( 0, nullptr, view );
+    m_commands->OMSetDepthStencilState( state.Get(), stencil );
+    m_commands->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    m_commands->VSSetShader( m_vs.Get(), nullptr, 0 );
+    m_commands->Draw( 3, 0 );
+    return Execute( context, device.Get() );
+}
+
+HRESULT TextureBlitter::Execute( ID3D11DeviceContext *context, ID3D11Device *device )
+{
     ComPtr<ID3D11CommandList> list;
-    hr = cmd->FinishCommandList( FALSE, &list );
+    HRESULT hr = m_commands->FinishCommandList( FALSE, &list );
     if ( FAILED( hr ) )
     {
         m_commands.Reset();
