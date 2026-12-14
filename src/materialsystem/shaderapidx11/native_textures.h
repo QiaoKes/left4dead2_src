@@ -80,11 +80,11 @@ public:
     HRESULT SetTarget( ID3D11DeviceContext *context, UINT slot, ColorTarget color, int depthHandle,
                        ID3D11RenderTargetView *linear, ID3D11RenderTargetView *srgb,
                        ID3D11DepthStencilView *defaultDepth );
-    TargetBindings CurrentTargets() const { return m_bound; }
+    TargetBindings CurrentTargets( ID3D11DeviceContext *context ) const;
     HRESULT CommitTargets( ID3D11DeviceContext *context, const TargetBindings &requested,
                            ID3D11RenderTargetView *linear, ID3D11RenderTargetView *srgb,
                            ID3D11DepthStencilView *defaultDepth );
-    void ForgetTargets(); // after an external OM unbind, including ResizeBuffers
+    HRESULT UnbindTargets( ID3D11DeviceContext *context ); // commit pending color writes before ResizeBuffers
     // Complete OM binding with a matching linear/sRGB default view. NV_NULL
     // contributes its logical dimensions without occupying a physical RTV.
     HRESULT SetTargets( ID3D11DeviceContext *context, std::span<const ColorTarget> colors,
@@ -129,6 +129,17 @@ private:
         UINT level = 0, face = 0, x = 0, y = 0, width = 0, height = 0, pitch = 0;
         std::unique_ptr<std::byte[]> pixels;
     } m_lock;
+    // D3D11 requires equal physical dimensions. Keep the shared DSV itself
+    // and expand only the active color mip, never the sampled texture.
+    struct ExpandedColor
+    {
+        int handle = 0;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> view;
+    };
+    std::array<ExpandedColor, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> m_expanded;
+    void StoreColor( ID3D11DeviceContext *context, ExpandedColor &color );
+    bool IsOutput( ID3D11DeviceContext *context, int handle, ID3D11Resource *resource );
     TargetBindings m_bound;
     int m_modified = 0;
     unsigned m_next = 1; // never alias a stale handle, including across Reset

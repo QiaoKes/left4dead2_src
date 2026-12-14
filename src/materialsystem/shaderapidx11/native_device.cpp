@@ -268,8 +268,8 @@ bool Resize( int width, int height )
     if ( !renderer.chain || width <= 0 || height <= 0 )
         return Failure( "ResizeBuffers dimensions or device", E_INVALIDARG );
     if ( Ready() && Width() == width && Height() == height ) return true;
-    Context()->OMSetRenderTargets( 0, nullptr, nullptr );
-    textures.ForgetTargets();
+    const HRESULT unbind = textures.UnbindTargets( Context() );
+    if ( FAILED( unbind ) ) return Failure( "ResizeBuffers unbind", unbind );
     renderer.surface = {};
     const HRESULT hr = renderer.chain->ResizeBuffers( 0, width, height, DXGI_FORMAT_UNKNOWN, renderer.chainFlags );
     if ( SUCCEEDED( hr ) && CreateViews() ) return true;

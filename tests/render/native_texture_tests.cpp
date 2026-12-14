@@ -630,9 +630,9 @@ TEST_F( NativeTexture, BidirectionalRectCopiesSelectTheRequestedMrtAndPreserveNe
     EXPECT_EQ( secondView.Get(), after[1] );
     EXPECT_EQ( beforeDepth.Get(), afterDepth.Get() );
     for ( auto *view : after ) if ( view ) view->Release();
-    EXPECT_EQ( second, store.CurrentTargets().colors[1].handle );
-    EXPECT_TRUE( store.CurrentTargets().colors[1].srgb );
-    EXPECT_EQ( depth, store.CurrentTargets().depth );
+    EXPECT_EQ( second, store.CurrentTargets( context.Get() ).colors[1].handle );
+    EXPECT_TRUE( store.CurrentTargets( context.Get() ).colors[1].srgb );
+    EXPECT_EQ( depth, store.CurrentTargets( context.Get() ).depth );
     ASSERT_EQ( S_OK, store.SetTargets( context.Get(), {}, NoTarget ) );
     ExpectBytes( first, 0, 0, 4, std::as_bytes( std::span{ a } ) );
     ExpectBytes( second, 0, 0, 4, std::as_bytes( std::span{ b } ) );
@@ -722,7 +722,7 @@ TEST_F( NativeTexture, BackBufferCopyClampsToSourceRectAndPreservesDepthAlpha )
     ExpectBytes( texture, 0, 0, 4, std::as_bytes( std::span{ expected } ) );
     context->OMSetRenderTargets( 0, nullptr, nullptr );
     EXPECT_TRUE( FAILED( store.CopyTargetToTexture( context.Get(), 0, texture ) ) );
-    store.ForgetTargets();
+    ASSERT_EQ( S_OK, store.UnbindTargets( context.Get() ) );
 }
 
 TEST_F( NativeTexture, TypedSrgbCopiesUseEncodedValuesAndIntegerViewsAreRejected )
@@ -789,7 +789,7 @@ TEST_F( NativeTexture, InvalidCopiesLeaveBothSurfacesAndBindingsIntact )
     context->OMGetRenderTargets( 1, &current, nullptr );
     EXPECT_EQ( output.Get(), current.Get() );
     EXPECT_EQ( input.Get(), Input( PS, 2 ).Get() );
-    EXPECT_EQ( target, store.CurrentTargets().colors[0].handle );
+    EXPECT_EQ( target, store.CurrentTargets( context.Get() ).colors[0].handle );
     ASSERT_EQ( S_OK, store.SetTargets( context.Get(), {}, NoTarget ) );
     ExpectBytes( target, 0, 0, 4, std::as_bytes( std::span{ a } ) );
     ExpectBytes( texture, 0, 0, 4, std::as_bytes( std::span{ b } ) );
@@ -879,6 +879,90 @@ TEST_F( NativeTexture, InvalidTargetSetIsAtomicAndDestroyKeepsOtherOutputs )
     ASSERT_EQ( S_OK, store.Destroy( context.Get(), depth ) );
     context->OMGetRenderTargets( 0, nullptr, currentDepth.ReleaseAndGetAddressOf() );
     EXPECT_EQ( nullptr, currentDepth.Get() );
+}
+
+TEST_F( NativeTexture, SmallTargetsShareOriginalDepthAndCopyOnlyLogicalPixels )
+{
+    int first = 0, second = 0, depth = 0, tooNarrow = 0, copy = 0;
+    TextureDesc desc{ 3, 2, 1, IMAGE_FORMAT_RGBA8888, false, true };
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, first ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, second ) );
+    desc.renderTarget = false;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, copy ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 8, 6, 1, IMAGE_FORMAT_NV_DST24, false, false, true }, depth ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 2, 6, 1, IMAGE_FORMAT_NV_DST24, false, false, true }, tooNarrow ) );
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), {}, depth ) );
+    ComPtr<ID3D11DepthStencilView> shared;
+    context->OMGetRenderTargets( 0, nullptr, &shared );
+    ASSERT_NE( nullptr, shared.Get() );
+    context->ClearDepthStencilView( shared.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0.5f, 0x63 );
+    std::array<uint32_t, 6> pixels{ 1, 2, 3, 4, 5, 6 };
+    TextureUpload upload{ 0, 0, 0, 0, 3, 2, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{ pixels } ) };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), first, upload ) );
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), second, upload ) );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { first }, -1, nullptr, nullptr, shared.Get() ) );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.Bind( context.Get(), PS, 0, first, false ) );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.Upload( context.Get(), first, upload ) );
+    EXPECT_EQ( E_INVALIDARG, store.SetTarget( context.Get(), 0, { second }, tooNarrow, nullptr, nullptr, nullptr ) );
+    EXPECT_EQ( first, store.CurrentTargets( context.Get() ).colors[0].handle );
+    ComPtr<ID3D11RenderTargetView> expanded;
+    ComPtr<ID3D11DepthStencilView> actual;
+    context->OMGetRenderTargets( 1, &expanded, &actual );
+    ASSERT_NE( nullptr, expanded.Get() );
+    ASSERT_EQ( shared.Get(), actual.Get() );
+    const DX11::CopyRect outside{ 3, 0, 1, 1 };
+    EXPECT_EQ( E_INVALIDARG, store.CopyTargetToTexture( context.Get(), 0, copy, &outside ) );
+    EXPECT_EQ( E_INVALIDARG, store.CopyTextureToTarget( context.Get(), 0, copy, nullptr, &outside ) );
+    ASSERT_EQ( S_OK, store.CopyTargetToTexture( context.Get(), 0, copy ) );
+    ExpectBytes( copy, 0, 0, 2, std::as_bytes( std::span{ pixels } ) );
+    const float green[]{ 0, 1, 0, 1 };
+    context->ClearRenderTargetView( expanded.Get(), green );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { second }, depth, nullptr, nullptr, nullptr ) );
+    std::array<uint32_t, 6> written{};
+    written.fill( 0xff00ff00u );
+    ExpectBytes( first, 0, 0, 2, std::as_bytes( std::span{ written } ) );
+    ASSERT_EQ( S_OK, store.CopyTargetToTexture( context.Get(), 0, copy ) );
+    ExpectBytes( copy, 0, 0, 2, std::as_bytes( std::span{ pixels } ) );
+    ASSERT_EQ( S_OK, store.UnbindTargets( context.Get() ) );
+    ExpectBytes( second, 0, 0, 2, std::as_bytes( std::span{ pixels } ) );
+}
+
+TEST_F( NativeTexture, ExpandedMrtPreservesOtherSlotOnDestroyAndWritesBackAfterClearState )
+{
+    int first = 0, second = 0, depth = 0;
+    const TextureDesc desc{ 2, 2, 1, IMAGE_FORMAT_RGBA8888, false, true };
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, first ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, second ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 2, 4, 1, IMAGE_FORMAT_NV_DST16, false, false, true }, depth ) );
+    const ColorTarget colors[]{ { first }, { second, true } };
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), colors, depth ) );
+    ASSERT_EQ( S_OK, store.Destroy( context.Get(), first ) );
+    ID3D11RenderTargetView *views[2]{};
+    context->OMGetRenderTargets( 2, views, nullptr );
+    ComPtr<ID3D11RenderTargetView> output;
+    output.Attach( views[1] );
+    EXPECT_EQ( nullptr, views[0] );
+    if ( views[0] ) views[0]->Release();
+    ASSERT_NE( nullptr, output.Get() );
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    output->GetDesc( &view );
+    EXPECT_EQ( DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, view.Format );
+    const float red[]{ 1, 0, 0, 1 };
+    context->ClearRenderTargetView( output.Get(), red );
+    context->ClearState();
+    std::array<uint32_t, 4> expected{};
+    expected.fill( 0xff0000ffu );
+    ExpectBytes( second, 0, 0, 2, std::as_bytes( std::span{ expected } ) );
+    EXPECT_EQ( NoTarget, store.CurrentTargets( context.Get() ).colors[1].handle );
+    EXPECT_EQ( NoTarget, store.CurrentTargets( context.Get() ).depth );
+    int larger = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_RGBA8888, false, true }, larger ) );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { larger }, NoTarget, nullptr, nullptr, nullptr ) );
+    expected.fill( 0x12345678u );
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), second,
+        { 0, 0, 0, 0, 2, 2, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{ expected } ) } ) );
+    ASSERT_EQ( S_OK, store.UnbindTargets( context.Get() ) );
+    ExpectBytes( second, 0, 0, 2, std::as_bytes( std::span{ expected } ) );
 }
 
 TEST_F( NativeTexture, FlashlightDummyDiscardsColorAndKeepsIndependentDepth )
@@ -994,7 +1078,7 @@ TEST_F( NativeTexture, CompleteTargetSetSwitchesFromMrtToSmallerShadowAndBack )
     if ( outputs[0] ) outputs[0]->Release();
     oldSecond.Attach( outputs[1] );
     ASSERT_NE( nullptr, oldSecond.Get() );
-    const auto saved = store.CurrentTargets();
+    const auto saved = store.CurrentTargets( context.Get() );
     auto shadow = saved;
     ASSERT_EQ( S_OK, shadow.Set( 0, { dummy }, depth ) );
     for ( UINT slot = 1; slot < 4; ++slot ) ASSERT_EQ( S_OK, shadow.Set( slot, { -1 }, NoTarget ) );

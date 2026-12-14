@@ -406,7 +406,7 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
     const size_t stride = data.slicePitch ? data.slicePitch : size_t( rows ) * pitch;
     if ( pitch < rowBytes || stride < sliceBytes || ( data.depth > 1 && stride > UINT_MAX ) ||
          data.bytes.size() < size_t( data.depth - 1 ) * stride + sliceBytes ) return E_INVALIDARG;
-    if ( desc.renderTarget && CheckOutputs( context, entry->texture.Get(), false ) )
+    if ( desc.renderTarget && IsOutput( context, handle, entry->texture.Get() ) )
         return DXGI_ERROR_INVALID_CALL;
 
     const std::byte *source = data.bytes.data();
@@ -528,7 +528,7 @@ HRESULT TextureStore::Bind( ID3D11DeviceContext *context, TextureStage stage, UI
         if ( !entry ) return E_INVALIDARG;
         view = entry->samples[srgb].Get();
         if ( !view ) return DXGI_ERROR_UNSUPPORTED;
-        if ( ( entry->desc.renderTarget || entry->desc.depthStencil ) && CheckOutputs( context, entry->texture.Get(), false ) )
+        if ( ( entry->desc.renderTarget || entry->desc.depthStencil ) && IsOutput( context, handle, entry->texture.Get() ) )
             return DXGI_ERROR_INVALID_CALL;
     }
     if ( stage == TextureStage::Vertex )
@@ -538,9 +538,60 @@ HRESULT TextureStore::Bind( ID3D11DeviceContext *context, TextureStage stage, UI
     return S_OK;
 }
 
-void TextureStore::ForgetTargets()
+bool TextureStore::IsOutput( ID3D11DeviceContext *context, int handle, ID3D11Resource *resource )
 {
+    for ( auto &color : m_expanded )
+    {
+        if ( color.handle != handle ) continue;
+        if ( CheckOutputs( context, color.texture.Get(), false ) ) return true;
+        // A direct ClearState / OM unbind can precede a subsequent sample.
+        StoreColor( context, color );
+        break;
+    }
+    return CheckOutputs( context, resource, false );
+}
+
+void TextureStore::StoreColor( ID3D11DeviceContext *context, ExpandedColor &color )
+{
+    if ( !color.handle ) return;
+    const auto *entry = Find( color.handle );
+    const D3D11_BOX box{ 0, 0, 0, entry->desc.width, entry->desc.height, 1 };
+    context->CopySubresourceRegion( entry->texture.Get(), 0, 0, 0, 0, color.texture.Get(), 0, &box );
+    color = {};
+}
+
+TargetBindings TextureStore::CurrentTargets( ID3D11DeviceContext *context ) const
+{
+    if ( !Owns( context ) ) return {};
+    // Never resurrect a detached MRT or DSV when applying an incremental
+    // SetRenderTargetEx after ClearState, an external OM change, or a flip.
+    auto current = m_bound;
+    ID3D11RenderTargetView *views[TargetCount]{};
+    ComPtr<ID3D11DepthStencilView> depth;
+    context->OMGetRenderTargets( TargetCount, views, &depth );
+    for ( UINT i = 0; i < TargetCount; ++i )
+    {
+        auto &binding = current.colors[i];
+        if ( const auto *entry = Find( binding.handle ) )
+        {
+            auto *expected = m_expanded[i].view ? m_expanded[i].view.Get() : entry->colors[binding.srgb].Get();
+            if ( expected != views[i] ) binding = {}; // NV_NULL deliberately matches a null view.
+        }
+        else if ( !views[i] ) binding = {};
+        if ( views[i] ) views[i]->Release();
+    }
+    const auto *entry = Find( current.depth );
+    if ( !depth || ( entry && depth.Get() != entry->depth.Get() ) ) current.depth = -2;
+    return current;
+}
+
+HRESULT TextureStore::UnbindTargets( ID3D11DeviceContext *context )
+{
+    if ( !Owns( context ) ) return E_INVALIDARG;
+    context->OMSetRenderTargets( 0, nullptr, nullptr );
+    for ( auto &color : m_expanded ) StoreColor( context, color );
     m_bound = {};
+    return S_OK;
 }
 
 HRESULT TargetBindings::Set( UINT slot, ColorTarget color, int depthHandle )
@@ -563,7 +614,7 @@ HRESULT TextureStore::SetTarget( ID3D11DeviceContext *context, UINT slot, ColorT
                                  ID3D11RenderTargetView *linear, ID3D11RenderTargetView *srgb,
                                  ID3D11DepthStencilView *defaultDepth )
 {
-    auto next = CurrentTargets();
+    auto next = CurrentTargets( context );
     const HRESULT hr = next.Set( slot, color, depthHandle );
     return FAILED( hr ) ? hr : CommitTargets( context, next, linear, srgb, defaultDepth );
 }
@@ -635,7 +686,7 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
     ComPtr<ID3D11Device> device;
     context->GetDevice( &device );
     ComPtr<ID3D11Resource> resources[TargetCount + 1];
-    D3D11_TEXTURE2D_DESC first{};
+    D3D11_TEXTURE2D_DESC first{}, shared{};
     UINT count = 0;
     for ( size_t i = 0; i <= colors.size(); ++i )
     {
@@ -656,19 +707,76 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
         {
             // With no physical color output the logical viewport may occupy
             // only the top-left of a larger shared depth texture (DX9 :9210).
-            const bool depthOnly = i == colors.size() && !targetSlots;
+            const bool isDepth = i == colors.size();
             if ( desc.Width < nullTarget->width || desc.Height < nullTarget->height ||
-                 ( !depthOnly && ( desc.Width != nullTarget->width || desc.Height != nullTarget->height ) ) ||
+                 ( !isDepth && ( desc.Width != nullTarget->width || desc.Height != nullTarget->height ) ) ||
                  desc.SampleDesc.Count != 1 || desc.SampleDesc.Quality != 0 ) return E_INVALIDARG;
         }
         if ( !count ) first = desc;
-        else if ( desc.Width != first.Width || desc.Height != first.Height ||
-                  desc.SampleDesc.Count != first.SampleDesc.Count || desc.SampleDesc.Quality != first.SampleDesc.Quality )
+        else if ( desc.SampleDesc.Count != first.SampleDesc.Count || desc.SampleDesc.Quality != first.SampleDesc.Quality )
             return E_INVALIDARG;
+        else if ( desc.Width != first.Width || desc.Height != first.Height )
+        {
+            if ( i != colors.size() || desc.Width < first.Width || desc.Height < first.Height ) return E_INVALIDARG;
+            if ( first.SampleDesc.Count != 1 ) return DXGI_ERROR_UNSUPPORTED;
+            shared = desc;
+        }
         resources[count++] = std::move( resource );
+    }
+    // Finish all fallible work before touching the old OM set. Reuse a
+    // compatible per-slot surface for consecutive small render passes.
+    decltype( m_expanded ) expanded{};
+    if ( shared.Width )
+    {
+        for ( UINT i = 0; i < targetSlots; ++i )
+        {
+            if ( !targets[i] ) continue;
+            if ( next[i].handle <= 0 ) return DXGI_ERROR_UNSUPPORTED;
+            const auto *entry = Find( next[i].handle );
+            D3D11_RENDER_TARGET_VIEW_DESC view{};
+            targets[i]->GetDesc( &view );
+            auto &color = expanded[i];
+            const auto &old = m_expanded[i];
+            if ( old.texture )
+            {
+                D3D11_TEXTURE2D_DESC prior{};
+                D3D11_RENDER_TARGET_VIEW_DESC priorView{};
+                old.texture->GetDesc( &prior );
+                old.view->GetDesc( &priorView );
+                if ( prior.Width == shared.Width && prior.Height == shared.Height && priorView.Format == view.Format )
+                    color = old;
+            }
+            if ( !color.texture )
+            {
+                D3D11_TEXTURE2D_DESC info{};
+                info.Width = shared.Width;
+                info.Height = shared.Height;
+                info.Format = Layout( entry->desc.format ).resource;
+                info.ArraySize = info.MipLevels = info.SampleDesc.Count = 1;
+                info.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                HRESULT hr = device->CreateTexture2D( &info, nullptr, &color.texture );
+                if ( FAILED( hr ) ) return hr;
+                hr = device->CreateRenderTargetView( color.texture.Get(), &view, &color.view );
+                if ( FAILED( hr ) ) return hr;
+            }
+            color.handle = next[i].handle;
+            targets[i] = color.view.Get();
+        }
     }
     for ( UINT i = 0; i < count; ++i )
         UnbindInputs( context, resources[i].Get() );
+    if ( shared.Width || std::any_of( m_expanded.begin(), m_expanded.end(), []( const auto &c ) { return c.handle != 0; } ) )
+    {
+        context->OMSetRenderTargets( 0, nullptr, nullptr );
+        for ( auto &color : m_expanded ) StoreColor( context, color );
+    }
+    for ( const auto &color : expanded )
+    {
+        if ( !color.handle ) continue;
+        const auto *entry = Find( color.handle );
+        context->CopySubresourceRegion( color.texture.Get(), 0, 0, 0, 0, entry->texture.Get(), 0, nullptr );
+    }
+    m_expanded = std::move( expanded );
     context->OMSetRenderTargets( targetSlots, targetSlots ? targets : nullptr, depth );
     m_bound.colors = next;
     m_bound.depth = depthHandle;
@@ -730,6 +838,25 @@ HRESULT TextureStore::CopyTarget( ID3D11DeviceContext *context, UINT slot, int h
     ComPtr<ID3D11Texture2D> surface, texture;
     if ( FAILED( ResourceOf( target.Get() ).As( &surface ) ) || FAILED( entry->texture.As( &texture ) ) )
         return DXGI_ERROR_UNSUPPORTED;
+    CopyRect logicalSurface{}, logicalTexture{};
+    auto restrictRect = []( const TextureDesc &desc, const CopyRect *&rect, CopyRect &whole )
+    {
+        whole = { 0, 0, int( desc.width ), int( desc.height ) };
+        if ( !rect ) rect = &whole;
+        return rect->width > 0 && rect->height > 0 && rect->x >= 0 && rect->y >= 0 &&
+               rect->x <= whole.width - rect->width && rect->y <= whole.height - rect->height;
+    };
+    for ( const auto &color : m_expanded )
+    {
+        if ( !color.handle ) continue;
+        if ( color.texture.Get() == surface.Get() &&
+             !restrictRect( Find( color.handle )->desc, toTexture ? src : dst, logicalSurface ) ) return E_INVALIDARG;
+        if ( color.handle == handle )
+        {
+            if ( !restrictRect( entry->desc, toTexture ? dst : src, logicalTexture ) ) return E_INVALIDARG;
+            texture = color.texture;
+        }
+    }
     return toTexture ? m_blitter.Copy( context, surface.Get(), view.Format, texture.Get(), format.linear, src, dst )
                      : m_blitter.Copy( context, texture.Get(), format.linear, surface.Get(), view.Format, src, dst );
 }
@@ -746,6 +873,12 @@ HRESULT TextureStore::Destroy( ID3D11DeviceContext *context, int handle )
         if ( entry->desc.renderTarget || entry->desc.depthStencil )
             CheckOutputs( context, entry->texture.Get(), true );
     }
+    for ( auto &color : m_expanded )
+    {
+        if ( color.handle != handle ) continue;
+        CheckOutputs( context, color.texture.Get(), true );
+        color = {};
+    }
     for ( auto &color : m_bound.colors )
         if ( color.handle == handle ) color = {};
     if ( m_bound.depth == handle ) m_bound.depth = -2;
@@ -759,7 +892,8 @@ void TextureStore::Reset()
     m_blitter = {};
     m_lock = {};
     m_modified = 0;
-    ForgetTargets();
+    m_expanded = {};
+    m_bound = {};
     m_entries.clear();
     m_device.Reset();
 }
