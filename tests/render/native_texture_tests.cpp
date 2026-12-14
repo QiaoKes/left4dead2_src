@@ -237,4 +237,155 @@ TEST_F( NativeTexture, InvalidTargetSetIsAtomicAndDestroyKeepsOtherOutputs )
     context->OMGetRenderTargets( 0, nullptr, currentDepth.ReleaseAndGetAddressOf() );
     EXPECT_EQ( nullptr, currentDepth.Get() );
 }
+
+TEST_F( NativeTexture, FlashlightDummyDiscardsColorAndKeepsIndependentDepth )
+{
+    int dummy = 0, depth = 0, color = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 8, 8, 1, IMAGE_FORMAT_NV_NULL, false, true }, dummy ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 8, 8, 1, IMAGE_FORMAT_NV_DST16, false, false, true }, depth ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 8, 8, 1, IMAGE_FORMAT_RGBA8888, false, true }, color ) );
+    ASSERT_GT( dummy, 0 );
+    const auto *desc = store.Describe( dummy );
+    ASSERT_NE( nullptr, desc );
+    EXPECT_EQ( 8u, desc->width );
+    EXPECT_EQ( 8u, desc->height );
+    EXPECT_EQ( IMAGE_FORMAT_NV_NULL, desc->format );
+    EXPECT_FALSE( desc->sampleable );
+    ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 1, depth, false ) );
+    auto depthInput = Input( PS, 1 );
+    ASSERT_NE( nullptr, depthInput.Get() );
+    EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.Bind( context.Get(), PS, 1, dummy, false ) );
+    EXPECT_EQ( depthInput.Get(), Input( PS, 1 ).Get() );
+    EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.Bind( context.Get(), VS, 0, dummy, true ) );
+    const TextureUpload upload{ 0, 0, 0, 0, 8, 8, IMAGE_FORMAT_NV_NULL, {} };
+    EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.Upload( context.Get(), dummy, upload ) );
+
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { color }, NoTarget, nullptr, nullptr, nullptr ) );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { dummy, true }, depth, nullptr, nullptr, nullptr ) );
+    EXPECT_EQ( nullptr, Input( PS, 1 ).Get() );
+    ComPtr<ID3D11RenderTargetView> rtv;
+    ComPtr<ID3D11DepthStencilView> dsv;
+    context->OMGetRenderTargets( 1, &rtv, &dsv );
+    EXPECT_EQ( nullptr, rtv.Get() );
+    ASSERT_NE( nullptr, dsv.Get() );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.Bind( context.Get(), PS, 1, depth, false ) );
+    context->ClearDepthStencilView( dsv.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0 );
+
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 1, { color }, NoTarget, nullptr, nullptr, nullptr ) );
+    EXPECT_EQ( E_INVALIDARG, store.SetTarget( context.Get(), 1, { dummy }, NoTarget, nullptr, nullptr, nullptr ) );
+    ID3D11RenderTargetView *outputs[2]{};
+    ComPtr<ID3D11DepthStencilView> paired;
+    context->OMGetRenderTargets( 2, outputs, &paired );
+    EXPECT_EQ( nullptr, outputs[0] );
+    EXPECT_NE( nullptr, outputs[1] );
+    EXPECT_EQ( dsv.Get(), paired.Get() );
+    for ( auto *output : outputs ) if ( output ) output->Release();
+
+    // ShutdownDepthTextureShadows destroys the dummy before the depth cache.
+    ASSERT_EQ( S_OK, store.Destroy( context.Get(), dummy ) );
+    EXPECT_EQ( nullptr, store.Describe( dummy ) );
+    EXPECT_EQ( S_FALSE, store.Destroy( context.Get(), dummy ) );
+    ComPtr<ID3D11DepthStencilView> kept;
+    context->OMGetRenderTargets( 0, nullptr, &kept );
+    EXPECT_EQ( dsv.Get(), kept.Get() );
+    EXPECT_EQ( E_INVALIDARG, store.SetTarget( context.Get(), 0, { dummy }, depth, nullptr, nullptr, nullptr ) );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 1, { color }, NoTarget, nullptr, nullptr, nullptr ) );
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), {}, NoTarget ) );
+    std::array<std::uint16_t, 64> expected;
+    expected.fill( 0xffff );
+    ExpectBytes( depth, 0, 0, 8, std::as_bytes( std::span{ expected } ) );
+    ASSERT_EQ( S_OK, store.Destroy( context.Get(), depth ) );
+    EXPECT_EQ( nullptr, Input( PS, 0 ).Get() );
+}
+
+TEST_F( NativeTexture, NullTargetValidatesLogicalSizeBeforeChangingAnyBinding )
+{
+    int dummy = 0, small = 0, depth = 0, invalid = 42;
+    TextureDesc desc{ 8, 8, 1, IMAGE_FORMAT_NV_NULL };
+    EXPECT_EQ( E_INVALIDARG, store.Create( device.Get(), desc, invalid ) );
+    EXPECT_EQ( 0, invalid );
+    desc.renderTarget = true;
+    desc.cube = true;
+    EXPECT_EQ( E_INVALIDARG, store.Create( device.Get(), desc, invalid ) );
+    desc.cube = false;
+    desc.levels = 2;
+    EXPECT_EQ( E_INVALIDARG, store.Create( device.Get(), desc, invalid ) );
+    desc.levels = 1;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, dummy ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 8, 1, IMAGE_FORMAT_RGBA8888, false, true }, small ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 8, 4, 1, IMAGE_FORMAT_NV_DST24, false, false, true }, depth ) );
+    ASSERT_EQ( S_OK, store.Bind( context.Get(), VS, 2, depth, false ) );
+    auto input = Input( VS, 2 );
+    ASSERT_NE( nullptr, input.Get() );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { small }, NoTarget, nullptr, nullptr, nullptr ) );
+    EXPECT_EQ( E_INVALIDARG, store.SetTarget( context.Get(), 0, { dummy }, depth, nullptr, nullptr, nullptr ) );
+    EXPECT_EQ( input.Get(), Input( VS, 2 ).Get() );
+    ComPtr<ID3D11RenderTargetView> prior;
+    context->OMGetRenderTargets( 1, &prior, nullptr );
+    EXPECT_NE( nullptr, prior.Get() );
+
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { dummy }, NoTarget, nullptr, nullptr, nullptr ) );
+    EXPECT_EQ( E_INVALIDARG, store.SetTarget( context.Get(), 1, { small }, NoTarget, nullptr, nullptr, nullptr ) );
+    EXPECT_EQ( E_INVALIDARG, store.SetTarget( context.Get(), 1, { dummy }, NoTarget, nullptr, nullptr, nullptr ) );
+    EXPECT_EQ( E_INVALIDARG, store.SetTarget( context.Get(), 0, { dummy }, dummy, nullptr, nullptr, nullptr ) );
+    ASSERT_EQ( S_OK, store.Destroy( context.Get(), dummy ) );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 1, { small }, NoTarget, nullptr, nullptr, nullptr ) );
+    EXPECT_EQ( input.Get(), Input( VS, 2 ).Get() );
+}
+
+TEST_F( NativeTexture, CompleteTargetSetSwitchesFromMrtToSmallerShadowAndBack )
+{
+    int first = 0, second = 0, dummy = 0, depth = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 16, 16, 1, IMAGE_FORMAT_ARGB8888, false, true }, first ) );
+    ASSERT_EQ( IMAGE_FORMAT_BGRA8888, store.Describe( first )->format );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 16, 16, 1, IMAGE_FORMAT_RGBA8888, false, true }, second ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 8, 8, 1, IMAGE_FORMAT_NV_NULL, false, true }, dummy ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 16, 16, 1, IMAGE_FORMAT_NV_DST24, false, false, true }, depth ) );
+    const ColorTarget mrt[] = { { first }, { second } };
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), mrt, depth ) );
+    ComPtr<ID3D11RenderTargetView> oldSecond;
+    ComPtr<ID3D11DepthStencilView> oldDepth;
+    context->OMGetRenderTargets( 0, nullptr, &oldDepth );
+    ID3D11RenderTargetView *outputs[2]{};
+    context->OMGetRenderTargets( 2, outputs, nullptr );
+    if ( outputs[0] ) outputs[0]->Release();
+    oldSecond.Attach( outputs[1] );
+    ASSERT_NE( nullptr, oldSecond.Get() );
+    const auto saved = store.CurrentTargets();
+    auto shadow = saved;
+    ASSERT_EQ( S_OK, shadow.Set( 0, { dummy }, depth ) );
+    for ( UINT slot = 1; slot < 4; ++slot ) ASSERT_EQ( S_OK, shadow.Set( slot, { -1 }, NoTarget ) );
+    ASSERT_EQ( S_OK, store.CommitTargets( context.Get(), shadow, nullptr, nullptr, nullptr ) );
+    ComPtr<ID3D11DepthStencilView> current;
+    context->OMGetRenderTargets( 2, outputs, &current );
+    EXPECT_EQ( oldDepth.Get(), current.Get() );
+    for ( auto *output : outputs )
+    {
+        EXPECT_EQ( nullptr, output );
+        if ( output ) output->Release();
+    }
+    ASSERT_EQ( S_OK, store.CommitTargets( context.Get(), saved, nullptr, nullptr, nullptr ) );
+    context->OMGetRenderTargets( 2, outputs, nullptr );
+    EXPECT_NE( nullptr, outputs[0] );
+    EXPECT_EQ( oldSecond.Get(), outputs[1] );
+    for ( auto *output : outputs ) if ( output ) output->Release();
+}
+
+TEST_F( NativeTexture, SupportedShadowFallbackUsesBgr565Storage )
+{
+    UINT support = 0;
+    constexpr UINT required = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_RENDER_TARGET;
+    if ( FAILED( device->CheckFormatSupport( DXGI_FORMAT_B5G6R5_UNORM, &support ) ) || ( support & required ) != required )
+        GTEST_SKIP() << "Optional 565 render target unavailable";
+    int target = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 8, 8, 1, IMAGE_FORMAT_RGB565, false, true, false, false }, target ) );
+    EXPECT_EQ( IMAGE_FORMAT_BGR565, store.Describe( target )->format );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { target }, NoTarget, nullptr, nullptr, nullptr ) );
+    ComPtr<ID3D11RenderTargetView> view;
+    context->OMGetRenderTargets( 1, &view, nullptr );
+    ASSERT_NE( nullptr, view.Get() );
+    D3D11_RENDER_TARGET_VIEW_DESC desc{};
+    view->GetDesc( &desc );
+    EXPECT_EQ( DXGI_FORMAT_B5G6R5_UNORM, desc.Format );
+}
 }

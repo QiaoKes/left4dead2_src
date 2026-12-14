@@ -29,6 +29,7 @@ Format Layout( ImageFormat format )
 {
     switch ( format )
     {
+    case IMAGE_FORMAT_BGR565: return { DXGI_FORMAT_B5G6R5_UNORM, DXGI_FORMAT_B5G6R5_UNORM, 2 };
     case IMAGE_FORMAT_RGBA8888: return { DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM, 4, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB };
     case IMAGE_FORMAT_BGRA8888: return { DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_FORMAT_B8G8R8A8_UNORM, 4, 1, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB };
     case IMAGE_FORMAT_BGRX8888: return { DXGI_FORMAT_B8G8R8X8_TYPELESS, DXGI_FORMAT_B8G8R8X8_UNORM, 4, 1, DXGI_FORMAT_B8G8R8X8_UNORM_SRGB };
@@ -136,6 +137,17 @@ bool TextureStore::Owns( ID3D11DeviceContext *context ) const
     return !m_device || device.Get() == m_device.Get();
 }
 
+HRESULT TextureStore::Publish( ID3D11Device *device, Entry &&entry, int &handle )
+{
+    // Publish only after all required views exist. Zero is INVALID_SHADERAPI_TEXTURE_HANDLE.
+    const int id = static_cast<int>( m_next );
+    m_entries.emplace( id, std::move( entry ) );
+    m_device = device;
+    ++m_next;
+    handle = id;
+    return S_OK;
+}
+
 HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &desc, int &handle )
 {
     handle = 0;
@@ -144,7 +156,23 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &desc, int
          ( desc.cube && desc.width != desc.height ) || ( desc.renderTarget && desc.depthStencil ) ||
          !( desc.sampleable || desc.renderTarget || desc.depthStencil ) )
         return E_INVALIDARG;
-    const auto layout = Layout( desc.format );
+    if ( m_next > INT_MAX )
+        return E_OUTOFMEMORY;
+    Entry entry;
+    entry.desc = desc;
+    // _rt_ShadowDummy has its own lifetime and size. The flashlight pass
+    // supplies a separate depth texture; no color storage or sampling exists.
+    if ( desc.format == IMAGE_FORMAT_NV_NULL )
+    {
+        if ( !desc.renderTarget || desc.cube || desc.levels != 1 ) return E_INVALIDARG;
+        entry.desc.sampleable = false;
+        return Publish( device, std::move( entry ), handle );
+    }
+    // GetNearestD3DColorFormat at 491f7e1 resolves these RT requests to
+    // A8R8G8B8 and R5G6B5. Describe and uploads use the actual byte order.
+    if ( desc.renderTarget && desc.format == IMAGE_FORMAT_ARGB8888 ) entry.desc.format = IMAGE_FORMAT_BGRA8888;
+    if ( desc.renderTarget && desc.format == IMAGE_FORMAT_RGB565 ) entry.desc.format = IMAGE_FORMAT_BGR565;
+    const auto layout = Layout( entry.desc.format );
     if ( !layout.bytes || ( desc.cube && ( desc.renderTarget || desc.depthStencil ) ) ||
          ( desc.renderTarget && layout.block != 1 ) )
         return DXGI_ERROR_UNSUPPORTED;
@@ -154,9 +182,6 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &desc, int
     const UINT levels = desc.levels ? desc.levels : full;
     if ( levels > full || ( desc.depthStencil && levels != 1 ) )
         return E_INVALIDARG;
-    if ( m_next > INT_MAX )
-        return E_OUTOFMEMORY;
-
     D3D11_TEXTURE2D_DESC native{};
     native.Width = desc.width;
     native.Height = desc.height;
@@ -170,8 +195,6 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &desc, int
     if ( desc.renderTarget ) native.BindFlags |= D3D11_BIND_RENDER_TARGET;
     if ( desc.depthStencil ) native.BindFlags |= D3D11_BIND_DEPTH_STENCIL;
 
-    Entry entry;
-    entry.desc = desc;
     entry.desc.levels = levels;
     HRESULT hr = device->CreateTexture2D( &native, nullptr, &entry.texture );
     if ( FAILED( hr ) ) return hr;
@@ -206,20 +229,14 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &desc, int
         hr = device->CreateDepthStencilView( entry.texture.Get(), &view, &entry.depth );
         if ( FAILED( hr ) ) return hr;
     }
-    // Publish only after all views exist. Zero is INVALID_SHADERAPI_TEXTURE_HANDLE.
-    const int id = static_cast<int>( m_next );
-    m_entries.emplace( id, std::move( entry ) );
-    m_device = device;
-    ++m_next;
-    handle = id;
-    return S_OK;
+    return Publish( device, std::move( entry ), handle );
 }
 HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const TextureUpload &data )
 {
     const auto *entry = Find( handle );
     if ( !entry || !Owns( context ) ) return E_INVALIDARG;
     const auto &desc = entry->desc;
-    if ( desc.depthStencil || data.format != desc.format ) return DXGI_ERROR_UNSUPPORTED;
+    if ( !entry->texture || desc.depthStencil || data.format != desc.format ) return DXGI_ERROR_UNSUPPORTED;
     if ( data.level >= desc.levels || data.face >= ( desc.cube ? 6u : 1u ) || !data.width || !data.height )
         return E_INVALIDARG;
     const UINT width = std::max( 1u, desc.width >> data.level );
@@ -270,19 +287,32 @@ HRESULT TextureStore::Bind( ID3D11DeviceContext *context, TextureStage stage, UI
 
 void TextureStore::ForgetTargets()
 {
-    m_colors.fill( ColorTarget{} );
-    m_depth = -2;
+    m_bound = {};
+}
+
+HRESULT TargetBindings::Set( UINT slot, ColorTarget color, int depthHandle )
+{
+    if ( slot >= colors.size() ) return E_INVALIDARG;
+    colors[slot] = color;
+    if ( !slot ) depth = depthHandle;
+    return S_OK;
+}
+
+HRESULT TextureStore::CommitTargets( ID3D11DeviceContext *context, const TargetBindings &requested,
+                                     ID3D11RenderTargetView *linear, ID3D11RenderTargetView *srgb,
+                                     ID3D11DepthStencilView *defaultDepth )
+{
+    return SetTargets( context, requested.colors, requested.depth,
+                       requested.colors[0].srgb ? srgb : linear, defaultDepth );
 }
 
 HRESULT TextureStore::SetTarget( ID3D11DeviceContext *context, UINT slot, ColorTarget color, int depthHandle,
                                  ID3D11RenderTargetView *linear, ID3D11RenderTargetView *srgb,
                                  ID3D11DepthStencilView *defaultDepth )
 {
-    if ( slot >= m_colors.size() ) return E_INVALIDARG;
-    auto next = m_colors;
-    next[slot] = color;
-    return SetTargets( context, next, slot ? m_depth : depthHandle,
-                       next[0].srgb ? srgb : linear, defaultDepth );
+    auto next = CurrentTargets();
+    const HRESULT hr = next.Set( slot, color, depthHandle );
+    return FAILED( hr ) ? hr : CommitTargets( context, next, linear, srgb, defaultDepth );
 }
 
 HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const ColorTarget> colors,
@@ -292,11 +322,15 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
     if ( !Owns( context ) || colors.size() > TargetCount ) return E_INVALIDARG;
     ID3D11RenderTargetView *targets[TargetCount]{};
     ID3D11DepthStencilView *depth = nullptr;
+    std::array<ColorTarget, TargetCount> next{};
+    const TextureDesc *nullTarget = nullptr;
+    UINT targetSlots = 0;
     for ( size_t i = 0; i < colors.size(); ++i )
     {
         const auto &binding = colors[i];
         // DX9 SetRenderTargetEx treats the back-buffer sentinel as disable on MRT 1+.
         if ( binding.handle == -2 || ( i > 0 && binding.handle == -1 ) ) continue;
+        next[i] = binding;
         if ( binding.handle == -1 )
         {
             if ( !backBuffer ) return E_INVALIDARG;
@@ -314,9 +348,19 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
         {
             const auto *entry = Find( binding.handle );
             if ( !entry || !entry->desc.renderTarget ) return E_INVALIDARG;
+            if ( entry->desc.format == IMAGE_FORMAT_NV_NULL )
+            {
+                for ( size_t j = 0; j < i; ++j )
+                    if ( next[j].handle == binding.handle ) return E_INVALIDARG;
+                if ( nullTarget && ( nullTarget->width != entry->desc.width || nullTarget->height != entry->desc.height ) )
+                    return E_INVALIDARG;
+                nullTarget = &entry->desc;
+                continue;
+            }
             targets[i] = entry->colors[binding.srgb].Get();
             if ( !targets[i] ) return DXGI_ERROR_UNSUPPORTED;
         }
+        targetSlots = static_cast<UINT>( i + 1 );
     }
     if ( depthHandle == -1 )
     {
@@ -355,6 +399,15 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
         D3D11_TEXTURE2D_DESC desc{};
         texture->GetDesc( &desc );
         if ( desc.ArraySize != 1 ) return DXGI_ERROR_UNSUPPORTED;
+        if ( nullTarget )
+        {
+            // With no physical color output the logical viewport may occupy
+            // only the top-left of a larger shared depth texture (DX9 :9210).
+            const bool depthOnly = i == colors.size() && !targetSlots;
+            if ( desc.Width < nullTarget->width || desc.Height < nullTarget->height ||
+                 ( !depthOnly && ( desc.Width != nullTarget->width || desc.Height != nullTarget->height ) ) ||
+                 desc.SampleDesc.Count != 1 || desc.SampleDesc.Quality != 0 ) return E_INVALIDARG;
+        }
         if ( !count ) first = desc;
         else if ( desc.Width != first.Width || desc.Height != first.Height ||
                   desc.SampleDesc.Count != first.SampleDesc.Count || desc.SampleDesc.Quality != first.SampleDesc.Quality )
@@ -363,11 +416,9 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
     }
     for ( UINT i = 0; i < count; ++i )
         UnbindInputs( context, resources[i].Get() );
-    context->OMSetRenderTargets( static_cast<UINT>( colors.size() ), targets, depth );
-    ForgetTargets();
-    for ( size_t i = 0; i < colors.size(); ++i )
-        if ( targets[i] ) m_colors[i] = colors[i];
-    m_depth = depthHandle;
+    context->OMSetRenderTargets( targetSlots, targetSlots ? targets : nullptr, depth );
+    m_bound.colors = next;
+    m_bound.depth = depthHandle;
     return S_OK;
 }
 
@@ -376,12 +427,15 @@ HRESULT TextureStore::Destroy( ID3D11DeviceContext *context, int handle )
     if ( !Owns( context ) || handle <= 0 ) return E_INVALIDARG;
     const auto *entry = Find( handle );
     if ( !entry ) return S_FALSE;
-    UnbindInputs( context, entry->texture.Get() );
-    if ( entry->desc.renderTarget || entry->desc.depthStencil )
-        CheckOutputs( context, entry->texture.Get(), true );
-    for ( auto &color : m_colors )
+    if ( entry->texture )
+    {
+        UnbindInputs( context, entry->texture.Get() );
+        if ( entry->desc.renderTarget || entry->desc.depthStencil )
+            CheckOutputs( context, entry->texture.Get(), true );
+    }
+    for ( auto &color : m_bound.colors )
         if ( color.handle == handle ) color = {};
-    if ( m_depth == handle ) m_depth = -2;
+    if ( m_bound.depth == handle ) m_bound.depth = -2;
     m_entries.erase( handle );
     return S_OK;
 }

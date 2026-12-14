@@ -18,7 +18,7 @@ struct TextureDesc
     bool cube = false;
     bool renderTarget = false;
     bool depthStencil = false;
-    bool sampleable = true;
+    bool sampleable = true; // NV_NULL is always a write-discard color target, never an SRV.
 };
 
 struct TextureUpload
@@ -38,6 +38,15 @@ struct ColorTarget
     bool srgb = false;
 };
 
+// CommitRenderTargetAndViewport issues separate SetRenderTargetEx calls.
+// Keep the requested bindings together until the next operation observes them.
+struct TargetBindings
+{
+    std::array<ColorTarget, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> colors{};
+    int depth = -2;
+    HRESULT Set( UINT slot, ColorTarget color, int depthHandle );
+};
+
 // All operations are serialized by the immediate-context owner. ClearState must
 // precede Reset on device teardown. No context or swap-chain view is retained.
 class TextureStore
@@ -55,8 +64,13 @@ public:
     HRESULT SetTarget( ID3D11DeviceContext *context, UINT slot, ColorTarget color, int depthHandle,
                        ID3D11RenderTargetView *linear, ID3D11RenderTargetView *srgb,
                        ID3D11DepthStencilView *defaultDepth );
+    TargetBindings CurrentTargets() const { return m_bound; }
+    HRESULT CommitTargets( ID3D11DeviceContext *context, const TargetBindings &requested,
+                           ID3D11RenderTargetView *linear, ID3D11RenderTargetView *srgb,
+                           ID3D11DepthStencilView *defaultDepth );
     void ForgetTargets(); // after an external OM unbind, including ResizeBuffers
-    // Complete OM binding with a matching linear/sRGB default view.
+    // Complete OM binding with a matching linear/sRGB default view. NV_NULL
+    // contributes its logical dimensions without occupying a physical RTV.
     HRESULT SetTargets( ID3D11DeviceContext *context, std::span<const ColorTarget> colors,
                         int depthHandle, ID3D11RenderTargetView *backBuffer = nullptr,
                         ID3D11DepthStencilView *defaultDepth = nullptr );
@@ -67,17 +81,17 @@ private:
     struct Entry
     {
         TextureDesc desc;
-        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture; // empty only for NV_NULL
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> samples[2];
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> colors[2];
         Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;
     };
     const Entry *Find( int handle ) const;
+    HRESULT Publish( ID3D11Device *device, Entry &&entry, int &handle );
     bool Owns( ID3D11DeviceContext *context ) const;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
     std::unordered_map<int, Entry> m_entries;
-    std::array<ColorTarget, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> m_colors{};
-    int m_depth = -2;
+    TargetBindings m_bound;
     unsigned m_next = 1; // never alias a stale handle, including across Reset
 };
 }
