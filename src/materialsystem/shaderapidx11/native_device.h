@@ -25,6 +25,7 @@ bool GetDisplayName( int index, wchar_t *name, int count );
 bool Init( void *hwnd, int adapter, int width, int height, bool vsync );
 bool Resize( int width, int height, bool vsync );
 bool Ready();
+bool DeviceFailed();
 // Borrowed on the render thread only. Invalidated by Shutdown / Init.
 ID3D11Device *Device();
 ID3D11DeviceContext *Context();

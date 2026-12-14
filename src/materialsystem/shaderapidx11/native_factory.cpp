@@ -15,12 +15,14 @@
 #include "videocfg/videocfg.h"
 #include "tier1/utlvector.h"
 #include "materialsystem/imaterialsystem.h"
+#include "materialsystem/materialsystem_config.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "shaderapi/ishaderdevice.h"
 #include "shaderapi/ishaderapi.h"
 #include "shaderapi/ishadershadow.h"
 #include "shaderapi/ishaderutil.h"
 #include "native_device_base.h"
+#include "../managed_release.h"
 #include "vstdlib/ikeyvaluessystem.h"
 
 // Same WMI budget as the frozen PC backend. Its adapter-independent result
@@ -239,6 +241,11 @@ public:
         g_pHardwareConfig->CapsForEdit().m_SupportsCompressedTextures = COMPRESSED_TEXTURES_ON;
         g_pHardwareConfig->CapsForEdit().m_TextureMemorySize = GetVidMemBytes();
     }
+    bool CompleteManagedRelease()
+    {
+        auto *service = static_cast<ManagedRelease *>( m_factory( ManagedRelease::Version, nullptr ) );
+        return service && service->complete();
+    }
     void InvokeModeChangeCallbacks()
     {
         CUtlVector<ShaderModeChangeCallbackFunc_t> callbacks;
@@ -413,7 +420,7 @@ bool NativeDeviceBase::SetMode( void *window, int adapter, const ShaderDeviceInf
 
 bool NativeDeviceBase::ReleaseForReplacement()
 {
-    if ( m_resizeRetry && m_resources.CanResize() )
+    if ( ( m_resuming || m_resizeRetry ) && m_resources.CanResize() )
     {
         m_resizeRetry = false;
         return true;
@@ -437,6 +444,9 @@ void NativeDeviceBase::ShutdownMode()
     m_resources.Shutdown();
     m_transition = {};
     m_mode = {};
+    m_suspension.Shutdown();
+    m_modePending = m_otherApp = m_minimized = m_resuming = m_reportedPartialLoss = false;
+    m_windowWidth = m_windowHeight = 0;
     m_resizing = m_resizeRetry = false;
     m_window = nullptr;
     m_adapter = -1;
@@ -450,8 +460,8 @@ bool NativeDeviceBase::StartDevice()
 
 bool NativeDeviceBase::ApplyMode( void *window, int adapter, const ShaderDeviceInfo_t &mode, bool managerEntry )
 {
-    if ( !OnOwnerThread() || m_resizing || m_resources.PendingRelease() ||
-         ( m_resources.Deactivated() && !m_transition.PendingRestore() && !m_resizeRetry ) ) return false;
+    if ( !OnOwnerThread() || m_suspension.Active() || m_resizing || m_resources.PendingRelease() ||
+         ( m_resources.Deactivated() && !m_transition.PendingRestore() && !m_resizeRetry && !m_resuming ) ) return false;
     const bool release = managerEntry ? g_pShaderDevice != nullptr : Device() != nullptr;
     return m_transition.Apply( *this, release, [&] {
         const auto &display = mode.m_DisplayMode;
@@ -459,6 +469,7 @@ bool NativeDeviceBase::ApplyMode( void *window, int adapter, const ShaderDeviceI
         if ( !DX11::Init( window, adapter, display.m_nWidth, display.m_nHeight, mode.m_bWaitForVSync ) ) return false;
         g_pShaderDevice = this;
         m_window = window;
+        GetWindowSize( m_windowWidth, m_windowHeight );
         m_adapter = adapter;
         m_mode = mode;
         m_format = WindowFormat( display.m_Format );
@@ -466,7 +477,120 @@ bool NativeDeviceBase::ApplyMode( void *window, int adapter, const ShaderDeviceI
         return true;
     } );
 }
-bool NativeDeviceBase::IsDeactivated() const { return m_resources.Deactivated() || !Ready(); }
+bool NativeDeviceBase::IsDeactivated() const
+{
+    return m_suspension.Active() || m_resources.Deactivated() || !Ready();
+}
+
+void NativeDeviceBase::GetWindowSize( int &width, int &height ) const
+{
+    width = height = 0;
+    const auto window = static_cast<HWND>( m_window );
+    RECT rect{};
+    if ( window && !m_minimized && !IsIconic( window ) && GetClientRect( window, &rect ) )
+    {
+        width = rect.right - rect.left;
+        height = rect.bottom - rect.top;
+    }
+}
+
+void NativeDeviceBase::ChangeVideoMode( const ShaderDeviceInfo_t &mode )
+{
+    if ( !mode.m_bWindowed || mode.m_bResizing || mode.m_bUsingMultipleWindows || mode.m_bLimitWindowedSize ||
+         mode.m_nAASamples > 1 || mode.m_nAAQuality || mode.m_nVersion != SHADER_DEVICE_INFO_VERSION ||
+         mode.m_DisplayMode.m_nVersion != SHADER_DISPLAY_MODE_VERSION || mode.m_DisplayMode.m_nWidth <= 0 ||
+         mode.m_DisplayMode.m_nHeight <= 0 || WindowFormat( mode.m_DisplayMode.m_Format ) == IMAGE_FORMAT_UNKNOWN )
+    {
+        Warning( "DX11: unsupported deferred video mode.\n" );
+        return;
+    }
+    m_windowWidth = mode.m_DisplayMode.m_nWidth;
+    m_windowHeight = mode.m_DisplayMode.m_nHeight;
+    m_pendingMode = mode;
+    m_modePending = true;
+}
+
+void NativeDeviceBase::OtherAppInitializing( bool active )
+{
+    if ( !OnOwnerThread() )
+    {
+        Post( active ? SHADER_THREAD_OTHER_APP_START : SHADER_THREAD_OTHER_APP_END );
+        return;
+    }
+    m_otherApp = active;
+    CheckDeviceLost();
+}
+
+void NativeDeviceBase::Suspend( bool managed )
+{
+    if ( !g_pShaderUtil->InEditorMode() ) g_pShaderUtil->UncacheUnusedMaterials( true );
+    if ( !m_resizeRetry ) ReleaseResources( managed );
+}
+
+bool NativeDeviceBase::CanResume() const
+{
+    return OnOwnerThread() && m_resources.CanResume();
+}
+
+bool NativeDeviceBase::Resume( bool replace )
+{
+    if ( !replace && m_resizeRetry ) return true; // The pending resize owns this release.
+    if ( !replace ) return m_resources.Acquire( *this, true, true );
+    if ( !m_resources.CompleteManagedRelease( [] { return s_manager.CompleteManagedRelease(); } ) )
+    {
+        if ( !m_reportedPartialLoss )
+            Warning( "DX11: device removed during partial release, managed textures still require full release.\n" );
+        m_reportedPartialLoss = true;
+        return false;
+    }
+    m_resuming = true;
+    const bool ok = SetMode( m_window, m_adapter, m_mode );
+    m_resuming = false;
+    return ok;
+}
+
+void NativeDeviceBase::CheckDeviceLost()
+{
+    if ( !m_window || m_transition.Busy() || m_resizing || ( !Device() && !m_suspension.Active() ) ) return;
+    m_minimized = IsIconic( static_cast<HWND>( m_window ) ) != FALSE;
+    m_suspension.Check( *this, m_minimized, m_otherApp, DeviceFailed(),
+                        g_pShaderUtil->GetThreadMode() == MATERIAL_QUEUED_THREADED );
+    if ( m_modePending && OnOwnerThread() && !m_resources.PendingRelease() &&
+         ( !IsDeactivated() || ( m_resizeRetry && !m_suspension.Active() && m_resources.CanResize() ) ) )
+    {
+        if ( !g_pShaderUtil->InEditorMode() ) g_pShaderUtil->UncacheUnusedMaterials( true );
+        const auto requested = m_pendingMode;
+        m_modePending = false;
+        if ( !ResizeWindow( requested ) && !requested.m_bResizing )
+        {
+            // Keep a newer request made by a callback. Retry only a reset that
+            // already owns the release, never loop on unsupported input.
+            if ( m_resizeRetry && !m_modePending ) m_modePending = true;
+            Warning( "DX11: deferred video mode change failed (%dx%d).\n",
+                     requested.m_DisplayMode.m_nWidth, requested.m_DisplayMode.m_nHeight );
+        }
+    }
+}
+
+void NativeDeviceBase::HandleDeviceLost() { CheckDeviceLost(); }
+
+void NativeDeviceBase::Present()
+{
+    if ( !Device() )
+    {
+        CheckDeviceLost();
+        return;
+    }
+    OnPresent();
+    const bool mainThread = ThreadInMainThread();
+    const bool active = !IsDeactivated();
+    if ( !mainThread ) CheckDeviceLost();
+    if ( active && !IsDeactivated() && !IsIconic( static_cast<HWND>( m_window ) ) ) DX11::Present();
+    DiscardVertexBuffers();
+    if ( mainThread ) CheckDeviceLost();
+    if ( !IsDeactivated() && ( g_pShaderUtil->GetConfig().bMeasureFillRate || g_pShaderUtil->GetConfig().bVisualizeFillRate ) )
+        ClearBuffers( true, true, true, -1, -1 );
+}
 void NativeDeviceBase::GetBackBufferDimensions( int &width, int &height ) const
 {
     width = Width();
@@ -476,7 +600,7 @@ void NativeDeviceBase::GetBackBufferDimensions( int &width, int &height ) const
 bool NativeDeviceBase::ResizeWindow( const ShaderDeviceInfo_t &mode )
 {
     const auto &display = mode.m_DisplayMode;
-    if ( !OnOwnerThread() || m_transition.Busy() || !Device() || mode.m_bResizing || !mode.m_bWindowed ||
+    if ( !OnOwnerThread() || m_suspension.Active() || m_transition.Busy() || !Device() || mode.m_bResizing || !mode.m_bWindowed ||
          mode.m_nVersion != SHADER_DEVICE_INFO_VERSION || display.m_nVersion != SHADER_DISPLAY_MODE_VERSION ||
          m_resources.PendingRelease() || ( m_resources.Deactivated() && !( m_resizeRetry && m_resources.CanResize() ) ) ||
          mode.m_nAASamples > 1 || mode.m_nAAQuality || mode.m_bUsingMultipleWindows || mode.m_bLimitWindowedSize ||

@@ -247,6 +247,7 @@ public:
 
 	// Called by the shader API when it's just about to lose video memory
 	void									ReleaseShaderObjects( int nChangeFlags );
+	bool									CompleteManagedRelease();
 	void									RestoreShaderObjects( CreateInterfaceFn shaderFactory, int nChangeFlags = 0 );
 
 	// Release temporary HW memory...

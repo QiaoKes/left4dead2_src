@@ -18,6 +18,10 @@ public:
     bool CanDownloadTextures() const override { return !IsDeactivated(); }
     bool SetMode( void *window, int adapter, const ShaderDeviceInfo_t &mode ) override;
     void ForceHardwareSync() override;
+    void Present() override;
+    void HandleDeviceLost() override;
+    void ChangeVideoMode( const ShaderDeviceInfo_t &mode ) override;
+    void GetWindowSize( int &width, int &height ) const override;
     ImageFormat GetBackBufferFormat() const override { return m_format; }
     int GetCurrentAdapter() const override { return m_adapter; }
     int StencilBufferBits() const override { return m_format == IMAGE_FORMAT_UNKNOWN ? 0 : 8; }
@@ -42,12 +46,18 @@ protected:
     virtual bool OnDeviceInit() = 0;
     virtual void OnDeviceShutdown() = 0;
     void ResetState() { ResetRenderState( true ); }
-    virtual void OtherAppInitializing( bool active ) = 0;
+    virtual void DiscardVertexBuffers() = 0;
+    void OtherAppInitializing( bool active );
     virtual void EvictManagedResourcesInternal() = 0;
 private:
     inline static NativeDeviceBase *s_instance = nullptr;
     friend class ResourceLifecycle;
     friend class ModeTransition;
+    friend class DeviceSuspension;
+    void Suspend( bool managed );
+    bool CanResume() const;
+    bool Resume( bool replace );
+    void CheckDeviceLost();
     bool ReleaseForReplacement();
     bool CanReplaceDevice() const { return m_resources.CanResize(); }
     void CloseDevice();
@@ -62,7 +72,11 @@ private:
     std::atomic<ThreadId_t> m_owner{ ThreadGetCurrentId() };
     ResourceLifecycle m_resources;
     ModeTransition m_transition;
-    ShaderDeviceInfo_t m_mode;
+    DeviceSuspension m_suspension;
+    ShaderDeviceInfo_t m_mode, m_pendingMode;
+    bool m_modePending = false, m_otherApp = false, m_minimized = false;
+    bool m_resuming = false, m_reportedPartialLoss = false;
+    int m_windowWidth = 0, m_windowHeight = 0;
     void *m_window = nullptr;
     int m_adapter = -1;
     ImageFormat m_format = IMAGE_FORMAT_UNKNOWN;

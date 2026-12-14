@@ -9,6 +9,7 @@
 #define MATSYS_INTERNAL
 
 #include "cmaterialsystem.h"
+#include "managed_release.h"
 
 #include "colorspace.h"
 #include "materialsystem/materialsystem_config.h"
@@ -185,6 +186,12 @@ void *ShaderFactory( const char *pName, int *pReturnCode )
 	if ( !Q_stricmp( pName, XBOXINSTALLER_INTERFACE_VERSION ))
 		return g_pXboxInstaller;
 #endif
+
+	if ( !Q_stricmp( pName, ManagedRelease::Version ) )
+	{
+		static ManagedRelease service{ [] { return g_MaterialSystem.CompleteManagedRelease(); } };
+		return &service;
+	}
 
 	if ( !Q_stricmp( pName, SHADER_UTIL_INTERFACE_VERSION ))
 		return g_pShaderUtil;
@@ -1553,6 +1560,17 @@ void CMaterialSystem::ReleaseShaderObjects( int nChangeFlags )
 	{
 		m_ReleaseFunc[i]( nChangeFlags );
 	}
+}
+
+bool CMaterialSystem::CompleteManagedRelease()
+{
+	if ( m_bRestoreManangedResources ) return false;
+	// Render targets already released their handles. CTexture::Release checks
+	// HasBeenAllocated(), so the full pass only frees remaining allocations.
+	TextureManager()->ReleaseTextures( true );
+	GetLightmaps()->ReleaseLightmapPages();
+	m_bRestoreManangedResources = true;
+	return true;
 }
 
 void CMaterialSystem::RestoreShaderObjects( CreateInterfaceFn shaderFactory, int nChangeFlags )

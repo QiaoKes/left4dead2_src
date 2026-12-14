@@ -60,6 +60,37 @@ inline ImageFormat WindowFormat( ImageFormat format )
     }
 }
 
+// Minimize and other-app notifications may overlap. Only the first condition
+// releases objects, and only the last one clearing permits recovery.
+class DeviceSuspension
+{
+public:
+    bool Active() const { return m_suspended.load(); }
+    void Shutdown() { m_suspended = false; m_replace = m_checking = false; }
+    template<class Host> void Check( Host &host, bool minimized, bool otherApp, bool removed, bool queued )
+    {
+        if ( m_checking ) return;
+        m_checking = true;
+        m_replace |= removed;
+        if ( !m_suspended && ( minimized || otherApp || m_replace ) )
+        {
+            m_suspended = true;
+            host.Suspend( m_replace || !queued );
+        }
+        if ( m_suspended && !minimized && !otherApp && host.CanResume() )
+        {
+            // Restore callbacks must see an active device when downloading textures.
+            m_suspended = false;
+            if ( host.Resume( m_replace ) ) m_replace = false;
+            else m_suspended = true;
+        }
+        m_checking = false;
+    }
+private:
+    std::atomic<bool> m_suspended{ false };
+    bool m_replace = false, m_checking = false;
+};
+
 struct DisplayConditions
 {
     bool wide, highDefinition;
@@ -84,7 +115,14 @@ public:
     bool Deactivated() const { return m_depth != 0; }
     bool Released() const { return m_released.load(); }
     bool FullyReleased() const { return Released() && m_managed; }
-    bool CanResize() const { return !m_queued && m_depth == 1 && FullyReleased(); }
+    bool CanResume() const { return !m_queued && m_depth == 1 && Released(); }
+    bool CanResize() const { return CanResume() && m_managed; }
+    template<class Complete> bool CompleteManagedRelease( Complete complete )
+    {
+        if ( !CanResume() ) return false;
+        if ( !m_managed ) m_managed = complete();
+        return m_managed;
+    }
     bool PendingRelease() const { return m_queued != 0; }
     template<class Host> void DispatchRelease( Host &host )
     {

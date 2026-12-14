@@ -6,6 +6,7 @@
 #include <dxgi1_5.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <atomic>
 #include <utility>
 #include "native_device.h"
 #include "native_sync.h"
@@ -40,12 +41,12 @@ struct DeviceState
     HWND window = nullptr;
     int adapter = -1;
     UINT chainFlags = 0;
-    bool failed = false;
     bool vsync = false, firstFrame = true;
     LARGE_INTEGER previous{}, frequency{};
     double intervals[300]{};
     unsigned samples = 0;
 } renderer;
+std::atomic<bool> deviceFailed{ false };
 TextureStore textures;
 FrameSync syncObjects;
 ConVar syncEnabled( "mat_frame_sync_enable", "1", FCVAR_CHEAT );
@@ -255,7 +256,20 @@ int CurrentAdapter() { return renderer.adapter; }
 TextureStore &Textures() { return textures; }
 ID3D11RenderTargetView *BackBuffer( bool srgb ) { return srgb ? renderer.surface.srgb.Get() : renderer.surface.color.Get(); }
 ID3D11DepthStencilView *DepthBuffer() { return renderer.surface.depth.Get(); }
-bool Ready() { return !renderer.failed && BackBuffer() && DepthBuffer(); }
+bool DeviceFailed()
+{
+    if ( !deviceFailed && Device() )
+    {
+        const HRESULT reason = Device()->GetDeviceRemovedReason();
+        if ( FAILED( reason ) )
+        {
+            deviceFailed = true;
+            Failure( "device removal", reason );
+        }
+    }
+    return deviceFailed;
+}
+bool Ready() { return !deviceFailed && BackBuffer() && DepthBuffer(); }
 
 bool ForceHardwareSync( NativeDeviceBase &api )
 {
@@ -268,7 +282,7 @@ bool ForceHardwareSync( NativeDeviceBase &api )
     if ( !texture ) VCRSetEnabled( true );
     if ( hr == S_FALSE ) Warning( "DX11: frame sync exceeded 200 ms per query.\n" );
     if ( SUCCEEDED( hr ) ) return true;
-    renderer.failed = true;
+    deviceFailed = true;
     return Failure( "frame sync", hr );
 }
 
@@ -313,11 +327,12 @@ void Shutdown()
     renderer.chain.Reset();
     if ( Context() ) Context()->Flush();
     renderer = {};
+    deviceFailed = false;
 }
 
 bool Resize( int width, int height, bool vsync )
 {
-    if ( renderer.failed || !renderer.chain || width <= 0 || height <= 0 )
+    if ( deviceFailed || !renderer.chain || width <= 0 || height <= 0 )
         return Failure( "ResizeBuffers dimensions or device", E_INVALIDARG );
     if ( Ready() && Width() == width && Height() == height )
     {
@@ -441,17 +456,29 @@ static void RecordInterval()
 bool Present()
 {
     if ( !Ready() ) return Failure( "Present without valid views", E_UNEXPECTED );
+    const auto targets = textures.CurrentTargets( Context() );
     EndGpuTiming();
     const UINT flags = !renderer.vsync && ( renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
     const HRESULT hr = renderer.chain->Present( renderer.vsync ? 1 : 0, flags );
     if ( FAILED( hr ) )
     {
-        renderer.failed = true;
+        deviceFailed = true;
         Failure( "Present", hr );
         return false;
     }
     if ( hr == S_OK )
     {
+        // Flip presentation detaches buffer zero. Preserve the preceding
+        // linear/sRGB selection, secondary slots and depth across the flip.
+        if ( targets.colors[0].handle == -1 )
+        {
+            const HRESULT bind = textures.CommitTargets( Context(), targets, BackBuffer(), BackBuffer( true ), DepthBuffer() );
+            if ( FAILED( bind ) )
+            {
+                deviceFailed = true;
+                return Failure( "rebind after Present", bind );
+            }
+        }
         if ( renderer.frequency.QuadPart ) RecordInterval();
         if ( renderer.firstFrame ) Msg( "DX11: first Present succeeded (%dx%d)\n", Width(), Height() );
         renderer.firstFrame = false;

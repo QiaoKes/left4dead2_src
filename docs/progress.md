@@ -2,14 +2,19 @@
 
 ## 当前状态
 
-**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 正在实施 2.1。** 冻结 DX9 为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。旧预览适配器已拆除。设备层已有双槽帧同步和默认目标绑定，设备与 ShaderAPI 共用抽象基类，已实现嵌套释放、线程事件转交、窗口缩放与设模式重试。[资源层](dx11-interfaces.md#21-实现映射)已有格式探测与选择、纹理上传和锁定、阴影占位、共享深度、MRT 切换、双向复制和局部清除。[新工厂](../src/materialsystem/shaderapidx11/native_factory.cpp)和共享硬件配置提供 `ShaderDeviceMgr001`、`MaterialSystemHardwareConfig013` 的源码入口。默认 DX11 仍不能启动，按材质系统查询顺序，下一处缺失为 `ShaderApi029`。未构建、未运行测试，尚无双端等价证据。共享 WMI 修复须单独对照。
+**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 正在实施 2.1。** 冻结 DX9 为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。旧预览适配器已拆除。设备层已有双槽帧同步和默认目标绑定，设备与 ShaderAPI 共用抽象基类，已实现嵌套释放、线程事件转交、延迟缩放以及挂起和重建流程。[资源层](dx11-interfaces.md#21-实现映射)已有格式探测与选择、纹理上传和锁定、阴影占位、共享深度、MRT 切换、双向复制和局部清除。[新工厂](../src/materialsystem/shaderapidx11/native_factory.cpp)和共享硬件配置提供 `ShaderDeviceMgr001`、`MaterialSystemHardwareConfig013` 的源码入口。默认 DX11 仍不能启动，按材质系统查询顺序，下一处缺失为 `ShaderApi029`。未构建、未运行测试，尚无双端等价证据。共享 WMI 和材质系统的私有补释放入口须单独对照。
 
 ## 下一步
 
-1. 继续 [2.1](dx11-interfaces.md#21-实现映射)。先接延迟模式切换、最小化、其他程序初始化及设备移除后的重建触发点。保留特殊纹理输入和打包颜色的 sRGB 差异清单。核对复制的边缘过滤、遮挡查询和多采样边界。正式接口须串起整组目标提交、纹理修改和锁定。补齐全屏、MSAA 和重复缩放，接入正式设备、ShaderAPI、Shadow 及调试纹理接口。缺项须明确报错。
+1. 继续 [2.1](dx11-interfaces.md#21-实现映射)。先接正式纹理句柄查询、删除与创建，确保设备停用时仍能清理旧句柄。补窗口消息与多视图呈现。保留特殊纹理输入和打包颜色的 sRGB 差异清单。核对复制的边缘过滤、遮挡查询和多采样边界。正式接口须串起整组目标提交、纹理修改和锁定。补齐全屏、MSAA 和重复缩放，接入正式设备、ShaderAPI、Shadow 及调试纹理接口。缺项须明确报错。
 2. 按用户要求暂停构建和端到端测试，必要单元用例沿用 GoogleTest。现有二进制不含本次实现。解除限制后按[构建说明](build.md)重建双端与安装目标，先检查能力字段、配置选择和资源用例，再验 Render Lab、街道、换图与隔离 ZIP。3.7 冻结前不接入增强功能。
 
 ## 开发记录
+
+### 2026-12-15 · 2.1 延迟切模式、挂起和设备移除
+
+- 设模式提交 `c95259d`。对照冻结版 `shaderdevicedx8.cpp:2464–2519,2722–2866,3427–3564`、`shaderapidx8.cpp:5195,12009` 与 `cmaterialsystem.cpp:1531–1618,3477–3572`。在[设备抽象基类](../src/materialsystem/shaderapidx11/native_factory.cpp)按线程区分呈现前后检查，合并最小化和其他程序初始化，保留最后一次受支持的窗口模式请求，翻页后按原槽位重绑默认目标。补四项[生命周期用例](../tests/render/native_lifecycle_tests.cpp)。
+- 子代理复核后修正缩放失败重试、嵌套挂起、跨线程可用标记与外部设模式绕过挂起。若部分释放后设备移除，通过 [ShaderFactory 私有服务](../src/materialsystem/managed_release.h)在旧表存活时补齐纹理和光照页释放，不重放已执行的回调。`git diff 491f7e1 -- src/materialsystem/shaderapidx9/shaderdevicedx8.cpp src/materialsystem/shaderapidx9/shaderapidx8.cpp src/public/shaderapi/ishaderutil.h src/materialsystem/ctexture.cpp` 为空，检查暂存差异与文档链接和锚点。未构建或运行测试。共享材质系统改动须复验 DX9，原生端尚缺具体纹理接口、窗口消息来源和网格实现，未验证真机设备移除、重试和队列同步。
 
 ### 2026-12-15 · 2.1 两种设模式入口和失败重试
 

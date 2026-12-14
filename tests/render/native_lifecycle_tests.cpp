@@ -5,6 +5,60 @@
 
 namespace
 {
+struct SuspensionProbe
+{
+    DX11::DeviceSuspension state;
+    std::string calls;
+    bool owner = true, success = true;
+    void Suspend( bool managed ) { calls += managed ? "full " : "partial "; }
+    bool CanResume() const { return owner; }
+    bool Resume( bool replace )
+    {
+        EXPECT_FALSE( state.Active() );
+        calls += replace ? "replace " : "resume ";
+        return success;
+    }
+};
+
+TEST( NativeSuspension, MinimizeAndOtherAppShareOneRelease )
+{
+    SuspensionProbe p;
+    p.state.Check( p, true, false, false, true );
+    p.state.Check( p, true, true, false, true );
+    p.state.Check( p, false, true, false, false );
+    EXPECT_TRUE( p.state.Active() );
+    EXPECT_EQ( "partial ", p.calls );
+    p.state.Check( p, false, false, false, false );
+    EXPECT_FALSE( p.state.Active() );
+    EXPECT_EQ( "partial resume ", p.calls );
+}
+
+TEST( NativeSuspension, RemovalWaitsForOwnerAndRetriesWithoutReleasingTwice )
+{
+    SuspensionProbe p;
+    p.owner = false;
+    p.state.Check( p, false, false, true, true );
+    EXPECT_EQ( "full ", p.calls );
+    p.owner = true;
+    p.success = false;
+    p.state.Check( p, false, false, false, false );
+    EXPECT_TRUE( p.state.Active() );
+    p.success = true;
+    p.state.Check( p, false, false, false, false );
+    EXPECT_FALSE( p.state.Active() );
+    EXPECT_EQ( "full replace replace ", p.calls );
+}
+
+TEST( NativeSuspension, DeviceRemovedWhileMinimizedReplacesOnlyWhenVisible )
+{
+    SuspensionProbe p;
+    p.state.Check( p, true, false, false, false );
+    p.state.Check( p, true, false, true, false );
+    EXPECT_EQ( "full ", p.calls );
+    p.state.Check( p, false, false, false, false );
+    EXPECT_EQ( "full replace ", p.calls );
+}
+
 struct ModeProbe
 {
     DX11::ModeTransition transition;
@@ -161,6 +215,23 @@ TEST( NativeLifecycle, Win32KeyValuesUseFrozenAspectAndHeightThresholds )
     EXPECT_FALSE( DisplayConditions::ForSize( 1280, 719 ).highDefinition );
     EXPECT_TRUE( DisplayConditions::ForSize( 960, 720 ).highDefinition );
     EXPECT_FALSE( DisplayConditions::ForSize( 0, 0 ).wide );
+}
+
+TEST( NativeLifecycle, PartialReleaseCompletesOnlyRemainingManagedWorkOnce )
+{
+    LifecycleProbe p;
+    int completions = 0;
+    auto complete = [&] { ++completions; return true; };
+    EXPECT_FALSE( p.resources.CompleteManagedRelease( complete ) );
+    p.resources.Release( p, false );
+    EXPECT_FALSE( p.resources.CompleteManagedRelease( [] { return false; } ) );
+    EXPECT_FALSE( p.resources.CanResize() );
+    EXPECT_TRUE( p.resources.CompleteManagedRelease( complete ) );
+    EXPECT_TRUE( p.resources.CompleteManagedRelease( complete ) );
+    EXPECT_TRUE( p.resources.CanResize() );
+    EXPECT_EQ( 1, completions );
+    EXPECT_TRUE( p.resources.Acquire( p ) );
+    EXPECT_EQ( "drain partial buffers- keep-managed targets+ buffers+ materials+ ", p.calls );
 }
 
 TEST( NativeLifecycle, ForcedResetStopsBeforeMaterialsWhenTargetsFail )
