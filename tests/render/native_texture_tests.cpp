@@ -572,12 +572,45 @@ TEST_F( NativeTexture, PixelWriterLockRejectsUnsupportedResources )
     }
 }
 
+TEST_F( NativeTexture, HalfFloatConversionHonorsOddRowPitchAndDistinctScales )
+{
+    int fixed = 0, half = 0, full = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 1, 2, 1, IMAGE_FORMAT_RGBA16161616 }, fixed ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 1, 2, 1, IMAGE_FORMAT_RGBA16161616F }, half ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 1, 2, 1, IMAGE_FORMAT_RGBA32323232F }, full ) );
+    const std::array<uint16_t, 8> source{ 0x3c00, 0x3800, 0xbc00, 0x5000, 0x3400, 0x4000, 0x4400, 0x4800 };
+    std::array<std::byte, 17> bytes{};
+    std::memcpy( bytes.data(), source.data(), 8 );
+    std::memcpy( bytes.data() + 9, source.data() + 4, 8 );
+    TextureUpload upload{ 0, 0, 0, 0, 1, 2, IMAGE_FORMAT_RGBA16161616F, bytes, 9 };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), fixed, upload ) );
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), full, upload ) );
+    const std::array<uint16_t, 8> fixedPixels{ 4096, 2048, 0, 65535, 1024, 8192, 16384, 32768 };
+    const std::array<float, 8> fullPixels{ 1.f, 0.5f, -1.f, 32.f, 0.25f, 2.f, 4.f, 8.f };
+    ExpectBytes( fixed, 0, 0, 2, std::as_bytes( std::span{ fixedPixels } ) );
+    ExpectBytes( full, 0, 0, 2, std::as_bytes( std::span{ fullPixels } ) );
+    upload.bytes = upload.bytes.first( 16 );
+    EXPECT_EQ( E_INVALIDARG, store.Upload( context.Get(), full, upload ) );
+    const std::array<uint16_t, 8> integers{ 32768, 16384, 8192, 4096, 2048, 1024, 512, 0 };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), half,
+        { 0, 0, 0, 0, 1, 2, IMAGE_FORMAT_RGBA16161616, std::as_bytes( std::span{ integers } ) } ) );
+    const std::array<uint16_t, 8> halfPixels{ 0x3800, 0x3400, 0x3000, 0x2c00, 0x2800, 0x2400, 0x2000, 0 };
+    ExpectBytes( half, 0, 0, 2, std::as_bytes( std::span{ halfPixels } ) );
+}
+
 TEST_F( NativeTexture, CompressedTailUsesOneWholeBlock )
 {
     int handle = 0;
     ASSERT_EQ( S_OK, store.Create( device.Get(), { 8, 8, 0, IMAGE_FORMAT_DXT1 }, handle ) );
     const std::array<uint8_t, 8> block{ 0x12, 0x34, 0x56, 0x78, 1, 2, 3, 4 };
     TextureUpload upload{ 3, 0, 0, 0, 1, 1, IMAGE_FORMAT_DXT1, std::as_bytes( std::span{ block } ) };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle, upload ) );
+    ExpectBytes( handle, 3, 0, 1, upload.bytes );
+    upload.format = IMAGE_FORMAT_DXT1_ONEBITALPHA;
+    upload.bytes = upload.bytes.first( 7 );
+    EXPECT_EQ( E_INVALIDARG, store.Upload( context.Get(), handle, upload ) );
+    const std::array<uint8_t, 8> oneBit{ 0, 0, 255, 255, 255, 0, 255, 0 };
+    upload.bytes = std::as_bytes( std::span{ oneBit } );
     ASSERT_EQ( S_OK, store.Upload( context.Get(), handle, upload ) );
     ExpectBytes( handle, 3, 0, 1, upload.bytes );
     upload.level = 0;

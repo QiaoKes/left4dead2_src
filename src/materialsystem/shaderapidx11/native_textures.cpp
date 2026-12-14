@@ -71,6 +71,22 @@ bool ByteSource( ImageFormat format )
     }
 }
 
+ImageFormat CanonicalBlock( ImageFormat format )
+{
+    return format == IMAGE_FORMAT_DXT1_ONEBITALPHA ? IMAGE_FORMAT_DXT1 : format;
+}
+
+bool CanConvertRow( ImageFormat source, ImageFormat destination )
+{
+    // Frozen bitmap uses different scales in the two directions. Never
+    // substitute an UNORM cast or route HDR through the 8-bit intermediate.
+    if ( source == IMAGE_FORMAT_RGBA16161616F )
+        return destination == IMAGE_FORMAT_RGBA16161616 || destination == IMAGE_FORMAT_RGBA32323232F;
+    if ( source == IMAGE_FORMAT_RGBA16161616 )
+        return destination == IMAGE_FORMAT_RGBA16161616F || ByteDestination( destination );
+    return ByteSource( source ) && ByteDestination( destination );
+}
+
 Format Layout( ImageFormat format )
 {
     switch ( format )
@@ -397,8 +413,8 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
     const bool whole = data.width == width && data.height == height && data.depth == depth;
     if ( !whole && ( data.x % block || data.y % block || data.width % block || data.height % block ) )
         return E_INVALIDARG;
-    const bool convert = data.format != desc.format || VolumeSwizzle( desc );
-    if ( convert && ( !ByteSource( data.format ) || !ByteDestination( desc.format ) ) ) return DXGI_ERROR_UNSUPPORTED;
+    const bool convert = CanonicalBlock( data.format ) != CanonicalBlock( desc.format ) || VolumeSwizzle( desc );
+    if ( convert && !CanConvertRow( data.format, desc.format ) ) return DXGI_ERROR_UNSUPPORTED;
     const UINT sourceBytes = convert ? UINT( ImageLoader::SizeInBytes( data.format ) ) : format.bytes;
     const UINT rowBytes = ( ( data.width + block - 1 ) / block ) * sourceBytes;
     const UINT rows = ( data.height + block - 1 ) / block;
@@ -417,13 +433,14 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
     {
         const auto destination = VolumeSwizzle( desc ) ? IMAGE_FORMAT_RGBA8888 : desc.format;
         const UINT outputPitch = data.width * format.bytes;
-        const UINT packed = rows * outputPitch;
+        const size_t packed = size_t( rows ) * outputPitch;
+        if ( data.depth > 1 && packed > UINT_MAX ) return E_INVALIDARG;
         converted.reset( new ( std::nothrow ) std::byte[size_t( data.depth ) * packed] );
         if ( !converted ) return E_OUTOFMEMORY;
-        // Packed converters dereference unsigned shorts. Source rows may start
+        // Packed and HDR converters read 16-bit elements. Source rows may start
         // at an odd byte even if the first row is aligned.
         std::unique_ptr<unsigned char[]> aligned;
-        if ( sourceBytes == 2 && ( ( reinterpret_cast<std::uintptr_t>( source ) | pitch | stride ) & 1 ) )
+        if ( ( sourceBytes == 2 || sourceBytes == 8 ) && ( ( reinterpret_cast<std::uintptr_t>( source ) | pitch | stride ) & 1 ) )
         {
             aligned.reset( new ( std::nothrow ) unsigned char[rowBytes] );
             if ( !aligned ) return E_OUTOFMEMORY;
@@ -437,7 +454,7 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
                     std::memcpy( aligned.get(), src, rowBytes );
                     src = aligned.get();
                 }
-                auto *dst = reinterpret_cast<unsigned char *>( converted.get() + size_t( z ) * packed + y * outputPitch );
+                auto *dst = reinterpret_cast<unsigned char *>( converted.get() + size_t( z ) * packed + size_t( y ) * outputPitch );
                 if ( destination == IMAGE_FORMAT_BGRX8888 ) std::memset( dst, 255, outputPitch );
                 // One row keeps all stride arithmetic in size_t outside bitmap.
                 if ( !ImageLoader::ConvertImageFormat( src, data.format, dst, destination, data.width, 1 ) )
@@ -447,7 +464,7 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
             }
         source = converted.get();
         pitch = outputPitch;
-        slicePitch = packed;
+        slicePitch = data.depth > 1 ? UINT( packed ) : 0;
     }
     const D3D11_BOX box{ data.x, data.y, data.z, data.x + data.width, data.y + data.height, data.z + data.depth };
     // A null box must cover every slice, not just the entire XY rectangle.
