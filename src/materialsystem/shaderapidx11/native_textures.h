@@ -8,6 +8,7 @@
 #include <memory>
 #include <unordered_map>
 #include "bitmap/imageformat.h"
+#include "native_blit.h"
 
 class CPixelWriter;
 
@@ -89,10 +90,17 @@ public:
     HRESULT SetTargets( ID3D11DeviceContext *context, std::span<const ColorTarget> colors,
                         int depthHandle, ID3D11RenderTargetView *backBuffer = nullptr,
                         ID3D11DepthStencilView *defaultDepth = nullptr );
+    HRESULT CopyTargetToTexture( ID3D11DeviceContext *context, UINT slot, int handle,
+                                 const CopyRect *src = nullptr, const CopyRect *dst = nullptr );
+    HRESULT CopyTextureToTarget( ID3D11DeviceContext *context, UINT slot, int handle,
+                                 const CopyRect *src = nullptr, const CopyRect *dst = nullptr );
     HRESULT Destroy( ID3D11DeviceContext *context, int handle );
     void Reset();
 
 private:
+    HRESULT CopyTarget( ID3D11DeviceContext *context, UINT slot, int handle, const CopyRect *src,
+                        const CopyRect *dst, bool toTexture );
+    TextureBlitter m_blitter;
     struct Storage
     {
         Microsoft::WRL::ComPtr<ID3D11Resource> texture; // empty only for NV_NULL

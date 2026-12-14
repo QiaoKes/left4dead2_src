@@ -1,4 +1,35 @@
+-- Both the DLL and the WARP tests embed the same copy shaders in their own
+-- autogen directory. FXC runs only at build time, independently of DX9 VCS.
+rule("dx11.blit")
+    on_load(function (target)
+        target:add("includedirs", target:autogendir())
+    end)
+    before_build(function (target)
+        import("core.project.depend")
+        import("lib.detect.find_tool")
+        local fxc = find_tool("fxc.exe", {envs = target:toolchain("msvc"):runenvs(), norun = true})
+        if not fxc then
+            raise("DX11 copy shaders require fxc.exe from the x64 Windows SDK.")
+        end
+        local dir = path.join(os.projectdir(), "src/materialsystem/shaderapidx11")
+        local source = path.join(dir, "native_blit.hlsl")
+        os.mkdir(target:autogendir())
+        local function compile(entry, profile, output)
+            local header = path.join(target:autogendir(), output)
+            depend.on_changed(function ()
+                os.vrunv(fxc.program, {"/nologo", "/WX", "/O3", "/Ges", "/T", profile,
+                    "/E", entry, "/Vn", "g_" .. entry, "/Fh", header, source})
+            end, {files = {source, path.join(dir, "xmake.lua"), fxc.program},
+                  values = {entry, profile}, dependfile = target:dependfile(header),
+                  changed = not os.isfile(header)})
+        end
+        compile("BlitVS", "vs_5_0", "native_blit_vs.h")
+        compile("BlitPS", "ps_5_0", "native_blit_ps.h")
+    end)
+rule_end()
+
 target("shaderapidx11")
+    add_rules("dx11.blit")
     set_kind("shared")
     add_defines("_USRDLL", "DLLNAME=shaderapidx11", "MEMOVERRIDE_MODULE=shaderapidx11",
                 "SHADERAPIDX11", "SHADER_DLL_EXPORT", "PROTECTED_THINGS_ENABLE")
@@ -7,4 +38,5 @@ target("shaderapidx11")
     add_syslinks("d3d11", "dxgi", "user32", "ole32", "oleaut32", "wbemuuid")
     add_files("native_profile.cpp", "native_support.cpp", "../shaderapidx9/hardwareconfig.cpp")
     add_files("native_factory.cpp", "native_device.cpp", "native_textures.cpp", "dx11_timing.cpp", "../shaderapidx9/wmi.cpp")
+    add_files("native_blit.cpp")
 target_end()

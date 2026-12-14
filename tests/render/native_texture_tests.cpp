@@ -532,6 +532,216 @@ TEST_F( NativeTexture, CompressedTailUsesOneWholeBlock )
     EXPECT_EQ( E_INVALIDARG, store.Upload( context.Get(), handle, upload ) );
 }
 
+TEST_F( NativeTexture, BidirectionalRectCopiesSelectTheRequestedMrtAndPreserveNeighbors )
+{
+    int first = 0, second = 0, texture = 0, depth = 0;
+    const TextureDesc target{ 4, 4, 1, IMAGE_FORMAT_RGBA8888, false, true };
+    ASSERT_EQ( S_OK, store.Create( device.Get(), target, first ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), target, second ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 2, IMAGE_FORMAT_RGBA8888 }, texture ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_NV_INTZ, false, false, true }, depth ) );
+    std::array<uint32_t, 16> a{}, b{}, tex{};
+    for ( UINT i = 0; i < a.size(); ++i )
+    {
+        a[i] = 0x12340000u + i;
+        b[i] = 0x56780000u + i;
+        tex[i] = 0x9abc0000u + i;
+    }
+    const std::array<uint32_t, 4> mip{ 1, 2, 3, 4 };
+    TextureUpload upload{ 0, 0, 0, 0, 4, 4, target.format, std::as_bytes( std::span{ a } ) };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), first, upload ) );
+    upload.bytes = std::as_bytes( std::span{ b } );
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), second, upload ) );
+    upload.bytes = std::as_bytes( std::span{ tex } );
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), texture, upload ) );
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), texture,
+        { 1, 0, 0, 0, 2, 2, target.format, std::as_bytes( std::span{ mip } ) } ) );
+    const ColorTarget colors[]{ { first }, { second, true } };
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), colors, depth ) );
+    ID3D11RenderTargetView *before[2]{};
+    ComPtr<ID3D11DepthStencilView> beforeDepth;
+    context->OMGetRenderTargets( 2, before, &beforeDepth );
+    ComPtr<ID3D11RenderTargetView> firstView, secondView;
+    firstView.Attach( before[0] );
+    secondView.Attach( before[1] );
+    ASSERT_NE( nullptr, secondView.Get() );
+    const DX11::CopyRect src{ 1, 0, 2, 2 }, dst{ 0, 2, 2, 2 }, back{ 2, 1, 2, 2 };
+    ASSERT_EQ( S_OK, store.CopyTargetToTexture( context.Get(), 1, texture, &src, &dst ) );
+    tex[8] = b[1]; tex[9] = b[2]; tex[12] = b[5]; tex[13] = b[6];
+    ASSERT_EQ( S_OK, store.CopyTextureToTarget( context.Get(), 1, texture, &dst, &back ) );
+    b[6] = tex[8]; b[7] = tex[9]; b[10] = tex[12]; b[11] = tex[13];
+    ID3D11RenderTargetView *after[2]{};
+    ComPtr<ID3D11DepthStencilView> afterDepth;
+    context->OMGetRenderTargets( 2, after, &afterDepth );
+    EXPECT_EQ( firstView.Get(), after[0] );
+    EXPECT_EQ( secondView.Get(), after[1] );
+    EXPECT_EQ( beforeDepth.Get(), afterDepth.Get() );
+    for ( auto *view : after ) if ( view ) view->Release();
+    EXPECT_EQ( second, store.CurrentTargets().colors[1].handle );
+    EXPECT_TRUE( store.CurrentTargets().colors[1].srgb );
+    EXPECT_EQ( depth, store.CurrentTargets().depth );
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), {}, NoTarget ) );
+    ExpectBytes( first, 0, 0, 4, std::as_bytes( std::span{ a } ) );
+    ExpectBytes( second, 0, 0, 4, std::as_bytes( std::span{ b } ) );
+    ExpectBytes( texture, 0, 0, 4, std::as_bytes( std::span{ tex } ) );
+    ExpectBytes( texture, 1, 0, 2, std::as_bytes( std::span{ mip } ) );
+}
+
+TEST_F( NativeTexture, StretchRectFiltersStoredChannelsAtPixelCentersAndKeepsPipelineState )
+{
+    int target = 0, texture = 0, unrelated = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_RGBA8888, false, true }, target ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 2, 2, 1, IMAGE_FORMAT_RGBA8888 }, texture ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 1, 1, 1, IMAGE_FORMAT_RGBA8888 }, unrelated ) );
+    // DX9 StretchRect uses D3DTEXF_LINEAR in both directions. Even an sRGB
+    // output view must not apply an extra transfer function to stored bytes.
+    auto pixel = []( UINT x, UINT y ) { return x | ( y << 8 ) | 0x00350000u | ( ( 32 + x + y ) << 24 ); };
+    const std::array<uint32_t, 4> input{ pixel( 0, 0 ), pixel( 64, 0 ), pixel( 0, 128 ), pixel( 64, 128 ) };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), texture,
+        { 0, 0, 0, 0, 2, 2, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{ input } ) } ) );
+    const ColorTarget colors[]{ { target, true } };
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), colors, NoTarget ) );
+    ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 0, unrelated, true ) );
+    ASSERT_EQ( S_OK, store.Bind( context.Get(), VS, 0, unrelated, false ) );
+    auto ps = Input( PS, 0 ), vs = Input( VS, 0 );
+    const D3D11_VIEWPORT viewport{ 1, 2, 2, 1, 0.25f, 0.75f };
+    context->RSSetViewports( 1, &viewport );
+    context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_LINELIST );
+    ASSERT_EQ( S_OK, store.CopyTextureToTarget( context.Get(), 0, texture ) );
+    ASSERT_EQ( S_OK, store.CopyTargetToTexture( context.Get(), 0, texture ) );
+    EXPECT_EQ( ps.Get(), Input( PS, 0 ).Get() );
+    EXPECT_EQ( vs.Get(), Input( VS, 0 ).Get() );
+    D3D11_VIEWPORT actual{};
+    UINT count = 1;
+    context->RSGetViewports( &count, &actual );
+    EXPECT_EQ( 1u, count );
+    EXPECT_EQ( 0, std::memcmp( &viewport, &actual, sizeof( actual ) ) );
+    D3D11_PRIMITIVE_TOPOLOGY topology{};
+    context->IAGetPrimitiveTopology( &topology );
+    EXPECT_EQ( D3D11_PRIMITIVE_TOPOLOGY_LINELIST, topology );
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), {}, NoTarget ) );
+    const UINT red[]{ 0, 16, 48, 64 }, green[]{ 0, 32, 96, 128 };
+    std::array<uint32_t, 16> enlarged{};
+    for ( UINT y = 0; y < 4; ++y )
+        for ( UINT x = 0; x < 4; ++x )
+            enlarged[y * 4 + x] = pixel( red[x], green[y] );
+    const std::array<uint32_t, 4> reduced{ pixel( 8, 16 ), pixel( 56, 16 ), pixel( 8, 112 ), pixel( 56, 112 ) };
+    ExpectBytes( target, 0, 0, 4, std::as_bytes( std::span{ enlarged } ) );
+    ExpectBytes( texture, 0, 0, 2, std::as_bytes( std::span{ reduced } ) );
+}
+
+TEST_F( NativeTexture, BackBufferCopyClampsToSourceRectAndPreservesDepthAlpha )
+{
+    // Flip-model surfaces are renderable BGRA with no shader-resource binding.
+    // A one-texel source surrounded by contrasting neighbors must stay constant.
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = 3;
+    desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    std::array<uint32_t, 9> bgra{};
+    bgra.fill( 0xffffffffu );
+    bgra[4] = 0x80102040u;
+    const D3D11_SUBRESOURCE_DATA initial{ bgra.data(), 12, 0 };
+    ComPtr<ID3D11Texture2D> surface;
+    ComPtr<ID3D11RenderTargetView> backBuffer;
+    ASSERT_EQ( S_OK, device->CreateTexture2D( &desc, &initial, &surface ) );
+    ASSERT_EQ( S_OK, device->CreateRenderTargetView( surface.Get(), nullptr, &backBuffer ) );
+    int texture = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 5, 4, 1, IMAGE_FORMAT_RGBA8888 }, texture ) );
+    std::array<uint32_t, 20> expected{};
+    expected.fill( 0x11223344u );
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), texture,
+        { 0, 0, 0, 0, 5, 4, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{ expected } ) } ) );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { -1 }, NoTarget, backBuffer.Get(), nullptr, nullptr ) );
+    ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 0, texture, true ) );
+    auto prior = Input( PS, 0 );
+    const DX11::CopyRect src{ 1, 1, 1, 1 }, dst{ 1, 1, 3, 2 };
+    ASSERT_EQ( S_OK, store.CopyTargetToTexture( context.Get(), 0, texture, &src, &dst ) );
+    EXPECT_EQ( prior.Get(), Input( PS, 0 ).Get() );
+    for ( UINT y = 1; y < 3; ++y )
+        for ( UINT x = 1; x < 4; ++x ) expected[y * 5 + x] = 0x80402010u;
+    ExpectBytes( texture, 0, 0, 4, std::as_bytes( std::span{ expected } ) );
+    const DX11::CopyRect corner{ 0, 0, 1, 1 };
+    ASSERT_EQ( S_OK, store.CopyTextureToTarget( context.Get(), 0, texture, &corner, &src ) );
+    ASSERT_EQ( S_OK, store.CopyTargetToTexture( context.Get(), 0, texture, &src, &src ) );
+    expected[6] = expected[0];
+    ExpectBytes( texture, 0, 0, 4, std::as_bytes( std::span{ expected } ) );
+    context->OMSetRenderTargets( 0, nullptr, nullptr );
+    EXPECT_TRUE( FAILED( store.CopyTargetToTexture( context.Get(), 0, texture ) ) );
+    store.ForgetTargets();
+}
+
+TEST_F( NativeTexture, TypedSrgbCopiesUseEncodedValuesAndIntegerViewsAreRejected )
+{
+    int texture = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 2, 1, 1, IMAGE_FORMAT_RGBA8888 }, texture ) );
+    std::array<uint32_t, 2> pixels{ 0x80402010u, 0x80402010u };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), texture,
+        { 0, 0, 0, 0, 2, 1, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{ pixels } ) } ) );
+    for ( auto format : { DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UINT } )
+    {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = desc.Height = desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+        desc.Format = format;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> surface;
+        ComPtr<ID3D11RenderTargetView> output;
+        ASSERT_EQ( S_OK, device->CreateTexture2D( &desc, nullptr, &surface ) );
+        ASSERT_EQ( S_OK, device->CreateRenderTargetView( surface.Get(), nullptr, &output ) );
+        context->OMSetRenderTargets( 1, output.GetAddressOf(), nullptr );
+        const HRESULT result = format == DXGI_FORMAT_R8G8B8A8_UINT ? DXGI_ERROR_UNSUPPORTED : S_OK;
+        ASSERT_EQ( result, store.CopyTextureToTarget( context.Get(), 0, texture ) );
+        const std::array<uint32_t, 2> zeros{};
+        ASSERT_EQ( S_OK, store.Upload( context.Get(), texture,
+            { 0, 0, 0, 0, 2, 1, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{ zeros } ) } ) );
+        ASSERT_EQ( result, store.CopyTargetToTexture( context.Get(), 0, texture ) );
+        ExpectBytes( texture, 0, 0, 4, std::as_bytes( std::span{ result == S_OK ? pixels : zeros } ) );
+    }
+}
+
+TEST_F( NativeTexture, InvalidCopiesLeaveBothSurfacesAndBindingsIntact )
+{
+    int target = 0, texture = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_RGBA8888, false, true }, target ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_RGBA8888 }, texture ) );
+    std::array<uint32_t, 16> a{}, b{};
+    a.fill( 0x12345678 );
+    b.fill( 0xabcdef01 );
+    TextureUpload upload{ 0, 0, 0, 0, 4, 4, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{ a } ) };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), target, upload ) );
+    upload.bytes = std::as_bytes( std::span{ b } );
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), texture, upload ) );
+    const ColorTarget colors[]{ { target } };
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), colors, NoTarget ) );
+    ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 2, texture, false ) );
+    auto input = Input( PS, 2 );
+    ComPtr<ID3D11RenderTargetView> output;
+    context->OMGetRenderTargets( 1, &output, nullptr );
+    const DX11::CopyRect invalid[]{ { -1, 0, 1, 1 }, { 0, 0, 0, 1 }, { 1, 1, 1, -1 },
+                                    { 0, 3, 1, 2 }, { 1, 0, INT_MAX, 1 }, { 0, INT_MAX, 1, 2 } };
+    for ( const auto &rect : invalid )
+    {
+        EXPECT_TRUE( FAILED( store.CopyTargetToTexture( context.Get(), 0, texture, &rect, nullptr ) ) );
+        EXPECT_TRUE( FAILED( store.CopyTargetToTexture( context.Get(), 0, texture, nullptr, &rect ) ) );
+        EXPECT_TRUE( FAILED( store.CopyTextureToTarget( context.Get(), 0, texture, &rect, nullptr ) ) );
+        EXPECT_TRUE( FAILED( store.CopyTextureToTarget( context.Get(), 0, texture, nullptr, &rect ) ) );
+    }
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.CopyTargetToTexture( context.Get(), 0, target ) );
+    EXPECT_TRUE( FAILED( store.CopyTargetToTexture( context.Get(), 1, texture ) ) );
+    EXPECT_TRUE( FAILED( store.CopyTextureToTarget( context.Get(), UINT_MAX, texture ) ) );
+    EXPECT_TRUE( FAILED( store.CopyTargetToTexture( context.Get(), 0, 0 ) ) );
+    EXPECT_TRUE( FAILED( store.CopyTextureToTarget( context.Get(), 0, 0 ) ) );
+    ComPtr<ID3D11RenderTargetView> current;
+    context->OMGetRenderTargets( 1, &current, nullptr );
+    EXPECT_EQ( output.Get(), current.Get() );
+    EXPECT_EQ( input.Get(), Input( PS, 2 ).Get() );
+    EXPECT_EQ( target, store.CurrentTargets().colors[0].handle );
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), {}, NoTarget ) );
+    ExpectBytes( target, 0, 0, 4, std::as_bytes( std::span{ a } ) );
+    ExpectBytes( texture, 0, 0, 4, std::as_bytes( std::span{ b } ) );
+}
+
 TEST_F( NativeTexture, TargetTransitionUnbindsAllAliasesAndAllowsExplicitRebind )
 {
     int color = 0, depth = 0, other = 0;

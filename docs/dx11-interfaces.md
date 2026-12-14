@@ -9,6 +9,7 @@
 - 探测与创建设备共用同一组 DXGI 适配器，管理器关闭时清除。FL11 的纹理尺寸、图元数、SM3 指令槽、Gamma 校准、NVIDIA ATOC、NV_NULL 和 ATI Fetch4 目前含推定值。须按同卡同驱动对照冻结版输出，尤其检查 `ctexture.cpp` 的 mip 选择、阴影和雾，不能据此认定 1:1。
 - [设备资源](../src/materialsystem/shaderapidx11/native_device.cpp)负责 FL 11_0 以上硬件、即时上下文、交换链、线性和 sRGB 后备视图、深度、缩放与 Present。设备入口在正式接口缺失时不可达。全屏、MSAA、自动选屏与反复切模式尚待对照。
 - [纹理层](../src/materialsystem/shaderapidx11/native_textures.cpp)的 Create、Upload、Bind、SetTarget、Destroy 对应下表创建、修改、采样、增量切目标和删除。仅槽零改深度，其他槽的后备缓冲标记解除该槽。读取真实 VS/PS/OM 绑定。`TargetBindings` 收集连续换槽，在 `CommitTargets` 一次性检验并提交。`_rt_ShadowDummy` 的 NV_NULL 仅保留逻辑尺寸和颜色位置，可搭配较大独立深度。备用 ARGB8888、RGB565 按冻结版选择 BGRA8888、BGR565。实体颜色目标仍要求与深度等大，尚须处理共享深度内容及视口。[WARP 用例](../tests/render/native_texture_tests.cpp)尚未运行。
+- `CopyRenderTargetToTextureEx` 和 `CopyTextureToRenderTargetEx` 由 [双向复制](../src/materialsystem/shaderapidx11/native_blit.cpp)承接。读取实际 OM 颜色槽 0–3 和纹理 mip 0，两端空矩形分别取整面。调用者保留原有 Flush 顺序。`_rt_FullFrameDepth` 从颜色 Alpha 取得深度，PC 不将槽 -1 解释为深度复制。暂不处理多采样写入、数组、非零目标 mip 和同资源复制。
 - 除 Connect 的五个版本，`engine/gl_shader.cpp::Shader_ConnectOtherMatSysInterfaces` 还要求 `DebugTextureInfo001`。DX9 在 `shaderapidx8.cpp:1983` 导出，原生端仍需按帧记录纹理绑定、内存和调试渲染排除项。
 
 ## 工厂、材质与静态状态

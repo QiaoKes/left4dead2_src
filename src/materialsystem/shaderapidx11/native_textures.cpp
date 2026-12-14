@@ -620,6 +620,65 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
     return S_OK;
 }
 
+HRESULT TextureStore::CopyTargetToTexture( ID3D11DeviceContext *context, UINT slot, int handle,
+                                           const CopyRect *src, const CopyRect *dst )
+{
+    return CopyTarget( context, slot, handle, src, dst, true );
+}
+
+HRESULT TextureStore::CopyTextureToTarget( ID3D11DeviceContext *context, UINT slot, int handle,
+                                           const CopyRect *src, const CopyRect *dst )
+{
+    return CopyTarget( context, slot, handle, src, dst, false );
+}
+
+HRESULT TextureStore::CopyTarget( ID3D11DeviceContext *context, UINT slot, int handle,
+                                  const CopyRect *src, const CopyRect *dst, bool toTexture )
+{
+    const auto *entry = Find( handle );
+    if ( !entry || !Owns( context ) || slot >= 4 ) return E_INVALIDARG;
+    if ( handle == m_lock.handle ) return DXGI_ERROR_INVALID_CALL;
+    if ( !entry->texture || entry->desc.cube || entry->desc.depth != 1 || entry->desc.depthStencil )
+        return DXGI_ERROR_UNSUPPORTED;
+    const auto format = Layout( entry->desc.format );
+    if ( toTexture && format.block != 1 ) return DXGI_ERROR_UNSUPPORTED;
+    // GetRenderTarget(slot) observes actual OM state, including external views
+    // and post-Present unbinding. The back buffer is not a synonym for slot 0.
+    ID3D11RenderTargetView *views[4]{};
+    context->OMGetRenderTargets( slot + 1, views, nullptr );
+    for ( UINT i = 0; i < slot; ++i ) if ( views[i] ) views[i]->Release();
+    ComPtr<ID3D11RenderTargetView> target;
+    target.Attach( views[slot] );
+    if ( !target ) return DXGI_ERROR_INVALID_CALL;
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    target->GetDesc( &view );
+    if ( view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2DMS &&
+         ( view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || view.Texture2D.MipSlice != 0 ) )
+        return DXGI_ERROR_UNSUPPORTED;
+    switch ( view.Format )
+    {
+    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: view.Format = DXGI_FORMAT_R8G8B8A8_UNORM; break;
+    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: view.Format = DXGI_FORMAT_B8G8R8A8_UNORM; break;
+    case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB: view.Format = DXGI_FORMAT_B8G8R8X8_UNORM; break;
+    case DXGI_FORMAT_R8G8B8A8_UNORM:
+    case DXGI_FORMAT_B8G8R8A8_UNORM:
+    case DXGI_FORMAT_B8G8R8X8_UNORM:
+    case DXGI_FORMAT_B5G6R5_UNORM:
+    case DXGI_FORMAT_R8G8_SNORM:
+    case DXGI_FORMAT_R8G8B8A8_SNORM:
+    case DXGI_FORMAT_R32_FLOAT:
+    case DXGI_FORMAT_R16G16B16A16_UNORM:
+    case DXGI_FORMAT_R16G16B16A16_FLOAT:
+    case DXGI_FORMAT_R32G32B32A32_FLOAT: break;
+    default: return DXGI_ERROR_UNSUPPORTED; // No integer input/output signature in BlitPS.
+    }
+    ComPtr<ID3D11Texture2D> surface, texture;
+    if ( FAILED( ResourceOf( target.Get() ).As( &surface ) ) || FAILED( entry->texture.As( &texture ) ) )
+        return DXGI_ERROR_UNSUPPORTED;
+    return toTexture ? m_blitter.Copy( context, surface.Get(), view.Format, texture.Get(), format.linear, src, dst )
+                     : m_blitter.Copy( context, texture.Get(), format.linear, surface.Get(), view.Format, src, dst );
+}
+
 HRESULT TextureStore::Destroy( ID3D11DeviceContext *context, int handle )
 {
     if ( !Owns( context ) || handle <= 0 ) return E_INVALIDARG;
@@ -642,6 +701,7 @@ HRESULT TextureStore::Destroy( ID3D11DeviceContext *context, int handle )
 
 void TextureStore::Reset()
 {
+    m_blitter = {};
     m_lock = {};
     m_modified = 0;
     ForgetTargets();

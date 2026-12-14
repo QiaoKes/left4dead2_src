@@ -142,7 +142,7 @@ try {
 
 [物理准备脚本](../src/ivp/prepare-physics.ps1)从 [WOA 的固定提交](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a) 导出 IVP 和 VPhysics，保留许可文件。优先使用含该提交的相邻检出，否则从 GitHub 拉取。也可为一键脚本指定 `-PhysicsRepository` 路径或 Git 地址。源码缓存在被忽略的 `src/ivp/vendor/`。若缓存不完整或版本不同，请先将其移出再重试。
 
-语音使用源码编译的 Speex，MP3 使用 minimp3。缺少 x64 Bink 时跳过相关视频，未接入旧 AVI 和 TrackIR 组件。两个后端均不需要 DXVK。DX11 链接 Windows SDK 的 d3d11、dxgi。DX9 着色器继续使用安装资源中的 .vcs，旧预览 FXC 规则已移除。2.3 起按[离线变体约定](dx11-rebuild.md#shader-迁移约定)接入 SM5。
+语音使用源码编译的 Speex，MP3 使用 minimp3。缺少 x64 Bink 时跳过相关视频，未接入旧 AVI 和 TrackIR 组件。两个后端均不需要 DXVK。DX11 链接 Windows SDK 的 d3d11、dxgi。DX9 着色器继续使用安装资源中的 .vcs，旧预览 FXC 规则已移除。2.1 的资源复制由 `dx11.blit` 规则在构建时调用 Windows SDK x64 的 `fxc.exe`，为 DLL 和渲染单测分别生成 VS/PS 头文件。运行时无需编译。2.3 起按[离线变体约定](dx11-rebuild.md#shader-迁移约定)接入 SM5。
 
 ### 可选的 x64 SDK 检查
 

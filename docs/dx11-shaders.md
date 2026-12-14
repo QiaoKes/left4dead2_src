@@ -2,6 +2,10 @@
 
 基准为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。本页记录 [2.0 静态审计](dx11-rebuild.md#20-先冻结再拆除)。所有条目的 SM5 产物、运行时命中、逐 Pass 等价与像素对照均待验证。不能由目录中存在某个同名文件推断特定材质使用了它。
 
+## 2.1 资源复制
+
+[复制程序](../src/materialsystem/shaderapidx11/native_blit.hlsl)仅实现冻结版 PC 的线性 StretchRect，无材质组合。BlitVS 用 SV_VertexID 生成三角形。BlitPS 使用 t0、s0 和 b0 内的源起点、范围与尺寸倒数，线性视图保留颜色 Alpha。目的视口控制写区，采样中心限制在源矩形内。边缘行为待与冻结驱动逐像素比较。
+
 ## 从材质找到 Pass
 
 表内省略同一程序的模型后缀，实际名称、组合权重和源码见下方程序表。每个布局均须结合 `VertexShaderVertexFormat`、实时流声明、压缩方式和最终 VS 输入签名。纹理槽与常量分阶段解释，不能把同号寄存器当成跨程序的固定语义。

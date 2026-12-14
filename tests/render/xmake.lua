@@ -3,6 +3,7 @@ if not has_config("game") then
 end
 
 target("render_tests")
+    add_rules("dx11.blit")
     set_kind("binary")
     add_packages("gtest")
     add_ldflags("/SUBSYSTEM:CONSOLE", {force = true})
@@ -13,6 +14,7 @@ target("render_tests")
     add_files("render_tests.cpp", "particle_interpolation_tests.cpp", "model_dynamic_light_tests.cpp")
     -- Use the production store with a private WARP device, without a test DLL export.
     add_files("native_texture_tests.cpp", "../../src/materialsystem/shaderapidx11/native_textures.cpp")
+    add_files("../../src/materialsystem/shaderapidx11/native_blit.cpp")
     add_includedirs("../../src/materialsystem")
     add_files("native_profile_tests.cpp", "../../src/materialsystem/shaderapidx11/native_profile.cpp",
               "../../src/materialsystem/shaderapidx11/native_support.cpp")
