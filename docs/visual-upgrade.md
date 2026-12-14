@@ -1,5 +1,7 @@
 # 全战役画质计划
 
+> 增强版历史资料。以下内容对应冻结前的实现，源码与命令请在 `dd02170` 或所述提交查阅。当前入口见[基础版索引](README.md)。
+
 [第三阶段](roadmap.md#第三阶段--全游戏画质升级)以原版资源下的通用画质收益为主。地图用于验证同一套渲染规则。可选包只验证额外材质收益与兼容性，离线制作方法和历史盘点保留在后文。
 
 ## 无包画质对照
@@ -13,7 +15,7 @@
 | 可选包增加了什么 | 固定增强档和 AA，在空包根与指定版本成品之间切换。详见[同镜头对照](#同镜头对照) | 将替换主色、法线、粗糙度等收益单列，不计入引擎无包结果 |
 | 旧 Mod 能否保留 | 同名 VMT、仅换 VTF、调换顺序、换图、重启和按不同顺序撤包 | 核对有效来源、失配原因和恢复结果。真实订阅与离线样例分开记录 |
 
-用[场景诊断](../src/materialsystem/shaderapidx11/scene_debug.hlsli)核实表面类别（`-dx11scene 4`）、动态漫反射与环境项（5、6）、反射与权重（8、10）。再用[合成诊断](../src/materialsystem/shaderapidx11/scene_composite.hlsl)检查可见度、反弹和反射命中（11～14）。调试输出跳过 SMAA。诊断图、截图张数、绘制次数都不能单独证明最终画质改善。
+用场景诊断（`../src/materialsystem/shaderapidx11/scene_debug.hlsli`）核实表面类别（`-dx11scene 4`）、动态漫反射与环境项（5、6）、反射与权重（8、10）。再用合成诊断（`../src/materialsystem/shaderapidx11/scene_composite.hlsl`）检查可见度、反弹和反射命中（11～14）。调试输出跳过 SMAA。诊断图、截图张数、绘制次数都不能单独证明最终画质改善。
 
 ## 第三阶段通用渲染范围
 
@@ -21,10 +23,10 @@
 
 | 范围 | 实现与边界 | 正常画面的通过条件 |
 | --- | --- | --- |
-| 3.3 世界与道具 | [双层材质](../src/materialsystem/shaderapidx11/world_channels.hlsli)区分位移顶点权重和遮罩混合，保留分层反射遮罩、UV 变换、平面光照选择与 SSBump 投影响应。原版双层材质沿用自身通道 | 同一过渡带近远观察无接缝、法线翻转或湿亮串层。植被裁剪边缘、道具与地面接触在移动和手电下稳定 |
+| 3.3 世界与道具 | 双层材质（`../src/materialsystem/shaderapidx11/world_channels.hlsli`）区分位移顶点权重和遮罩混合，保留分层反射遮罩、UV 变换、平面光照选择与 SSBump 投影响应。原版双层材质沿用自身通道 | 同一过渡带近远观察无接缝、法线翻转或湿亮串层。植被裁剪边缘、道具与地面接触在移动和手电下稳定 |
 | 3.4 角色与动态模型 | [蒙皮和刚体](../src/materialsystem/shaderapidx11/model.hlsl)校正非均匀缩放、镜像与退化切线。[眼睛](dx11-material-binding.md#眼睛与角色运动)按本次视线投影虹膜。感染者的主遮罩、细节与伤口可独立线性采样，渐变和烧灼贴图保留颜色采样。普通 Phong 探针分支排除感染者、伤口、自发光、光照渐变、透明和裁剪材质 | 同一动作检查第一人称、生还者、普通和特殊感染者，关节转动时高光连续，眼睛、肤色、血迹、烧灼、贴花和伤口投影不串层。高密度替换模型另验 |
 | 3.5 光照与阴影 | [投影阴影](../src/materialsystem/shaderapidx11/flashlight.hlsli)支持面积过滤。动态漫反射、环境项、可替换探针镜面分开合成。半分辨率重建检查表面和深度，模型和移动刷子拒用不可靠历史 | 开关灯、遮挡往返和快速转身无持续光斑、暗边或穿墙漏光。反射退出画面后回到原探针，切镜、换图和缩放后无上一视角残留 |
-| 3.6 特效与最终画面 | 档 2、3 启用[粒子交界平滑、折射边界与前景过滤](../src/materialsystem/shaderapidx11/effect_filters.hlsli)，[自动曝光与 Bloom](../src/materialsystem/shaderapidx11/post.hlsl)分别处理局部亮度和高亮阈值。SMAA 仍可单独切换 | 逆光烟火、玻璃前景和画面边缘没有亮框、拉丝或明显跳变。移动检查水面、雾雨、天空、字幕、准星和 HUD，单一烟柱样例不能覆盖全部特效 |
+| 3.6 特效与最终画面 | 档 2、3 启用粒子交界平滑、折射边界与前景过滤（`../src/materialsystem/shaderapidx11/effect_filters.hlsli`），[自动曝光与 Bloom](../src/materialsystem/shaderapidx11/post.hlsl)分别处理局部亮度和高亮阈值。SMAA 仍可单独切换 | 逆光烟火、玻璃前景和画面边缘没有亮框、拉丝或明显跳变。移动检查水面、雾雨、天空、字幕、准星和 HUD，单一烟柱样例不能覆盖全部特效 |
 
 ## 场景与兼容性分工
 
@@ -42,9 +44,9 @@
 **v0.3.0 冻结资产范围，保留最低签收。** 现有 55 项中，24 项是同一地砖材质的地图 Patch，另有四件衣物。庭院、货架等只作回归样例，不再按件扩包、调参或补拍。冻结范围不代表逐项外观通过。以下检查在同一候选构建完成，缺正常合作证据时保留未签收状态，3.5 可继续推进。
 
 1. **四图与画面。** 检查酒店、街道、商场和中庭加载。选世界表面、刚体道具、蒙皮角色、透明或粒子各一例，核对正常运动、手电、遮挡及已知限制。720p、1440p 复核 SMAA 关、High、Ultra 和 HUD。
-2. **覆盖与恢复。** 无包、固定可选包和旧 Mod 分开对照，核对换序、撤包、换图和重启。隔离 ZIP 保留配置与用户数据。[预览入口](build.md#c1-本地预览与同机位对照)的 E/B 都用档 3，只能比较资源差异。
+2. **覆盖与恢复。** 无包、固定可选包和旧 Mod 分开对照，核对换序、撤包、换图和重启。隔离 ZIP 保留配置与用户数据。[预览入口](build.md)的 E/B 都用档 3，只能比较资源差异。
 3. **正常合作。** 保留 Director、敌人和碰撞，从酒店连续玩到中庭撤离，核对三个安全屋的玩家状态交接、商场警报、加油和撤离。跳图、自由视角、无敌及脚本快验不能替代正常游玩。
-4. **签收。** 汇总同构建结果、未验范围和已知限制后再定标签。[当前证据](progress.md#c1-预览签收)仅代表 C1，真实订阅、指定自建非 VAC 服和重 Mod 另验。
+4. **签收。** 汇总同构建结果、未验范围和已知限制后再定标签。[当前证据](progress.md)仅代表 C1，真实订阅、指定自建非 VAC 服和重 Mod 另验。
 
 ## 交付与验收
 
@@ -59,14 +61,14 @@
 
 | 现有代码和证据 | 对画面的影响 | 通用处理原则 |
 | --- | --- | --- |
-| [开关](../src/public/materialsystem/dx11_quality.h)、[材质选择](../src/materialsystem/shaderapidx11/pbr_material.inl) | 开启 PBR 后仍须有有效原生声明或匹配成品。未声明的原版材质不会自动获得 PBR 通道 | 检查[旧材质能贡献的光照分项](architecture.md#通用材质与光照)，保留原法线、Phong 与遮罩语义 |
+| 开关（`../src/public/materialsystem/dx11_quality.h`）、材质选择（`../src/materialsystem/shaderapidx11/pbr_material.inl`） | 开启 PBR 后仍须有有效原生声明或匹配成品。未声明的原版材质不会自动获得 PBR 通道 | 检查[旧材质能贡献的光照分项](architecture.md#通用材质与光照)，保留原法线、Phong 与遮罩语义 |
 | [世界着色器](../src/materialsystem/shaderapidx11/world.hlsl) | 旧世界材质仅对可验证的显式多级立方体输出替换权重，使用实际采样 mip 估计模糊度。可变的 `env_cubemap`、缺失遮罩、超范围染色等保留原反射 | 混合烘焙光仍缺少单独的环境项。GTAO 只遮蔽可分离的间接光，不直接压暗整张 BSP 光照贴图 |
-| [模型](../src/materialsystem/shaderapidx11/model.hlsl)、[场景合成](../src/materialsystem/shaderapidx11/lighting_split.hlsli) | IBL 开启且实例有有效多级探针时，普通 Phong 可按指数估计粗糙度，按遮罩、染色、菲涅耳和限幅增益添加每通道至多 4% 的间接镜面权重。原直接高光单独保留 | [SSR](../src/materialsystem/shaderapidx11/ssr.hlsl)只替换已有镜面贡献，要求非零权重且粗糙度低于 0.65。HDR 解码倍率不进入替换权重。原探针普通 mip 只近似粗糙反射 |
-| [SSGI](../src/materialsystem/shaderapidx11/ssgi.hlsl)、[世界动态光](../src/engine/gl_lightmap.cpp) | 反弹输入包括手电、模型上可追溯的运行时点光和世界平面光照页在动态光叠加前后的正增量。方向页、光照样式变化和发亮粒子本身不作为独立光源 | 用分项 5 检查光源，12 检查反弹，再关闭 SSGI 对照正常输出。缺失画外信息由烘焙光与探针承接 |
+| [模型](../src/materialsystem/shaderapidx11/model.hlsl)、场景合成（`../src/materialsystem/shaderapidx11/lighting_split.hlsli`） | IBL 开启且实例有有效多级探针时，普通 Phong 可按指数估计粗糙度，按遮罩、染色、菲涅耳和限幅增益添加每通道至多 4% 的间接镜面权重。原直接高光单独保留 | SSR（`../src/materialsystem/shaderapidx11/ssr.hlsl`）只替换已有镜面贡献，要求非零权重且粗糙度低于 0.65。HDR 解码倍率不进入替换权重。原探针普通 mip 只近似粗糙反射 |
+| SSGI（`../src/materialsystem/shaderapidx11/ssgi.hlsl`）、[世界动态光](../src/engine/gl_lightmap.cpp) | 反弹输入包括手电、模型上可追溯的运行时点光和世界平面光照页在动态光叠加前后的正增量。方向页、光照样式变化和发亮粒子本身不作为独立光源 | 用分项 5 检查光源，12 检查反弹，再关闭 SSGI 对照正常输出。缺失画外信息由烘焙光与探针承接 |
 
 ## 玩家画质设置
 
-**设置来源。** [启动器](../src/launcher/launcher.cpp)读取 `left4dead2/cfg/dx11_quality.txt`。本次显式参数优先，其次为[有效保存值](../src/public/materialsystem/dx11_profile.h)，都没有时才用档 0。显式 `-dx11quality` 替换整份保存值，单项参数再覆盖对应字段。只传单项时，其他字段沿用保存值或内置默认值。[DX11 开关](../src/public/materialsystem/dx11_quality.h)按模块缓存结果，启动覆盖不写回。IBL 依赖 PBR，SSR 依赖 IBL。缺增强数据时只让该表面沿用有效原材质。
+**设置来源。** [启动器](../src/launcher/launcher.cpp)读取 `left4dead2/cfg/dx11_quality.txt`。本次显式参数优先，其次为有效保存值（`../src/public/materialsystem/dx11_profile.h`），都没有时才用档 0。显式 `-dx11quality` 替换整份保存值，单项参数再覆盖对应字段。只传单项时，其他字段沿用保存值或内置默认值。DX11 开关（`../src/public/materialsystem/dx11_quality.h`）按模块缓存结果，启动覆盖不写回。IBL 依赖 PBR，SSR 依赖 IBL。缺增强数据时只让该表面沿用有效原材质。
 
 | 预设 | 材质与光照 | SMAA 1x |
 | --- | --- | --- |
@@ -75,13 +77,13 @@
 | 2 高 | 在中档上加 GTAO、SSGI、投影阴影面积过滤和特效过滤 | High |
 | 3 极高 | 提高 SSGI 采样并加 SSR | Ultra |
 
-**菜单与兼容。** [视频 → 高级 → 抗锯齿模式](../src/gameui/l4d360ui/dx11options.h)编辑保存值，单项偏离预设时显示自定义。恢复默认只改草稿，取消不写入，保存后重启生效。原 v1 文件在版本标记和空格后用六位数字保存预设及五项开关，以 LF 结尾。读取 v1 时按已存预设补齐 SMAA，保留原五项自定义值。仅在用户保存时写 v2，在五项开关后追加一位 SMAA 值。坏档整体忽略。新增选项须复测[启动优先级与菜单](build.md#画质设置回归)，包括旧档升级、显式覆盖后再次无参数启动和保存失败提示。
+**菜单与兼容。** 视频 → 高级 → 抗锯齿模式（`../src/gameui/l4d360ui/dx11options.h`）编辑保存值，单项偏离预设时显示自定义。恢复默认只改草稿，取消不写入，保存后重启生效。原 v1 文件在版本标记和空格后用六位数字保存预设及五项开关，以 LF 结尾。读取 v1 时按已存预设补齐 SMAA，保留原五项自定义值。仅在用户保存时写 v2，在五项开关后追加一位 SMAA 值。坏档整体忽略。新增选项须复测[启动优先级与菜单](build.md)，包括旧档升级、显式覆盖后再次无参数启动和保存失败提示。
 
 ### C1 的抗锯齿与光照历史
 
 3.6 的 [SMAA 1x](smaa.md) 已提前接入 C1。菜单独立提供关、High、Ultra，命令行依次用 `-dx11smaa 0`、`-dx11smaa 1`、`-dx11smaa 2` 覆盖。允许在档 0 单开，也允许在档 3 单关。保留旧视频设置和 DX9 手动对照。
 
-3.5 的历史重投影服务于光照，不引入全帧 TAA。SMAA 1x 只处理本帧主视图，排除 HUD、字幕与菜单。固定曝光、分辨率、资源和光照，只改变 SMAA。静帧看斜边、文字与准星，移动检查闪烁、模糊和烟火交叠。按改动复测关闭恢复、换图、缩放、设备恢复与旧 Mod。其他候选按[后处理路线](roadmap.md#36-原生-dx11-后处理与算法复用)评估。
+3.5 的历史重投影服务于光照，不引入全帧 TAA。SMAA 1x 只处理本帧主视图，排除 HUD、字幕与菜单。固定曝光、分辨率、资源和光照，只改变 SMAA。静帧看斜边、文字与准星，移动检查闪烁、模糊和烟火交叠。按改动复测关闭恢复、换图、缩放、设备恢复与旧 Mod。其他候选按[后处理路线](roadmap.md)评估。
 
 ## 资源生产与 Mod 优先级
 
@@ -127,7 +129,7 @@
 3. **导出与复核。** 从同一无损源图导出候选，基础色在线性空间滤波后编码为 sRGB。分别对照整链重算和保留原版对应低级 mip 的版本，固定顶级图与 UV，核对平铺、明暗和移动时跨级过渡。法线另行校准，滤波后重新归一化。ORM 按线性数据处理，常量无需制图。
 4. **决定交付。** 用[同镜头对照](#同镜头对照)检查主色，再评估 PBR 与压缩版本。[庭院阈值](#庭院画质基线)只适用于该夹具。生成和回读成功仅证明工程链路可用，证据不足时保留当前有效材质。
 
-**现有 VMT/VTF 试包。** 以下命令用于工程回归和画质对照。正式 DDS 制作流程见[离线工具](#轻量离线工具与工作量)。 使用 Node.js 22.18、FFmpeg 与 PowerShell 7。在仓库根目录执行[提取](../scripts/ai-floor-source.cjs)和[分块](../scripts/ai-floor-slabs.cjs)。只对这张有十字板缝的原版 512² 主色按左上、右上、左下、右下顺序切块。用图像模型分别增强 slab-0.png 至 slab-3.png，将对应输出保存为同目录 gen-0.png 至 gen-3.png，再执行 join 和[导出](../scripts/ai-floor-export.cjs)。每次试验使用新名称。
+**现有 VMT/VTF 试包。** 以下命令用于工程回归和画质对照。正式 DDS 制作流程见[离线工具](#轻量离线工具与工作量)。 使用 Node.js 22.18、FFmpeg 与 PowerShell 7。在仓库根目录执行提取（`../scripts/ai-floor-source.cjs`）和分块（`../scripts/ai-floor-slabs.cjs`）。只对这张有十字板缝的原版 512² 主色按左上、右上、左下、右下顺序切块。用图像模型分别增强 slab-0.png 至 slab-3.png，将对应输出保存为同目录 gen-0.png 至 gen-3.png，再执行 join 和导出（`../scripts/ai-floor-export.cjs`）。每次试验使用新名称。
 
 ~~~powershell
 node scripts/ai-floor-source.cjs
@@ -203,13 +205,13 @@ node scripts/verify-concrete.cjs
 node --test tests/runtime/*.test.cjs
 ~~~
 
-[原创母版](../scripts/concrete-master.cjs)按固定种子生成双向平铺的四块混凝土板、骨料、孔洞和磨损，输出到 build/perf/concrete。保留 RGB8 原始数据、PNG 预览、来源和摘要。[导出器](../scripts/concrete-vtf.cjs)在线性空间降采样，写出无损 BGRA8888 VTF，三档文件分别含 11、12、13 级 mip。引擎默认只用到 32×32，本次实载分别为 6、7、8 级。压缩版本待独立对照。
+原创母版（`../scripts/concrete-master.cjs`）按固定种子生成双向平铺的四块混凝土板、骨料、孔洞和磨损，输出到 build/perf/concrete。保留 RGB8 原始数据、PNG 预览、来源和摘要。导出器（`../scripts/concrete-vtf.cjs`）在线性空间降采样，写出无损 BGRA8888 VTF，三档文件分别含 11、12、13 级 mip。引擎默认只用到 32×32，本次实载分别为 6、7、8 级。压缩版本待独立对照。
 
-[打包器](../scripts/world-pbr.cjs)只选庭院地面。BSP 以材质映射尺寸归一化 UV，原版为 512²，直接换大图会放大板块。基础色组和 PBR 组都用 VMT 把基础 UV 分别缩放 2、4、8 倍，保持原版铺设比例。PBR 组另加粗糙度 0.68、金属度 0 和街道探针，暂用几何法线，不含 ORM。[回读检查](../scripts/verify-concrete.cjs)核对母版、依赖、UV、六包内容和同档主色。仅限隔离的[庭院场景](dx11-acceptance.md#街道庭院单层世界表面)，仍为同名覆盖试验。
+打包器（`../scripts/world-pbr.cjs`）只选庭院地面。BSP 以材质映射尺寸归一化 UV，原版为 512²，直接换大图会放大板块。基础色组和 PBR 组都用 VMT 把基础 UV 分别缩放 2、4、8 倍，保持原版铺设比例。PBR 组另加粗糙度 0.68、金属度 0 和街道探针，暂用几何法线，不含 ORM。回读检查（`../scripts/verify-concrete.cjs`）核对母版、依赖、UV、六包内容和同档主色。仅限隔离的[庭院场景](dx11-acceptance.md#街道庭院单层世界表面)，仍为同名覆盖试验。
 
 ### 街道庭院离线试验包
 
-在已装配 Release 游戏资源的仓库根目录运行下列命令。使用 Node.js 22.18 和 PowerShell 7，[离线脚本](../scripts/world-pbr.cjs)复用[测试 VPK 打包器](../tests/runtime/new-fixture-vpk.ps1)。游戏不会调用它。
+在已装配 Release 游戏资源的仓库根目录运行下列命令。使用 Node.js 22.18 和 PowerShell 7，离线脚本（`../scripts/world-pbr.cjs`）复用[测试 VPK 打包器](../tests/runtime/new-fixture-vpk.ps1)。游戏不会调用它。
 
 ```powershell
 node --test tests/runtime/world-pbr.test.cjs
@@ -221,7 +223,7 @@ node scripts/world-pbr.cjs --preview build/perf/fixtures/pbr-world/pak01_dir.vpk
 
 脚本按五组原包优先级获取[清单](pbr-first-pass.csv)的 A 组，校验 VMT 和基础 VTF 的 CRC，核对街道 BSP 的直接引用和压缩包目录。只接受无特殊字段的单层材质。随命令传入的 VPK 视为已启用的高优先级覆盖，先列出的优先。任一依赖存在覆盖即跳过对应项。预览不写文件。本机无额外包时 15 项中 13 项可生成，另两项没有街道直接引用。分别指定生成的换肤包和同名 VMT 包预览，均剩 0 项，撤掉参数后恢复为 13 项。
 
-输出位于 `build/perf/fixtures/`，各目录有 `pak01_dir.vpk` 和含来源、CRC、模板参数、跳过原因及成品 SHA-256 的 `manifest.json`。一次只显式挂载一包。用[街道镜头](../tests/runtime/pbr_world.txt)对照下列变体。
+输出位于 `build/perf/fixtures/`，各目录有 `pak01_dir.vpk` 和含来源、CRC、模板参数、跳过原因及成品 SHA-256 的 `manifest.json`。一次只显式挂载一包。用街道镜头（`../tests/runtime/pbr_world.txt`）对照下列变体。
 
 | 目录 | 用途 |
 | --- | --- |
@@ -243,7 +245,7 @@ node scripts/world-pbr.cjs --preview build/perf/fixtures/pbr-world/pak01_dir.vpk
 ./scripts/measure-courtyard.ps1 97051cc97d 7be678bb45
 ~~~
 
-[测量脚本](../scripts/measure-courtyard.ps1)核对退出、后端、已记录模块摘要、预设、测试脚本、固定曝光、主色顶级 mip 和实测机位（容差 0.01）。结果在 build/perf/courtyard-原版ID-候选ID.json。录制前保持相同显示和采样设置，人工确认资源命中、无角色遮挡和缺图。1280×720 JPEG 左上为原点，普通和手电取 (480,370) 560×208，近景取 (360,230) 680×328。换场景重新选区，不能套用庭院阈值。
+测量脚本（`../scripts/measure-courtyard.ps1`）核对退出、后端、已记录模块摘要、预设、测试脚本、固定曝光、主色顶级 mip 和实测机位（容差 0.01）。结果在 build/perf/courtyard-原版ID-候选ID.json。录制前保持相同显示和采样设置，人工确认资源命中、无角色遮挡和缺图。1280×720 JPEG 左上为原点，普通和手电取 (480,370) 560×208，近景取 (360,230) 680×328。换场景重新选区，不能套用庭院阈值。
 
 - 以 0.2126R + 0.7152G + 0.0722B 计算截图亮度码值。记录均值、P90−P10 明暗跨度、水平垂直相邻绝对差均值 delta1 和先做 4×4 均值再测的 delta4。后二者分别反映细颗粒和较大纹理变化，受噪声、压缩、照明与板缝影响，不能直接当清晰度评分。
 - 首轮筛查逐镜头除以同后端原版。跨度或任一邻差低于 90% 暂停交付（hold），超过 150% 或均值偏移超过 10% 专项复核（review）。其余仍待人工验收（pending）。这是工程预警线，继续用重复采样和盲评校准。禁止跨镜头平均、用加噪冲分或把阈值内的可见退步判为合格。

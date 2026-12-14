@@ -1,5 +1,7 @@
 # DX11 光照性能目标与采样方案
 
+> 基础分支保留工程机制。涉及增强画质、旧样例及旧测量数据的段落仅作历史参考，当前执行范围见[迁移清单](foundation.md)。
+
 **正式基准与优化留给[第五阶段](roadmap.md#第五阶段--最终性能优化与本地验收)执行。** 2.5 已接入基本诊断。当前以可玩场景和画面覆盖为主，日常不跑基准。只有崩溃、内存无界增长或严重停顿才做针对性短检查。最终保留 PC 原有的 300 FPS 上限。
 
 ## 参考机与目标
@@ -135,7 +137,7 @@ Import-Csv -LiteralPath $csv | Group-Object ProcessID,SwapChainAddress | Select-
 
 ## 自动化交付边界
 
-2.5 已通过 [measure-perf.ps1](../scripts/measure-perf.ps1) 和 [report-quality.ps1](../scripts/report-quality.ps1) 复用 `-testscript`，负责选场景、记录进程与时间窗口、调用 PresentMon、汇总 CSV 和比较结果。保留游戏检查点和退出码。引擎新增标记使用帧号、模拟 tick、场景名与高精度时间，便于跨工具匹配。采集失败、效果未生效和性能未达目标分别记录。
+2.5 已通过 [measure-perf.ps1](../scripts/measure-perf.ps1) 和 report-quality.ps1（`../scripts/report-quality.ps1`） 复用 `-testscript`，负责选场景、记录进程与时间窗口、调用 PresentMon、汇总 CSV 和比较结果。保留游戏检查点和退出码。引擎新增标记使用帧号、模拟 tick、场景名与高精度时间，便于跨工具匹配。采集失败、效果未生效和性能未达目标分别记录。
 
 原始 CSV、ETL、抓帧、符号和配置保存在 `build/perf/` 或本机符号目录。提交到 `docs/` 的摘要只写构建、场景、设置、样本量、各档结果、瓶颈证据和下一项改动。新增计算逻辑复用已有测试体系，普通构建和游戏运行不依赖这些分析工具。
 
@@ -172,7 +174,7 @@ try {
 
 ## 快速性能回归工具
 
-日常执行 [Render Lab](render-lab.md)，不反复启动游戏。离屏计时和游戏采样分开判定，见[黄金图与性能](render-lab.md#黄金图与性能)。需要排查时复用上面的 `measure-perf.ps1`，先检查两轮有效性、硬件、驱动、场景、负载、画质、分辨率、工具版本和前台状态。只传已裁剪的同条件主交换链数据，裸 CSV 无法证明这些条件相同。
+日常执行 [Render Lab](render-lab.md)，不反复启动游戏。离屏计时和游戏采样分开判定，见[黄金图与性能](render-lab.md)。需要排查时复用上面的 `measure-perf.ps1`，先检查两轮有效性、硬件、驱动、场景、负载、画质、分辨率、工具版本和前台状态。只传已裁剪的同条件主交换链数据，裸 CSV 无法证明这些条件相同。
 
 ```powershell
 python scripts/analyze-presentmon.py build/perf/candidate/main-chain.csv --baseline build/perf/baseline/main-chain.csv --thresholds tests/performance/thresholds.json --json build/perf/comparison.json

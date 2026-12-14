@@ -1,6 +1,8 @@
 # DX11 模型材质绑定
 
-不透明刚体与符合条件的[普通蒙皮](pbr-materials.md#普通蒙皮样板)已接入 PBR。实际接线见 [InitPbr](../src/materialsystem/stdshaders/pbr_init.inl)、[ScenePbrMaterial](../src/materialsystem/shaderapidx11/pbr_material.inl) 和 [BindPbr](../src/materialsystem/shaderapidx11/pbr_binding.inl)。旧材质的 Phong、法线和专用遮罩按原语义参与[通用光照](architecture.md#通用材质与光照)，无需 PBR 声明。
+> 增强版历史资料。以下内容对应冻结前的实现，源码与命令请在 `dd02170` 或所述提交查阅。当前入口见[基础版索引](README.md)。
+
+不透明刚体与符合条件的[普通蒙皮](pbr-materials.md#普通蒙皮样板)已接入 PBR。实际接线见 InitPbr（`../src/materialsystem/stdshaders/pbr_init.inl`）、ScenePbrMaterial（`../src/materialsystem/shaderapidx11/pbr_material.inl`） 和 BindPbr（`../src/materialsystem/shaderapidx11/pbr_binding.inl`）。旧材质的 Phong、法线和专用遮罩按原语义参与[通用光照](architecture.md#通用材质与光照)，无需 PBR 声明。
 
 ## 已有路径
 
@@ -31,13 +33,13 @@
 
 增强档对蒙皮和刚体统一使用逆转置法线，行向量模型矩阵先转置，镜像时反转切线手性。普通模型与显式 PBR 模型分别输出类别 2 和 3，均拒绝沿用前帧光照。两者的探针要求有效实例、非占位立方图与多级 mip。无实例来源时关闭探针贡献。
 
-使用 `-dx11stats` 检查 `DX11_MODEL_EYE`。模式 1、2 分别代表上述两类眼睛，`maps` 低四位对应角膜、眼窝、环境反射、高光。实机仍需检查不同角色连续转头、眼球跟随、左右眼、近远 LOD 和手电切换。[离屏断言](../tests/render/model_dynamic_light_test.hlsl)只覆盖投影、瞳孔、球面命中与回退、法线和历史资格。
+使用 `-dx11stats` 检查 `DX11_MODEL_EYE`。模式 1、2 分别代表上述两类眼睛，`maps` 低四位对应角膜、眼窝、环境反射、高光。实机仍需检查不同角色连续转头、眼球跟随、左右眼、近远 LOD 和手电切换。离屏断言（`../tests/render/model_dynamic_light_test.hlsl`）只覆盖投影、瞳孔、球面命中与回退、法线和历史资格。
 
 ## 模型 PBR 选择与绑定
 
 ### 独立 DDS 输入的目标
 
-[3.1A 与 3.1C](roadmap.md#材质接入顺序)复用纹理管理器和已有 PBR 绘制接口。[纹理管理器](../src/materialsystem/texturemanager.cpp)接收已选择的 DDS，交给 CTexture 上传各级压缩块。[DX11 纹理映射](../src/materialsystem/shaderapidx11/dx11_texture.cpp)按通道区分 BC7 sRGB 主色和线性数据。[共用解码](../src/materialsystem/shaderapidx11/pbr_channels.hlsli)保留 RGB 法线与 ORM，BC5 法线重建正 Z，BC4 粗糙度与 ORM 复用同一槽位。
+[3.1A 与 3.1C](roadmap.md#材质接入顺序)复用纹理管理器和已有 PBR 绘制接口。[纹理管理器](../src/materialsystem/texturemanager.cpp)接收已选择的 DDS，交给 CTexture 上传各级压缩块。[DX11 纹理映射](../src/materialsystem/shaderapidx11/dx11_texture.cpp)按通道区分 BC7 sRGB 主色和线性数据。共用解码（`../src/materialsystem/shaderapidx11/pbr_channels.hlsli`）保留 RGB 法线与 ORM，BC5 法线重建正 Z，BC4 粗糙度与 ORM 复用同一槽位。
 
 新增 DDS 入口先支持普通二维 BC4、BC5、BC7，按[通道语义](pbr-materials.md#独立增强包格式)选择视图和解码。保留各级压缩块，分开验证文件内容、驻留 mip 与着色结果。纹理对象的缓存、重载、释放沿用现有生命周期。下文槽位表描述当前实现，新增编码不得改变旧材质含义。
 
@@ -53,7 +55,7 @@
 
 ### 模型输入布局
 
-以下槽位仅适用于[模型 PBR 变体](../src/materialsystem/shaderapidx11/pbr.hlsli)。世界着色器拥有独立的 LightmappedGeneric / WorldVertexTransition 布局，保留 t1/s1 光照贴图、t6/s6 手电，并将 t8 环境立方图、t9 第二层基础色、t10/t11 法线、t12 混合调制、t13 环境遮罩和 t15 细节分别绑定。世界法线基由 UV 导数重建，世界探针来自有效 BSP 面探针，不读取模型的 `$pbrprobe` 槽位。
+以下槽位仅适用于模型 PBR 变体（`../src/materialsystem/shaderapidx11/pbr.hlsli`）。世界着色器拥有独立的 LightmappedGeneric / WorldVertexTransition 布局，保留 t1/s1 光照贴图、t6/s6 手电，并将 t8 环境立方图、t9 第二层基础色、t10/t11 法线、t12 混合调制、t13 环境遮罩和 t15 细节分别绑定。世界法线基由 UV 导数重建，世界探针来自有效 BSP 面探针，不读取模型的 `$pbrprobe` 槽位。
 
 | 输入 | 绑定与校验 |
 | --- | --- |
@@ -74,7 +76,7 @@ ORM 与法线通过 `PrepareLinear`、`BindLinear` 使用线性视图。线性�
 
 **世界过渡与裁剪。** 增强档按原版双层材质语义分开处理主色、反射遮罩和覆盖范围。两层 Alpha 混合值用于反射遮罩，裁剪沿用首层 Alpha。主色 Alpha 专用于环境遮罩时不再参与透明度。位移顶点 Alpha 只控制混合，即使第二层资源损坏也不转为透明度。世界网格改用 DepthWrite 投射阴影时，按基础纹理裁剪，忽略顶点混合权重。普通法线抵消或 UV 导数退化时使用几何法线和普通光照页，SSBump 的零权重仍表示遮挡。BSP 面查询和显式世界探针都排除默认占位、错误纹理和单级立方图。
 
-[离屏验证](render-lab.md#测试对象和预期)核对渐变和遮罩。[世界 GTest](../tests/render/world_lighting_tests.cpp)补充探针准入、阴影顶点权重和退化输入。实机需分别检查跨图地形过渡、近远植被投影、刚体 LOD、干湿表面和反射脱屏，不能由离屏用例代签。
+[离屏验证](render-lab.md)核对渐变和遮罩。世界 GTest（`../tests/render/world_lighting_tests.cpp`）补充探针准入、阴影顶点权重和退化输入。实机需分别检查跨图地形过渡、近远植被投影、刚体 LOD、干湿表面和反射脱屏，不能由离屏用例代签。
 
 ### 诊断和验收
 

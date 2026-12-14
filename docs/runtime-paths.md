@@ -1,5 +1,7 @@
 # 4.1 统一运行路径设计
 
+> 基础分支保留工程机制。涉及增强画质、旧样例及旧测量数据的段落仅作历史参考，当前执行范围见[迁移清单](foundation.md)。
+
 [单入口 ZIP](architecture.md#压缩包里有什么)是目标。当前[开发构建](build.md#一键构建)仍用 `game/bin/` 和 `game/left4dead2/bin/`，不可直接安装。迁移后开发、测试和装配共享同一套相对路径，只改变根目录。开发根始终在仓库隔离目录。
 
 已接入[路径解析](../src/public/runtime_paths.h)和 [Windows 入口](../src/public/runtime_paths_win.h)。构建 `game_runtime` 时在 game 同级生成 `runtime-layout.json`，记录目标相对路径、当前隔离目录、文件长度和 SHA-256。入口、启动器和 runtime_tests 使用同一份 Lua 表生成头文件。另建 `launcher_install` 从同一套源码生成隔离 ZIP 入口。仅此入口导出[自带模块解析函数](../src/public/runtime_host.h)，供 Tier1 和文件系统识别安装布局。两种入口均从自身路径定位，不能通过改名或放入旧目录切换布局。
@@ -32,7 +34,7 @@
 | 数据 | 维护者与用途 |
 | --- | --- |
 | 装配清单 | 构建时核对 ZIP 文件归属、相对路径、大小和摘要。不能改写运行时模块路径，不承担 Steam Build 检测或恢复 |
-| 随包资源清单 | 可选。当前[材质加载器](../src/materialsystem/pbr_pack.cpp)在 `enhanced/packs/` 下只查 `local/` 和 `base/`，不自动读取 `maps/`。随包成品如有变更，升级后不得启用已撤下的条目。清单损坏时仅停用无法确认的增强 |
+| 随包资源清单 | 基础版不加载增强包。保留预留目录，升级不写入用户成品 |
 | 用户成品 | 每包的 [materials.kv 与 DDS](pbr-materials.md#独立增强包格式)由外部工具输出到 `enhanced/packs/local/`，按[有效来源](pbr-materials.md#选择与回退)匹配。引擎 ZIP 不写入此目录，目录缺失或为空时照常启动 |
 | `left4dead2/addonlist.txt` | 沿用已有启用状态与顺序。按用户操作正常保存，扫描、索引或网络异常不能清空列表 |
 | `enhanced/cache/` | 仅保存索引和依赖摘要。删除后从当前来源重建，不恢复已禁用项、不删除成品 |

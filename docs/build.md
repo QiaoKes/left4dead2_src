@@ -81,133 +81,16 @@ Get-Content "$stage/left4dead2/console.log" -Tail 150 | Select-String 'DX11:|COM
 
 核对本次运行的两条 COMPAT_PASS、移动前后的坐标、退出码和 screenshots 下新生成的 dx11_hotel_final.jpg、dx11_streets_final.jpg。脚本按固定时间等待，在加载较慢的设备上请检查截图时地图是否已就绪。单独的 COMPAT_PASS 只验证脚本绑定与本地游戏状态。
 
-### C1 本地预览与同机位对照
-
-**此处只复现含可选成品的 C1 预览样板。** [Play-C1.cmd](../tests/runtime/Play-C1.cmd)启动前检查 `local/materials.kv`，E/B 同为档 3，R 也会加载增强包。数字 0、3 均使用空包根并关闭 SMAA，可直接试玩两档。验证引擎本身请直接用[无包命令](#固定视角画面对照)，无需制作任何素材。
-
-先完成上面的 Release 构建和隔离原版资源准备。旧开发树需重新运行 [prepare-runtime.ps1](../scripts/prepare-runtime.ps1)，包含 C1 四图的地图、导航和更新。按[材质审计](remix-alignment.md)准备已核实的离线输入，缺失时不能使用空素材替代。以下名称须未被使用。
-
-~~~powershell
-xmake build -j 2 launcher_install
-node scripts/c1-materials.cjs review1 --tile hdr01 --surface soft-v1 --survivor bc5-v1 --robe cloth
-./scripts/prepare-c1-preview.ps1 -Run review1 -Pack review1
-./scripts/check-c1-preview.ps1 -Run review1 -Variant enhanced
-./scripts/check-c1-preview.ps1 -Run review1 -Variant stock
-$out = 'build/perf/install-review1'
-$on = (Get-Item "$out/enhanced-c1_*").Name.Split('_')[-1]
-$off = (Get-Item "$out/stock-c1_*").Name.Split('_')[-1]
-./scripts/compare-c1-preview.ps1 -Run review1 -Enhanced $on -Stock $off
-node scripts/c1-stability.cjs "$out/enhanced-c1_$on" "$out/stock-c1_$off"
-~~~
-
-每轮单独归档。再次测试后按日志指定本次的两个十位编号。输出的 Compare 页面只引用同一份 ZIP、相同脚本的本地截图，排除四张可变化的出生视角。两个进程均使用 DX11 档 3，要求日志确认 Ultra 三遍。单独切换抗锯齿见 [SMAA 实机复验](smaa.md#实机复验)。stock 显式选择空包根，原版材质仍使用当前 DX11 渲染。看挂袍时注意烟雾与教学提示，商场暗墙只作手电近景，另看扶梯大厅。程序 ZIP 不含本地成品或原版游戏数据。
-
-退出测试进程后打开样板外层的 [Play-C1.cmd](../tests/runtime/Play-C1.cmd)。数字 1～4 选章节，E 选增强，B 选空包，两者固定档 3。S 载入增强包并使用已保存的画质，尚未设置时为档 0。进入「视频 → 高级 → 抗锯齿模式」，点预设循环选档或单独调整各项，保存后退出再选 S。R 从酒店开始一局增强合作战役，日志位置为 `Game Root/left4dead2/c1-session-*.log`。日志可能包含玩家名和本地信息，留在隔离目录。完成后对单份记录执行 `node scripts/c1-campaign-evidence.cjs "<日志路径>"`。
-
-#### 画质设置回归
-
-用单独的隔离样板运行 [启动优先级](../scripts/check-dx11-profile.ps1) 和 [菜单操作](../scripts/check-dx11-menu.ps1)。前者要求无已有画质文件，后者保留并恢复已有文件。原有配置、EMS 和存档沿用原位置。
-
-~~~powershell
-./scripts/package-runtime.ps1 -Run quality1 -PrepareGame
-./scripts/check-dx11-profile.ps1 -Run quality1
-./scripts/check-dx11-menu.ps1 -Run quality1
-./scripts/check-dx11-menu.ps1 -Run quality1 -Height 1440
-~~~
-
-测试从主菜单进入原生高级视频选项。[菜单用例](../tests/runtime/dx11-menu.cjs)通过控件操作、键盘和手柄键码核对焦点、重置、取消、重新打开、自定义联动、保存与重启。测试带 `-nojoy`，方向键、摇杆和 A/B 键码覆盖窗口的输入处理。实体手柄连接、实际摇杆输入和其他字号的排版仍需现场检查。
-
-#### C1 隔离包复验与已知限制
-
-2026-12-14 的 `c1studio17` 配套本地包为 `robe01`。以下记录保存在 `build/perf/install-c1studio17/`。ZIP 的 SHA-256 为 `EE1E31D83C86D1F99EA1E0BCC6C2069562DEAFF40985A7C11AE54A21A45C3942`。复核时先比对 `coverage.json` 中的 ZIP 和清单摘要，避免混入其他版本。
-
-| 项目 | 同构建记录 | 结论与边界 |
-| --- | --- | --- |
-| 装配与回退 | `install.json`、`sentinels.json`、`9f1abe2987` 增强、`3a85b39580` 空包、`7aa862f304` 补充路线 | 31 个程序文件和 9 个哨兵摘要一致，包含旧 DLL、配置、存档、EMS 与本地包样例。档 3 两组各 15 图，11 个同机位可比较。补拍 20 个机位后合计绘制清单全部 55 项，保留原版的两种睡袋、货架和烟灰缸不计入覆盖 |
-| 画质配置 | `profile_01379d379e`、720p `menu_0aae4767a7`、1440p `menu_f07c75a656` | 九组启动覆盖无配置、v1/v2、命令行覆盖与无效值。两种分辨率各采集编辑 11 图、重启 4 图，均保存并恢复 `v2 3001100`。无配置默认档 0 |
-| 旧 Mod | `cycle-stability.json` 和五张 `cycle_*.jpg` | 同进程街道地面 VTF 依次来自离线 Workshop 样例、手动包、经酒店返回后的手动包、停用后的原版、恢复后的 Workshop 样例。首尾检查点本地显存相差 −5 MiB，仅为单次采样。该轮原始控制台记录已被后续场景覆盖 |
-| 正常战役 | `audit_aa22a742e7` | 负对照记录到按钮 152，播放、淡出、停声分别在 tick 440、500、533，正式判定为 `campaignAccepted=false`。仍需真人正常合作完成三次安全屋交接、商场警报、加油和撤离 |
-
-复跑[旧 Mod 五阶段检查](../scripts/check-c1-addon-cycle.ps1)时使用[全新样板和离线样例](official-compatibility.md#只读挂载开发对照)。新版驱动在客户端退出后将原始记录移到样板外层的 `cycle-console.log`。用 `node scripts/c1-stability.cjs "<样板目录>"` 回读。旧样板缺此文件时才尝试原游戏目录的 `console.log`，后续机位可能已覆盖它。
-
-增强和空包两组均出现 `joint27`、`block size 16` 和地图模板警告。正常路线中的反光、烟火遮挡和场景切换仍需现场复核。存档哨兵只证明文件保留，合作模式的存读限制见下节。真实 Workshop 订阅、自建服联机和长期内存稳定性另验。里程碑签收进度见[进度页](progress.md#c1-预览签收)。
-
-#### 合作模式存档边界
-
-运行 [check-c2-save-rejection.ps1](../scripts/check-c2-save-rejection.ps1) -Run quality1，核对未启作弊时的原生拒绝与存档目录前后摘要。当前 [服务端](../src/game/server/cstrike/cs_gameinterface.cpp)限定最小、默认、最大槽位均为 18。即使指定 -maxplayers 1，本地合作仍走[多人存读限制](../src/engine/host_saverestore.cpp)。保持现有存档文件，不为通过测试开启作弊或修改槽位。另验 EMS 跨进程读回与[战役玩家状态交接](../src/game/server/terror/playerchangelevel.cpp)，两者均不能代替真实 .sav 读回。
-
-#### 正常战役事件与反例
-
-每次原生 `map_transition` 后，[服务端](../src/game/server/terror/playerchangelevel.cpp)在真人生还者保存完成和下一图恢复、必要的重生处理结束后输出 `C1_PLAYER`。每条快照只含地图、局内 userid、角色、存活标志、生命、临时生命及急救和药品两栏的物品 ID（0 为空）。在报告的 `transfers` 中按相邻地图和局内 userid 配对。每次至少要有一对，所有已记录的保存都要有恢复。旧日志缺快照时只保留部分证据。用 `changed` 逐项核对重生、接管机器人和临时生命衰减等情况，数值变化本身不判失败。这里观察的是两端玩家状态，未覆盖完整背包或存档文件。用 `node --test tests/runtime/c1-campaign-evidence.test.cjs` 离线检查配对与反例。
-
-R 选项以 `-condebug` 记录控制台，进程退出后归档并恢复原有 `console.log`。运行时保留命令窗口，不要同时启动第二个客户端。Release 隐藏了 `con_logfile` 和 `net_showevents`，因此[事件分发器](../src/engine/gameeventmanager.cpp)只对已有的指定服务端事件复用原日志输出，不注册监听、不创建事件。额外的[只读观测](../src/public/c1_campaign_audit.h)仅在本地监听服同时指定 `-localbaseline -insecure -c1audit` 时启用。[引擎](../src/engine/sv_main.cpp)按图记录合作模式、局域网、测试脚本、当前作弊状态及本进程是否曾尝试开启作弊。即使同一帧里开关作弊，也会留下独立记录。观测不更改开关、玩法、存档或协议。
-
-[验收脚本](../scripts/c1-campaign-evidence.cjs)逐图匹配服务器与客户端地图，要求三次原生交接、商场同轮报警与关停、终局开始、加油、车辆离场和胜利。商场以 [ambient_generic](../src/game/server/ambientgeneric.cpp) 的原版实体 `sound_alarm`（Hammer ID 8572605）为准。记录实际播放、玩家触发按钮 320879 后的淡出和音量降到阈值时服务端发送的停声指令。教学事件 `explain_mall_alarm` 可能没有监听器，`player_use` 只表示使用目标，两者均为辅助信息。三阶段缺项时返回失败，已完成的其他环节可在 `partial` 中查看。服务端停声记录不能证明最终听感，仍需现场核对声音、Director、碰撞和画面连续性。本地日志可编辑，不能用于第三方防作弊认证。
-
-用已含新版 engine 和 server 的[隔离 ZIP 样板](runtime-paths.md#zip-装配与验收)执行 `./scripts/check-c1-audit.ps1 -Run c1audit09`。[负对照](../tests/runtime/c1_audit_probe.txt)只进入商场，用测试脚本激活警报并按下对应按钮。[驱动](../scripts/check-c1-audit.ps1)检查退出码、模块和样板哨兵，记录到 `build/perf/install-c1audit09/audit_<编号>/`。运行 `node scripts/c1-campaign-evidence.cjs "<归档目录>/console.log" --negative-control` 可离线重验。只有观测完整且正式验收拒绝这份记录才通过负对照。它和固定机位快验都不能作为正常战役通关记录。
-
-样板 `c1audit08` 使用自定义日志变量时没有生成记录，改用 `-condebug` 后发现 Release 也拒绝事件变量。换用指定事件观测后，`c1audit09/audit_e56e798847` 退出 0，记录了原生 `round_start`、`server_cvar` 的 `sv_cheats=1`、独立的作弊启用回调和冷却脚本输出。播放、按钮淡出和停声分别在 tick 441、501 和 534，正式验收因 `scripted=1` 拒绝。尚未取得正常四图通关日志。
-
-
 ### 固定视角画面对照
 
-**无包引擎对照。** 在[隔离 Release 目录](#dx11-主菜单)准备对应地图。确认没有额外挂载或测试 VPK。用 PowerShell 7 在仓库根目录逐次运行，脚本给每轮创建独立空包根，固定 SMAA 关闭，保存启动参数、实际脚本、相机、六模块摘要、日志和截图。
-
-~~~powershell
-foreach ($scene in 'pbr_temporal','pbr_swamp') {
-    foreach ($q in 0,3) {
-        ./scripts/check-visual.ps1 -StockLighting -Scene $scene -Quality $q -HighInputs
-    }
-}
-foreach ($swamp in $false,$true) {
-    $common = @{StockLighting=$true; Scene='lighting_sources'; HighInputs=$true; Swamp=$swamp}
-    ./scripts/check-visual.ps1 @common -Quality 0
-    ./scripts/check-visual.ps1 @common -Quality 3
-    ./scripts/check-visual.ps1 @common -Quality 3 -Omit shadowfilter
-    ./scripts/check-visual.ps1 @common -Quality 3 -Omit ssgi
-    ./scripts/check-visual.ps1 @common -Quality 3 -SceneView 5
-}
-~~~
-
-[诊断场景](../tests/runtime/lighting_sources.txt)在街道或沼泽临时放置同款原版角色和点光，固定曝光记录点灯前、点亮、熄灭、切换手电，再恢复自动曝光往返转动。手电初始状态依地图而定。`-HighInputs` 请求原生高档材质和投影深度，须核对实际绑定，去掉该参数可复查本机原设置。`-Omit` 还支持 `gtao`、`ssr` 和 `pbr`，关闭 PBR 会连带关闭 IBL 与 SSR。普通 `-Pack stock` 不保证空包根。
-
-用 [compare-lighting.py](../scripts/compare-lighting.py) 读取 `lighting_sources-vis_` 后的编号，需 NumPy 和 Pillow。示例见[验收记录](dx11-acceptance.md#无包光照跨战役对照)。配对时可加 `--html`，在 `build/perf/` 输出引用原图的滑块页面。一次只改变档位或一个开关。两轮都加 `-NoGrain` 可请求关闭原生胶片颗粒。分项 5 单独看动态漫反射，不能与正常画面混比。按[无包验收](visual-upgrade.md#无包画质对照)另行复核真实游玩。
-
-**可选 DX9 旧材质对照。** 需要定位后端差异时，准备上面的 compatibility.nut，依次运行两个后端。脚本固定相机，角色、粒子和手电筒仍随模拟变化。
+先完成隔离资源和匹配构建。街道对照使用同一份 `tests/runtime/street_lighting.txt`，固定曝光和颗粒设置，记录五次取景、模块哈希、截图和退出码。
 
 ```powershell
-Copy-Item tests/runtime/rendercompare.txt "$stage/left4dead2/testscripts/"
-foreach ($backend in 'dx9','dx11') {
-    $api = if ($backend -eq 'dx9') { '-shaderapi shaderapidx9.dll' } else { '-dx11quality 0 -dx11smaa 0' }
-    $argsCompare = "-game left4dead2 $api -localbaseline -insecure -windowed -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript rendercompare.txt -condebug -conclearlog +mat_queue_mode 0 +sv_lan 1"
-    $start = Get-Date
-    $p = Start-Process "$stage/left4dead2.exe" -WorkingDirectory $stage -ArgumentList $argsCompare -PassThru -RedirectStandardOutput "$PWD/build/$backend-render.log"
-    $p.WaitForExit()
-    if ($p.ExitCode -ne 0) { throw "$backend exit $($p.ExitCode)" }
-    foreach ($scene in 'roof','room') {
-        $shot = Get-ChildItem "$stage/left4dead2/screenshots/render_$scene*.jpg" |
-            Where-Object LastWriteTime -ge $start | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if (!$shot) { throw "$backend missing $scene" }
-        Copy-Item $shot.FullName "build/$backend-$scene.jpg"
-    }
-    Copy-Item "$stage/left4dead2/console.log" "build/$backend-render-console.log"
-}
+./scripts/check-visual.ps1 -Scene street_lighting
+./scripts/check-visual.ps1 -Scene street_lighting -Dx9
 ```
 
-检查两图的 COMPAT_PASS 和 getpos 输出。酒店视点约为 (518, 5632, 2974)，街道约为 (2270, 5112, 510)。街道应有 mat_fullbright 0。DX11 可单独加 `-dx11nopost` 关闭曝光和色调映射，或用 `-dx11bloom 1` 检查 Bloom。两者同时传入时关闭后处理。正式对照不加这些参数。FP16 仅用于引擎内部，最终输出仍为 SDR。
-
-脚本为两次加载各预留 30 秒。若仍在加载时执行了定位命令，或第二张图仍打印酒店坐标，该次对照无效。两图均须核对实际画面和退出码。高画质专项在两个后端使用相同的 `-noborder +gpu_level 3 +gpu_mem_level 2 +mat_bumpmap 1 +mat_specular 1 +r_flashlightdepthtexture 1`。这些参数只用于复测，不改玩家默认设置。
-
-双地图脚本只比较 DX9 和 DX11 旧材质。日常先跑 [Render Lab](#render-lab)，需要实机定位时再选[单场景复测](dx11-acceptance.md#只跑一个场景)，涉及换图和资源释放时再跑完整双地图。只有依赖显式 PBR 输入的专项才需要原生声明或匹配成品。
-
-**性能采样另跑。** 上述两组对照都在 720p 读回截图，双后端脚本还会切换地图，并强制同步单线程材质模式。测量四档光照时沿用 300 FPS 上限，按[采样流程](performance.md#可复现的采样流程)在 1440p 采集稳定游玩时段，分开记录应用提交和显示间隔。外部分析工具不参与游戏构建或发布装配。
-
-DX11 诊断开关可单独使用。
-
-- `-dx11stats` 每 300 次 Present 输出帧间隔中位数和 P99，通过 DXGI 查询当前进程本地显存用量（MiB，查询不可用为 -1）。间隔包含模拟、垂直同步及加载等待，不能用来计算单项 GPU 开销或剩余预算。退出时按 Shader 汇总跳过的绘制。静态上传字节和刚性实例合批次数为整次运行累计值。
-- `-dx11poststats` 每秒打印主视图曝光、直方图、LUT 权重、局部对比度、暗角、噪点及运动模糊样本数。主场景绘制后客户端会把曝光重置为 1，DX11 使用绘制时保存的值。调试时临时设置 `mat_force_tonemap_scale 2` 可检查曝光是否传递，随后恢复为 0。强制曝光截图不参与正式对照。
-
-`-localbaseline` 跳过常规插件扫描。测试本地 VPK 时可给 `-dx11snapshot` 加 `-vpk <包基名>`，在包内用 `materials/vgui/left4dead2logo.vmt` 引用不同的原版 VTF。对照移除参数前后日志中实际加载的纹理路径。此项只覆盖显式挂载，Workshop 需要另测。
+[单入口装配与升级](runtime-paths.md#zip-装配与验收)使用独立隔离目录。`check-addon-refresh.ps1` 和 `check-c1-addon-cycle.ps1` 使用 PowerShell 7 和支持 `node:zlib.crc32` 的 Node.js，分别在新安装样板执行。完整增强预览和画质档位操作见 `git show dd02170:docs/build.md`。
 
 ## DX11 材质预览
 
@@ -275,15 +158,7 @@ xmake run win64_sdk_tests
 
 ## Render Lab
 
-Release x64 启用 `--game=y --tests=y`，Python 3.10+ 安装 NumPy 和 Pillow。日常运行 `./scripts/check-renderlab.ps1`，批量执行 WARP 离屏渲染。加 `-WithTests` 同时跑渲染 GTest 和 Python 反例。硬件计时用 `-Hardware`。详见[离屏测试、黄金图与失败诊断](render-lab.md)。
-
-涉及材质绑定或 DLL 时再跑[模块测试](#googletest)。需要确认整条流程时，在准备好两张地图的隔离目录上运行以下命令。加 `-PlanOnly` 只检查计划和输入。
-
-```powershell
-./scripts/check-campaign-visual.ps1 -Run "smoke-$(Get-Date -Format yyyyMMddHHmmss)" -Smoke
-```
-
-单进程从酒店换到街道，各留一帧。集中验收时使用[实机光照与全战役快检](dx11-acceptance.md#实机光照与全战役快检)，按档和战役复用进程。正常运动、完整战役和画质签收单独安排。性能数据按[快速性能回归工具](performance.md#快速性能回归工具)处理。
+见[基础版离屏检查](render-lab.md)。
 
 ## GoogleTest
 

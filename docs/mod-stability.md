@@ -1,5 +1,7 @@
 # Mod 容量和崩溃专项
 
+> 基础分支保留工程机制。涉及增强画质、旧样例及旧测量数据的段落仅作历史参考，当前执行范围见[迁移清单](foundation.md)。
+
 对应[4.1～4.2](roadmap.md#第四阶段--兼容性与稳定性)，与世界 PBR 同步推进。目标是让更多高质量资源同时启用，减少载图、同屏、贴花和换图时的崩溃。保留原版网络协议、存档和现有 Mod 优先级。
 
 ## 旧版社区内容兼容
@@ -46,7 +48,7 @@
 
 ### 离线核对指定资源
 
-[inspect-vpk.cjs](../scripts/inspect-vpk.cjs)复用[庭院工具](../scripts/world-pbr.cjs)读取 VPK，按命令行从高到低的包顺序核对指定资源。输入顺序要与实测会话一致。工具不解析启用清单、散装目录或 BSP，报告中的 `winner` 只对所列 VPK 有效。模型额外检查同名 VVD 和 DX90 VTX，按各文件的独立覆盖顺序比较头部校验值。该项适用于 MDL 49、VVD 4、VTX 7，仅限需要这些配套的模型，不验证整个网格。
+[inspect-vpk.cjs](../scripts/inspect-vpk.cjs)复用庭院工具（`../scripts/world-pbr.cjs`）读取 VPK，按命令行从高到低的包顺序核对指定资源。输入顺序要与实测会话一致。工具不解析启用清单、散装目录或 BSP，报告中的 `winner` 只对所列 VPK 有效。模型额外检查同名 VVD 和 DX90 VTX，按各文件的独立覆盖顺序比较头部校验值。该项适用于 MDL 49、VVD 4、VTX 7，仅限需要这些配套的模型，不验证整个网格。
 
 ```powershell
 node scripts/inspect-vpk.cjs models/props_c17/chair_office01a.mdl build/windows/x64/release/game/left4dead2/pak01_dir.vpk
@@ -106,7 +108,7 @@ xmake build -j 3 launcher_install
 python scripts/measure-studio-decal.py a156599ae6 4c1822d41f
 ~~~
 
-[固定场景](../tests/runtime/studio_decal.txt)在街道庭院放置实体模型，依次采集初始画面、投一次、原位再投、切换模型贴花线框、恢复普通材质、清除。两次投影使用原版 DLC3 的 graffiti_helpfood。BSP 计数每次均为零。模型区跟踪同一像素的变化和恢复。[复核脚本](../scripts/measure-studio-decal.py)另读 -tracestudiodecals 的投影、逐 LOD 追加量和 StudioRender 模块摘要。
+[固定场景](../tests/runtime/studio_decal.txt)在街道庭院放置实体模型，依次采集初始画面、投一次、原位再投、切换模型贴花线框、恢复普通材质、清除。两次投影使用原版 DLC3 的 graffiti_helpfood。BSP 计数每次均为零。模型区跟踪同一像素的变化和恢复。复核脚本（`../scripts/measure-studio-decal.py`）另读 -tracestudiodecals 的投影、逐 LOD 追加量和 StudioRender 模块摘要。
 
 | 模型 | 骨骼 | 投影槽与顶点 | 两个临时数组合计 | 每次新增索引 | 第二次后的索引总量 |
 | --- | --- | --- | --- | --- | --- |

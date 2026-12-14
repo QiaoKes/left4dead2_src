@@ -1,5 +1,7 @@
 # 官方版本兼容性专项
 
+> 基础分支保留工程机制。涉及增强画质、旧样例及旧测量数据的段落仅作历史参考，当前执行范围见[迁移清单](foundation.md)。
+
 首轮使用 Steam App 550 的 Build `26770911`、PatchVersion `2.2.4.3`。版本取自安装清单和 `steam.inf`。客户端日志中的引擎 Build 是另一个编号。验收进度见[开发记录](progress.md)。
 
 ## 原版 Workshop 与自建社区服
@@ -42,7 +44,7 @@
 
 #### Patch 引用的额外 VTF 被单独替换
 
-先按[独立 DDS 对照](courtyard-surface.md#独立-dds-对照)准备 `sample-v1`。在 PowerShell 7 下运行[样例生成器](../tests/runtime/courtyard-overrides.cjs)。每次新建样例换一个名称，已有 `extra-v1` 时跳过首行。两次使用同一份增强清单，仅切换只读挂载根。
+先按[独立 DDS 对照](courtyard-surface.md#独立-dds-对照)准备 `sample-v1`。在 PowerShell 7 下运行样例生成器（`../tests/runtime/courtyard-overrides.cjs`）。每次新建样例换一个名称，已有 `extra-v1` 时跳过首行。两次使用同一份增强清单，仅切换只读挂载根。
 
 ~~~powershell
 node tests/runtime/courtyard-overrides.cjs sample-v1 extra-v1
@@ -132,7 +134,7 @@ $p = 'build/perf/overrides-extra-v1'
 
 ## C1 合作地图输入与连续换图
 
-执行 `node scripts/check-c1-sources.cjs "build/perf/install-c1quick01/Game Root"`。[只读检查](../scripts/check-c1-sources.cjs)针对该版原始目录，比较四张 BSP 的实体与合作补丁 `update/maps/*_l_0.lmp`，检查更新目录的 NAV 头和五个官方 VPK 索引中的指定条目。它不模拟其他模式、多层补丁、散装覆盖或脚本运行。
+执行 `node scripts/check-c1-sources.cjs "build/perf/install-c1quick01/Game Root"`。只读检查（`../scripts/check-c1-sources.cjs`）针对该版原始目录，比较四张 BSP 的实体与合作补丁 `update/maps/*_l_0.lmp`，检查更新目录的 NAV 头和五个官方 VPK 索引中的指定条目。它不模拟其他模式、多层补丁、散装覆盖或脚本运行。
 
 - 酒店、街道、商场和中庭的 BSP / LMP 修订号依次为 12/1234、21/1234、21/21、2/2。[地图加载器](../src/engine/modelloader.cpp)按编号和 lump ID 选择补丁。四图 NAV 均为 16/14，尚未验证导航连通性。日志提到的 `mapspawn`、`anv_mapfixes` 和 `c1_3_trafficmessage_frequency` 有对应的编译脚本 `.nuc`，CRC32 依次为 `69bb128a`、`9a877e8a`、`6055d9a8`。
 - 街道的两份实体都将 `tanker_awning` 指向 `destruction_awning.mdl`。该模型来自 `left4dead2/pak01_010.vpk`，CRC32 为 `ca549ac0`。模型声明跟随 `joint27`，实际 16 根骨骼中没有该名称。保留原有[碰撞跟随逻辑](../src/game/server/physics_bone_follower.cpp)，未替换碰撞体。

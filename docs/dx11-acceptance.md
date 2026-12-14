@@ -1,5 +1,7 @@
 # DX11 画质功能验收记录
 
+> 增强版历史资料。以下内容对应冻结前的实现，源码与命令请在 `dd02170` 或所述提交查阅。当前入口见[基础版索引](README.md)。
+
 Windows x64、MSVC、C++23、Xmake。2026-12-13 的第二阶段只验证了显式声明的刚性道具 PBR，第三阶段的[单层世界材质](#街道庭院单层世界表面)和[无包光照](#无包光照跨战役对照)分别记录。全游戏交付范围见[画质计划](visual-upgrade.md)，测试包生成和四档参数见[性能采样方案](performance.md#四档复现)。以下证据目录均相对于本机 `build/perf/`，原始资源和日志不随 Git 分发。
 
 ## 实机光照与全战役快检
@@ -16,11 +18,11 @@ Windows x64、MSVC、C++23、Xmake。2026-12-13 的第二阶段只验证了显�
 
 ### 3.5 固定曝光与单项对照
 
-[编排器](../scripts/lighting-review.cjs)复用 [Source TestScript 模板](../tests/runtime/lighting_sources.txt)，按档 0、档 3 各启动一次，每次从街道换到沼泽。使用空增强包目录、1280×720、曝光 1、SMAA 0。两档都用 `-dx11testnograin` 消除随机颗粒，必须同时有本地基线、非安全模式和测试脚本。以日志中的曝光、阴影深度、颗粒关闭和合成回执为准。地图机位与测试灯只存在于测试脚本中。
+编排器（`../scripts/lighting-review.cjs`）复用 Source TestScript 模板（`../tests/runtime/lighting_sources.txt`），按档 0、档 3 各启动一次，每次从街道换到沼泽。使用空增强包目录、1280×720、曝光 1、SMAA 0。两档都用 `-dx11testnograin` 消除随机颗粒，必须同时有本地基线、非安全模式和测试脚本。以日志中的曝光、阴影深度、颗粒关闭和合成回执为准。地图机位与测试灯只存在于测试脚本中。
 
 - 单独采集可用 `-Quality 0` 或 `-Quality 3`，双档只采集可用 `-CaptureOnly`。整档包含材质、探针等启动期状态，必须分别启动。
 - 仅在 `-dx11test -localbaseline -insecure -dx11quality 3 -dx11smaa 0` 且增强项齐全时可使用 `dx11_test_gtao`、`dx11_test_ssgi`、`dx11_test_ssr`、`dx11_test_ibl`、`dx11_test_shadow`，取值 0 或 1。关闭 IBL 同时抑制依赖它的 SSR。shadow 只切投影阴影过滤。用 `dx11_test_view 0..14` 切换分项，0 恢复正常画面。`dx11_test_reset_history` 单独清历史。每次变更需在下一次主视图合成收到 `DX11_TEST` 与 `history=0`。
-- [自动评审](../scripts/review-lighting.py)逐图核对构建、机位、尺寸、哈希和开关恢复。比对点灯、撤灯、手电、横移、转向、切镜与回位。横移和转向只作序列观察。单项统计用相同状态的重复截图估算背景变化，剔除左侧提示区和底部 HUD。手电确认开启后再单独比对阴影过滤。分项 11～13 保持同一视图，在点光和手电确认开启后依次抓取开启、关闭、恢复三帧。扣除恢复残差，再定位重复出现的同向变化，不能按显示亮度推断实际命中率。
+- 自动评审（`../scripts/review-lighting.py`）逐图核对构建、机位、尺寸、哈希和开关恢复。比对点灯、撤灯、手电、横移、转向、切镜与回位。横移和转向只作序列观察。单项统计用相同状态的重复截图估算背景变化，剔除左侧提示区和底部 HUD。手电确认开启后再单独比对阴影过滤。分项 11～13 保持同一视图，在点光和手电确认开启后依次抓取开启、关闭、恢复三帧。扣除恢复残差，再定位重复出现的同向变化，不能按显示亮度推断实际命中率。
 - 报告位于 `build/test-results/lighting-light01/report.html` 和 `results.json`。退出 1 表示证据无效，2 表示发现黑白屏等硬错误。退出 0 表示报告可评审。仍需看正常图、最明显的变化区域和运动恢复，记录收益、持平或退化。稀疏截图无法排除逐帧拖影。
 
 ### 3.7 批量回归
@@ -45,13 +47,13 @@ pwsh -File scripts/check-visual.ps1 -StockLighting -HighInputs -Scene lighting_s
 
 | 检查对象 | 诊断与判断条件 |
 | --- | --- |
-| 世界与角色表面 | [分项 2～4](../src/materialsystem/shaderapidx11/scene_debug.hlsli)依次看法线、粗糙度和类别。用 `DX11_WORLD_FEATURE` 定位双层、裁剪、SSBump 和平面光照，核对过渡带与投影。用 `DX11_MODEL_INFECTED` 的 `linearMasks` 位 0、1、2 核对主遮罩、细节、伤口。首条日志只代表相应绘制，仍需对动作、肤色、烧灼和贴花做正常画面对照 |
+| 世界与角色表面 | 分项 2～4（`../src/materialsystem/shaderapidx11/scene_debug.hlsli`）依次看法线、粗糙度和类别。用 `DX11_WORLD_FEATURE` 定位双层、裁剪、SSBump 和平面光照，核对过渡带与投影。用 `DX11_MODEL_INFECTED` 的 `linearMasks` 位 0、1、2 核对主遮罩、细节、伤口。首条日志只代表相应绘制，仍需对动作、肤色、烧灼和贴花做正常画面对照 |
 | 动态光与反弹 | 分项 5 对照开灯前、开灯、熄灯。核对 `DX11_MODEL_DYNAMIC` 与 `DX11_WORLD_DYNAMIC`，分开检查刚体、蒙皮和世界受光区。世界增量只在 SSGI 开启且原引擎重建有效平面页时产生，熄灯重建应清除旧区域。分项 12 将反弹放大 16 倍后压缩显示，不能直接计作正常画面增亮 |
 | 遮蔽与运动 | 分项 6、9 查看可遮蔽环境项和漫反射接收量，11 查看 GTAO 可见度。核对相机往返、突然关灯、遮挡物移出和切镜，分项 7 检查重投影资格。静态世界可复用历史，移动刷子与模型不应沿用上一帧。可见度下降不代表整块烘焙光都应变暗 |
 | 探针与 SSR | 用 `DX11_WORLD_FEATURE probe=1`、`DX11_MODEL_PROBE` 定位候选，分项 8 和 10 核对原反射及其权重。分项 13 是命中置信度，14 是乘置信度的命中辐射，均未计入最终材质权重。将反射物移出画面时应恢复探针。无有效探针、权重为零或粗糙度过高时不应出现替换 |
 | 特效与最终输出 | 档 2、3 可在隔离启动参数中加 `-dx11legacyeffects` 对照旧过滤。复用[烟火遮挡](#街道烟火运动遮挡)、[商场玻璃](#商场玻璃与感染者)和 [SMAA](smaa.md) 的取景。检查遮挡物边缘、折射越界、亮点闪烁、明暗适应和 HUD。该开关同时影响粒子、折射及后处理，单独归因仍需相应场景或改动前后构建 |
 
-单元验证见[世界材质与光照](../tests/render/world_lighting_tests.cpp)、[模型动态光与蒙皮](../tests/render/model_dynamic_light_tests.cpp)和[屏幕空间重建](../tests/render/screen_space_tests.cpp)。通过这些测试只能确认受测输入下的计算与边界，实机缺少对应绘制时记为未覆盖。
+单元验证见世界材质与光照（`../tests/render/world_lighting_tests.cpp`）、[模型动态光与蒙皮](../tests/render/model_dynamic_light_tests.cpp)和屏幕空间重建（`../tests/render/screen_space_tests.cpp`）。通过这些测试只能确认受测输入下的计算与边界，实机缺少对应绘制时记为未覆盖。
 
 ## 无包光照跨战役对照
 
@@ -71,7 +73,7 @@ python scripts/compare-lighting.py 1a1ddc1e72
 
 - **动态光传递。** 两图分项 5 都记录刚体和蒙皮各至少一次 `sources=1`。固定框 [550,275) 至 [676,570) 含少量背景，点亮前、点亮、熄灭的红通道均值分别为 8.99 → 34.71 → 8.97、8.67 → 30.39 → 8.80。数值是调试图的八位码值。只能据此确认点光进入了可供 SSGI 使用的动态漫反射缓冲。正常图本来就有直接光，不能把开灯增亮全部归给反弹。
 - **正常画面。** 取点光开启前的 `light_before`，跳过底部 120 行，在其余区域划分 10×10 像素块，先对每块 RGB 取均值，再算两档均值的绝对差。街道中位数 0.19、P95 0.64，沼泽中位数 0.29、P95 1.03，范围 0～255。上述位置大部分画面差异很小，仍有动态背景和提示文字，不能作为画质评分。
-- **阴影。** [WARP 测试](../tests/render/screen_space_tests.cpp)沿深度阶跃每次前进半纹素，新过滤可见度为 1/3、1/2、2/3，旧值为 1/3、2/3、2/3。实机的 `area=1/0` 确认切换。另加 `-NoGrain` 请求关闭胶片，旧版与新版分别为街道 `f89e98dca5/22fcd3db25`、沼泽 `db603d0ecd/fe5a4f711e`。角色动作、曝光和背景波动仍存在。当前常规截图不足以认定两图的阴影或间接光都肉眼明显改善。
+- **阴影。** WARP 测试（`../tests/render/screen_space_tests.cpp`）沿深度阶跃每次前进半纹素，新过滤可见度为 1/3、1/2、2/3，旧值为 1/3、2/3、2/3。实机的 `area=1/0` 确认切换。另加 `-NoGrain` 请求关闭胶片，旧版与新版分别为街道 `f89e98dca5/22fcd3db25`、沼泽 `db603d0ecd/fe5a4f711e`。角色动作、曝光和背景波动仍存在。当前常规截图不足以认定两图的阴影或间接光都肉眼明显改善。
 - **运动和切镜。** 街道档 0/3 为 `pbr_temporal-vis_3730d77872/d511aaeee9`，沼泽为 `pbr_swamp-vis_7077eff7ae/973ff7341e`。沼泽沿用原生水面设置。另跑 `./scripts/check-visual.ps1 -StockLighting -HighInputs -Scene lighting_play`，加 `-Swamp` 切换地图。酒店 `21f74ac71f`、沼泽 `b3b95c7117` 保留 Director、碰撞、HUD 与自动曝光，前进约 117、85 单位，转身 149°、143°。脚本只检查实际位移、转角和五帧输出，不能替代逐帧拖影检查或真人合作。
 
 ## 街道植被与角色光照
@@ -100,7 +102,7 @@ python tests/runtime/smoke_occlusion_test.py
 python scripts/measure-smoke-occlusion.py 57c6b9c9e5 bee288b4be
 ~~~
 
-[复读工具](../scripts/measure-smoke-occlusion.py)需要 Pillow 和 NumPy。输入 `build/perf/smoke_occlusion-vis_<后缀>/` 的后缀。核对脚本、相机、退出码、后端和六个模块摘要，DX11 还须记录粒子深度淡化。1280×720 图中取火焰区 (728,315) 至 (810,445)，统计 R > 120、R−B > 70、G > 44 的暖色像素比例。两次部分遮挡须落在 10%～65% 之间，完全移开、移除和重新开启后均至少 35%。遮挡差是完全遮挡时相对仅有售货机一帧的最大 RGB 平均绝对差，关粒子残差相对空景，两者上限均为 12。烟区取 (570,145) 至 (700,225)，关粒子前后平均绝对差至少为 2。阈值只适用于该机位，粒子随机运动不作逐像素比较。
+复读工具（`../scripts/measure-smoke-occlusion.py`）需要 Pillow 和 NumPy。输入 `build/perf/smoke_occlusion-vis_<后缀>/` 的后缀。核对脚本、相机、退出码、后端和六个模块摘要，DX11 还须记录粒子深度淡化。1280×720 图中取火焰区 (728,315) 至 (810,445)，统计 R > 120、R−B > 70、G > 44 的暖色像素比例。两次部分遮挡须落在 10%～65% 之间，完全移开、移除和重新开启后均至少 35%。遮挡差是完全遮挡时相对仅有售货机一帧的最大 RGB 平均绝对差，关粒子残差相对空景，两者上限均为 12。烟区取 (570,145) 至 (700,225)，关粒子前后平均绝对差至少为 2。阈值只适用于该机位，粒子随机运动不作逐像素比较。
 
 | 后端与后缀 | 出程部分可见 | 全开 | 回程部分可见 | 遮挡差 | 关粒子残差 | 烟区变化 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -113,7 +115,7 @@ python scripts/measure-smoke-occlusion.py 57c6b9c9e5 bee288b4be
 
 原版 `fire_01.pcf` 和 `fire_fx.pcf` 的 `smoke_medium_01` 都使用 `particle/smoke1/smoke1`。在 `d09ae07108`，显式 `-dx11traceparticles` 记录主视图首次成功提交的材质参数，最多 96 种。烟柱为 `depthblend=0 scale=50 snapshot=0 fade=0`，火焰 `fire_env_fire` 则为 `depthblend=1 scale=16 snapshot=1 fade=16`。仅见首次火焰淡化日志无法证明烟柱采样了场景深度。
 
-[隔离测试包](../scripts/smoke-fade.cjs)先按游戏挂载顺序核对原版 VMT 和 VTF 均来自 `left4dead2/pak01_dir.vpk`，CRC 分别为 `f53b4a1a`、`d6b3affb`。每个包只含一份 VMT，保留原有贴图和混合参数，开启深度淡化并指定 12 或 24 单位。只在本地隔离场景手动挂载，不改变默认路径、低档和旧 Mod。
+隔离测试包（`../scripts/smoke-fade.cjs`）先按游戏挂载顺序核对原版 VMT 和 VTF 均来自 `left4dead2/pak01_dir.vpk`，CRC 分别为 `f53b4a1a`、`d6b3affb`。每个包只含一份 VMT，保留原有贴图和混合参数，开启深度淡化并指定 12 或 24 单位。只在本地隔离场景手动挂载，不改变默认路径、低档和旧 Mod。
 
 ~~~powershell
 node scripts/smoke-fade.cjs
@@ -224,6 +226,8 @@ python scripts/measure-smoke-occlusion.py a1963750a0 e23871a627
 
 ### 只跑一个场景
 
+基础版见[街道双端对照](build.md#固定视角画面对照)。下列命令仅适用于增强版。
+
 ```powershell
 ./tests/runtime/new-fixture-vpk.ps1 -Name legacy-props -Source tests/runtime/legacy-props
 ./scripts/check-visual.ps1 -Scene smoke_fire -Quality 3 -Pack legacy-props
@@ -256,7 +260,7 @@ foreach ($pack in 'stock','world-1k-base','world-1k-pbr','world-2k-base','world-
 }
 ~~~
 
-将首尾原版和中间六个变体的十位证据 ID 依次传给 [compare-courtyard.cjs](../scripts/compare-courtyard.cjs)，由 Node 生成 build/perf/courtyard.html。页面直接引用本机截图。检查前后板缝位置、斜视闪烁、光照和重载，角色或手电不同的画面不作逐像素比较。
+将首尾原版和中间六个变体的十位证据 ID 依次传给 compare-courtyard.cjs（`../scripts/compare-courtyard.cjs`），由 Node 生成 build/perf/courtyard.html。页面直接引用本机截图。检查前后板缝位置、斜视闪烁、光照和重载，角色或手电不同的画面不作逐像素比较。
 
 测试参数 -testfullmip 只对指定贴图忽略全局 mip 跳级，仍遵循硬件和资源限制。-dx11tracetexture 记录申请尺寸与层数。正常启动不启用这两个参数。若未固定最高层，本机 skipMipLevels=1 会将 4096 降至 2048。场景脚本仅在隔离测试中移除游走的普通感染者，避免遮挡。
 
@@ -301,7 +305,7 @@ python scripts/measure-infected.py 8fe0ff72c1 58aad68723 79d2594512
 
 [商场取景](../tests/runtime/mall_glass.txt)在两处橱窗拍正面、斜面和另一处正面，每处开、关、恢复世界透明层。九次准星查询均命中期望的 hotel_glass001 地图 Patch，原 VMT 来自 left4dead2/pak01_dir.vpk，DX11 纹理 256×256 四级 mip。固定曝光 1，档 3 Ultra，三组中心 96×96 的 RGB 开关平均绝对差分别为 8.517、9.151、7.974，恢复差为 0.531、0.494、0.496，旁侧门区均为 0。开关影响整个透明世界层，不能用这组画面单独评价玻璃反射强度。正面取景较暗，仍需正常路线看环境光。
 
-[感染者采集](../scripts/check-infected.ps1)沿用隔离目录的 [animation.nut](../tests/runtime/animation.nut)。依次跑 DX11 档 3、DX11 档 0、手动 DX9。八份模块及脚本摘要相同，各轮跟踪同一实体 17 次，前 8 次未燃烧，后 9 次燃烧，移除火焰粒子时仍能看到序列推进及位置变化。两轮 DX11 均记录调色板、伤口裁剪及蒙皮燃烧路径，回看 animation_burn_03 与 animation_fire 可见燃烧覆盖和粒子。跨轮实体、服装及动作随机，只核对路径和连续性，不作跨轮逐像素亮度比较。
+感染者采集（`../scripts/check-infected.ps1`）沿用隔离目录的 [animation.nut](../tests/runtime/animation.nut)。依次跑 DX11 档 3、DX11 档 0、手动 DX9。八份模块及脚本摘要相同，各轮跟踪同一实体 17 次，前 8 次未燃烧，后 9 次燃烧，移除火焰粒子时仍能看到序列推进及位置变化。两轮 DX11 均记录调色板、伤口裁剪及蒙皮燃烧路径，回看 animation_burn_03 与 animation_fire 可见燃烧覆盖和粒子。跨轮实体、服装及动作随机，只核对路径和连续性，不作跨轮逐像素亮度比较。
 
 ## 画质余项和性能待办
 

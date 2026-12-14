@@ -1,5 +1,7 @@
 # 庭院完整材质样板
 
+> 增强版历史资料。以下内容对应冻结前的实现，源码与命令请在 `dd02170` 或所述提交查阅。当前入口见[基础版索引](README.md)。
+
 本页保留 C1 庭院的离线制作、画面诊断和历史结果，供定位同类回归。机位、参数和阈值只适用于这份夹具。C1 已冻结资产范围，不再逐件套用此流程。通用渲染按[无包画质对照](visual-upgrade.md#无包画质对照)验收。
 
 ## 从原版到完整表面
@@ -7,7 +9,7 @@
 1. **确定原版下限。** 固定地图、表面、世界尺度、贴花和受光条件，取无遮挡的普通、近景、斜视和手电切换画面。记录原始 VMT、VTF、Patch、压缩和 mip 的来源及摘要。来源已被换肤覆盖时保留玩家选择，显式试包不承担通用匹配。
 2. **单独试主色。** 按[分档](visual-upgrade.md#高清资源选材)选尺寸，检查板缝、裂纹、色调和重复周期。庭院同名 VTF 从 512² 变 2048² 时，用 UV 缩放 4 恢复原尺度。独立 DDS 保留原版 VTF 映射尺寸，沿用原 UV，不能再乘 4。保留原版 512 及以下 mip 的版本与全链重算分开检验。必须记录引擎实际驻留的顶级尺寸。
 3. **只增加 Detail。** 在相同主色上叠加围绕 0.5 的线性细节数据。庭院用 1K、mode 0、scale 1、factor 0.72。高频来自同一贴图与邻域均值的差，在 512 级改用对应原版纹理。检查中距离颗粒是否自然，单独排查过锐、摩尔纹和跨级突变。木纹和砖缝需要重新确定尺度与方向。
-4. **再加材质响应。** [离线脚本](../scripts/ai-floor-surface.cjs)从局部明暗估计相对高度并计算切线法线，另写线性 ORM，R 为遮蔽、G 为粗糙度、B 为金属度。混凝土金属度为零，粗糙度限制在 0.56～0.88。颜色无法唯一确定高度或粗糙度，需用侧光检查污迹是否被错误凸起，必要时手工遮罩。局部探针只适用于当前场景。无高度位移。切换手电检查光斑、接缝和反射，缺少变化时可用常量。
+4. **再加材质响应。** 离线脚本（`../scripts/ai-floor-surface.cjs`）从局部明暗估计相对高度并计算切线法线，另写线性 ORM，R 为遮蔽、G 为粗糙度、B 为金属度。混凝土金属度为零，粗糙度限制在 0.56～0.88。颜色无法唯一确定高度或粗糙度，需用侧光检查污迹是否被错误凸起，必要时手工遮罩。局部探针只适用于当前场景。无高度位移。切换手电检查光斑、接缝和反射，缺少变化时可用常量。
 5. **判断候选。** [庭院基线](visual-upgrade.md#庭院画质基线)用于筛查该候选的普通距离细节、近景过锐和运动闪烁。需要归因时分别关闭法线或 ORM。保留未通过项及其重载、换图和撤包证据，不将单一候选的参数推广到其他材质。
 
 ## 隔离复现
@@ -29,7 +31,7 @@ $run='build/perf/ai-floor-surface/pilot-v1'
 node scripts/compare-surface.cjs 0553645e83 329b842c58 ac679e431d de305e6a1c 869fb9dff2 60c8b3af76
 ~~~
 
-最后两行替换为本机证据 ID。[对照页生成器](../scripts/compare-surface.cjs)按上面六组顺序接收 ID，写入 build/perf/courtyard-surface.html。固定曝光四组强制主色顶级，普通与切换后的手电初始状态需看图确认。移动两组取消强制顶级和固定曝光，沿 32 个位置逐步接近，保留实测位姿。插值有差异，只看变化趋势，不能当作同帧像素差或真实帧率录像。
+最后两行替换为本机证据 ID。对照页生成器（`../scripts/compare-surface.cjs`）按上面六组顺序接收 ID，写入 build/perf/courtyard-surface.html。固定曝光四组强制主色顶级，普通与切换后的手电初始状态需看图确认。移动两组取消强制顶级和固定曝光，沿 32 个位置逐步接近，保留实测位姿。插值有差异，只看变化趋势，不能当作同帧像素差或真实帧率录像。
 
 ## 独立 DDS 对照
 
@@ -69,7 +71,7 @@ foreach ($v in '2k-plain','1k-plain','bc4-half','1k-half') {
 ./scripts/blind-courtyard.ps1 -Run motion01 -Stock e271163b4b -Candidate 0fc0f10ce0 -Motion
 ~~~
 
-[匿名对照脚本](../scripts/blind-courtyard.ps1)接收本机同构建截图编号。最后一行示范较早的一对运动证据，两项需一起替换。脚本复用 [measure-courtyard.ps1](../scripts/measure-courtyard.ps1) 核对模块、机位、曝光模式和启动参数，在 build/perf/blind-运行名/ 下按随机顺序写出原尺寸局部图。各图从上到下为 A、B、C 等，行顺序在同一次运行中不变。floor 左右为手电切换前后，close 和 reload 另图。运动每页从左到右四帧，取 (600,390) 284×180。先记录观察和排序，再查看 key.json 与数值。检查完整原图、遮挡及日志中的命中情况，不能只看裁切区域。
+匿名对照脚本（`../scripts/blind-courtyard.ps1`）接收本机同构建截图编号。最后一行示范较早的一对运动证据，两项需一起替换。脚本复用 measure-courtyard.ps1（`../scripts/measure-courtyard.ps1`） 核对模块、机位、曝光模式和启动参数，在 build/perf/blind-运行名/ 下按随机顺序写出原尺寸局部图。各图从上到下为 A、B、C 等，行顺序在同一次运行中不变。floor 左右为手电切换前后，close 和 reload 另图。运动每页从左到右四帧，取 (600,390) 284×180。先记录观察和排序，再查看 key.json 与数值。检查完整原图、遮挡及日志中的命中情况，不能只看裁切区域。
 
 2026-12-13 的固定曝光对照采用同一隔离 Release 构建，shaderapidx11.dll 的 SHA-256 前缀为 0F7028B3。原版 03859e5b52 作分母。表中每格依次为 [delta1 和 delta4 的比值](visual-upgrade.md#庭院画质基线)。
 
@@ -132,7 +134,7 @@ $pack=@{PbrPackRoot=$dds; DdsExpected='roughness'}
 
 ### 庭院投射侧光和贴花
 
-[场景](../tests/runtime/courtyard_light.txt)在街道庭院固定眼位 (2300, 4760, 526)、俯角 37°、朝向 115° 和曝光 1。每组取 8 张固定图，随后恢复自动曝光，用 `+moveright` 连续横移，并在 32 次取样后释放按键。使用隔离 Release 和 PowerShell 7，统计脚本需要 Pillow 与 NumPy。命令末行的编号替换为本轮输出。
+场景（`../tests/runtime/courtyard_light.txt`）在街道庭院固定眼位 (2300, 4760, 526)、俯角 37°、朝向 115° 和曝光 1。每组取 8 张固定图，随后恢复自动曝光，用 `+moveright` 连续横移，并在 32 次取样后释放按键。使用隔离 Release 和 PowerShell 7，统计脚本需要 Pillow 与 NumPy。命令末行的编号替换为本轮输出。
 
 ~~~powershell
 ./scripts/check-visual.ps1 -Scene courtyard_light -Quality 3
@@ -145,7 +147,7 @@ python scripts/measure-courtyard-light.py --require-effects 9e8e21a56d d04171ff4
 
 - **贴花**　从 (2256, 4852, 464) 向下发出 `info_projecteddecal`，距离 17。客户端取射线末端作为贴花中心，必须落在地面 Z=448 的 4 单位容差内。用 `r_printdecalinfo detail` 核对材质、面、裁剪顶点和批处理，再用 `r_cleardecals` 清除临时贴花。比较 `surface_before`、`surface_decal`、`surface_clear`。
 - **动态光和投射光**　先比较 `surface_side`、`surface_reload` 和 `surface_side_off`，单独检查动态光照页及重载。随后从西侧 (2190, 4852, 471) 俯角 19° 投射 `env_projectedtexture`，比较 `surface_project` 和 `surface_project_off`。这种投射光走直接光照着色，客户端显式初始化远端衰减距离，避免读取未初始化值。
-- **判读**　[量化脚本](../scripts/measure-courtyard-light.py)用 1280×720 画面中心 [480,800) × [240,480) 区域，共 76,800 像素。相对各自基线，RGB 最大通道差达到 12 且撤去后降到 4 以内记为可逆变化。连续运动另取 [480,800) × [440,600) 统计相邻帧平均亮度变化，记录实际位移。不同运行间的运动速度和位置可能不同，统计不能替代局部闪烁、贴花边缘和高光方向目检。
+- **判读**　量化脚本（`../scripts/measure-courtyard-light.py`）用 1280×720 画面中心 [480,800) × [240,480) 区域，共 76,800 像素。相对各自基线，RGB 最大通道差达到 12 且撤去后降到 4 以内记为可逆变化。连续运动另取 [480,800) × [440,600) 统计相邻帧平均亮度变化，记录实际位移。不同运行间的运动速度和位置可能不同，统计不能替代局部闪烁、贴花边缘和高光方向目检。
 
 修复前原版 `0fa0189876` 和增强 `42af8068e2` 均有临时贴花计数 0→1→0，中心变化均为 0 像素。增强 `612c5c05eb` 进一步确认贴花落在 `concrete/concrete_floor_02` 的 2821 号面，已裁剪为四顶点，Alpha 255，但快照顶点格式为 0，BSP 批处理直接跳过。`e44bcabb69` 尝试在 Release 使用开发变量 `r_drawbatchdecals`，命令未生效，不能作为即时模式对照。
 
@@ -162,14 +164,14 @@ python scripts/measure-courtyard-light.py --require-effects 9e8e21a56d d04171ff4
 
 ### 庭院反向掠射和手电
 
-[反向场景](../tests/runtime/courtyard_reverse.txt)沿用上述眼位，取地面中心 (2256, 4852, 448)，分别从东西两边水平相距 66、高 12 的位置以 10° 俯角投射。每次只开一盏，撤走后取基线。合作开局手电已亮，第一次切换变暗，第二次恢复。保持默认 mip，前七张固定曝光，随后恢复自动曝光横移。以下命令使用 PowerShell 7，需准备前述 channels-v1 三组本地资源。
+反向场景（`../tests/runtime/courtyard_reverse.txt`）沿用上述眼位，取地面中心 (2256, 4852, 448)，分别从东西两边水平相距 66、高 12 的位置以 10° 俯角投射。每次只开一盏，撤走后取基线。合作开局手电已亮，第一次切换变暗，第二次恢复。保持默认 mip，前七张固定曝光，随后恢复自动曝光横移。以下命令使用 PowerShell 7，需准备前述 channels-v1 三组本地资源。
 
 ~~~powershell
 foreach ($v in 'full','stock','flat','constant') { ./scripts/check-courtyard-reverse.ps1 -Variant $v }
 python scripts/measure-courtyard-reverse.py --matrix 0160b52db4 173297ee32 8046f24433 500fbf88d1
 ~~~
 
-[量化脚本](../scripts/measure-courtyard-reverse.py)核对六个模块摘要、场景脚本、通道日志和 DDS 文件摘要。下面四组在雾修复前同一构建采集，shaderapidx11.dll 摘要前缀为 6B03B3EB。固定区域沿用 [480, 800) × [240, 480)。每次切换后最大通道差至少 12、恢复后至多 4 才计入可逆像素。四组恢复后均无最大通道差仍达 12 的像素。
+量化脚本（`../scripts/measure-courtyard-reverse.py`）核对六个模块摘要、场景脚本、通道日志和 DDS 文件摘要。下面四组在雾修复前同一构建采集，shaderapidx11.dll 摘要前缀为 6B03B3EB。固定区域沿用 [480, 800) × [240, 480)。每次切换后最大通道差至少 12、恢复后至多 4 才计入可逆像素。四组恢复后均无最大通道差仍达 12 的像素。
 
 | 对照 | 编号 | 西侧可逆像素 | 东侧可逆像素 | 手电可逆像素 | 横移 X 距离 | 共同路段最大亮度步差 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -186,11 +188,11 @@ python scripts/measure-courtyard-reverse.py --matrix 0160b52db4 173297ee32 8046f
 
 ### DX11 投射光与雾
 
-检查 C1 开局角色、商场道具和酒店门面后，核对着色器发现旧材质的 BSP 与模型分支将投射光直接叠加到已混雾的画面，远处可能过亮。PBR 分支此前已经衰减。现在两种路径都用[相同的透射率](../src/materialsystem/shaderapidx11/fog.hlsli)，在[投射光输出](../src/materialsystem/shaderapidx11/lighting_split.hlsli)处仅衰减可见的追加光，避免重复加雾色。用于其他接收面的动态漫反射保留原值。已补 [WARP 对照](../tests/render/pbr_channels_test.hlsl)，覆盖水平距离、最大浓度、水下深度、完全遮蔽、Alpha 和动态漫反射分离。四组反向场景不能替代新构建远雾实机复查。
+检查 C1 开局角色、商场道具和酒店门面后，核对着色器发现旧材质的 BSP 与模型分支将投射光直接叠加到已混雾的画面，远处可能过亮。PBR 分支此前已经衰减。现在两种路径都用[相同的透射率](../src/materialsystem/shaderapidx11/fog.hlsli)，在投射光输出（`../src/materialsystem/shaderapidx11/lighting_split.hlsli`）处仅衰减可见的追加光，避免重复加雾色。用于其他接收面的动态漫反射保留原值。已补 WARP 对照（`../tests/render/pbr_channels_test.hlsl`），覆盖水平距离、最大浓度、水下深度、完全遮蔽、Alpha 和动态漫反射分离。四组反向场景不能替代新构建远雾实机复查。
 
 ### 转身回看、贴花与浓雾
 
-[转身场景](../tests/runtime/courtyard_turn.txt)沿用反向采集器，普通距离与近景恢复自动曝光和默认 mip。先看地面，再创建贴花。从朝向 115° 开始，每次转 5°，依次经过 155°、75° 并回到 115°。每步等待 0.12 秒并保留实际位姿。32 张转向图内有 15 组重复角度，静止后再拍一次，清除贴花，随后移至眼高 464、俯角 78° 的近景。最后恢复普通眼位和固定曝光，分别在地图原雾和强制浓雾（0～32 单位，最大浓度 1）下切换手电，并撤销覆盖。每组共 42 张，不能当作连续逐帧录像。
+转身场景（`../tests/runtime/courtyard_turn.txt`）沿用反向采集器，普通距离与近景恢复自动曝光和默认 mip。先看地面，再创建贴花。从朝向 115° 开始，每次转 5°，依次经过 155°、75° 并回到 115°。每步等待 0.12 秒并保留实际位姿。32 张转向图内有 15 组重复角度，静止后再拍一次，清除贴花，随后移至眼高 464、俯角 78° 的近景。最后恢复普通眼位和固定曝光，分别在地图原雾和强制浓雾（0～32 单位，最大浓度 1）下切换手电，并撤销覆盖。每组共 42 张，不能当作连续逐帧录像。
 
 ~~~powershell
 ./scripts/check-courtyard-reverse.ps1 -Turn -Variant stock
@@ -198,7 +200,7 @@ python scripts/measure-courtyard-reverse.py --matrix 0160b52db4 173297ee32 8046f
 python scripts/measure-courtyard-turn.py 2ae53e6396 f28781d412
 ~~~
 
-[检查器](../scripts/measure-courtyard-turn.py)核对六个模块、两套场景脚本、所有机位与截图顺序。贴花必须落在 BSP 2821，动态数量依次为 0、1、1、0。回正后贴花需要保留，清除后需恢复。浓雾区域内手电开关的平均绝对亮度差和撤雾残差均不得超过原雾开关差的四分之一。额外检查左侧警戒栏下 [0, 176) × [208, 304) 的地图血迹，若偏离中央雾色亮度中位数超过 8 的像素多于 16 个则拒绝。
+检查器（`../scripts/measure-courtyard-turn.py`）核对六个模块、两套场景脚本、所有机位与截图顺序。贴花必须落在 BSP 2821，动态数量依次为 0、1、1、0。回正后贴花需要保留，清除后需恢复。浓雾区域内手电开关的平均绝对亮度差和撤雾残差均不得超过原雾开关差的四分之一。额外检查左侧警戒栏下 [0, 176) × [208, 304) 的地图血迹，若偏离中央雾色亮度中位数超过 8 的像素多于 16 个则拒绝。
 
 投射光雾修复后首次采集原版 `2c13935bdb` 与完整组 `ee606f064d`，中央手电亮度差从 6.016 和 6.060 降到 0，但左侧仍有 3,261 和 3,262 个血迹像素穿雾，两组均被新增条件拒绝。原因是 DecalModulate 与 Spritecard 的 MOD2X 共用路径，未应用[原版贴花渐隐曲线](../src/materialsystem/stdshaders/decalmodulate_ps2x.fxc)。现在贴花独立绑定模型矩阵和场景雾，未平方的雾系数从 0.1 增至 0.8 时，贴花按四次曲线渐隐至 MOD2X 中性灰，保留粒子原有混合行为。
 
@@ -206,7 +208,7 @@ python scripts/measure-courtyard-turn.py 2ae53e6396 f28781d412
 
 原版 `bb7ae8005d` 的转身和近景机位合格，最后五张实际俯角 35.478°、朝向 116.451°，偏离目标，整组拒绝。后续转身采集增加 `-nomouse`，隔离外部鼠标输入，不放宽 ±0.01° 容差。此开关只影响测试进程。
 
-启用 `-nomouse` 重拍的原版 `2ae53e6396` 与完整组 `f28781d412` 通过同构建全量对照。原版雾内两种手电状态均为 0 个异常像素，手电亮度差从 6.011 降至 0，撤雾恢复差为 0.214，转身前后贴花可逆像素为 20,877 和 20,868。15 组回看的最大平均绝对亮度差分别为 0.318 和 0.329。沿用[普通与近景区域](../scripts/measure-courtyard.ps1)，完整组相对原版的平均亮度比为 0.987 和 0.994，delta1 比为 1.821 和 5.447，delta4 比为 1.088 和 3.066。两者的平均亮度接近，近景高频增加超过复核线，需检查颗粒是否过锐。重复角度亮度接近也无法排除转向途中短暂残影。
+启用 `-nomouse` 重拍的原版 `2ae53e6396` 与完整组 `f28781d412` 通过同构建全量对照。原版雾内两种手电状态均为 0 个异常像素，手电亮度差从 6.011 降至 0，撤雾恢复差为 0.214，转身前后贴花可逆像素为 20,877 和 20,868。15 组回看的最大平均绝对亮度差分别为 0.318 和 0.329。沿用普通与近景区域（`../scripts/measure-courtyard.ps1`），完整组相对原版的平均亮度比为 0.987 和 0.994，delta1 比为 1.821 和 5.447，delta4 比为 1.088 和 3.066。两者的平均亮度接近，近景高频增加超过复核线，需检查颗粒是否过锐。重复角度亮度接近也无法排除转向途中短暂残影。
 
 若仅诊断最后五张之前的静止与转身阶段，可运行 `python scripts/measure-courtyard-turn.py --surface-only bb7ae8005d f28781d412`。输出 `fogChecked=false`，不得用于签收雾和手电。
 
@@ -214,7 +216,7 @@ python scripts/measure-courtyard-turn.py 2ae53e6396 f28781d412
 
 保持 5B9D2BF4 同构建、原始 UV、自动曝光、默认 mip、BC4 粗糙度与探针。原版不挂包。用完整组分别对照去法线和去 Detail，在无 Detail 的两组间再比较 2K 与移除顶级的 1K。1K 来自直接截取 2K DDS 的尾部，不重编码。对照日志必须命中正确的 BC5 与 Detail 状态。转身检查器增加 `--bands`，校验不同组中按内容摘要命名的 DDS 所共有和替换的通道，拒绝混入别的法线或粗糙度。各组只相减指定两次测量，不能把差值相加当成独立贡献率。
 
-[离线滤波脚本](../scripts/courtyard-soft.py)读取 sample-v1 清单，核对试制 VTF 与已编码 BC7 的 SHA-256。先将 sRGB 主色还原到线性空间，按纹素中心和周期边界双线性放大相邻低一级。以放大值为基准，仅保留一部分高频差，再回写 sRGB。仅重新压缩声明的级别。[打包器](../scripts/courtyard-pack.cjs)校验文件头、修改范围和原封不动的低级字节，沿用原包的 BC5 法线、Detail 0.36、BC4 粗糙度与探针。该流程只在 build/perf 写新包，不改变运行时。
+离线滤波脚本（`../scripts/courtyard-soft.py`）读取 sample-v1 清单，核对试制 VTF 与已编码 BC7 的 SHA-256。先将 sRGB 主色还原到线性空间，按纹素中心和周期边界双线性放大相邻低一级。以放大值为基准，仅保留一部分高频差，再回写 sRGB。仅重新压缩声明的级别。打包器（`../scripts/courtyard-pack.cjs`）校验文件头、修改范围和原封不动的低级字节，沿用原包的 BC5 法线、Detail 0.36、BC4 粗糙度与探针。该流程只在 build/perf 写新包，不改变运行时。
 
 - soft-v1 只处理 2K，保留相对 1K 的 20% 差值。解码后顶级 delta1 从 15.846 降至 6.582，平均亮度从 134.084 变为 135.582。原 1K 及以下 11 级字节不变。
 - soft-v2 在 1K 上先对同一张图做 2×2 线性均值作为低频参照，保留 25% 差值，再对 2K 保留相对新 1K 的 6% 差值。避免直接混合细节位置不同的原版 512。顶级 delta1 降至 2.768，平均亮度为 136.213。原 512 及以下 10 级字节不变。
@@ -252,7 +254,7 @@ soft-v2 近景两项邻差为原版的 1.537 和 1.335 倍，普通距离为 1.8
 
 ### 自动曝光横移
 
-在同一份隔离样板内，原版使用空包，soft 只加载 soft-v1。保持 Ultra、自动曝光和默认 mip。[取景脚本](../tests/runtime/courtyard_motion.txt)依次拍普通距离、俯视近景、横移起点和连续移动的 32 张样本。
+在同一份隔离样板内，原版使用空包，soft 只加载 soft-v1。保持 Ultra、自动曝光和默认 mip。取景脚本（`../tests/runtime/courtyard_motion.txt`）依次拍普通距离、俯视近景、横移起点和连续移动的 32 张样本。
 
 ~~~powershell
 ./scripts/check-courtyard-reverse.ps1 -Run c1focus15 -Motion -Variant stock
@@ -261,7 +263,7 @@ python scripts/measure-courtyard-motion.py fad2d81798 202bf3d9df
 python tests/runtime/courtyard_motion_test.py
 ~~~
 
-[测量脚本](../scripts/measure-courtyard-motion.py)核对 ZIP、六个模块、脚本、实际曝光和相机轨迹。两组在 X=2260～2308 的共同区间按每 4 单位插值统计，区域灰度均值的最大相邻变化分别为 1.439 和 1.393。普通距离、俯视近景的一像素差分分别为原版的 1.677、2.849 倍。近景接缝两侧能分辨浅色和深色骨料，未见沿缝亮边。
+测量脚本（`../scripts/measure-courtyard-motion.py`）核对 ZIP、六个模块、脚本、实际曝光和相机轨迹。两组在 X=2260～2308 的共同区间按每 4 单位插值统计，区域灰度均值的最大相邻变化分别为 1.439 和 1.393。普通距离、俯视近景的一像素差分分别为原版的 1.677、2.849 倍。近景接缝两侧能分辨浅色和深色骨料，未见沿缝亮边。
 
 另取 x=480～799、y=440～599 的地面，分 20 个八行横条，减去每条均值，在下一帧左右各 48 像素内寻找均方误差最小的平移，再对相邻像素做亚像素拟合。两组各有 30 对，位移中位数均为向左 11 像素。原版与 soft 的条带平均绝对残差中位数为 0.844 和 2.181 灰阶，P95 为 2.375 和 2.952。用平均残差除以平均水平相邻像素差后分别为 0.252 和 0.257。增强组绝对变化较大，和纹理本身的对比度上升有关。配准误差、采样及压缩也会贡献残差，仍需正常行走时观察颗粒和闪烁。
 
@@ -285,7 +287,7 @@ python scripts/measure-courtyard-motion.py 442e8c78cd 601a382934
 
 ### 来源与回退复测
 
-[样例生成器](../tests/runtime/courtyard-overrides.cjs)创建全新隔离目录，两份 Patch 共用相同包名和主 VMT，只给后一份被包含文件追加注释。显式关闭样例也提供匹配摘要，防止用摘要失配掩盖优先级错误。使用上面的变量。
+样例生成器（`../tests/runtime/courtyard-overrides.cjs`）创建全新隔离目录，两份 Patch 共用相同包名和主 VMT，只给后一份被包含文件追加注释。显式关闭样例也提供匹配摘要，防止用摘要失配掩盖优先级错误。使用上面的变量。
 
 ~~~powershell
 node tests/runtime/courtyard-overrides.cjs sample-v1 patch-v1
@@ -310,6 +312,6 @@ $p='build/perf/overrides-patch-v1'
 
 ### 原版哈希反查
 
-[离线扫描脚本](../scripts/remix-hashes.py)依赖 Python 的 xxhash 包和 build/perf/references/l4d2-rtx-base-mod 克隆。运行 `python scripts/remix-hashes.py`，读取隔离游戏五个原版 VPK 索引，逐项校验 CRC，结果写入 build/perf/remix-hashes.json。按 [Remix 的上传数据哈希](https://github.com/NVIDIAGameWorks/dxvk-remix/blob/main/src/d3d9/d3d9_common_texture.cpp#L652-L686)计算每级 DXT 压缩块的 XXH3-64 和旧 XXH64，排除 VTF 头、缩略图和其他级。对照[首张颜色纹理的材质哈希](https://github.com/NVIDIAGameWorks/dxvk-remix/blob/main/src/dxvk/rtx_render/rtx_materials.h#L2059-L2065)。
+离线扫描脚本（`../scripts/remix-hashes.py`）依赖 Python 的 xxhash 包和 build/perf/references/l4d2-rtx-base-mod 克隆。运行 `python scripts/remix-hashes.py`，读取隔离游戏五个原版 VPK 索引，逐项校验 CRC，结果写入 build/perf/remix-hashes.json。按 [Remix 的上传数据哈希](https://github.com/NVIDIAGameWorks/dxvk-remix/blob/main/src/d3d9/d3d9_common_texture.cpp#L652-L686)计算每级 DXT 压缩块的 XXH3-64 和旧 XXH64，排除 VTF 头、缩略图和其他级。对照[首张颜色纹理的材质哈希](https://github.com/NVIDIAGameWorks/dxvk-remix/blob/main/src/dxvk/rtx_render/rtx_materials.h#L2059-L2065)。
 
 [原版对照表](remix-materials.csv)列出 723bfb0 的 hq_world 和 hq_props 中 29 个标识。7,325 张有效 VTF 中 7,010 张符合单帧二维 DXT 条件，共检查 66,499 级。29 项各自仅命中一张顶级纹理，全部为 XXH3-64。直写的 $basetexture 引用只作候选，可能多对一或为空，不能代替 Patch、地图覆盖和引擎来源验证。贴图命中也不代表所有 USD 参数已支持。

@@ -1,5 +1,7 @@
 # DX11 SMAA 1x 接入方案
 
+> 增强版历史资料。以下内容对应冻结前的实现，源码与命令请在 `dd02170` 或所述提交查阅。当前入口见[基础版索引](README.md)。
+
 已接入原生 DX11。当前验证范围见[进度页](progress.md#当前状态)。上游源码和查找表随仓库提供，构建不依赖旧试验目录。
 
 ## 选择与范围
@@ -15,15 +17,15 @@ C1 已接入官方 SMAA 1x，用于改善模型轮廓、栏杆和斜线的阶梯
 | 工作 | 入口与做法 | 通过条件 |
 | --- | --- | --- |
 | 渲染 | [编译规则](../src/materialsystem/shaderapidx11/shaderbuild.lua)、[后处理](../src/materialsystem/shaderapidx11/dx11_post.cpp)、[合成着色器](../src/materialsystem/shaderapidx11/post.hlsl) | 开启时主场景每帧只走一次三遍处理。关闭时沿用原输出，不分配 SMAA 专用目标。切换尺寸、换图、重建设备后无残留 |
-| 设置 | [预设](../src/public/materialsystem/dx11_quality.h)、[读写](../src/public/materialsystem/dx11_profile.h)、[高级视频](../src/gameui/l4d360ui/vvideo.cpp)、[DX11 窗口](../src/gameui/l4d360ui/dx11options.h) | v1 无损读取，取消不写，保存后重启恢复，显式参数不污染文件。DX9 保留原 MSAA 菜单 |
-| 测试 | [渲染测试](../tests/render/render_tests.cpp)、[场景驱动](../scripts/check-visual.ps1)、[设置测试](../scripts/check-dx11-profile.ps1)、[菜单测试](../scripts/check-dx11-menu.ps1) | 固定机位只改变 SMAA，检查边缘、平坦区域、文字与准星。分开记录静帧和运动，报告尺寸、模式、实际执行遍数 |
+| 设置 | 预设（`../src/public/materialsystem/dx11_quality.h`）、读写（`../src/public/materialsystem/dx11_profile.h`）、[高级视频](../src/gameui/l4d360ui/vvideo.cpp)、DX11 窗口（`../src/gameui/l4d360ui/dx11options.h`） | v1 无损读取，取消不写，保存后重启恢复，显式参数不污染文件。DX9 保留原 MSAA 菜单 |
+| 测试 | [渲染测试](../tests/render/render_tests.cpp)、[场景驱动](../scripts/check-visual.ps1)、设置测试（`../scripts/check-dx11-profile.ps1`）、菜单测试（`../scripts/check-dx11-menu.ps1`） | 固定机位只改变 SMAA，检查边缘、平坦区域、文字与准星。分开记录静帧和运动，报告尺寸、模式、实际执行遍数 |
 | 集成 | [隔离构建与验收](build.md#固定视角画面对照) | [无包光照对照](visual-upgrade.md#无包画质对照)固定 AA。SMAA 专项只切换关、High、Ultra。可选包与空包使用相同 AA。C1 同构建复核四图、旧 Mod、正常战役与已知限制 |
 
 ## 渲染接点
 
 固定参考 [iryoku/smaa 71c806a](https://github.com/iryoku/smaa/tree/71c806a838bdd7d517df19192a20f0c61b3ca29d)。取 SMAA.hlsl、Textures/AreaTex.h、Textures/SearchTex.h，保留[上游许可与署名](https://github.com/iryoku/smaa/blob/71c806a838bdd7d517df19192a20f0c61b3ca29d/LICENSE.txt)。目标为 Windows x64、D3D11、Shader Model 5。用 Windows SDK 的 FXC 在构建时生成 DXBC，把着色器和查找表嵌入 shaderapidx11.dll。跟踪包含文件变化，运行时不下载或编译，不增加安装入口。
 
-[本地上游副本](../src/materialsystem/shaderapidx11/thirdparty/smaa/SMAA.hlsl)保留算法与原许可，仅将两个 Effect 采样器声明改成 s0 线性、s1 点采样寄存器，并整理行末空白。两张表沿用上游字节。[适配层](../src/materialsystem/shaderapidx11/post_smaa.hlsl)在像素阶段计算仿射偏移，复用 PostVS。三个入口都要保留首个 SV_Position 参数，确保 TEXCOORD0 与顶点输出同在寄存器 1。High 和 Ultra 各编译边缘和权重入口，共用不依赖预设的邻域混合。
+本地上游副本（`../src/materialsystem/shaderapidx11/thirdparty/smaa/SMAA.hlsl`）保留算法与原许可，仅将两个 Effect 采样器声明改成 s0 线性、s1 点采样寄存器，并整理行末空白。两张表沿用上游字节。适配层（`../src/materialsystem/shaderapidx11/post_smaa.hlsl`）在像素阶段计算仿射偏移，复用 PostVS。三个入口都要保留首个 SV_Position 参数，确保 TEXCOORD0 与顶点输出同在寄存器 1。High 和 Ultra 各编译边缘和权重入口，共用不依赖预设的邻域混合。
 
 在主视图 Engine_Post → FinishScene → ResolvePost 内，复用现有全屏三角形。保持 FP16 场景、曝光、Bloom、调色和色调映射顺序。合成后、HUD 前执行。跳过非主视图、纯复制、关闭后处理和场景调试输出。3.5 的 SSGI 等光照历史与此路径独立，勿将抗锯齿后的整帧反馈到光照历史。
 
@@ -41,7 +43,7 @@ DX11 下使用原抗锯齿行进入画质设置，清楚显示当前模式和重
 
 ## 实机复验
 
-在隔离 Release 目录已准备好原版资源后运行。三档按关、High、Ultra 顺序将每轮输出的十位编号传给[图像检查](../scripts/measure-smaa.py)，需要 NumPy 和 Pillow。每档保存带 HUD、重复帧及无 HUD 三张图。只比较同分辨率、模块摘要、参数和机位脚本一致的样本。
+在隔离 Release 目录已准备好原版资源后运行。三档按关、High、Ultra 顺序将每轮输出的十位编号传给图像检查（`../scripts/measure-smaa.py`），需要 NumPy 和 Pillow。每档保存带 HUD、重复帧及无 HUD 三张图。只比较同分辨率、模块摘要、参数和机位脚本一致的样本。
 
 ~~~powershell
 xmake build -j 3 launcher_install

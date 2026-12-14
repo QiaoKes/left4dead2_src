@@ -2,60 +2,19 @@
 
 ## 当前状态
 
-**2026-12-15 · 优先处理 DX11 对照底座。** 增强快照 `dd02170` 已冻结在 `codex/dx11-enhanced-snapshot` 和带注释标签 `snapshot/dx11-enhanced-20261215`。`codex/dx11-parity` 新增显式 `-dx11parity`，见[架构边界](architecture.md#dx11-对照底座)。实机对照按要求停止，尚未确认画面等价。以下为冻结前的增强进度。
-
-**2026-12-15 · 已进入 3.5 集中对照和 3.7 批量回归。** [实机光照与全战役快检](dx11-acceptance.md#实机光照与全战役快检)已将测试开关、Source TestScript 和 Render Lab 指标串联。第三轮复用同构建档 0，配对诊断确认 GTAO、SSGI 在两图均有响应，正常画面差异主要集中在街道 GTAO。全图批次主动暂停于 36/57。保留[第三阶段目标](roadmap.md#第三阶段--全游戏画质升级)，原版资源应在不同战役和正常运动中看出稳定改善。未证明收益前不放大全局效果，3.2 的 C1 资产范围继续冻结。
-
-**启动默认值不变。** 默认 DX11，DX9 仅手动对照。画质按显式参数、有效保存值、内置档 0 取值。3.7 先验无包收益、全战役、旧 Mod 和设置，再切换新安装默认值。v0.3.0 仍缺[正常合作通关和同构建签收](#c1-预览签收)，暂不打标签，不阻塞 3.5。
-
-| 阶段 | 交接结论 |
-| --- | --- |
-| 3.1～3.2 | [独立包](pbr-materials.md#独立增强包格式)已接入 DDS 主色、显式复用原主色、BC5 法线、BC4 粗糙度和 ORM。单层世界、刚体和普通蒙皮已有样例。[庭院](courtyard-surface.md)与[离线清单](remix-alignment.md)只作回归参考 |
-| **3.5** | [主视图光照分项](architecture.md#通用材质与光照)已接入。旧 BSP 烘焙光未拆出环境项，有效探针可提供受限的反射替换权重，SSGI 可读取手电、可追溯模型点光和世界动态光页。世界与模型数据纹理线性采样、投影阴影面积过滤、半分辨率重建和移动刷子历史限制已接入 |
-| **3.3、3.4、3.6** | 世界过渡、位移覆盖、探针准入、LOD/裁剪回退、非均匀蒙皮、眼睛与 EyeRefract、角色专用通道、粒子/折射边缘、Bloom、曝光、色调映射和 SMAA 已接入。Render Lab 硬件与 WARP 32/32，模型相关 GTest 9/9，FXC 严格入口通过。真实战役中的角色动作、全特效和跨图收益仍需签收 |
-| **4.1～4.2** | [隔离单入口 ZIP](runtime-paths.md#zip-装配与验收)已回读 31 项，中文与空格路径、真实 x86 DLL 共存、覆盖升级后 EMS 和配置跨进程读回已验证。[只读挂载](official-compatibility.md#只读挂载开发对照)第二次刷新可复用 2 个包，源包未写入。两轮独立酒店到街道压力均通过，采样已包含 CPU、私有内存、工作集、专用显存和共享显存。真实订阅、重 Mod 大包和自建非 VAC 服未验 |
-| 4.4～5.9 | 待画面和兼容性汇总。3.7 与 4.5 冻结后再集中优化，保留 300 FPS 上限。WPR/WPA 环境问题不阻塞画质开发 |
-
-### C1 预览签收
-
-按[最低签收条件](visual-upgrade.md#c1-预览版并行计划)保留以下证据。各构建分开记录，历史结果不能替代候选构建复验。
-
-| 范围 | 当前证据与缺口 |
-| --- | --- |
-| 资产与画面 | 55 项绑定、50 张 DDS 上传，快验绘制 41 项，加补充路线后 55 项均有实绘。其中 24 项来自[同一地砖材质的地图 Patch](remix-alignment.md#商场与中庭地砖的独立试验)，另有四件衣物。计数不代表视觉签收。[四项道具](remix-alignment.md#四项道具的反射与细节复核)保留原版。[庭院步行](courtyard-surface.md#地面步行与视角起伏)残差和烟柱 24 单位试包仍属局部结果 |
-| 四图与兼容 | light35a 复验四图增强和空包，light35mods 验证旧 Mod、密集场景和重启。同版开发目录复测[模型贴花](mod-stability.md#模型贴花的投影与回收)。[预览入口](build.md#c1-本地预览与同机位对照)的 E/B 只切资源，0/3 空包且 AA 关 |
-| AA 与设置 | 720p、1440p 已有三档定点、树篱往返、缩放、[衣物运动](smaa.md#衣物往返与投射光)和[菜单保存重启](build.md#画质设置回归)证据。手柄键码测试不覆盖实体手柄。正常运动中的高光、烟火、HUD 仍需现场复核 |
-| 正常游玩 | [战役记录](build.md#正常战役事件与反例)已支持三次安全屋真人状态配对，离线测试通过。缺正常合作连续通关和现场画面签收 |
-
-### 已有验证范围
-
-下表的测试数字来自不同构建和用例范围，不能相加。新会话先核对当前工作区。
-
-| 工作项 | 状态 | 证据或待解决问题 |
-| --- | --- | --- |
-| 技术选型与文档 | 已调整 | [技术路线](roadmap.md)按通用渲染能力和无包跨图效果验收。可选成品单独评审 |
-| 参考 Fork 调研 | 已完成静态检查 | 构建参考 [WOA 24f6278](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a) 与 [Mac-Port f09f0c2](https://github.com/smounives/l4d2_mac-port/commit/f09f0c2bb764faf9fbd0f3baa508720c8812ed84)。官方兼容性另对照 [WOA 1f95502](official-compatibility.md#来源和取舍)，未独立复现两个分支的构建 |
-| Xmake 与 tier0 | 已验证 | Windows x64、MSVC 19.52、C++23，Debug 和 Release 均生成 DLL 及导入库，均通过 7 个 tier0 用例 |
-| 基础库与第三方依赖 | 已接入 | 自编译 tier1 至 tier3、mathlib、vstdlib、gcsdk 和 bzip2。Steam API x64、D3DX9 和 JPEG 有独立检查。IVP 与 VPhysics 使用固定提交的外部源码 |
-| x64 客户端 | Release 和 Debug 各通过 71 项 | ServerBrowser 接口、原生 64 位脚本参数和同名 VPK 脚本读取均有 GTest 覆盖 |
-| 官方版本兼容性 | 首轮已接入 | Build 26770911，双地图运行结果及未覆盖项见[专项清单](official-compatibility.md) |
-| 运行基线 | 1.3 最小范围已通过 | 保留 DX9 双地图、截图、日志和退出码对照。测试工具按实际需要补充 |
-| Mod | 显式覆盖和恢复通过 | 旧换肤和同名脚本有记录。真实订阅和重包未验，见[容量与崩溃专项](mod-stability.md) |
-| Steam 与原版订阅 | 待实测 | 目标由 x64 客户端同步 L4D2 订阅并只读挂载。真实认证、订阅同步和自建非 VAC 服换图未验，见[联机矩阵](official-compatibility.md#验收矩阵) |
-| DX11 | 平台样例可用 | 三处场景已有曝光、蒙皮、伤口、阴影、烟火、水面和时域证据。旧着色器完整性和更多场景留待第三阶段 |
-| 性能采样 | 保留工具和样本 | 1440p 已有六份有效的屋顶和尸潮记录。停止重复长测，等画质与兼容范围冻结后按[方案](performance.md)优化 |
-| PBR 与资源升级 | 局部样例 | [PBR v1](pbr-materials.md)、IBL、GTAO、SSGI、SSR 已有局部实机证据。2,043 个世界候选来自静态盘点，未测全屏可见覆盖 |
+**2026-12-15 · `codex/dx11-foundation` 已分离基础渲染。** DX11 目录恢复到 `62dea8f`，工程框架沿用 `0f38fa5`。增强版冻结在 `dd02170` 和标签 `snapshot/dx11-enhanced-20261215`。保留安装路径、ZIP 升级、Workshop、Mod 和稳定性修复。当前只完成静态迁移，未构建、未运行测试、未验收画面。旧 build 目录中的二进制不能代表本分支。
 
 ## 下一步
 
-**底座优先，测试暂缓。** 先静态核对 `lightmappedgeneric_dx9_helper.cpp` 与 `scene_submit.inl`、`dx11_world.cpp`、`world.hlsl` 的采样、UV、方向光页与遮罩。恢复测试后使用 `./scripts/check-visual.ps1 -Scene street_lighting -Parity` 和相同命令加 `-Dx9`，核对两端五次取景与开关日志，定位首个可重复差异再修改。下列增强事项暂缓。
-
-1. **先复用证据。** 日常只跑受影响的离屏用例，实机仅在存在可检验的画面假设时补一组同视图开关对照。全图批次留给候选构建。 [Render Lab](render-lab.md) 已覆盖屏幕空间、后处理与八帧历史。保留同构建[无包对照](build.md#固定视角画面对照)，查实际场景中受光面和反射有效覆盖。SSR 和 BRDF 微基准波动需同机复核，不据此调低画质。
-2. **验证跨图可见性。** 以原生手电照射遮挡边缘连续横移，固定曝光、同机位比较新旧过滤。验证运动、切镜、遮挡和反射脱屏，保留可靠回退。只有两战役正常画面有可归因的改善且没有明显退化才签收 3.5。旧 BSP 混合烘焙光不能整体乘 AO。
-3. **并行收尾 v0.3.0。** 用同一候选构建从酒店正常合作到撤离，核对三个安全屋、商场警报和终局加油。还需现场复核运动、高光、粒子和 HUD。缺项不打标签。
-4. **并行推进 4.1～4.3。** 按[兼容性矩阵](official-compatibility.md#验收矩阵)和[容量专项](mod-stability.md)分别验证真实订阅、重复加载、重 Mod、指定自建非 VAC 服。崩溃、泄漏和影响游玩的兼容问题随时修复。
+1. 暂缓测试。先按[迁移清单](foundation.md)静态核对网格预算、锁定容量和贴花布局，确认边界后再恢复对应修复。随后核对世界材质与方向光页。
+2. 恢复验证后重新构建 `game_runtime`、`launcher_install`，复验渲染、运行路径、离屏、街道双端和隔离 ZIP 升级。未确认前禁止覆盖 Steam 安装。
 
 ## 开发记录
+
+### 2026-12-15 · 混合回退
+
+- 从 `0f38fa5` 创建基础分支，`git restore --source=62dea8f --staged --worktree -- src/materialsystem/shaderapidx11` 恢复后端。拆除外部 PBR、画质预设与屏幕空间光照依赖，保留普通光照、挂载和资源释放修复。
+- 通过 `git diff 62dea8f HEAD -- src/materialsystem/shaderapidx11` 核对零差异。精简增强专项，保留原版场景、基础 Render Lab、安装与 Mod 对照。按用户要求未运行构建或测试。旧记录只描述当时版本。
 
 ### 2026-12-15 · 冻结增强版并隔离对照入口
 
@@ -99,7 +58,7 @@
 - **实现**　[通用材质与光照](architecture.md#通用材质与光照)接入原有世界和模型数据纹理的线性视图、模型点光来源、投影阴影面积过滤、GTAO 与 SSGI 重建和历史限制。档 0 保留旧路径。未新增定制材质或地图渲染分支。
 - **构建**　Release x64，依次执行 `xmake build -j 6` 的 `game_runtime`、`launcher_install`、`render_tests`、`runtime_tests` 目标，`xmake run render_tests` 58 项、`xmake run runtime_tests` 34 项通过。先前嵌套着色器头查找失败已修复。测试与客户端争用启动文件后改为串行装配重跑。
 - **复验**　[无包实机记录](dx11-acceptance.md#无包光照跨战役对照)含档位、手电、点光、阴影、切镜、缩放与正常移动。`node --test tests/runtime/*.test.cjs` 127 项，Python unittest 发现 `tests/runtime/*_test.py` 50 项、`tests/resources/test_*.py` 35 项通过。
-- **样板**　`./scripts/prepare-c1-preview.ps1 -Run light35a -Pack robe01` 与 `./scripts/package-runtime.ps1 -Run light35mods -PrepareGame` 校验 31 项、安装升级和损坏拒绝。ZIP SHA256 为 `BBE21D9C8C69C8E2D70746932EC637A7490A66C614B1F33A730E965F368FF84D`。[四图对照](build.md#c1-本地预览与同机位对照) enhanced `bc99e5d197`、stock `4b89a86e31` 各 15 张，增强组 55 项选中、41 项实绘、50 张上传。旧 Mod 五阶段、同进程换图和密集模型重启 `4486cb30d4` 通过，`c1-stability.cjs` 回读成功。地图原有模板警告仍存在。
+- **样板**　`./scripts/prepare-c1-preview.ps1 -Run light35a -Pack robe01` 与 `./scripts/package-runtime.ps1 -Run light35mods -PrepareGame` 校验 31 项、安装升级和损坏拒绝。ZIP SHA256 为 `BBE21D9C8C69C8E2D70746932EC637A7490A66C614B1F33A730E965F368FF84D`。[四图对照](build.md) enhanced `bc99e5d197`、stock `4b89a86e31` 各 15 张，增强组 55 项选中、41 项实绘、50 张上传。旧 Mod 五阶段、同进程换图和密集模型重启 `4486cb30d4` 通过，`c1-stability.cjs` 回读成功。地图原有模板警告仍存在。
 - **专项**　`python scripts/measure-studio-decal.py ff4e420eec` 验证动作往返，单层贴花变化 1105、恢复 1104。`python scripts/measure-smoke-occlusion.py 7845306578 27374e54cc` 通过快速遮挡和屋顶逆光，双向移动均约 0.33 秒，太阳切换亮度差 57.94。SMAA 运动与缩放 `34d80e6145`、画质启动优先级 `2cd2f6cf61` 通过。
 - **补充复验**　单换额外 VTF 前后 `e6a3589d3f/4d32b69e34` 分别命中与回退。按 [SMAA 实机复验](smaa.md#实机复验)执行 `measure-smaa.py`，720p `9331673c87 f2a1ccc195 1ad89f70ec` 和 1440p `9732898100 5f0b52ae61 dc56d3cbff` 三档均通过，准星分别保持 128 和 256 像素。首次菜单流程中断，重新跑 `check-dx11-menu.ps1 -Run light35mods` 的 720p `b22b936cde` 和加 `-Height 1440` 的 `bf9aa6c56d` 均通过编辑与重启，各 11+4 张。开发目录与试玩包的六个被测 DLL 摘要一致。
 - **边界**　未完成真人合作、真实订阅、重 Mod 或自建非 VAC 联机。下一项按上方步骤分离可见性损失，不能把诊断图当作最终收益。
@@ -220,12 +179,12 @@
 
 - 使用上游 iryoku/smaa 71c806a，在 [DX11 主视图](../src/materialsystem/shaderapidx11/dx11_post.cpp)合成后执行三遍。早期 High 样本 6c002647b1 只有 HUD，定位到 PostVS 输出 UV 在寄存器 1，而像素入口读寄存器 0。补齐 SV_Position 后重建。新增图像检查已拒绝旧坏图。
 - 按[实机复验命令](smaa.md#实机复验)用同一组模块完成 6 次启动、18 张图。按关、High、Ultra 排列，720p 电线区水平二阶差分为 16.717、10.942、10.814，1440p 为 11.622、7.657、7.678。准星分别保持 128 和 256 像素，天空和路面均值跨档最大差 0.08。720p 原图复查电线和准星。两档差异随场景变化，静态指标不判定运动稳定。
-- 随后合入菜单与[交接观测](build.md#合作模式存档边界)，xmake build -j 3 launcher_install，设置 L4D2_CONTENT 为隔离游戏内容后 xmake test -v 通过 8 个程序、124 项。node --test tests/runtime/dx11-menu.test.cjs tests/runtime/c1-campaign-evidence.test.cjs 通过 13 项。scripts/prepare-c1-preview.ps1 -Run c1smaa14 -Pack survivor01 回读程序 ZIP 31 项，SHA-256 为 CAD971BDCE15C6817328EF98EE5BC03848E1F2FAF53B302028E859003A5EE202。此前静帧组与此 ZIP 的模块摘要不同。
+- 随后合入菜单与[交接观测](build.md)，xmake build -j 3 launcher_install，设置 L4D2_CONTENT 为隔离游戏内容后 xmake test -v 通过 8 个程序、124 项。node --test tests/runtime/dx11-menu.test.cjs tests/runtime/c1-campaign-evidence.test.cjs 通过 13 项。scripts/prepare-c1-preview.ps1 -Run c1smaa14 -Pack survivor01 回读程序 ZIP 31 项，SHA-256 为 CAD971BDCE15C6817328EF98EE5BC03848E1F2FAF53B302028E859003A5EE202。此前静帧组与此 ZIP 的模块摘要不同。
 - scripts/check-dx11-menu.ps1 -Run c1smaa14 归档 menu_135633cae4，两次启动 11+4 图。原抗锯齿行打开 DX11 设置，取消后保留 v1 211110，另存 v2 3001100，重启实读自定义关闭。scripts/check-dx11-profile.ps1 -Run c1smaa14 归档 profile_e2222eaf5e，九组启动均通过，包含损坏配置和临时单项覆盖，启动未改写文件。尚未验证手柄和正常战役。
 
 ### 2026-12-14 · 3.6 后处理排期
 
-- 在[技术路线](roadmap.md#36-原生-dx11-后处理与算法复用)明确原生 DX11 复用边界、外部实现来源和逐项验收条件。C1 优先 SMAA，CAS、Deband 和 LUT 校准等四图对照后按需评估。
+- 在[技术路线](roadmap.md)明确原生 DX11 复用边界、外部实现来源和逐项验收条件。C1 优先 SMAA，CAS、Deband 和 LUT 校准等四图对照后按需评估。
 - 本次只修改文档，检查本地链接、锚点和 git diff --check。未构建、未运行客户端。下一步仍为 SMAA 关闭路径和三遍处理的同机位对照。
 
 ### 2026-12-14 · SMAA 方案交接
@@ -300,7 +259,7 @@
 
 ### 2026-12-14 · C1 同构建对照与转身复测
 
-- **本机入口**　build/perf/install-c1preview06/Play-C1.cmd。按[四图对照步骤](build.md#c1-本地预览与同机位对照)运行 stock、compare-c1-preview 和 c1-stability。增强 abfdffcf0d 与空包 4c981334c0 的 ZIP 均为 3c4eb348…，两次退出 0，各 15 张截图，11 个固定机位位姿吻合。已核对本地 Compare 页两侧文件、前后切换和滑块。空包无 PBR 绑定，两组均无 Sprite_DX9 跳绘，仍保留人偶模板与 joint27 诊断。
+- **本机入口**　build/perf/install-c1preview06/Play-C1.cmd。按[四图对照步骤](build.md)运行 stock、compare-c1-preview 和 c1-stability。增强 abfdffcf0d 与空包 4c981334c0 的 ZIP 均为 3c4eb348…，两次退出 0，各 15 张截图，11 个固定机位位姿吻合。已核对本地 Compare 页两侧文件、前后切换和滑块。空包无 PBR 绑定，两组均无 Sprite_DX9 跳绘，仍保留人偶模板与 joint27 诊断。
 - **庭院**　`./scripts/check-courtyard-reverse.ps1 -Turn -Variant stock` 与 full，随后 `python scripts/measure-courtyard-turn.py 2ae53e6396 f28781d412`。弃用偏移的 bb7ae8005d，原版补跑关闭鼠标输入。两组各 42 张，15 对重复角度，浓雾中两种灯光状态的异常血迹像素均降为 0。近景相邻像素亮度差约为原版 5.45 倍，需要复核过锐和动态稳定性。这里使用单场景包，不能把结果直接外推至每张地图。
 - **下一项**　收敛近景纹理，核对商场和中庭专用材质。正常合作战役需独立记录三次安全屋交接、报警与关闭、加油和撤离，尚未打 v0.3.0 标签。
 
@@ -398,7 +357,7 @@ Release 依次执行 xmake build -j 8 加 shaderapidx11、stdshader_dx9、render
 
 ### 2026-12-13 · 庭院原版画质下限
 
-以 DX11 画质 0 的原版 97051cc97d 为基准，程序生成的 4K 主色 7be678bb45 在普通视角和切换手电后的 delta1 均为原版 41%，仅留作工程夹具。复拍原版 af76dfe585，用 [measure-courtyard.ps1](../scripts/measure-courtyard.ps1) 核对 12 项比值，四舍五入后为 0.999～1.001。跨后端负例被拒绝。
+以 DX11 画质 0 的原版 97051cc97d 为基准，程序生成的 4K 主色 7be678bb45 在普通视角和切换手电后的 delta1 均为原版 41%，仅留作工程夹具。复拍原版 af76dfe585，用 measure-courtyard.ps1（`../scripts/measure-courtyard.ps1`） 核对 12 项比值，四舍五入后为 0.999～1.001。跨后端负例被拒绝。
 
 ### 2026-12-13 · 自制混凝土实机对照、路径清单和首错来源
 
@@ -431,7 +390,7 @@ Release 依次执行 xmake build -j 8 加 shaderapidx11、stdshader_dx9、render
 
 ### 2026-12-13 · 通用引擎与可选高清资源分离
 
-- **变更**　统一[架构](architecture.md#引擎工具与本地资源)、[路线](roadmap.md#开发顺序)、材质优先级、ZIP 边界和验收口径。全战役仍检查游玩画面，高清覆盖、增强通过和可见面积分别统计。
+- **变更**　统一[架构](architecture.md)、[路线](roadmap.md#开发顺序)、材质优先级、ZIP 边界和验收口径。全战役仍检查游玩画面，高清覆盖、增强通过和可见面积分别统计。
 - **验证**　运行 `git status --short --branch`、`git log -3 --oneline`、`git diff --stat -- docs`，用 `Get-Content` 和 `rg` 核对装配、入口、订阅、试验脚本及材质初始化。运行本机 `node build/perf/verify-roadmap-docs.cjs` 检查链接和锚点，`git diff --check` 检查格式，另查未跟踪文档。用 `Import-Csv` 核对候选表 32 个唯一路径，四组分别为 15、6、10、1 项。链接、锚点和格式检查均通过。
 - **未验证项**　仅更新文档，未构建、启动、安装、订阅或转换资源。现有离线脚本会排除指定的冲突包，尚不能为其制作匹配增强。单入口 ZIP 与真实订阅同步仍待验收。
 - **下一步**　按上方 3.1 验证有效依赖清单，确保更换单张贴图后能定位新的生效来源。
@@ -616,7 +575,7 @@ Release 依次执行 xmake build -j 8 加 shaderapidx11、stdshader_dx9、render
 
 ### 2026-12-13 · 统一开发主线
 
-- 确认原始源码、DX9 基线、DX11 预览版的提交依次包含在后续版本中。用 `git merge --ff-only feature-dx11` 将 `main` 快进到 `e5c6ab6`，保留原提交历史。原功能分支的回退节点见[里程碑标签](README.md#主线与里程碑)。
+- 确认原始源码、DX9 基线、DX11 预览版的提交依次包含在后续版本中。用 `git merge --ff-only feature-dx11` 将 `main` 快进到 `e5c6ab6`，保留原提交历史。原功能分支的回退节点见[里程碑标签](README.md)。
 - 本次整理只涉及 Git 引用和文档。用 `git diff --check` 检查文档，用 `git ls-remote` 核对远端主线和标签。沿用预览版的构建及实机结果。
 
 ### 2026-12-13 · 2.4 与 2.5 并行开发首轮
