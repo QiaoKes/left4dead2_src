@@ -4,9 +4,6 @@
 //
 //=======================================================================================//
 
-#ifdef _WIN64
-#include <windows.h>
-#endif
 #include "vvideo.h"
 #include "vfooterpanel.h"
 #include "vdropdownmenu.h"
@@ -28,26 +25,6 @@
 
 #if defined( USE_SDL )
 #include "SDL.h"
-#endif
-
-#ifdef _WIN64
-#include "dx11options.h"
-
-static bool UsingDX11()
-{
-	return GetModuleHandleW( L"shaderapidx11.dll" ) != nullptr;
-}
-
-static void SetDX11AntialiasLabel( L4D360UI::DropDownMenu *row )
-{
-	if ( !row ) return;
-	auto *button = dynamic_cast<L4D360UI::L4D360HybridButton *>( row->FindChildByName( "BtnDropButton" ) );
-	if ( button )
-	{
-		const char *labels[] = { "DX11 / SMAA Off", "DX11 / SMAA High", "DX11 / SMAA Ultra" };
-		button->SetDropdownSelection( labels[DX11Quality::Smaa()] );
-	}
-}
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -487,13 +464,6 @@ void Video::Activate( bool bRecommendedSettings )
 
 	if ( m_drpAntialias )
 	{
-#ifdef _WIN64
-		if ( UsingDX11() )
-		{
-			m_drpAntialias->SetFlyout( "ShowDX11" );
-			SetDX11AntialiasLabel( m_drpAntialias );
-		}
-#endif
 		FlyoutMenu *pFlyout = m_drpAntialias->GetCurrentFlyout();
 		if ( pFlyout )
 		{
@@ -959,15 +929,6 @@ void Video::OnCommand(const char *command)
 
 		PrepareResolutionList();
 	}
-#ifdef _WIN64
-	else if ( UsingDX11() && !Q_strcmp( command, "ShowDX11" ) )
-	{
-		// The dropdown forwards the command as temporary selection text.
-		SetDX11AntialiasLabel( m_drpAntialias );
-		FlyoutMenu::CloseActiveMenu();
-		(new DX11Options(this))->DoModal();
-	}
-#endif
 	else if ( !Q_strcmp( command, "ShowAdvanced" ) )
 	{
 		SetControlVisible( "BtnAdvanced", false );
@@ -1488,15 +1449,10 @@ void Video::ApplyChanges()
 	CGameUIConVarRef mem_level( "mem_level" );
 	mem_level.SetValue( m_iPagedPoolMem );
 
-#ifdef _WIN64
-	if ( !UsingDX11() )
-#endif
-	{
-		CGameUIConVarRef mat_antialias( "mat_antialias" );
-		CGameUIConVarRef mat_aaquality( "mat_aaquality" );
-		mat_antialias.SetValue( m_nAAModes[ m_iAntiAlias ].m_nNumSamples );
-		mat_aaquality.SetValue( m_nAAModes[ m_iAntiAlias ].m_nQualityLevel );
-	}
+	CGameUIConVarRef mat_antialias( "mat_antialias" );
+	CGameUIConVarRef mat_aaquality( "mat_aaquality" );
+	mat_antialias.SetValue( m_nAAModes[ m_iAntiAlias ].m_nNumSamples );
+	mat_aaquality.SetValue( m_nAAModes[ m_iAntiAlias ].m_nQualityLevel );
 
 	CGameUIConVarRef mat_forceaniso( "mat_forceaniso" );
 	mat_forceaniso.SetValue( m_iFiltering );
