@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <climits>
+#include <cstdint>
 #include <utility>
 #include <cstring>
 #include "pixelwriter.h"
@@ -30,6 +31,43 @@ struct Format
 bool VolumeSwizzle( const TextureDesc &desc )
 {
     return desc.depth > 1 && ( desc.format == IMAGE_FORMAT_BGRX8888 || desc.format == IMAGE_FORMAT_BGRA8888 );
+}
+
+// Only formats with a PC byte converter in bitmap/colorconversion.cpp.
+// Block codecs and floating point paths have separate stride/precision rules.
+bool ByteDestination( ImageFormat format )
+{
+    switch ( format )
+    {
+    case IMAGE_FORMAT_RGBA8888:
+    case IMAGE_FORMAT_BGRA8888:
+    case IMAGE_FORMAT_BGRX8888:
+    case IMAGE_FORMAT_BGR565:
+    case IMAGE_FORMAT_UV88:
+    case IMAGE_FORMAT_UVWQ8888: return true;
+    default: return false;
+    }
+}
+
+bool ByteSource( ImageFormat format )
+{
+    switch ( format )
+    {
+    case IMAGE_FORMAT_ABGR8888:
+    case IMAGE_FORMAT_ARGB8888:
+    case IMAGE_FORMAT_RGB888:
+    case IMAGE_FORMAT_BGR888:
+    case IMAGE_FORMAT_RGB888_BLUESCREEN:
+    case IMAGE_FORMAT_BGR888_BLUESCREEN:
+    case IMAGE_FORMAT_I8:
+    case IMAGE_FORMAT_IA88:
+    case IMAGE_FORMAT_A8:
+    case IMAGE_FORMAT_BGRX5551:
+    case IMAGE_FORMAT_BGRA5551:
+    case IMAGE_FORMAT_BGRA4444:
+    case IMAGE_FORMAT_UVLX8888: return true;
+    default: return ByteDestination( format );
+    }
 }
 
 Format Layout( ImageFormat format )
@@ -343,7 +381,7 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
     if ( !entry || !Owns( context ) ) return E_INVALIDARG;
     if ( m_lock.handle == handle ) return DXGI_ERROR_INVALID_CALL;
     const auto &desc = entry->desc;
-    if ( !entry->texture || desc.depthStencil || data.format != desc.format ) return DXGI_ERROR_UNSUPPORTED;
+    if ( !entry->texture || desc.depthStencil ) return DXGI_ERROR_UNSUPPORTED;
     if ( data.level >= desc.levels || data.face >= ( desc.cube ? 6u : 1u ) || !data.width || !data.height )
         return E_INVALIDARG;
     const UINT width = std::max( 1u, desc.width >> data.level );
@@ -358,7 +396,10 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
     const bool whole = data.width == width && data.height == height && data.depth == depth;
     if ( !whole && ( data.x % block || data.y % block || data.width % block || data.height % block ) )
         return E_INVALIDARG;
-    const UINT rowBytes = ( ( data.width + block - 1 ) / block ) * format.bytes;
+    const bool convert = data.format != desc.format || VolumeSwizzle( desc );
+    if ( convert && ( !ByteSource( data.format ) || !ByteDestination( desc.format ) ) ) return DXGI_ERROR_UNSUPPORTED;
+    const UINT sourceBytes = convert ? UINT( ImageLoader::SizeInBytes( data.format ) ) : format.bytes;
+    const UINT rowBytes = ( ( data.width + block - 1 ) / block ) * sourceBytes;
     const UINT rows = ( data.height + block - 1 ) / block;
     UINT pitch = data.pitch ? data.pitch : rowBytes;
     const size_t sliceBytes = size_t( rows - 1 ) * pitch + rowBytes;
@@ -370,27 +411,41 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
 
     const std::byte *source = data.bytes.data();
     UINT slicePitch = data.depth > 1 ? UINT( stride ) : 0;
-    std::unique_ptr<std::byte[]> rgba;
-    if ( VolumeSwizzle( desc ) )
+    std::unique_ptr<std::byte[]> converted;
+    if ( convert )
     {
-        const UINT packed = rows * rowBytes;
-        rgba.reset( new ( std::nothrow ) std::byte[size_t( data.depth ) * packed] );
-        if ( !rgba ) return E_OUTOFMEMORY;
+        const auto destination = VolumeSwizzle( desc ) ? IMAGE_FORMAT_RGBA8888 : desc.format;
+        const UINT outputPitch = data.width * format.bytes;
+        const UINT packed = rows * outputPitch;
+        converted.reset( new ( std::nothrow ) std::byte[size_t( data.depth ) * packed] );
+        if ( !converted ) return E_OUTOFMEMORY;
+        // Packed converters dereference unsigned shorts. Source rows may start
+        // at an odd byte even if the first row is aligned.
+        std::unique_ptr<unsigned char[]> aligned;
+        if ( sourceBytes == 2 && ( ( reinterpret_cast<std::uintptr_t>( source ) | pitch | stride ) & 1 ) )
+        {
+            aligned.reset( new ( std::nothrow ) unsigned char[rowBytes] );
+            if ( !aligned ) return E_OUTOFMEMORY;
+        }
         for ( UINT z = 0; z < data.depth; ++z )
             for ( UINT y = 0; y < rows; ++y )
             {
-                const auto *src = source + size_t( z ) * stride + size_t( y ) * pitch;
-                auto *dst = rgba.get() + size_t( z ) * packed + y * rowBytes;
-                for ( UINT x = 0; x < rowBytes; x += 4 )
+                const auto *src = reinterpret_cast<const unsigned char *>( source + size_t( z ) * stride + size_t( y ) * pitch );
+                if ( aligned )
                 {
-                    dst[x] = src[x + 2];
-                    dst[x + 1] = src[x + 1];
-                    dst[x + 2] = src[x];
-                    dst[x + 3] = desc.format == IMAGE_FORMAT_BGRX8888 ? std::byte{ 255 } : src[x + 3];
+                    std::memcpy( aligned.get(), src, rowBytes );
+                    src = aligned.get();
                 }
+                auto *dst = reinterpret_cast<unsigned char *>( converted.get() + size_t( z ) * packed + y * outputPitch );
+                if ( destination == IMAGE_FORMAT_BGRX8888 ) std::memset( dst, 255, outputPitch );
+                // One row keeps all stride arithmetic in size_t outside bitmap.
+                if ( !ImageLoader::ConvertImageFormat( src, data.format, dst, destination, data.width, 1 ) )
+                    return DXGI_ERROR_UNSUPPORTED;
+                if ( VolumeSwizzle( desc ) && desc.format == IMAGE_FORMAT_BGRX8888 )
+                    for ( UINT x = 3; x < outputPitch; x += 4 ) dst[x] = 255;
             }
-        source = rgba.get();
-        pitch = rowBytes;
+        source = converted.get();
+        pitch = outputPitch;
         slicePitch = packed;
     }
     const D3D11_BOX box{ data.x, data.y, data.z, data.x + data.width, data.y + data.height, data.z + data.depth };

@@ -328,9 +328,62 @@ TEST_F( NativeTexture, PitchedCubeMipUploadPreservesNeighborsAndRejectsInvalidRe
     EXPECT_EQ( E_INVALIDARG, store.Upload( context.Get(), handle, invalid ) );
     invalid = upload; invalid.level = 4;
     EXPECT_EQ( E_INVALIDARG, store.Upload( context.Get(), handle, invalid ) );
-    invalid = upload; invalid.format = IMAGE_FORMAT_BGRA8888;
+    invalid = upload; invalid.format = IMAGE_FORMAT_P8;
     EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.Upload( context.Get(), handle, invalid ) );
     ExpectBytes( handle, 1, 5, 4, std::as_bytes( std::span{ expected } ) );
+}
+
+TEST_F( NativeTexture, ConvertedCubePatchUsesSourcePitchAndBlueScreenKey )
+{
+    int handle = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 8, 8, 0, IMAGE_FORMAT_BGRA8888, true }, handle ) );
+    ASSERT_EQ( S_OK, store.Modify( handle ) );
+    std::array<uint32_t, 16> pixels{};
+    pixels.fill( 0xabcdef01u );
+    ASSERT_EQ( S_OK, store.UploadModified( context.Get(),
+        { 1, 3, 0, 0, 4, 4, IMAGE_FORMAT_BGRA8888, std::as_bytes( std::span{ pixels } ) } ) );
+    const std::array<uint8_t, 13> rgb{ 0, 0, 255, 1, 2, 3, 0xee, 4, 5, 6, 0, 0, 254 };
+    TextureUpload patch{ 1, 3, 1, 1, 2, 2, IMAGE_FORMAT_RGB888_BLUESCREEN, std::as_bytes( std::span{ rgb } ), 7 };
+    ASSERT_EQ( S_OK, store.UploadModified( context.Get(), patch ) );
+    pixels[5] = 0; pixels[6] = 0xff010203u; pixels[9] = 0xff040506u; pixels[10] = 0xff0000feu;
+    patch.bytes = patch.bytes.first( 12 );
+    EXPECT_EQ( E_INVALIDARG, store.UploadModified( context.Get(), patch ) );
+    patch.pitch = 5;
+    EXPECT_EQ( E_INVALIDARG, store.UploadModified( context.Get(), patch ) );
+    ExpectBytes( handle, 1, 3, 4, std::as_bytes( std::span{ pixels } ) );
+}
+
+TEST_F( NativeTexture, ConvertedPackedRowsKeepFrozenNibbleExpansionAndAlphaMask )
+{
+    int handle = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 1, 2, 1, IMAGE_FORMAT_RGBA8888 }, handle ) );
+    const std::array<uint8_t, 5> packed{ 0x23, 0xf1, 0xee, 0x67, 0x45 };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle,
+        { 0, 0, 0, 0, 1, 2, IMAGE_FORMAT_BGRA4444, std::as_bytes( std::span{ packed } ), 3 } ) );
+    std::array<uint32_t, 2> pixels{ 0xf0302010u, 0x40706050u };
+    ExpectBytes( handle, 0, 0, 2, std::as_bytes( std::span{ pixels } ) );
+    const std::array<uint8_t, 1> mask{ 0x83 };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle,
+        { 0, 0, 0, 1, 1, 1, IMAGE_FORMAT_A8, std::as_bytes( std::span{ mask } ) } ) );
+    pixels[1] = 0x83838383u;
+    ExpectBytes( handle, 0, 0, 2, std::as_bytes( std::span{ pixels } ) );
+}
+
+TEST_F( NativeTexture, ConvertedVolumeValidatesLastSliceAndForcesBgrxAlpha )
+{
+    int handle = 0;
+    TextureDesc desc{ 1, 2, 1, IMAGE_FORMAT_BGRX8888 };
+    desc.depth = 2;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, handle ) );
+    const std::array<uint8_t, 12> source{ 1, 10, 0xee, 2, 20, 0xee, 0xee, 3, 30, 0xee, 4, 40 };
+    TextureUpload upload{ 0, 0, 0, 0, 1, 2, IMAGE_FORMAT_IA88, std::as_bytes( std::span{ source } ), 3, 0, 2, 7 };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle, upload ) );
+    upload.bytes = upload.bytes.first( 11 );
+    EXPECT_EQ( E_INVALIDARG, store.Upload( context.Get(), handle, upload ) );
+    upload.slicePitch = 4;
+    EXPECT_EQ( E_INVALIDARG, store.Upload( context.Get(), handle, upload ) );
+    const std::array<uint32_t, 4> expected{ 0xff010101u, 0xff020202u, 0xff030303u, 0xff040404u };
+    ExpectVolume( handle, 0, expected );
 }
 
 TEST_F( NativeTexture, ProceduralCopiesRotateOncePerModificationAcrossUploadsAndLocks )
