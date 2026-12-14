@@ -1,9 +1,11 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param([ValidateSet('stock','full','flat','constant','plain','tail','soft')][string]$Variant='full', [switch]$Turn, [switch]$Motion,
+      [switch]$Walk,
       [ValidatePattern('^[a-z0-9][a-z0-9-]{0,48}$')][string]$SoftRun='soft-v1',
       [ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run)
 $ErrorActionPreference='Stop'
+if ($Walk) { $Motion=$true }
 if ($Motion -and ($Turn -or $Variant -notin 'stock','soft' -or $SoftRun -ne 'soft-v1' -or !$Run)) {
     throw 'Motion requires an isolated -Run and -Variant stock or soft (soft-v1 only).'
 }
@@ -61,11 +63,20 @@ if ($Turn) {
     $source=$source.Replace('// TURN_SEQUENCE', $turns)
 } else {
     if ($Motion) { $flags+=' -nomouse -dx11poststats -dx11smaa 2' }
-    foreach ($i in 0..31) {
+    if ($Walk) {
+        # Return to ground collision before the origin capture and sample
+        # server velocity independently of the client's getpos interpolation.
+        $source=$source.Replace('2260 4760 438','2260 4760 452').Replace('sv_noclipspeed 0.2','noclip')
+        $source=$source.Replace('+moveright',"+speed`n+moveright")
+    }
+    $last=if ($Walk) { 47 } else { 31 }
+    foreach ($i in 0..$last) {
         $frame=$i.ToString('D2')
+        if ($Walk) { $source+='script printl("WALK_VEL "+GetListenServerHost().GetVelocity())'+"`n" }
         $source+="Test_RunFrame`nTest_RunFrame`ngetpos`njpeg sweep_$frame 100`nTest_RunFrame`n"
     }
     $marker=$Scene.ToUpperInvariant()
+    if ($Walk) { $source+="-speed`n" }
     $source+="-moveright`necho ${marker}_END`ndisconnect`nTest_Wait 1`nquit`n"
 }
 $scriptPath="$mod/testscripts/$id.txt"

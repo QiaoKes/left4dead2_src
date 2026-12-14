@@ -13,6 +13,17 @@ log = ('COURTYARD_MOTION_AUTO\nDX11: post histogram=1 clientScale=1.0010 applied
 
 
 class MotionTests(unittest.TestCase):
+    def test_ground_walk_requires_observed_speed_and_collision(self):
+        script = 'noclip\nnoclip\n+speed\n+moveright\n-speed\n-moveright\n'
+        velocity = 'WALK_VEL (vector : (77.04, 35.92, 0.0))\n'
+        trace = 'noclip ON\nnoclip OFF\nSWEEP_START\n' + velocity * 48
+        check = motion['walk_speed']
+        self.assertEqual(check(trace, script)['atSpeed'], 48)
+        for bad in [trace.replace('OFF', 'ON'), trace.replace('77.04', '30'),
+                    trace.replace('77.04', '200'), trace + velocity]:
+            with self.assertRaises(ValueError):
+                check(bad, script)
+
     def setUp(self):
         self.poses = np.array([[2260+i, 4760+i*np.tan(np.radians(25)), 500., 19., 115., 0.]
                                for i in range(0, 65, 2)])
@@ -32,6 +43,21 @@ class MotionTests(unittest.TestCase):
     def test_untrackable_floor_is_rejected(self):
         blank = np.zeros((8, 120))
         self.assertRaisesRegex(ValueError, 'shift', motion['track_floor'], blank, blank)
+
+    def test_eye_height_projection_preserves_static_rows_and_tracks_bob(self):
+        project = motion['compensate_eye_height']
+        rows = np.broadcast_to(np.arange(168, dtype=np.float32)[:, None], (168, 416))
+        still, dy = project(rows, 510., 510.)
+        np.testing.assert_array_equal(still, rows[4:-4])
+        self.assertEqual(dy, 0)
+        above, peak = project(rows, 510., 510.125)
+        below, _ = project(rows, 510., 509.875)
+        self.assertTrue(np.all(above > still))
+        self.assertTrue(np.all(below < still))
+        self.assertGreater(above[-1, 0]-still[-1, 0], above[0, 0]-still[0, 0])
+        self.assertAlmostEqual(peak, .60, places=2)
+        for height in (np.nan, 511., 509.):
+            self.assertRaises(ValueError, project, rows, 510., height)
 
     def test_duplicate_positions_and_interpolation(self):
         self.poses[1] = self.poses[0]
