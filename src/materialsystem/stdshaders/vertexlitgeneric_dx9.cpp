@@ -7,10 +7,6 @@
 //=====================================================================================//
 
 #include "basevsshader.h"
-#include "materialsystem/dx11_quality.h"
-#include "materialsystem/dx11_world_uv.h"
-#include "tier1/interface.h"
-#include "tier1/utlsymbol.h"
 #include "vertexlitgeneric_dx9_helper.h"
 #include "emissive_scroll_blended_pass_helper.h"
 #include "cloak_blended_pass_helper.h"
@@ -168,7 +164,6 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 		SHADER_PARAM( WOUNDBLOODCOLOR, SHADER_PARAM_TYPE_COLOR, "[1 0 0]", "" )
 		SHADER_PARAM( WOUNDTHRESHOLD, SHADER_PARAM_TYPE_FLOAT, "0", "" )
 		SHADER_PARAM( WOUNDBLOODRANGE, SHADER_PARAM_TYPE_VEC2, "[0.1 0.2]", "" )
-#include "pbr_params.inl"
 	END_SHADER_PARAMS
 
 	void SetupVars( VertexLitGeneric_DX9_Vars_t& info )
@@ -365,22 +360,11 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 		info.m_nTime = TIME;
 	}
 
-	bool SupportsPbr( IMaterialVar **params )
-	{
-		return !( params[SEAMLESS_BASE]->GetIntValue() || params[TREESWAY]->GetIntValue() ||
-			 params[CLOAKPASSENABLED]->GetIntValue() || params[FLESHINTERIORENABLED]->GetIntValue() ||
-			 params[EMISSIVEBLENDENABLED]->GetIntValue() || params[ENABLEWOUNDCUTOUT]->GetIntValue() );
-	}
-
-#include "pbr_init.inl"
-
 	SHADER_INIT_PARAMS()
 	{
 		VertexLitGeneric_DX9_Vars_t vars;
 		SetupVars( vars );
 		InitParamsVertexLitGeneric_DX9( this, params, pMaterialName, true, vars );
-		params[DX11ORIGINALALBEDO]->SetIntValue( 0 );
-		if ( !params[PBRROUGHNESS]->IsDefined() ) params[PBRROUGHNESS]->SetFloatValue( 0.5f );
 
 		// Cloak Pass
 		if ( !params[CLOAKPASSENABLED]->IsDefined() )
@@ -429,7 +413,6 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 		VertexLitGeneric_DX9_Vars_t vars;
 		SetupVars( vars );
 		InitVertexLitGeneric_DX9( this, params, true, vars );
-		InitPbr( params, true );
 
 		// Cloak Pass
 		if ( params[CLOAKPASSENABLED]->GetIntValue() )

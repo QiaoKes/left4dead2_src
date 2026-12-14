@@ -91,7 +91,6 @@ static ImageFormatInfo_t g_ImageFormatInfo[] =
 	{ "LE_BGRX8888",				4, 8, 8, 8, 8, false, false },		// IMAGE_FORMAT_LE_BGRX8888
 	{ "LE_BGRA8888",				4, 8, 8, 8, 8, false, false },		// IMAGE_FORMAT_LE_BGRA8888
 #endif
-	{ "BC7", 0, 0, 0, 0, 0, true, false },
 };
 
 
@@ -117,8 +116,6 @@ int GetMemRequired( int width, int height, int depth, ImageFormat imageFormat, b
 
 	if ( !mipmap )
 	{
-		if ( imageFormat == IMAGE_FORMAT_BC7 )
-			return ( ( width + 3 ) / 4 ) * ( ( height + 3 ) / 4 ) * 16 * depth;
 		// Block compressed formats
 		if ( imageFormat == IMAGE_FORMAT_DXT1 || imageFormat == IMAGE_FORMAT_DXT3 ||
 			 imageFormat == IMAGE_FORMAT_DXT5  || imageFormat == IMAGE_FORMAT_ATI2N ||

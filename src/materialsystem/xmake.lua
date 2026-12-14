@@ -7,7 +7,7 @@ target("materialsystem")
     add_deps("tier0", "tier1", "tier2", "mathlib", "vstdlib", "bitmap", "shaderlib", "vtf")
     add_syslinks("shell32", "user32", "advapi32", "gdi32", "comdlg32", "ole32")
     add_defines("DEFINE_MATERIALSYSTEM_INTERFACE", "MATERIALSYSTEM_EXPORTS", "PROTECTED_THINGS_ENABLE")
-    add_files("ccolorcorrection.cpp", "cmaterial.cpp", "pbr_pack.cpp", "cmaterial_queuefriendly.cpp",
+    add_files("ccolorcorrection.cpp", "cmaterial.cpp", "cmaterial_queuefriendly.cpp",
               "cmaterialsubrect.cpp", "cmaterialvar.cpp", "cmatnullrendercontext.cpp",
               "colorspace.cpp", "ctexture.cpp", "../public/filesystem_helpers.cpp",
               "imagepacker.cpp", "mat_stub.cpp", "materialsystem_global.cpp", "morph.cpp",

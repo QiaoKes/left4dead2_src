@@ -34,7 +34,6 @@
 #include "cmaterial_queuefriendly.h"
 #include "ifilelist.h"
 #include "tier0/icommandline.h"
-#include "pbr_pack.h"
 
 //-----------------------------------------------------------------------------
 // Material implementation
@@ -327,8 +326,7 @@ private:
 	ShaderRenderState_t m_ShaderRenderState;
 
 	// This remembers filenames of VMTs that we included so we can sv_pure/flush ourselves if any of them need to be reloaded.
-	CUtlVector<FileNameHandle_t> m_VMTIncludes; // Also tracks VTF dependencies of independent packs.
-	PbrPack::Detail *m_pendingDetail = nullptr;
+	CUtlVector<FileNameHandle_t> m_VMTIncludes;
 	bool m_bShouldReloadFromWhitelist;	// Tells us if the material decided it should be reloaded due to sv_pure whitelist changes.
 
 	ITextureInternal	*m_representativeTexture;
@@ -725,7 +723,6 @@ bool CMaterial::IsPrecached( ) const
 //-----------------------------------------------------------------------------
 void CMaterial::CleanUpShaderParams()
 {
-	PbrPack::FinishDetail( nullptr, m_pendingDetail );
 	if( m_pShaderParams )
 	{
 		for (int i = 0; i < m_VarCount; ++i)
@@ -2255,8 +2252,6 @@ bool CMaterial::PrecacheVars( KeyValues *pVMTKeyValues, KeyValues *pPatchKeyValu
 		KeyValues *pFallbackKeyValues = InitializeShader( *vmtKeyValues, *patchKeyValues );
 		if ( pFallbackKeyValues )
 		{
-			if ( !m_pVMTKeyValues && !UsesUNCFileName() && PbrPack::SameTextureSources( *vmtKeyValues, *pFallbackKeyValues ) )
-				m_pendingDetail = PbrPack::Apply( this, *vmtKeyValues, m_VMTIncludes );
 			// Gotta initialize the proxies too, using the fallback proxies
 			InitializeMaterialProxy(pFallbackKeyValues);
 			bOk = true;
@@ -2314,8 +2309,6 @@ void CMaterial::Precache()
 #endif
 		ShaderSystem()->InitShaderInstance( m_pShader, m_pShaderParams, GetName(), GetTextureGroupName() );
 	}
-
-	PbrPack::FinishDetail( this, m_pendingDetail );
 
 	// compute the state snapshots
 	RecomputeStateSnapshots();
@@ -2960,18 +2953,11 @@ bool CMaterial::IsVertexLit()
 bool CMaterial::IsSpriteCard()
 {
 	Precache();
-	// DX11 expands the standard sheet stream. Spline/trail shaders supply
-	// control points in the same slots and still need their old CPU path.
+	// Use the existing CPU billboard expansion until the packed sprite
+	// vertex stream has a native DX11 input layout.
 	if ( ( GetMaterialVarFlags2() & MATERIAL_VAR2_IS_SPRITECARD ) &&
 	     MaterialSystem()->QueryInterface( SHADER_PREVIEW_VERSION ) )
-	{
-		if ( V_stricmp( GetShaderName(), "SpriteCard" ) )
-			return false;
-		bool found = false;
-		IMaterialVar *spline = FindVar( "$splinetype", &found, false );
-		if ( found && spline->GetIntValue() )
-			return false;
-	}
+		return false;
 	if (IsValidRenderState())
 	{
 		return ( GetMaterialVarFlags2() & MATERIAL_VAR2_IS_SPRITECARD ) != 0;
