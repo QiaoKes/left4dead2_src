@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 #include "../../src/materialsystem/shaderapidx11/native_textures.h"
+#include "pixelwriter.h"
 
 namespace
 {
@@ -330,6 +331,191 @@ TEST_F( NativeTexture, PitchedCubeMipUploadPreservesNeighborsAndRejectsInvalidRe
     invalid = upload; invalid.format = IMAGE_FORMAT_BGRA8888;
     EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.Upload( context.Get(), handle, invalid ) );
     ExpectBytes( handle, 1, 5, 4, std::as_bytes( std::span{ expected } ) );
+}
+
+TEST_F( NativeTexture, ProceduralCopiesRotateOncePerModificationAcrossUploadsAndLocks )
+{
+    TextureDesc desc{ 2, 2, 2, IMAGE_FORMAT_RGBA8888 };
+    desc.copies = 6;
+    int handle = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, handle ) );
+    std::array<ComPtr<ID3D11ShaderResourceView>, 6> views;
+    std::array<uint32_t, 4> pixels{};
+    TextureUpload upload{ 0, 5, 0, 0, 2, 2, desc.format, std::as_bytes( std::span{ pixels } ) };
+    for ( UINT i = 0; i < views.size(); ++i )
+    {
+        ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 0, handle, false ) );
+        ASSERT_EQ( S_OK, store.Bind( context.Get(), VS, 1, handle, true ) );
+        views[i] = Input( PS, 0 );
+        for ( UINT j = 0; j < i; ++j ) EXPECT_NE( views[i].Get(), views[j].Get() );
+        ASSERT_EQ( S_OK, store.Modify( handle ) );
+        ASSERT_EQ( S_OK, store.Modify( handle ) );
+        upload.level = 2;
+        EXPECT_EQ( S_FALSE, store.UploadModified( context.Get(), upload ) );
+        EXPECT_EQ( views[i].Get(), Input( PS, 0 ).Get() );
+        upload.level = 0;
+        pixels.fill( 0x10203040u + i );
+        ASSERT_EQ( S_OK, store.UploadModified( context.Get(), upload ) );
+        EXPECT_EQ( nullptr, Input( PS, 0 ).Get() );
+        EXPECT_EQ( nullptr, Input( VS, 1 ).Get() );
+        ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 0, handle, false ) );
+        auto bound = Input( PS, 0 );
+        ASSERT_EQ( S_OK, store.UploadModified( context.Get(), { 1, 0, 0, 0, 1, 1, desc.format, upload.bytes.first( 4 ) } ) );
+        EXPECT_EQ( bound.Get(), Input( PS, 0 ).Get() );
+    }
+    EXPECT_EQ( views[0].Get(), Input( PS, 0 ).Get() );
+    ASSERT_EQ( S_OK, store.Modify( handle ) );
+    CPixelWriter writer;
+    ASSERT_EQ( S_OK, store.LockModified( context.Get(), 0, 5, 0, 0, 2, 2, writer ) );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.Modify( handle ) );
+    EXPECT_EQ( nullptr, Input( PS, 0 ).Get() );
+    writer.WritePixel( 1, 2, 3, 4 );
+    ASSERT_EQ( S_OK, store.Unlock( context.Get() ) );
+    pixels.fill( 0x10203040u );
+    pixels[0] = 0x04030201u;
+    ExpectBytes( handle, 0, 0, 2, upload.bytes );
+    EXPECT_EQ( views[1].Get(), Input( PS, 0 ).Get() );
+    ASSERT_EQ( S_OK, store.Destroy( context.Get(), handle ) );
+    EXPECT_EQ( 0, store.ModifiedHandle() );
+    EXPECT_EQ( E_INVALIDARG, store.UploadModified( context.Get(), upload ) );
+}
+
+TEST_F( NativeTexture, LightmapLockPreservesUntouchedTexelsAcrossFullAndPartialWrites )
+{
+    // CMatLightmaps locks either the entire page or a rectangle within it.
+    // A second sparse write must retain even the untouched pixels inside its lock.
+    for ( const auto format : { IMAGE_FORMAT_RGBA8888, IMAGE_FORMAT_RGBA16161616, IMAGE_FORMAT_RGBA16161616F } )
+    {
+        SCOPED_TRACE( format );
+        int handle = 0;
+        ASSERT_EQ( S_OK, store.Create( device.Get(), { 5, 4, 1, format }, handle ) );
+        const bool fp = format == IMAGE_FORMAT_RGBA16161616F;
+        const UINT bytes = format == IMAGE_FORMAT_RGBA8888 ? 4 : 8;
+        std::vector<std::byte> expected( 5 * 4 * bytes, std::byte{ 0x35 } );
+        ASSERT_EQ( S_OK, store.Upload( context.Get(), handle, { 0, 0, 0, 0, 5, 4, format, expected } ) );
+        CPixelWriter writer;
+        auto write = [&]( UINT index ) {
+            if ( fp ) writer.WritePixelF( 0.5f, 1.0f, 2.0f, 0.25f );
+            else if ( bytes == 8 ) writer.WritePixel( 0x1234, 0x5678, 0x9abc, 0x4321 );
+            else writer.WritePixel( 1, 2, 3, 4 );
+            const uint64_t packed = fp ? 0x340040003c003800ull :
+                                    bytes == 8 ? 0x43219abc56781234ull : 0x04030201ull;
+            std::memcpy( expected.data() + index * bytes, &packed, bytes );
+        };
+        ASSERT_EQ( S_OK, store.Modify( handle ) );
+        ASSERT_EQ( S_OK, store.LockModified( context.Get(), 0, 0, 0, 0, 5, 4, writer ) );
+        ASSERT_EQ( bytes, writer.GetPixelSize() );
+        ASSERT_EQ( fp, writer.IsUsingFloatFormat() );
+        writer.Seek( 2, 1 );
+        write( 7 );
+        ASSERT_EQ( S_OK, store.Unlock( context.Get() ) );
+        ASSERT_EQ( S_OK, store.Lock( context.Get(), handle, 0, 0, 1, 1, 3, 2, writer ) );
+        write( 6 );
+        writer.Seek( 1, 1 );
+        write( 12 );
+        write( 13 );
+        ASSERT_EQ( S_OK, store.Unlock( context.Get() ) );
+        ExpectBytes( handle, 0, 0, 4, expected );
+        ASSERT_EQ( S_OK, store.Destroy( context.Get(), handle ) );
+    }
+}
+
+TEST_F( NativeTexture, CubeLockSelectsFaceAndMipAndExcludesConcurrentModification )
+{
+    int cube = 0, other = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 8, 8, 0, IMAGE_FORMAT_BGRA8888, true }, cube ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_BGRA8888 }, other ) );
+    std::array<uint32_t, 16> expected{};
+    for ( UINT i = 0; i < expected.size(); ++i ) expected[i] = 0x76543200u + i;
+    TextureUpload upload{ 1, 4, 0, 0, 4, 4, IMAGE_FORMAT_BGRA8888, std::as_bytes( std::span{ expected } ) };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), cube, upload ) );
+    upload.face = 5;
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), cube, upload ) );
+    CPixelWriter writer, second;
+    EXPECT_EQ( S_FALSE, store.Unlock( context.Get() ) );
+    ASSERT_EQ( S_OK, store.Lock( context.Get(), cube, 1, 5, 1, 1, 3, 3, writer ) );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.Lock( context.Get(), cube, 1, 4, 0, 0, 1, 1, second ) );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.Lock( context.Get(), other, 0, 0, 0, 0, 1, 1, second ) );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.Upload( context.Get(), cube, upload ) );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.Destroy( context.Get(), cube ) );
+    ASSERT_EQ( E_INVALIDARG, store.Unlock( nullptr ) );
+    writer.Seek( 2, 2 );
+    writer.WritePixel( 0x11, 0x22, 0x33, 0x44 );
+    ASSERT_EQ( S_OK, store.Unlock( context.Get() ) );
+    EXPECT_EQ( S_FALSE, store.Unlock( context.Get() ) );
+    ExpectBytes( cube, 1, 4, 4, upload.bytes );
+    expected[15] = 0x44112233;
+    ExpectBytes( cube, 1, 5, 4, upload.bytes );
+    ASSERT_EQ( S_OK, store.Destroy( context.Get(), cube ) );
+}
+
+TEST_F( NativeTexture, LockRejectsInvalidSubresourcesAndResetDiscardsPendingWrite )
+{
+    int handle = 0;
+    const TextureDesc desc{ 8, 4, 0, IMAGE_FORMAT_RGBA8888 };
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, handle ) );
+    CPixelWriter writer;
+    auto reject = [&]( UINT level, UINT face, UINT x, UINT y, UINT w, UINT h ) {
+        EXPECT_TRUE( FAILED( store.Lock( context.Get(), handle, level, face, x, y, w, h, writer ) ) );
+        EXPECT_EQ( S_FALSE, store.Unlock( context.Get() ) );
+    };
+    reject( 4, 0, 0, 0, 1, 1 );
+    reject( 0, 1, 0, 0, 1, 1 );
+    reject( 1, 0, 3, 0, 2, 1 );
+    reject( 1, 0, 0, 1, 1, 2 );
+    reject( 0, 0, UINT_MAX, 0, 2, 1 );
+    reject( 0, 0, 0, 0, 0, 1 );
+    reject( 0, 0, 0, 0, 1, 0 );
+    ASSERT_EQ( S_OK, store.Lock( context.Get(), handle, 3, 0, 0, 0, 1, 1, writer ) );
+    writer.WritePixel( 1, 2, 3, 4 );
+    context->ClearState();
+    store.Reset();
+    EXPECT_EQ( nullptr, store.Describe( handle ) );
+    EXPECT_EQ( S_FALSE, store.Unlock( context.Get() ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, handle ) );
+    ASSERT_EQ( S_OK, store.Lock( context.Get(), handle, 0, 0, 0, 0, 1, 1, writer ) );
+    writer.WritePixel( 5, 6, 7, 8 );
+    EXPECT_EQ( S_OK, store.Unlock( context.Get() ) );
+}
+
+TEST_F( NativeTexture, PixelWriterRejectsOverflowingRowStrideButAllowsNarrowRectangles )
+{
+    // CPixelWriter stores the stride in an unsigned short. A 64 KiB row would wrap to zero.
+    int handle = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 8192, 2, 1, IMAGE_FORMAT_RGBA16161616 }, handle ) );
+    CPixelWriter writer;
+    EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.Lock( context.Get(), handle, 0, 0, 0, 0, 8192, 2, writer ) );
+    ASSERT_EQ( S_OK, store.Lock( context.Get(), handle, 0, 0, 8190, 0, 2, 2, writer ) );
+    writer.Seek( 1, 1 );
+    writer.WritePixel( 1, 2, 3, 4 );
+    ASSERT_EQ( S_OK, store.Unlock( context.Get() ) );
+    ASSERT_EQ( S_OK, store.Lock( context.Get(), handle, 0, 0, 8191, 1, 1, 1, writer ) );
+    const std::array<uint16_t, 4> pixel{ 1, 2, 3, 4 };
+    EXPECT_EQ( 0, std::memcmp( writer.GetPixelMemory(), pixel.data(), sizeof( pixel ) ) );
+    EXPECT_EQ( S_OK, store.Unlock( context.Get() ) );
+}
+
+TEST_F( NativeTexture, PixelWriterLockRejectsUnsupportedResources )
+{
+    const TextureDesc resources[] = {
+        { 4, 4, 1, IMAGE_FORMAT_DXT1 },
+        { 4, 4, 1, IMAGE_FORMAT_ATI2N },
+        { 4, 4, 1, IMAGE_FORMAT_UV88 },
+        { 4, 4, 1, IMAGE_FORMAT_NV_INTZ, false, false, true },
+        { 4, 4, 1, IMAGE_FORMAT_RGBA8888, false, true },
+        { 4, 4, 1, IMAGE_FORMAT_NV_NULL, false, true },
+        { 4, 4, 1, IMAGE_FORMAT_RGBA8888, false, false, false, true, 4 },
+    };
+    for ( const auto &desc : resources )
+    {
+        SCOPED_TRACE( desc.format );
+        int handle = 0;
+        ASSERT_EQ( S_OK, store.Create( device.Get(), desc, handle ) );
+        CPixelWriter writer;
+        EXPECT_TRUE( FAILED( store.Lock( context.Get(), handle, 0, 0, 0, 0, 4, 4, writer ) ) );
+        EXPECT_EQ( S_FALSE, store.Unlock( context.Get() ) );
+        EXPECT_EQ( S_OK, store.Destroy( context.Get(), handle ) );
+    }
 }
 
 TEST_F( NativeTexture, CompressedTailUsesOneWholeBlock )

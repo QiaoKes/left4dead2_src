@@ -36,6 +36,8 @@
 
 ## 纹理与释放
 
+`ctexture.cpp:1480` 对未标单副本的过程纹理申请六份存储。`TextureStore::Modify` 只标记，`UploadModified` 和 `LockModified` 在检查 mip 后消费标记，解绑旧副本的 VS 与 PS 视图。`cmatlightmaps.cpp:679,2007` 既锁整页也锁局部。`Lock` 读回所选面及 mip 的矩形，按紧凑行距交给 `CPixelWriter`，`Unlock` 只回写此矩形。拒绝超出 16 位行距的锁。重置丢弃在途写入，多副本 RT 和深度尚未接入。
+
 `ctexture.cpp:3634` 在每个 mip 内逐 Z 调用 `TexImage2D`，`texturedx8.cpp:814` 的 `BlitVolumeBits` 仅写该切片。原生 `TextureStore::Upload` 用 3D box 表示局部更新，只有覆盖整个 mip 时才传空 box。`ccolorcorrection.cpp:149` 的 32³ BGRX8888 体纹理按原输入顺序上传，使用 RGBA 存储并令 X 采样为 1。保留 BGRA 的 Alpha。跨格式 `ShaderUtil::ConvertImageFormat`、压缩体纹理和正式 ShaderAPI 仍待接入。
 
 | 文件与入口 | 调用方、输入及读写结果 | DX11 对应职责与缺口 |

@@ -5,8 +5,11 @@
 #include <array>
 #include <cstddef>
 #include <span>
+#include <memory>
 #include <unordered_map>
 #include "bitmap/imageformat.h"
+
+class CPixelWriter;
 
 namespace DX11
 {
@@ -20,6 +23,7 @@ struct TextureDesc
     bool depthStencil = false;
     bool sampleable = true; // NV_NULL is always a write-discard color target, never an SRV.
     UINT depth = 1; // depth > 1 selects a volume, including its one-slice tail mips.
+    UINT copies = 1;
 };
 
 struct TextureUpload
@@ -60,7 +64,16 @@ public:
 
     HRESULT Create( ID3D11Device *device, const TextureDesc &desc, int &handle );
     const TextureDesc *Describe( int handle ) const;
+    HRESULT Modify( int handle );
+    int ModifiedHandle() const { return m_modified; }
+    HRESULT UploadModified( ID3D11DeviceContext *context, TextureUpload data );
+    HRESULT LockModified( ID3D11DeviceContext *context, UINT level, UINT face,
+                          UINT x, UINT y, UINT width, UINT height, CPixelWriter &writer );
     HRESULT Upload( ID3D11DeviceContext *context, int handle, const TextureUpload &data );
+    // The writer points at the lock rectangle until Unlock or Reset.
+    HRESULT Lock( ID3D11DeviceContext *context, int handle, UINT level, UINT face,
+                  UINT x, UINT y, UINT width, UINT height, CPixelWriter &writer );
+    HRESULT Unlock( ID3D11DeviceContext *context );
     HRESULT Bind( ID3D11DeviceContext *context, TextureStage stage, UINT slot, int handle, bool srgb );
     // Only slot zero changes depth. Default views are borrowed for this call.
     HRESULT SetTarget( ID3D11DeviceContext *context, UINT slot, ColorTarget color, int depthHandle,
@@ -80,20 +93,36 @@ public:
     void Reset();
 
 private:
-    struct Entry
+    struct Storage
     {
-        TextureDesc desc;
         Microsoft::WRL::ComPtr<ID3D11Resource> texture; // empty only for NV_NULL
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> samples[2];
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> colors[2];
         Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;
     };
+    struct Entry : Storage
+    {
+        TextureDesc desc;
+        std::unique_ptr<Storage[]> spare;
+        UINT nextSpare = 0;
+        bool switchNeeded = false;
+        void BeginWrite( ID3D11DeviceContext *context );
+    };
+    static HRESULT Allocate( ID3D11Device *device, const TextureDesc &desc, Storage &storage );
+    Entry *Find( int handle );
     const Entry *Find( int handle ) const;
     HRESULT Publish( ID3D11Device *device, Entry &&entry, int &handle );
     bool Owns( ID3D11DeviceContext *context ) const;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
     std::unordered_map<int, Entry> m_entries;
+    struct LockedRect
+    {
+        int handle = 0;
+        UINT level = 0, face = 0, x = 0, y = 0, width = 0, height = 0, pitch = 0;
+        std::unique_ptr<std::byte[]> pixels;
+    } m_lock;
     TargetBindings m_bound;
+    int m_modified = 0;
     unsigned m_next = 1; // never alias a stale handle, including across Reset
 };
 }

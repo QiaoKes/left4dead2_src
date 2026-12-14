@@ -5,7 +5,8 @@
 #include <bit>
 #include <climits>
 #include <utility>
-#include <memory>
+#include <cstring>
+#include "pixelwriter.h"
 
 namespace DX11
 {
@@ -128,6 +129,54 @@ const TextureStore::Entry *TextureStore::Find( int handle ) const
     return it == m_entries.end() ? nullptr : &it->second;
 }
 
+TextureStore::Entry *TextureStore::Find( int handle )
+{
+    return const_cast<Entry *>( std::as_const( *this ).Find( handle ) );
+}
+
+HRESULT TextureStore::Modify( int handle )
+{
+    if ( m_lock.handle ) return DXGI_ERROR_INVALID_CALL;
+    auto *entry = Find( handle );
+    if ( !entry ) return E_INVALIDARG;
+    m_modified = handle;
+    entry->switchNeeded = entry->desc.copies > 1;
+    return S_OK;
+}
+
+HRESULT TextureStore::UploadModified( ID3D11DeviceContext *context, TextureUpload data )
+{
+    auto *entry = Find( m_modified );
+    if ( !entry || !Owns( context ) ) return E_INVALIDARG;
+    if ( m_lock.handle ) return DXGI_ERROR_INVALID_CALL;
+    if ( data.level >= entry->desc.levels ) return S_FALSE;
+    if ( !entry->desc.cube ) data.face = 0;
+    entry->BeginWrite( context );
+    return Upload( context, m_modified, data );
+}
+
+HRESULT TextureStore::LockModified( ID3D11DeviceContext *context, UINT level, UINT face,
+                                    UINT x, UINT y, UINT width, UINT height, CPixelWriter &writer )
+{
+    auto *entry = Find( m_modified );
+    if ( !entry || !Owns( context ) || level >= entry->desc.levels ) return E_INVALIDARG;
+    if ( m_lock.handle ) return DXGI_ERROR_INVALID_CALL;
+    // DX9 advances before GetSurfaceFromTexture/LockRect, even if the lock fails.
+    entry->BeginWrite( context );
+    return Lock( context, m_modified, level, entry->desc.cube ? face : 0, x, y, width, height, writer );
+}
+
+void TextureStore::Entry::BeginWrite( ID3D11DeviceContext *context )
+{
+    if ( !switchNeeded ) return;
+    // AdvanceCurrentCopy unbinds both shader stages once per Modify, not once
+    // per face, mip or Z slice. The active storage always stays in the entry.
+    UnbindInputs( context, texture.Get() );
+    std::swap( static_cast<Storage &>( *this ), spare[nextSpare] );
+    nextSpare = ( nextSpare + 1 ) % ( desc.copies - 1 );
+    switchNeeded = false;
+}
+
 const TextureDesc *TextureStore::Describe( int handle ) const
 {
     const auto *entry = Find( handle );
@@ -164,6 +213,9 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested
          ( desc.cube && desc.width != desc.height ) || ( desc.renderTarget && desc.depthStencil ) ||
          !( desc.sampleable || desc.renderTarget || desc.depthStencil ) )
         return E_INVALIDARG;
+    if ( !desc.copies ) desc.copies = 1;
+    if ( desc.copies > UCHAR_MAX ) return E_INVALIDARG;
+    if ( desc.copies > 1 && ( desc.renderTarget || desc.depthStencil ) ) return DXGI_ERROR_UNSUPPORTED;
     const bool volume = desc.depth > 1;
     if ( volume && ( desc.cube || desc.renderTarget || desc.depthStencil ||
          std::max( { desc.width, desc.height, desc.depth } ) > D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION ) )
@@ -195,6 +247,26 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested
     if ( levels > full || ( desc.depthStencil && levels != 1 ) )
         return E_INVALIDARG;
     entry.desc.levels = levels;
+    HRESULT hr = Allocate( device, entry.desc, entry );
+    if ( FAILED( hr ) ) return hr;
+    if ( desc.copies > 1 )
+    {
+        entry.spare.reset( new ( std::nothrow ) Storage[desc.copies - 1] );
+        if ( !entry.spare ) return E_OUTOFMEMORY;
+        for ( UINT i = 0; i < desc.copies - 1; ++i )
+        {
+            hr = Allocate( device, entry.desc, entry.spare[i] );
+            if ( FAILED( hr ) ) return hr;
+        }
+    }
+    return Publish( device, std::move( entry ), handle );
+}
+
+HRESULT TextureStore::Allocate( ID3D11Device *device, const TextureDesc &desc, Storage &storage )
+{
+    const bool volume = desc.depth > 1;
+    const auto layout = Layout( VolumeSwizzle( desc ) ? IMAGE_FORMAT_RGBA8888 : desc.format );
+    const UINT levels = desc.levels;
     HRESULT hr;
     if ( volume )
     {
@@ -208,7 +280,7 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested
         native.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         ComPtr<ID3D11Texture3D> texture;
         hr = device->CreateTexture3D( &native, nullptr, &texture );
-        entry.texture = std::move( texture );
+        storage.texture = std::move( texture );
     }
     else
     {
@@ -226,7 +298,7 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested
         if ( desc.depthStencil ) native.BindFlags |= D3D11_BIND_DEPTH_STENCIL;
         ComPtr<ID3D11Texture2D> texture;
         hr = device->CreateTexture2D( &native, nullptr, &texture );
-        entry.texture = std::move( texture );
+        storage.texture = std::move( texture );
     }
     if ( FAILED( hr ) ) return hr;
     for ( UINT i = 0; i < 2; ++i )
@@ -242,7 +314,7 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested
             if ( volume ) view.Texture3D.MipLevels = levels;
             else if ( desc.cube ) view.TextureCube.MipLevels = levels;
             else view.Texture2D.MipLevels = levels;
-            hr = device->CreateShaderResourceView( entry.texture.Get(), &view, &entry.samples[i] );
+            hr = device->CreateShaderResourceView( storage.texture.Get(), &view, &storage.samples[i] );
             if ( FAILED( hr ) ) return hr;
         }
         if ( desc.renderTarget )
@@ -250,7 +322,7 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested
             D3D11_RENDER_TARGET_VIEW_DESC view{};
             view.Format = format;
             view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-            hr = device->CreateRenderTargetView( entry.texture.Get(), &view, &entry.colors[i] );
+            hr = device->CreateRenderTargetView( storage.texture.Get(), &view, &storage.colors[i] );
             if ( FAILED( hr ) ) return hr;
         }
     }
@@ -259,15 +331,17 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested
         D3D11_DEPTH_STENCIL_VIEW_DESC view{};
         view.Format = layout.depth;
         view.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
-        hr = device->CreateDepthStencilView( entry.texture.Get(), &view, &entry.depth );
+        hr = device->CreateDepthStencilView( storage.texture.Get(), &view, &storage.depth );
         if ( FAILED( hr ) ) return hr;
     }
-    return Publish( device, std::move( entry ), handle );
+    return S_OK;
 }
+
 HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const TextureUpload &data )
 {
-    const auto *entry = Find( handle );
+    auto *entry = Find( handle );
     if ( !entry || !Owns( context ) ) return E_INVALIDARG;
+    if ( m_lock.handle == handle ) return DXGI_ERROR_INVALID_CALL;
     const auto &desc = entry->desc;
     if ( !entry->texture || desc.depthStencil || data.format != desc.format ) return DXGI_ERROR_UNSUPPORTED;
     if ( data.level >= desc.levels || data.face >= ( desc.cube ? 6u : 1u ) || !data.width || !data.height )
@@ -321,9 +395,71 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
     }
     const D3D11_BOX box{ data.x, data.y, data.z, data.x + data.width, data.y + data.height, data.z + data.depth };
     // A null box must cover every slice, not just the entire XY rectangle.
+    entry->BeginWrite( context );
     context->UpdateSubresource( entry->texture.Get(), D3D11CalcSubresource( data.level, data.face, desc.levels ),
                                 whole ? nullptr : &box, source, pitch, slicePitch );
     return S_OK;
+}
+
+HRESULT TextureStore::Lock( ID3D11DeviceContext *context, int handle, UINT level, UINT face,
+                            UINT x, UINT y, UINT width, UINT height, CPixelWriter &writer )
+{
+    if ( m_lock.handle ) return DXGI_ERROR_INVALID_CALL;
+    auto *entry = Find( handle );
+    if ( !entry || !Owns( context ) || !width || !height ) return E_INVALIDARG;
+    const auto &desc = entry->desc;
+    if ( level >= desc.levels || face >= ( desc.cube ? 6u : 1u ) ) return E_INVALIDARG;
+    const UINT mipWidth = std::max( 1u, desc.width >> level );
+    const UINT mipHeight = std::max( 1u, desc.height >> level );
+    if ( x >= mipWidth || y >= mipHeight || width > mipWidth - x || height > mipHeight - y ) return E_INVALIDARG;
+    const auto layout = Layout( desc.format );
+    // CPixelWriter supports UVWQ but not UV88. No block or volume locks on PC.
+    if ( !entry->texture || desc.depth != 1 || desc.depthStencil || desc.renderTarget ||
+         layout.block != 1 || desc.format == IMAGE_FORMAT_UV88 ) return DXGI_ERROR_UNSUPPORTED;
+    const UINT pitch = width * layout.bytes;
+    if ( pitch > USHRT_MAX ) return DXGI_ERROR_UNSUPPORTED; // CPixelWriter::m_BytesPerRow
+
+    // Lightmap updates may lock a full page, seek, and write only a few texels.
+    // Read the rectangle first. A compact CPU copy avoids driver pitch truncation
+    // and leaves no resource mapped across callbacks, destruction or shutdown.
+    D3D11_TEXTURE2D_DESC stagingDesc{};
+    stagingDesc.Width = width;
+    stagingDesc.Height = height;
+    stagingDesc.MipLevels = stagingDesc.ArraySize = stagingDesc.SampleDesc.Count = 1;
+    stagingDesc.Format = layout.resource;
+    stagingDesc.Usage = D3D11_USAGE_STAGING;
+    stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    HRESULT hr = m_device->CreateTexture2D( &stagingDesc, nullptr, &staging );
+    if ( FAILED( hr ) ) return hr;
+    std::unique_ptr<std::byte[]> pixels( new ( std::nothrow ) std::byte[size_t( pitch ) * height] );
+    if ( !pixels ) return E_OUTOFMEMORY;
+    const D3D11_BOX box{ x, y, 0, x + width, y + height, 1 };
+    entry->BeginWrite( context );
+    context->CopySubresourceRegion( staging.Get(), 0, 0, 0, 0, entry->texture.Get(),
+                                    D3D11CalcSubresource( level, face, desc.levels ), &box );
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    hr = context->Map( staging.Get(), 0, D3D11_MAP_READ, 0, &mapped );
+    if ( FAILED( hr ) ) return hr;
+    for ( UINT row = 0; row < height; ++row )
+        std::memcpy( pixels.get() + size_t( row ) * pitch,
+                     static_cast<const std::byte *>( mapped.pData ) + size_t( row ) * mapped.RowPitch, pitch );
+    context->Unmap( staging.Get(), 0 );
+    m_lock = { handle, level, face, x, y, width, height, pitch, std::move( pixels ) };
+    writer.SetPixelMemory( desc.format, m_lock.pixels.get(), pitch );
+    return S_OK;
+}
+
+HRESULT TextureStore::Unlock( ID3D11DeviceContext *context )
+{
+    if ( !m_lock.handle ) return S_FALSE;
+    if ( !Owns( context ) ) return E_INVALIDARG;
+    const auto *entry = Find( m_lock.handle );
+    if ( !entry ) return DXGI_ERROR_INVALID_CALL;
+    auto rect = std::exchange( m_lock, LockedRect{} );
+    const TextureUpload upload{ rect.level, rect.face, rect.x, rect.y, rect.width, rect.height, entry->desc.format,
+                                { rect.pixels.get(), size_t( rect.pitch ) * rect.height }, rect.pitch };
+    return Upload( context, rect.handle, upload );
 }
 
 HRESULT TextureStore::Bind( ID3D11DeviceContext *context, TextureStage stage, UINT slot, int handle, bool srgb )
@@ -489,6 +625,7 @@ HRESULT TextureStore::Destroy( ID3D11DeviceContext *context, int handle )
     if ( !Owns( context ) || handle <= 0 ) return E_INVALIDARG;
     const auto *entry = Find( handle );
     if ( !entry ) return S_FALSE;
+    if ( m_lock.handle == handle ) return DXGI_ERROR_INVALID_CALL;
     if ( entry->texture )
     {
         UnbindInputs( context, entry->texture.Get() );
@@ -498,12 +635,15 @@ HRESULT TextureStore::Destroy( ID3D11DeviceContext *context, int handle )
     for ( auto &color : m_bound.colors )
         if ( color.handle == handle ) color = {};
     if ( m_bound.depth == handle ) m_bound.depth = -2;
+    if ( m_modified == handle ) m_modified = 0;
     m_entries.erase( handle );
     return S_OK;
 }
 
 void TextureStore::Reset()
 {
+    m_lock = {};
+    m_modified = 0;
     ForgetTargets();
     m_entries.clear();
     m_device.Reset();
