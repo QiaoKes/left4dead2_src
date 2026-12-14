@@ -1,3 +1,4 @@
+#requires -Version 7.0
 # Check old addon winners across map changes on a disposable ZIP installation.
 param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run)
 $ErrorActionPreference = 'Stop'
@@ -16,20 +17,8 @@ $fixture = "$out/cycle-source"
 if ((Test-Path -LiteralPath $fixture) -or (Test-Path -LiteralPath $log) -or (Test-Path -LiteralPath $archive)) {
     throw 'Use a fresh installation fixture'
 }
-[void][IO.Directory]::CreateDirectory("$fixture/addons/workshop")
-$packages = @{'workshop/123.vpk'='world-vtf'; 'manual.vpk'='world-material'}
-$hashes = @{}
-foreach ($name in $packages.Keys) {
-    $variant = $packages[$name]
-    $source = "$out/$variant/materials/concrete"
-    [void][IO.Directory]::CreateDirectory($source)
-    & node "$PSScriptRoot/../tests/runtime/addon-texture.cjs" $source $variant
-    if ($LASTEXITCODE) { throw 'Failed to generate legacy addon fixture' }
-    $vpk = & "$PSScriptRoot/../tests/runtime/new-fixture-vpk.ps1" -Name "$Run-$variant" -Source "$out/$variant"
-    $hashes[$name] = $vpk.SHA256
-    [IO.File]::Copy($vpk.Path, "$fixture/addons/$name")
-    if ((Get-FileHash -LiteralPath "$fixture/addons/$name").Hash -ne $hashes[$name]) { throw "Stale $name" }
-}
+. "$PSScriptRoot/addon-fixtures.ps1"
+$hashes = New-LegacyAddonFixtures $out $fixture $Run
 $list = "$fixture/addonlist.txt"
 $both = '"AddonList" { "workshop\123.vpk" "1" "manual.vpk" "1" }'
 $actions = [ordered]@{
@@ -81,7 +70,7 @@ try {
 } finally {
     if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() }
     Assert-RuntimeFiles $root $files $sentinels
-    foreach ($name in $packages.Keys) {
+    foreach ($name in $hashes.Keys) {
         if ((Get-FileHash -LiteralPath "$fixture/addons/$name").Hash -ne $hashes[$name]) { throw "Changed VPK $name" }
     }
 }

@@ -24,7 +24,7 @@
 - [目录检查](../src/engine/readonly_addons.h)只接受根目录或 workshop 子目录下的 v1 单文件包，目录树上限 64 MiB，检查条目和内嵌数据范围。写入中的文件、缺失文件和不支持的包会记录跳过。没有全量校验内容 CRC。`accepted` 是通过预检并提交挂载的数量，最终顺序以实际挂载和会话筛选为准。
 - 开发参数依赖指定目录内已有的启用清单。菜单不负责修改外部清单。尚未核对在线订阅版本、跨启动索引、不同路径相同内容、散装插件及所有旧文件名编码。隔离样例与真实订阅分开记录。
 
-运行 `./scripts/check-visual.ps1 -Scene pbr_world -ConflictFixture -PrecacheTrace -NoSoundPrecache` 时，[隔离脚本](../scripts/check-visual.ps1)用已有的 `pbr-world-vtf` 与 `pbr-world-1k-base` 样本构造只替换贴图的 Workshop 目录包和低优先级手动包。另列出一个缺失包和一个有效载荷截断的包。脚本核对两包通过、两包跳过、源目录摘要不变，以及庭院 VTF 的实际胜出和被覆盖包。可在日志检索 `VPK_SOURCE` 和 `Addons: skipped VPK`，按 `missing`、`busy`、`unsupported_version`、`invalid_tree_or_payload` 等原因排查。该样例只验证本地目录，不涉及真实订阅。音频停用的判断边界见[预缓存诊断](mod-stability.md#预缓存诊断)。
+使用 PowerShell 7 和支持 `node:zlib.crc32` 的 Node.js，运行 `./scripts/check-visual.ps1 -Scene installed_world -ConflictFixture -PrecacheTrace -NoSoundPrecache`。脚本生成两个普通 VPK、一个截断包和一个缺包条目，核对实际胜出包、被覆盖包、源文件摘要以及[预缓存诊断](mod-stability.md#预缓存诊断)。此项仅覆盖隔离样例。
 
 #### 刷新、撤包与恢复
 
@@ -32,13 +32,13 @@
 
 [清单预检](../src/engine/readonly_addons.h)只用于开发参数 `-readonlyaddons`。按原版写出的平面 `AddonList` 读取，接受 0 和 1、引号、行注释与空白。快照上限 4 MiB。拒绝嵌套、条件、包含指令、超长或缺失的键值，避免原生解析错误后使用残缺列表。随后由 KeyValues 解析，核对实际项目数量。未改动常规插件管理和联机限制。
 
-用[全新安装样板](runtime-paths.md#zip-装配与验收)和已有 `pbr-world-vtf`、`pbr-world-1k-base` 两个隔离包执行[菜单刷新回归](../scripts/check-addon-refresh.ps1)。先运行 `./scripts/package-runtime.ps1 -Run refresh01 -PrepareGame`，再运行 `./scripts/check-addon-refresh.ps1 -Run refresh01 -Extended`。仅测试脚本修改私有样板的清单，结束后比对清单内容、目录文件数和两个 VPK 的摘要。`m5refresh1` 已核对初始顺序、截断和缺失时保留两项、换序、全部禁用、恢复及显式卸载。
+用[全新安装样板](runtime-paths.md#zip-装配与验收)，由脚本生成只换 VTF 和同时换 VMT、VTF 的普通样例，执行[菜单刷新回归](../scripts/check-addon-refresh.ps1)。先运行 `./scripts/package-runtime.ps1 -Run refresh01 -PrepareGame`，再运行 `./scripts/check-addon-refresh.ps1 -Run refresh01 -Extended`。仅测试脚本修改私有样板的清单，结束后比对清单内容、目录文件数和两个 VPK 的摘要。`m5refresh1` 已核对初始顺序、截断和缺失时保留两项、换序、全部禁用、恢复及显式卸载。
 
 扩展样板 `m5ext1` 十段日志中的挂载顺序和元数据数量均符合预期。清单截断、缺失、写入占用、包含指令、超过 4 MiB 均保留原来两项。换序后手动包排在 Workshop 样例之前，禁用和卸载后均为零项，重新启用后顺序恢复。两个源 VPK 摘要未变。该回归只验证菜单挂载顺序和元数据，换图后实际资源绑定需另验。
 
 #### 同进程切换与街道往返
 
-准备上述两个样例和 `build/perf/courtyard-packs/channels-v1/bc4-half/local/materials.kv`。用新编号依次执行 `./scripts/package-runtime.ps1 -Run c1swap2 -PrepareGame`、`./scripts/check-c1-addon-cycle.ps1 -Run c1swap2`。[切换脚本](../scripts/check-c1-addon-cycle.ps1)只在断开后改私有清单，再刷新挂载。街道经酒店返回时保持手动包优先。[日志检查](../scripts/c1-addon-evidence.cjs)逐段核对地图、挂载顺序、庭院同镜位截图、显式重载后的 VMT、VTF、实际胜出包、摘要和增强决策。
+脚本自动生成两个普通样例。用新编号依次执行 `./scripts/package-runtime.ps1 -Run c1swap2 -PrepareGame`、`./scripts/check-c1-addon-cycle.ps1 -Run c1swap2`。[切换脚本](../scripts/check-c1-addon-cycle.ps1)只在断开后改私有清单，再刷新挂载。街道经酒店返回时保持手动包优先。[日志检查](../scripts/c1-addon-evidence.cjs)逐段核对地图、挂载顺序、庭院同镜位截图、显式重载后 VTF 的实际胜出包。源包摘要由驱动独立核对。
 
 样板 `c1swap1` 在同一进程加载六次地图，五次街道检查各记录两次相同的 VTF 胜出结果。初始与恢复时 Workshop 样例的 VTF 配合手动包的 VMT，摘要为 `22f2a58a`。换序后及跨图返回时两者都来自手动包，摘要为 `a6094c9b`。上述四段均拒绝旧增强。禁用两包后原版摘要 `ba497290` 命中本地增强。退出码为 0。该样板未覆盖真实订阅、存档读回或不执行材质重载时的自动更新。
 

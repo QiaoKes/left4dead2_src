@@ -98,7 +98,7 @@ def review(run, out, routes, perf):
             continue
         try:
             report = json.loads((folder/'report.json').read_text(encoding='utf-8-sig'))
-            if report != node('verifyQuick', folder.resolve(), report['id'], '3', report['size'], *route):
+            if report != node('verifyQuick', folder.resolve(), report['id'], '0', report['size'], *route):
                 raise ValueError('report.json 与原始证据不符')
             with (folder/'hashes.csv').open(encoding='utf-8-sig', newline='') as f:
                 modules = {PureWindowsPath(row['Path']).name: row['Hash'].lower() for row in csv.DictReader(f)}

@@ -10,7 +10,7 @@ pwsh -File scripts/check-perf-symbols.ps1 -Directory build/windows/x64/debug -Mo
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][Alias('Dir')][string]$Directory,
-    [Alias('Module')][string[]]$Modules = @('engine', 'client', 'server', 'materialsystem', 'shaderapidx11'),
+    [Alias('Module')][string[]]$Modules = @('engine', 'client', 'server', 'materialsystem'),
     [string]$Csv
 )
 $ErrorActionPreference = 'Stop'

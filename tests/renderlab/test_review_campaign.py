@@ -26,7 +26,7 @@ class CampaignReviewTests(unittest.TestCase):
             self.folders.append(folder)
             (folder/name).mkdir(parents=True)
             poses = dict(spawn=[0, 0, 0, 0, 170, 0], settled=[8, 0, 0, 0, -110, 0])
-            report = dict(id=f'cv_{i:010d}', quality=3, size='1280x720', results=[dict(map=name, poses=poses)])
+            report = dict(id=f'cv_{i:010d}', quality=0, size='1280x720', results=[dict(map=name, poses=poses)])
             self.reports[folder.resolve()] = report
             (folder/'report.json').write_text(json.dumps(report))
             (folder/'hashes.csv').write_text('Algorithm,Hash,Path\nSHA256,'+'a'*64+',bin/client.dll')
@@ -39,7 +39,7 @@ class CampaignReviewTests(unittest.TestCase):
 
     def review(self):
         def verify(cmd, folder, session, quality, size, *route):
-            self.assertEqual((cmd, quality), ('verifyQuick', '3'))
+            self.assertEqual((cmd, quality), ('verifyQuick', '0'))
             self.assertEqual(route, (self.reports[folder]['results'][0]['map'],))
             return self.reports[folder]
         with patch.object(tool, 'node', side_effect=verify):

@@ -11,6 +11,12 @@
 
 ## 开发记录
 
+### 2026-12-15 · 三方只读复核
+
+- **范围**　迁移后由三位子代理分别对照 `62dea8f`、`dd02170` 和 `0f38fa5`，检查渲染、工程及工具。`git rev-parse HEAD:src/materialsystem/shaderapidx11 62dea8f:src/materialsystem/shaderapidx11` 均为 `9b9a21e6dd35b94f6c3aaacf82f4d307bd47048a`。安装模块解析、ZIP 装配、Workshop 和 EMS 生产路径保留。
+- **修正**　战役复核按基础版记录读取，恢复性能采样停止标记及前台保护。普通 Mod 样例共用生成脚本，恢复缺包、截断、胜出包与预缓存诊断。移除无使用方的游戏内 RenderDoc 配置，默认符号检查与现有四个模块一致。
+- **限制**　静态检视和 `git diff --check` 不覆盖编译或运行。未运行测试。直接绘制预算回到 32,768，优先核查高密度模型，详见[网格容量风险](foundation.md#网格容量风险)。
+
 ### 2026-12-15 · 混合回退
 
 - 从 `0f38fa5` 创建基础分支，`git restore --source=62dea8f --staged --worktree -- src/materialsystem/shaderapidx11` 恢复后端。拆除外部 PBR、画质预设与屏幕空间光照依赖，保留普通光照、挂载和资源释放修复。

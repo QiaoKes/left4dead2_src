@@ -60,11 +60,11 @@ node --test tests/runtime/inspect-vpk.test.cjs tests/runtime/world-pbr.test.cjs
 
 ### 预缓存诊断
 
-隔离启动加 `-precachetrace`，或运行 `./scripts/check-visual.ps1 -Scene pbr_world -PrecacheTrace`。在控制台日志检索 `PrecacheTrace`。按地图、客户端主槽与服务端、模型与声音表分别记录。达到 90% 时提示一次，服务端首次添加失败记为 `add_failed`，客户端首次加载返回空记为 `load_null`。设备未激活也可能返回空，不能据此断定声音文件缺失。
+隔离启动加 `-precachetrace`，或运行 `./scripts/check-visual.ps1 -Scene installed_world -PrecacheTrace`。在控制台日志检索 `PrecacheTrace`。按地图、客户端主槽与服务端、模型与声音表分别记录。达到 90% 时提示一次，服务端首次添加失败记为 `add_failed`，客户端首次加载返回空记为 `load_null`。设备未激活也可能返回空，不能据此断定声音文件缺失。
 
 首错发生时，[诊断代码](../src/engine/precache_diagnostics.cpp)对有效文件名只读调用一次 `OpenEx`，记录逻辑名 `lookup_path`、打开状态 `lookup_status` 和当次返回的完整位置 `lookup_resolved`。按逻辑路径之前的来源后缀区分 vpk、loose、bsp 和 pack，无法确认时标 unknown。单纯阈值、内联模型、语句和语音流不触发查询。打开成功仅说明诊断时能打开当前生效文件，无法证明原加载器已成功读取或解析。打开失败也可能是权限、路径或挂载问题。
 
-隔离复现可用 `./scripts/check-visual.ps1 -Scene pbr_world -PrecacheTrace -NoSoundPrecache`。脚本通过 -nosound -preload 让客户端音频预缓存返回空，要求声音表仅记录一次 load_null。此用例只证明音频设备未激活时的诊断行为，不证明资源损坏。
+隔离复现可用 `./scripts/check-visual.ps1 -Scene installed_world -PrecacheTrace -NoSoundPrecache`。脚本通过 -nosound -preload 让客户端音频预缓存返回空，要求声音表仅记录一次 load_null。此用例只证明音频设备未激活时的诊断行为，不证明资源损坏。
 
 [计数器](../src/engine/precache_diagnostics.h)仅观察添加和客户端回调等事件，清图时输出观察到的表项峰值并清零。包含保留的空项，回调可能一次看到整张表，提示行的资源名不一定对应跨过阈值的那次插入。原有引擎告警、上限、网络格式和缓存行为不变。
 

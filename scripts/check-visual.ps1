@@ -1,8 +1,11 @@
 #requires -Version 7.0
-param([ValidateSet('street_lighting')][string]$Scene='street_lighting', [switch]$Dx9,
+param([ValidateSet('street_lighting','installed_world')][string]$Scene='street_lighting', [switch]$Dx9,
+      [switch]$ConflictFixture, [switch]$PrecacheTrace, [switch]$NoSoundPrecache,
       [ValidateSet(1280,2560)][int]$Width=1280, [ValidateSet(720,1440)][int]$Height=720)
 $ErrorActionPreference='Stop'
 if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
+if ($NoSoundPrecache -and !$PrecacheTrace) { throw 'Use -PrecacheTrace with -NoSoundPrecache.' }
+if (($ConflictFixture -or $PrecacheTrace) -and $Scene -ne 'installed_world') { throw 'Use -Scene installed_world for resource diagnostics.' }
 $root=Split-Path $PSScriptRoot
 $stage=(Resolve-Path "$root/build/windows/x64/release/game").Path
 $mod="$stage/left4dead2"
@@ -10,7 +13,11 @@ $id='vis_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $out=(New-Item -ItemType Directory "$root/build/perf/$Scene-$id").FullName
 $flags=if ($Dx9) { '-shaderapi shaderapidx9.dll' } else { '-shaderapi shaderapidx11.dll' }
 $source=Get-Content -LiteralPath "$root/tests/runtime/$Scene.txt" -Raw
-$source=$source.Replace('director_stop',"director_stop`nmat_force_tonemap_scale 1`nmat_grain_scale_override 0")
+if ($Scene -eq 'street_lighting') {
+    $source=$source.Replace('director_stop',"director_stop`nmat_force_tonemap_scale 1`nmat_grain_scale_override 0")
+}
+if ($PrecacheTrace) { $flags+=' -precachetrace' }
+if ($NoSoundPrecache) { $flags+=' -nosound -preload' }
 $scriptPath="$mod/testscripts/$id.txt"
 $expected=[regex]::Matches($source,'(?m)^jpeg (\w+) ')
 $end=[regex]::Match($source,'(?m)^echo (\w+_END)\s*$').Groups[1].Value
@@ -18,6 +25,16 @@ if (!$expected.Count -or !$end) { throw 'The test needs named screenshots and an
 $cfg="$mod/cfg/config.cfg"
 $log="$mod/console.log"
 $command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w $Width -h $Height -novid -nojoy -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats -nomouse $flags +sv_lan 1"
+if ($ConflictFixture) {
+    . "$PSScriptRoot/addon-fixtures.ps1"
+    $fixture="$out/source"
+    $null=New-LegacyAddonFixtures $out $fixture $id
+    $bytes=[IO.File]::ReadAllBytes("$fixture/addons/workshop/123.vpk")
+    [IO.File]::WriteAllBytes("$fixture/addons/broken.vpk", $bytes[0..($bytes.Length-2)])
+    '"AddonList" { "workshop\123.vpk" "1" "disabled.vpk" "0" "missing.vpk" "1" "broken.vpk" "1" "manual.vpk" "1" }' | Set-Content "$fixture/addonlist.txt" -Encoding ascii
+    $command=$command.Replace('-localbaseline',"-readonlyaddons `"$fixture`"")+' -tracevpk materials\concrete\concrete_floor_02.vtf'
+    Get-ChildItem $fixture -File -Recurse | Get-FileHash | Export-Csv "$out/source-before.csv"
+}
 $command | Set-Content "$out/args.txt"
 Get-FileHash -LiteralPath "$stage/bin/engine.dll","$stage/bin/shaderapidx11.dll","$stage/bin/shaderapidx9.dll","$stage/bin/materialsystem.dll","$mod/bin/client.dll","$mod/bin/server.dll","$stage/bin/stdshader_dx9.dll" | Export-Csv "$out/hashes.csv"
 if (Test-Path $cfg) { Copy-Item $cfg "$out/before.cfg" }
@@ -32,9 +49,9 @@ try {
     $p.ExitCode | Set-Content "$out/exit.txt"
     if ($p.ExitCode -ne 0) { throw "Client exit $($p.ExitCode)" }
     if (!(Select-String -LiteralPath $log -SimpleMatch $end -Quiet)) { throw "Missing $end" }
+    $backend=if ($Dx9) { 'shaderapidx9.dll' } else { 'shaderapidx11.dll' }
+    if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch "ShaderAPI: connected $backend" -Quiet)) { throw 'Unexpected backend' }
     if ($Scene -eq 'street_lighting') {
-        $backend=if ($Dx9) { 'shaderapidx9.dll' } else { 'shaderapidx11.dll' }
-        if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch "ShaderAPI: connected $backend" -Quiet)) { throw 'Unexpected backend' }
         $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
         if ($poses.Count -ne $expected.Count -or (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: ' -Quiet)) {
             throw 'Incomplete street camera or script evidence'
@@ -43,6 +60,31 @@ try {
         foreach ($i in 0..($poses.Count-1)) {
             $xyz=[double[]](($poses[$i].Line -split ' ')[1..3] -replace ';setang','')
             if (($xyz -join ' ') -ne $expectedPoses[$i]) { throw "Unexpected street camera at capture $i" }
+        }
+    }
+    if ($ConflictFixture) {
+        Get-ChildItem $fixture -File -Recurse | Get-FileHash | Export-Csv "$out/source-after.csv"
+        if (Compare-Object (Get-Content "$out/source-before.csv") (Get-Content "$out/source-after.csv")) { throw 'Fixture changed' }
+        $checks=@(
+            'Addons: read-only list .*accepted=2 skipped=2'
+            'Addons: skipped VPK reason=missing path=".*[/\\]missing\.vpk"'
+            'Addons: skipped VPK reason=invalid_tree_or_payload path=".*[/\\]broken\.vpk"'
+            'VPK_SOURCE file=materials[/\\]concrete[/\\]concrete_floor_02\.vtf winner=".*[/\\]workshop[/\\]123\.vpk"'
+            'VPK_SOURCE file=materials[/\\]concrete[/\\]concrete_floor_02\.vtf shadowed=".*[/\\]manual\.vpk"'
+        )
+        foreach ($check in $checks) {
+            if (!(Select-String -LiteralPath "$out/game.log",$log -Pattern $check -Quiet)) { throw "Missing read-only evidence: $check" }
+        }
+    }
+    if ($PrecacheTrace) {
+        if ($NoSoundPrecache) {
+            $failures=@(Select-String -LiteralPath $log -Pattern 'PrecacheTrace side=client .*table=soundprecache .*first_error=load_null ')
+            if ($failures.Count -ne 1 -or $failures[0].Line -notmatch 'lookup_source=(vpk|loose|bsp|pack) lookup_path="(sound/[^"]+)" lookup_status=opened lookup_resolved="[^"]+/\2"') {
+                throw 'Expected one client sound load failure with an independently opened source.'
+            }
+        }
+        foreach ($side in 'server','client') {
+            if (!(Select-String -LiteralPath $log -Pattern "PrecacheTrace side=$side map=c1m2_streets peak_models=[1-9]\d*/\d+ peak_sounds=[1-9]\d*/\d+" -Quiet)) { throw "Missing $side peaks" }
         }
     }
     foreach ($match in $expected) {

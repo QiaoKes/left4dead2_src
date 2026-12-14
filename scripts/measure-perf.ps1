@@ -19,6 +19,10 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot
+if ($PSCmdlet.ParameterSetName -eq 'Capture' -and !$PrepareOnly -and
+    (Test-Path -LiteralPath "$root/build/perf/stop-capture.flag")) {
+    throw 'Capture queue stopped by build/perf/stop-capture.flag before launching the game.'
+}
 $frequency = [Diagnostics.Stopwatch]::Frequency
 function Write-JsonFile($Value, $Path) { ConvertTo-Json -InputObject $Value -Depth 7 | Set-Content -LiteralPath $Path -Encoding utf8 }
 function Get-TraceLoss([string]$Messages) {
@@ -331,14 +335,20 @@ try {
         }
         if ($now -ge $nextPoll) {
             $nextPoll = $now + [long]($frequency / 5)
-            if (!$AllowBackgroundDiagnostic -and !$meta.Contains('ActivationAttempt') -and !$markers.Contains('BEGIN')) {
+            if (!$AllowBackgroundDiagnostic -and !$markers.Contains('BEGIN') -and !$markers.Contains('WARM') -and
+                !$meta.Contains('ActivationAttempt')) {
                 $game.Refresh()
                 if ($game.MainWindowHandle -ne [IntPtr]::Zero) {
+                    # One request at launch. Never take focus back from the user.
                     $meta.ActivationAttempt = [PerfForeground]::SetForegroundWindow($game.MainWindowHandle)
                 }
             }
             $owner = [PerfForeground]::Owner()
             $focus.Add([pscustomobject]@{ Qpc=$now; OwnerPid=$owner; Foreground=($owner -eq $game.Id) })
+            if (!$AllowBackgroundDiagnostic -and $markers.Contains('BEGIN') -and
+                !$markers.Contains('END') -and $owner -ne $game.Id) {
+                throw 'Focus lost during sampling. Capture stopped early. No automatic retry.'
+            }
         }
         if ($markers.Count -eq 3) { continue }
         if (!$reader) {
@@ -354,6 +364,9 @@ try {
                 $markers[$key] = [Diagnostics.Stopwatch]::GetTimestamp()
                 Write-Host "PERF_$key $($markers[$key])"
                 if ($key -eq 'WARM') {
+                    if (!$AllowBackgroundDiagnostic -and [PerfForeground]::Owner() -ne $game.Id) {
+                        throw 'Game is not in the foreground after warmup. PresentMon was not started.'
+                    }
                     $pm = Start-Process -FilePath $PresentMon -ArgumentList $pmArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput "$out/pm.log" -RedirectStandardError "$out/pm.err"
                 }
             }

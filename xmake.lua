@@ -45,12 +45,6 @@ option("perf_background")
     set_description("Enable the isolated performance-build -perfbackground focus hook")
 option_end()
 
-option("renderdoc_sdk")
-    set_default("")
-    set_showmenu(true)
-    set_description("Optional directory containing RenderDoc's renderdoc_app.h for isolated captures")
-option_end()
-
 option("perf_symbols")
     set_default(false)
     set_showmenu(true)

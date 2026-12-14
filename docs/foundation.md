@@ -11,6 +11,10 @@
 | P1 | `4fd1479`、`8a61364` | 同机位核对投射光、雾、透明混合与叠加精灵，分离增强过滤 |
 | P2 | `dd02170` | 按模型、眼睛、折射、曝光、Bloom 和运动模糊逐项比对。普通光照与增强算法分别归因 |
 
+### 网格容量风险
+
+`62dea8f` 的 `CShaderAPIDX11` 继承 `CShaderAPIEmpty` 的固定上限，直接绘制报告 32,768 个顶点和 32,768 个索引。超大模型可能触发 `r_studiodraw.cpp` 的容量错误。排队路径读取的 `GetCurrentDynamicVBSize()` 默认为零，但 `cmaterialsystem.cpp` 对报告预览接口的 DX11 禁用线程模式。先检查直接路径，不能把排队路径推断成已复现的启动故障。
+
 ## 工程边界
 
 保留 `scripts/runtime.lua`、`runtime_paths*`、`runtime_host.h`、启动器与 Tier1 的加载隔离、原版写入根、只读挂载和 Workshop。保留动态光槽位修正、零样本地图 cubemap 释放及贴花声明。保留 `c_env_projectedtexture.cpp` 对远端衰减的初始化，后续核对两后端共用路径。安装脚本改用 `installed_world.txt`。Mod 样例自行生成普通 VTF 和 VMT，核对加载顺序、VPK 来源与源包哈希，不再验证 PBR 摘要。

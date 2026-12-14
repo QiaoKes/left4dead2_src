@@ -26,6 +26,8 @@
 
 ### 四档复现
 
+以下四档命令只适用于增强快照。基础版使用 `./scripts/measure-perf.ps1 -Scene roof` 等原版场景，不传画质预设。基础版 `perf_symbols` 仅覆盖 engine、client、server、materialsystem。
+
 显式 `-dx11quality 0` 固定旧光照。无参数时优先用有效保存值，否则当前使用内置档 0。`1` 开 PBR 与 IBL，`2` 加 GTAO、6 样本 SSGI 和 SMAA High，`3` 使用 12 样本 SSGI、SSR 和 SMAA Ultra。按[画质设置](visual-upgrade.md#玩家画质设置)记录实际开关。比较光照成本时固定 `-dx11smaa 0`，测默认体验时保留预设 AA。`-dx11pbr`、`-dx11ibl`、`-dx11gtao`、`-dx11ssgi`、`-dx11ssr` 各接 `0` 或 `1`，重启生效。SSR 依赖 IBL，IBL 依赖 PBR。诊断时可用 `-dx11scene 11` 至 `14` 显示环境可见度、间接光放大 16 倍、反射置信度和反射颜色。
 
 以下命令用于复现历史样例。3.7 与 4.5 均冻结后，固定构建与负载，分开记录无包默认画面、指定 PBR 包和重 Mod。注明生效资源、分辨率、开关与实际绘制路径。
@@ -142,6 +144,8 @@ Import-Csv -LiteralPath $csv | Group-Object ProcessID,SwapChainAddress | Select-
 原始 CSV、ETL、抓帧、符号和配置保存在 `build/perf/` 或本机符号目录。提交到 `docs/` 的摘要只写构建、场景、设置、样本量、各档结果、瓶颈证据和下一项改动。新增计算逻辑复用已有测试体系，普通构建和游戏运行不依赖这些分析工具。
 
 ## RenderDoc 单帧检查
+
+以下游戏内捕获操作仅适用于 `dd02170`。基础版移除了无调用方的 `renderdoc_sdk` 选项，Render Lab 可选捕获仍独立保留。
 
 在隔离的本地客户端使用官方 Windows x64 便携包。普通构建的 `renderdoc_sdk` 为空，不包含抓帧接口。诊断构建只查询启动器已加载的模块，不复制 DLL 到游戏目录。使用 `-localbaseline -insecure -dx11capture N`，在第 N 次主视图合成之后请求捕获下一帧。选择 2 或 3 档，或主动开启一项屏幕空间效果。场景尺寸变化会重置合成计数，只发起一次抓帧请求。
 
