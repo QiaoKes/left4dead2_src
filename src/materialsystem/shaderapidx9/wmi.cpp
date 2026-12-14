@@ -144,7 +144,7 @@ int GetVidMemBytes( void )
     hr = pSvc->ExecQuery( bstr_t("WQL"), bstr_t("SELECT * FROM Win32_VideoController"),
         WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, NULL, &pEnumerator);
 
-    if ( FAILED( hr ) )
+    if ( FAILED( hr ) || !pEnumerator )
     {
 		OutputDebugString ( "GetWMIDeviceStats - Query for Win32_VideoController failed.\n");
 
@@ -156,17 +156,13 @@ int GetVidMemBytes( void )
 
 
     // Get the data from the above query
-    IWbemClassObject *pclsObj = NULL;
-    ULONG uReturn = 0;
-   
-    while ( pEnumerator )
+    for ( ;; )
     {
-        HRESULT hr = pEnumerator->Next(WBEM_INFINITE, 1, &pclsObj, &uReturn);
-
-        if(0 == uReturn)
-        {
+        IWbemClassObject *pclsObj = NULL;
+        ULONG uReturn = 0;
+        hr = pEnumerator->Next( WBEM_INFINITE, 1, &pclsObj, &uReturn );
+        if ( FAILED( hr ) || !uReturn || !pclsObj )
             break;
-        }
 
         VARIANT vtProp;
         VariantInit(&vtProp);
@@ -186,13 +182,13 @@ int GetVidMemBytes( void )
 		}
 
         VariantClear(&vtProp);
+        pclsObj->Release();
     }
 
     // Cleanup
     pSvc->Release();
     pLoc->Release();
     pEnumerator->Release();
-    pclsObj->Release();
     CoUninitialize();
 
 	return nBytes;

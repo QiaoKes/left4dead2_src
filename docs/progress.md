@@ -2,14 +2,19 @@
 
 ## 当前状态
 
-**2026-12-15 · `codex/dx11-native` 已拆除旧预览适配器，2.1 进行中。** 冻结 DX9 参照为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。[新设备管理器](../src/materialsystem/shaderapidx11/native_factory.cpp)仅导出 `ShaderDeviceMgr001`。默认 DX11 目前不能启动，材质系统会在查询 `MaterialSystemHardwareConfig013` 时失败。未构建、未运行测试、未验收画面。旧二进制不能作为证据。
+**2026-12-15 · `codex/dx11-native` 已拆除旧预览适配器，2.1 进行中。** 冻结 DX9 参照为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。[新设备管理器](../src/materialsystem/shaderapidx11/native_factory.cpp)仅导出 `ShaderDeviceMgr001`。默认 DX11 目前不能启动，材质系统会在查询 `MaterialSystemHardwareConfig013` 时失败。未构建、未运行测试、未验收画面。旧二进制不能作为证据。双端共享的 WMI 查询已单独修复，须独立对照。
 
 ## 下一步
 
-1. 继续 [2.1](dx11-interfaces.md#21-实现映射)。先按冻结硬件配置、ShaderUtil、视频设置及设备所有权接通真实能力与释放恢复，再把纹理操作接入正式 API。补全设备、ShaderAPI、Shadow 和调试纹理接口，禁止空实现。核对较小 RT 共用深度、全屏、MSAA、多卡、重复缩放、纹理锁与复制、体纹理和关图。
+1. 继续 [2.1](dx11-interfaces.md#21-实现映射)。先按冻结硬件配置、视频设置及设备所有权接通真实能力与释放恢复，再把纹理操作接入正式 API。补全设备、ShaderAPI、Shadow 和调试纹理接口，禁止空实现。核对较小 RT 共用深度、全屏、MSAA、多卡、重复缩放、纹理锁与复制、体纹理和关图。
 2. 保持暂停构建和测试。恢复后先重建双端与安装目标，按[构建说明](build.md)验 Render Lab、渲染与运行路径用例，再验双端街道、换图和隔离 ZIP。3.7 冻结前不接入增强功能。
 
 ## 开发记录
+
+### 2026-12-15 · 共享 WMI 显存查询修复
+
+- 设备底层提交 `61a4e93` 后，单独修复 `shaderapidx9/wmi.cpp` 的既有缺陷。空枚举不再解引用空对象，每次成功枚举后释放本轮对象，保留最后一次成功读取的 `AdapterRAM`。两个后端均使用此文件，修复不计入等价迁移。
+- `git diff 491f7e1 -- src/materialsystem/shaderapidx9/wmi.cpp` 与子代理静态复核确认成功路径取值顺序未改。`git diff --check 491f7e1` 无报错，检查 1,336 个本地文档链接及锚点无失效项。`git rev-parse codex/dx11-foundation 'snapshot/dx11-foundation-20261215^{}'` 均为 `491f7e1`。未构建或运行测试。恢复后先对照冻结版与本分支 DX9 的正常推荐设置，另验空结果、中途失败和多卡释放。
 
 ### 2026-12-15 · 2.1 替换预览入口与原生设备、纹理底层
 
