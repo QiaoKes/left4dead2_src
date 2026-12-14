@@ -12,7 +12,6 @@
 #include "studiorendercontext.h"
 #include "studio.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
-#include "materialsystem/dx11_model_light.h"
 #include "mathlib/vector.h"
 #include "mathlib/mathlib.h"
 #include <float.h>
@@ -38,9 +37,7 @@ int CopyLocalLightingState( int nMaxLights, LightDesc_t *pDest, int nLightCount,
 	{
 		LightDesc_t *pLight = &pDest[i];
 		memcpy( pLight, &pSrc[i], sizeof( LightDesc_t ) );
-		// Preserve only the verified runtime source bit. Rebuild all mathlib
-		// attenuation flags exactly as before, including the cleared derived bit.
-		pLight->m_Flags = DX11ModelLight::IsScenePoint( *pLight ) ? DX11ModelLight::ScenePoint : 0;
+		pLight->m_Flags = 0;
 		if( pLight->m_Attenuation0 != 0.0f )
 		{
 			pLight->m_Flags |= LIGHTTYPE_OPTIMIZATIONFLAGS_HAS_ATTENUATION0;

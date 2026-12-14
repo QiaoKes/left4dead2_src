@@ -154,9 +154,6 @@ void R_StudioInitLightingCache( void );
 // force recomputation for static lighting cache entries
 void InvalidateStaticLightingCache(void);
 
-// True only for a current, non-exclusive runtime point light that illuminates both models and world.
-bool IsSceneModelPointLight( const dworldlight_t *pLight );
-
 // Compute the comtribution of D- and E- lights at a point + normal
 void ComputeDynamicLighting( const Vector& pt, const Vector* pNormal, Vector& color );
 

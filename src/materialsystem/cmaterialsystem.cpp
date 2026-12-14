@@ -9,7 +9,6 @@
 #define MATSYS_INTERNAL
 
 #include "cmaterialsystem.h"
-#include "shaderapi/idynamiclightmap.h"
 
 #include "colorspace.h"
 #include "materialsystem/materialsystem_config.h"
@@ -835,30 +834,8 @@ void *CMaterialSystem::QueryShaderAPI( const char *pInterfaceName )
 //-----------------------------------------------------------------------------
 // Method to get at different interfaces supported by the material system
 //-----------------------------------------------------------------------------
-namespace
-{
-class DynamicLightmapPages final : public IDynamicLightmap
-{
-public:
-    IDynamicLightmap *sink = nullptr;
-    void Update( int page, int x, int y, int width, int height, const unsigned short *pixels ) override
-    {
-        auto *pages = g_MaterialSystem.GetLightmaps();
-        if ( !sink || page < 0 || page >= pages->GetNumLightmapPages() || pages->IsDynamicLightmap( page ) )
-            return;
-        sink->Update( pages->GetLightmapPageTextureHandle( page ), x, y, width, height, pixels );
-    }
-};
-}
-
 void *CMaterialSystem::QueryInterface( const char *pInterfaceName )
 {
-    if ( !V_strcmp( pInterfaceName, DYNAMIC_LIGHTMAP_PAGE_VERSION ) )
-    {
-        static DynamicLightmapPages pages;
-        pages.sink = static_cast<IDynamicLightmap *>( QueryShaderAPI( DYNAMIC_LIGHTMAP_TEXTURE_VERSION ) );
-        return pages.sink ? &pages : nullptr;
-    }
 	// Returns various interfaces supported by the shader API dll
 	void *pInterface = QueryShaderAPI( pInterfaceName );
 	if ( pInterface )

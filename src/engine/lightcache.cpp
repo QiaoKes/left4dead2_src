@@ -1,4 +1,4 @@
-//========= Copyright © 1996-2006, Valve Corporation, All rights reserved. ============//
+//========= Copyright ï¿½ 1996-2006, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -299,7 +299,6 @@ static PropLightcache_t* s_pAllStaticProps = NULL;
 
 // Used to convert RGB colors to greyscale intensity
 static Vector s_Grayscale( 0.299f, 0.587f, 0.114f );
-static int s_ScenePointFrame[MAX_DLIGHTS];
 
 #define BIT_SET( a, b ) ((a)[(b)>>3] & (1<<((b)&7)))
 
@@ -328,7 +327,6 @@ void R_StudioInitLightingCache( void )
 	unsigned short i;
 
 	memset( lightcache, 0, sizeof(lightcache) );
-	memset( s_ScenePointFrame, 0, sizeof(s_ScenePointFrame) ); // frame numbers restart on map load
 
 	for ( i=0; i < ARRAYSIZE( lightcache ); i++ )
 		lightcache[i].bucket = 0xFFFF;
@@ -1577,18 +1575,6 @@ static void AddLightStylesForStaticProp( PropLightcache_t *pcache, LightingState
 //-----------------------------------------------------------------------------
 static dworldlight_t s_pDynamicLight[MAX_DLIGHTS + MAX_ELIGHTS];
 
-static void StoreModelDLight( int slot, const dlight_t &dl )
-{
-	WorldLightFromDynamicLight( dl, s_pDynamicLight[slot] );
-	s_ScenePointFrame[slot] = ModelDynamicLight::SourceFrame( r_framecount, dl.flags,
-		dl.m_pExclusiveLightReceiver != NULL, dl.m_OuterAngle, dl.radius );
-}
-
-bool IsSceneModelPointLight( const dworldlight_t *pLight )
-{
-	return ModelDynamicLight::IsCurrentPoint( pLight, s_pDynamicLight, s_ScenePointFrame, r_framecount );
-}
-
 static const byte* AddDLights( LightingStateInfo_t& info, LightingState_t& lightingState, 
 			const Vector& origin, int leaf, const byte* pVis, const IClientRenderable* pRenderable )
 {
@@ -1627,7 +1613,7 @@ static const byte* AddDLights( LightingStateInfo_t& info, LightingState_t& light
 		// Construct a world light representing the dynamic light
 		// we're making a static list here because the lighting state
 		// contains a set of pointers to dynamic lights
-		StoreModelDLight( i, *dl );
+		WorldLightFromDynamicLight( *dl, s_pDynamicLight[i] );
 
 		// Now add that world light into our list of worldlights
 		pVis = AddWorldLightToLightingState( &s_pDynamicLight[i], NULL, lightingState,
@@ -1858,7 +1844,7 @@ static void AddDLightsForStaticProps( LightingStateInfo_t& info, LightingState_t
 		// Construct a world light representing the dynamic light
 		// we're making a static list here because the lighting state
 		// contains a set of pointers to dynamic lights
-		StoreModelDLight( i, *dl );
+		WorldLightFromDynamicLight( *dl, s_pDynamicLight[i] );
 
 		// Now add that world light into our list of worldlights
 		AddWorldLightToLightingStateForStaticProps( &s_pDynamicLight[i], lightingState,

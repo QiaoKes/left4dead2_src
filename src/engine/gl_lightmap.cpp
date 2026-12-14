@@ -9,8 +9,6 @@
 
 #include "render_pch.h"
 #include "gl_lightmap.h"
-#include "materialsystem/dx11_quality.h"
-#include "shaderapi/idynamiclightmap.h"
 #include "view.h"
 #include "gl_cvars.h"
 #include "zone.h"
@@ -1308,44 +1306,14 @@ void R_BuildLightMapGuts( dlight_t *pLights, SurfaceHandle_t surfID, const matri
 		Assert( 0 );
 	}
 
-    // This runs on the same render thread as blocklights, including queued
-    // rebuilds. Snapshot only the flat page, before the live dlight pass.
-    // Do not infer a dynamic term from lightstyles or directional variance.
-    static IDynamicLightmap *dynamic = DX11Quality::Current().ssgi ?
-        static_cast<IDynamicLightmap *>( materials->QueryInterface( DYNAMIC_LIGHTMAP_PAGE_VERSION ) ) : nullptr;
-    constexpr int capacity = MAX_LIGHTMAP_DIM_INCLUDING_BORDER * MAX_LIGHTMAP_DIM_INCLUDING_BORDER;
-    static Vector before[capacity];
-    static unsigned short incident[capacity][4];
-    const bool capture = dynamic && needsLightmap && dlightMask && size > 0 && size <= capacity;
-    if ( capture )
-        for ( int i = 0; i < size; ++i ) before[i] = blocklights[0][i].AsVector3D();
-
-    // add all the dynamic lights
-    if ( dlightMask && (needsLightmap || needsBumpmap) )
+	// add all the dynamic lights
+	if ( dlightMask && (needsLightmap || needsBumpmap) )
 	{
 		R_AddDynamicLights( pLights, surfID, entityToWorld, needsBumpmap, dlightMask );
 	}
 
 	// Update the texture state
-    UpdateLightmapTextures( surfID, needsBumpmap );
-    if ( dynamic && materialSortInfoArray )
-    {
-        bool lit = false;
-        if ( capture )
-        {
-            for ( int i = 0; i < size; ++i )
-                for ( int c = 0; c < 3; ++c )
-                {
-                    incident[i][c] = DynamicLightmap::Channel( blocklights[0][i][c], before[i][c] );
-                    lit |= incident[i][c] != 0;
-                }
-        }
-        // Refresh on zero-mask rebuilds as well, so lights can turn off.
-        dynamic->Update( materialSortInfoArray[MSurf_MaterialSortID( surfID )].lightmapPageID,
-                         MSurf_OffsetIntoLightmapPage( surfID )[0], MSurf_OffsetIntoLightmapPage( surfID )[1],
-                         MSurf_LightmapExtents( surfID )[0] + 1, MSurf_LightmapExtents( surfID )[1] + 1,
-                         lit ? &incident[0][0] : nullptr );
-    }
+	UpdateLightmapTextures( surfID, needsBumpmap );
 }
 
 void R_BuildLightMap( dlight_t *pLights, ICallQueue *pCallQueue, SurfaceHandle_t surfID, const matrix3x4_t &entityToWorld, bool bOnlyUseLightStyles )

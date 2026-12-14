@@ -19,8 +19,6 @@
 #include "engine/ivdebugoverlay.h"
 #include "shaderapi/ishaderapi.h"
 #include "materialsystem/materialsystemutil.h"
-#include "materialsystem/dx11_quality.h"
-#include "shaderapi/iworldprobe.h"
 #include "tier0/vprof.h"
 #include "infectedwoundrenderdata.h"
 
@@ -905,10 +903,7 @@ int CModelRenderSystem::BuildLightingList( ModelListByType_t **ppLists, unsigned
 	{
 		// FIXME: Under what conditions can the static prop skip lighting? [unlit materials]
 		bool bIsLit = modelinfo->IsModelVertexLit( pList->m_pModel );
-		// Keep the probe already returned by ComputeLightingState for Phong IBL.
-		// The optional probe interface is provided only by the DX11 backend.
-		static const bool modelIbl = DX11Quality::Ibl() && g_pMaterialSystem->QueryInterface( WORLD_PROBE_VERSION );
-		bool bUsesEnvCubemap = modelinfo->UsesEnvCubemap( pList->m_pModel ) || ( bIsLit && modelIbl );
+		bool bUsesEnvCubemap = modelinfo->UsesEnvCubemap( pList->m_pModel );
 		bool bIsStaticLit = modelinfo->UsesStaticLighting( pList->m_pModel );
 		if ( !bIsLit && !bUsesEnvCubemap && !bIsStaticLit )
 			continue;

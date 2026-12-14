@@ -30,7 +30,6 @@
 #include "engine/ienginetrace.h"
 #include "engine/ivmodelinfo.h"
 #include "tier0/icommandline.h"
-#include "materialsystem/dx11_test.h"
 #include "view_scene.h"
 #include "particles_ez.h"
 #include "engine/istaticpropmgr.h"
@@ -85,35 +84,6 @@ static void testfreezeframe_f( void )
 }
 static ConCommand test_freezeframe( "test_freezeframe", testfreezeframe_f, "Test the freeze frame code.", FCVAR_CHEAT );
 
-static DX11Test::State s_testPending;
-static bool s_testDirty = false;
-
-static void QueueTestChange( const CCommand &args, bool *effect, bool reset = false )
-{
-	if ( !DX11Test::Enabled() )
-	{
-		Warning( "DX11_TEST unavailable: use -dx11test -insecure -localbaseline -dx11quality 3 -dx11smaa 0 without overrides\n" );
-		return;
-	}
-	const int value = args.ArgC() == 2 ? DX11Test::Parse( args[1], effect ? 1 : 14 ) : -1;
-	if ( reset ? args.ArgC() != 1 : value < 0 )
-	{
-		Warning( "DX11_TEST invalid arguments for %s\n", args[0] );
-		return;
-	}
-	if ( effect ) *effect = value != 0;
-	else if ( !reset ) s_testPending.view = value;
-	s_testDirty = true;
-}
-
-CON_COMMAND_F( dx11_test_gtao, "GTAO 0|1", FCVAR_HIDDEN ) { QueueTestChange( args, &s_testPending.gtao ); }
-CON_COMMAND_F( dx11_test_ssgi, "SSGI 0|1", FCVAR_HIDDEN ) { QueueTestChange( args, &s_testPending.ssgi ); }
-CON_COMMAND_F( dx11_test_ssr, "SSR 0|1 (requires IBL)", FCVAR_HIDDEN ) { QueueTestChange( args, &s_testPending.ssr ); }
-CON_COMMAND_F( dx11_test_ibl, "IBL 0|1", FCVAR_HIDDEN ) { QueueTestChange( args, &s_testPending.ibl ); }
-CON_COMMAND_F( dx11_test_shadow, "Projected shadow filter 0|1", FCVAR_HIDDEN ) { QueueTestChange( args, &s_testPending.shadow ); }
-CON_COMMAND_F( dx11_test_view, "Scene view 0..14", FCVAR_HIDDEN ) { QueueTestChange( args, nullptr ); }
-CON_COMMAND_F( dx11_test_reset_history, "Invalidate temporal history", FCVAR_HIDDEN ) { QueueTestChange( args, nullptr, true ); }
-
 // Send sampled boundaries through the same material queue as geometry. The
 // marker's color carries the client frame number without allocating strings.
 static int s_orderFrame = -1;
@@ -128,26 +98,18 @@ static void TraceRenderOrder( const char *stage )
 static void SampleRenderOrder()
 {
 	static const bool enabled = CommandLine()->FindParm( "-dx11order" ) != 0;
-	if ( ( !enabled && !DX11Quality::SceneEnabled() ) || s_orderFrame == gpGlobals->framecount || !engine->IsInGame() )
+	if ( !enabled || s_orderFrame == gpGlobals->framecount || !engine->IsInGame() )
 		return;
 	static char lastLevel[MAX_PATH] = {};
 	const char *level = engine->GetLevelNameShort();
 	if ( !level || !level[0] )
 		return;
-	if ( !DX11Quality::SceneEnabled() && s_orderFrame >= 0 && gpGlobals->framecount >= s_orderFrame &&
+	if ( s_orderFrame >= 0 && gpGlobals->framecount >= s_orderFrame &&
 	     gpGlobals->framecount - s_orderFrame < 600 && !V_stricmp( level, lastLevel ) )
 		return;
-	const bool levelChanged = V_stricmp( level, lastLevel ) != 0;
 	V_strncpy( lastLevel, level, sizeof( lastLevel ) );
 	s_orderFrame = gpGlobals->framecount;
-	if ( s_testDirty )
-	{
-		CMatRenderContextPtr context( materials );
-		context->SetPIXMarker( s_testPending.Pack(), "DX11_TEST:apply" );
-		s_testDirty = false;
-	}
 	TraceRenderOrder( "DX11_ORDER:frame" );
-	if ( levelChanged ) TraceRenderOrder( "DX11_ORDER:level" );
 }
 
 //-----------------------------------------------------------------------------
