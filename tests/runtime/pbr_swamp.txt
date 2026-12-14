@@ -1,9 +1,8 @@
 // Standalone c3m2_swamp stress pass. Compare -dx11quality 0 and 3 with
-// +r_waterforceexpensive 1. No campaign transition or VPK is required.
+// the same native water settings. No campaign transition or VPK is required.
 Test_Wait 6
 Test_SendKey \r
 Test_Wait 2
-r_waterforceexpensive 1
 map c3m2_swamp coop
 Test_WaitForCheckPoint FinishedMapLoad once
 Test_Wait 4
@@ -21,7 +20,6 @@ Test_Wait 1
 setpos_exact -8192 7104 40
 setang_exact 12 270 0
 Test_Wait 3
-r_waterforceexpensive
 getpos
 echo PBR_SWAMP_SHORE
 jpeg pbr_swamp_shore 100

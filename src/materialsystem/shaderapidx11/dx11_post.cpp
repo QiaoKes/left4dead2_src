@@ -1,4 +1,5 @@
 #include "dx11_post.h"
+#include "dx11_scene.h"
 #include "materialsystem/dx11_quality.h"
 #include "dx11_backend.h"
 #include "dx11_mesh.h"
@@ -82,7 +83,7 @@ struct alignas( 16 ) Settings
     float weights[4], fade[4];
     float contrast[4], blurredVignette, topVignette, grain, time;
     MotionBlur motion;
-    float padding[2];
+    unsigned filteredEffects, padding;
     float vomitColor1[4], vomitColor2[4];
 };
 static_assert( sizeof( Settings ) == 176 );
@@ -161,6 +162,7 @@ bool Composite( ID3D11RenderTargetView *output, float bloomScale, float exposure
     settings.grain = post.params.noise && post.height >= 720 ? post.params.grain : 0;
     settings.time = float( std::fmod( std::chrono::duration<double>( now.time_since_epoch() ).count(), 1000.0 ) );
     settings.motion = post.motion;
+    settings.filteredEffects = DX11Quality::FilteredEffects() && !SceneDebugMode();
     if ( post.params.vomit )
     {
         std::memcpy( settings.vomitColor1, post.params.vomitColor1, sizeof( settings.vomitColor1 ) );
@@ -199,6 +201,17 @@ bool Composite( ID3D11RenderTargetView *output, float bloomScale, float exposure
     if ( needsBlur )
     {
         const int w = post.quarterWidth, h = post.quarterHeight;
+        // Local contrast and gameplay overlays also consume the blurred alpha.
+        // Publish the pair only when both targets are usable after a resize.
+        if ( !post.bloom[0].view )
+        {
+            Surface pair[2];
+            for ( auto &surface : pair )
+                if ( !Allocate( surface, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT ) )
+                    return false;
+            for ( int i = 0; i < 2; ++i )
+                post.bloom[i] = std::move( pair[i] );
+        }
         Pass( post.bright.Get(), post.bloom[0].target.Get(), w, h, post.scene, &current );
         settings.step[0] = 1.f / w;
         if ( !Update( settings ) )
@@ -500,8 +513,7 @@ bool CreatePost( int width, int height )
     constexpr float initial[] = { 1.f, 1.f, 1.f, 1.f };
     for ( int i = 0; i < 2; ++i )
     {
-        if ( !Allocate( next.exposure[i], 1, 1, DXGI_FORMAT_R16_FLOAT ) ||
-             !Allocate( next.bloom[i], next.quarterWidth, next.quarterHeight, fp16 ) )
+        if ( !Allocate( next.exposure[i], 1, 1, DXGI_FORMAT_R16_FLOAT ) )
             return false;
         Context()->ClearRenderTargetView( next.exposure[i].target.Get(), initial );
     }

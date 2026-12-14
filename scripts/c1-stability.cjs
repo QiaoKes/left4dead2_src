@@ -64,7 +64,9 @@ function inspect(dir) {
     const zip = cycle ? read('runtime.zip.sha256').trim() :
         read('hashes.csv').match(/^"SHA256","([a-f0-9]{64})","[^"]*[\\/]runtime\.zip"\r?$/im)?.[1];
     assert.match(zip ?? '',/^[a-f0-9]{64}$/i,'Missing recorded runtime ZIP digest');
-    const summary = summarize(read(cycle ? 'Game Root/left4dead2/console.log' : 'console.log'),
+    // Older cycles left their only log in the game directory. Never mask a broken archive.
+    const cycleLog = fs.existsSync(path.join(dir,'cycle-console.log')) ? 'cycle-console.log' : 'Game Root/left4dead2/console.log';
+    const summary = summarize(read(cycle ? cycleLog : 'console.log'),
         read(base+'.log'),read(base+'.err'),read(cycle ? 'cycle-exit.txt' : 'exit.txt'),cycle);
     return {zipSha256:zip.toLowerCase(), ...summary};
 }
@@ -72,4 +74,4 @@ if (require.main===module) {
     assert(process.argv.length>2,'Pass a cycle installation or an archived preview run');
     console.log(JSON.stringify(process.argv.slice(2).map(dir=>({dir,...inspect(dir)})),null,2));
 }
-module.exports = {summarize};
+module.exports = {summarize,inspect};

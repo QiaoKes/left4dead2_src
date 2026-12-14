@@ -28,14 +28,19 @@ rule("dx11.sm5")
                 for _, file in ipairs({"lighting_split.hlsli", "reprojection.hlsli", "scene_inputs.hlsli", "scene_debug.hlsli", "gtao_resolve.hlsli", "ssgi_resolve.hlsli"}) do
                     table.insert(deps, path.join(target:scriptdir(), file))
                 end
-            elseif source == "unlit.hlsl" then
-                table.insert(deps, path.join(target:scriptdir(), "fog.hlsli"))
+            elseif source == "unlit.hlsl" or source == "post.hlsl" then
+                table.insert(deps, path.join(target:scriptdir(), "effect_filters.hlsli"))
+                if source == "unlit.hlsl" then
+                    table.insert(deps, path.join(target:scriptdir(), "fog.hlsli"))
+                end
             elseif source == "world.hlsl" or source == "model.hlsl" then
                 table.insert(deps, path.join(target:scriptdir(), "lighting_split.hlsli"))
                 table.insert(deps, path.join(target:scriptdir(), "pbr_common.hlsli"))
                 table.insert(deps, path.join(target:scriptdir(), "pbr_channels.hlsli"))
                 if source == "model.hlsl" then
                     table.insert(deps, path.join(target:scriptdir(), "pbr.hlsli"))
+                else
+                    table.insert(deps, path.join(target:scriptdir(), "world_channels.hlsli"))
                 end
                 table.insert(deps, path.join(target:scriptdir(), "flashlight.hlsli"))
                 table.insert(deps, path.join(target:scriptdir(), "fog.hlsli"))

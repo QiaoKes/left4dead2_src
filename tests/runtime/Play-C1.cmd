@@ -15,9 +15,16 @@ choice /c 1234RQ /n /m "Choose chapter [1-4, R, Q]: "
 if errorlevel 6 exit /b 0
 if errorlevel 5 goto record
 if errorlevel 4 (set "map=c1m4_atrium") else if errorlevel 3 (set "map=c1m3_mall") else if errorlevel 2 (set "map=c1m2_streets")
-echo E  Enhanced pack     B  Original materials     S  Saved settings with pack     Q  Exit
-choice /c EBSQ /n /m "Choose materials [E, B, S, Q]: "
-if errorlevel 4 exit /b 0
+echo E  Enhanced pack     B  Original materials     S  Saved settings with pack
+echo 3  Stock quality 3 / AA off     0  Stock quality 0 / AA off     Q  Exit
+choice /c EBS30Q /n /m "Choose materials [E, B, S, 3, 0, Q]: "
+if errorlevel 6 exit /b 0
+if errorlevel 4 (
+    set "pack=empty-packs"
+    set "quality=-dx11quality 3 -dx11smaa 0"
+    if errorlevel 5 set "quality=-dx11quality 0 -dx11smaa 0"
+    goto play
+)
 set "quality=-dx11quality 3"
 if errorlevel 3 (
     set "quality="

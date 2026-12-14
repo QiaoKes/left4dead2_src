@@ -142,6 +142,7 @@ public:
 
 	  virtual void OnError( EResult nErrorCode ) { /* Do nothing */ }
 	  virtual void OnLoaded( PublishedFileInfo_t &info ) { /* Do nothing */ }
+	  virtual ~CBasePublishedFileRequest() = default;
 
 	  PublishedFileId_t	GetTargetID( void ) const { return m_nTargetID; }
 

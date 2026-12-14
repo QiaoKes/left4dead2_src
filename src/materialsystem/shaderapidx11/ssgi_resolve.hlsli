@@ -10,33 +10,30 @@ float3 ResolveSsgi(float2 uv)
     int3 pixel = ScenePixel(uv);
     float4 surface = sceneSurface.Load(pixel);
     uint materialClass = SceneClass(surface);
-    if (!materialClass) return 0;
+    float raw = sceneDepth.Load(pixel).r;
+    if (!materialClass || !SceneValidDepth(raw)) return 0;
     float3 n = DecodeSceneNormal(surface.xy);
-    float eye = -SceneViewPosition(uv, sceneDepth.Load(pixel).r).z;
-    // Representatives are full-resolution pixels 1, 3, 5, ... . A widened
-    // 2x2 tent biased exact samples toward the lower right. At high quality
-    // center a quadratic B-spline on the receiver, keeping edge tests per tap.
-    float2 coord = (float2(pixel.xy) - 1) * 0.5;
+    float3 viewNormal = mul(n, (float3x3)view);
+    float3 origin = SceneViewPosition((pixel.xy + 0.5) * dimensions.zw, raw);
+    float tolerance = max(0.75, -origin.z * 0.003);
+    float2 coord = SceneHalfCoord(pixel.xy);
     bool high = quality >= 3;
-    int2 start = high ? int2(floor(coord + 0.5)) - 1 : int2(floor(coord));
     float3 sum = 0;
     float total = 0;
     [loop] for (int i = 0; i < (high ? 9 : 4); ++i)
     {
-        int2 offset = high ? int2(uint(i) % 3u, uint(i) / 3u) : int2(i & 1, i >> 1);
-        float2 distanceToTap = abs(coord - float2(start + offset));
-        float2 tail = 1.5 - distanceToTap;
-        float2 spline = distanceToTap < 0.5 ? 0.75 - distanceToTap * distanceToTap : 0.5 * tail * tail;
-        float2 tent = high ? spline : 1 - distanceToTap;
-        if (tent.x * tent.y <= 0) continue;
-        int2 halfPixel = clamp(start + offset, 0, (int2(dimensions.xy) - 1) >> 1);
+        int2 halfPixel;
+        float spatial = SceneHalfTap(coord, high, i, halfPixel);
+        if (spatial <= 0) continue;
         float4 tap = sceneSsgi.Load(int3(halfPixel, 0));
-        int2 full = min(halfPixel * 2 + 1, int2(dimensions.xy) - 1);
+        int2 full = SceneRepresentative(halfPixel);
         float4 neighbor = sceneSurface.Load(int3(full, 0));
-        float depthWeight = saturate(1 - abs(tap.a - eye) / max(1, eye * 0.025));
+        float sampleZ = sceneDepth.Load(int3(full, 0)).r;
+        if (SceneClass(neighbor) != materialClass || tap.a <= 0 || !SceneValidDepth(sampleZ)) continue;
+        float3 samplePos = SceneViewPosition((full + 0.5) * dimensions.zw, sampleZ);
+        float depthWeight = ScenePlaneWeight(origin, samplePos, viewNormal, tolerance);
         float normalWeight = saturate((dot(n, DecodeSceneNormal(neighbor.xy)) - 0.75) * 4);
-        float w = tent.x * tent.y * depthWeight * normalWeight;
-        if (SceneClass(neighbor) != materialClass || tap.a <= 0) w = 0;
+        float w = spatial * depthWeight * normalWeight;
         sum += tap.rgb * w;
         total += w;
     }

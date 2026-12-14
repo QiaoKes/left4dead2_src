@@ -25,6 +25,7 @@ try {
         @('switch','v1 311011','-dx11pbr 0','3 pbr=0 ibl=0 gtao=0 ssgi=1 ssr=0 smaa=2'),
         @('smaa','v2 3110110','-dx11smaa 1','3 pbr=1 ibl=1 gtao=0 ssgi=1 ssr=1 smaa=1'),
         @('preset','v2 3110112','-dx11quality 1','1 pbr=1 ibl=1 gtao=0 ssgi=0 ssr=0 smaa=0'),
+        @('explicit-off','v2 3111112','-dx11quality 0','0 pbr=0 ibl=0 gtao=0 ssgi=0 ssr=0 smaa=0'),
         @('invalid','v1 301111','','0 pbr=0 ibl=0 gtao=0 ssgi=0 ssr=0 smaa=0'),
         @('invalid-smaa','v2 3110113','','0 pbr=0 ibl=0 gtao=0 ssgi=0 ssr=0 smaa=0')
     )) {

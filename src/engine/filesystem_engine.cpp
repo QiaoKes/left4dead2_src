@@ -738,6 +738,7 @@ static void FileSystem_RemoveAllAddonSearchPaths( const char *pModPath )
 
 //-----------------------------------------------------------------------------
 static bool IsReadOnlyMount( const char *path );
+static bool s_readOnlyRefreshCurrent = false;
 static void CollectAddonsOfType( const char *pSearchPattern, const uint eType )
 {
 	// Now we're going to gather addons of the particular type
@@ -840,6 +841,8 @@ static void ReloadAddonResources()
 // If this is a vanilla server, then all custom content is removed. Custom campaigns are still valid.
 void FileSystem_ManageAddonsForActiveSession( bool bIsVanilla, const char *pMissionName, const char *pGameMode )
 {
+	// Session restrictions can remove or reorder packages even with the same list.
+	s_readOnlyRefreshCurrent = false;
 	if ( IsX360() || !g_pFileSystem )
 		return;
 
@@ -985,6 +988,19 @@ void FileSystem_ManageAddonsForActiveSession( bool bIsVanilla, const char *pMiss
 // This list owns only the external VPK mounts. Never add the source as a MOD
 // or GAME directory, and never pass it to the installer or Workshop cleanup.
 static CUtlVector<CUtlString> s_readOnlyMounts;
+static CUtlVector<ReadOnlyAddons::FileStamp> s_readOnlyStamps;
+
+static ReadOnlyAddons::FileStamp ReadOnlyStamp( HANDLE handle )
+{
+	BY_HANDLE_FILE_INFORMATION id{};
+	FILE_BASIC_INFO info{};
+	if ( !GetFileInformationByHandle( handle, &id ) ||
+		!GetFileInformationByHandleEx( handle, FileBasicInfo, &info, sizeof( info ) ) )
+		return {};
+	return { id.dwVolumeSerialNumber, ( uint64_t( id.nFileIndexHigh ) << 32 ) | id.nFileIndexLow,
+		( uint64_t( id.nFileSizeHigh ) << 32 ) | id.nFileSizeLow,
+		uint64_t( info.LastWriteTime.QuadPart ), uint64_t( info.ChangeTime.QuadPart ) };
+}
 
 static bool IsReadOnlyMount( const char *path )
 {
@@ -998,6 +1014,8 @@ static bool IsReadOnlyMount( const char *path )
 
 static void UnmountReadOnlyAddons()
 {
+	s_readOnlyRefreshCurrent = false;
+	s_readOnlyStamps.Purge();
 	FOR_EACH_VEC( s_readOnlyMounts, i )
 		g_pFileSystem->RemoveVPKFile( s_readOnlyMounts[i] );
 	s_readOnlyMounts.Purge();
@@ -1035,7 +1053,10 @@ static const char *MountReadOnlyVpk( const char *path )
 		else if ( !ReadOnlyAddons::IsCompleteTree( { tree.Base(), bytes }, length.QuadPart - sizeof( header ) - bytes ) )
 			error = "invalid_tree_or_payload";
 		else
+		{
+			s_readOnlyStamps.AddToTail( ReadOnlyStamp( file ) );
 			g_pFileSystem->AddVPKFile( path, PATH_ADD_TO_TAIL );
+		}
 	}
 	CloseHandle( file );
 	return error;
@@ -1095,6 +1116,32 @@ static bool ReadOnlyAddonList( char (&modPath)[MAX_PATH], KeyValues *list )
 	return parsed == expectedEntries;
 }
 
+static bool SameReadOnlyMounts( const char *modPath, KeyValues *list )
+{
+	if ( !s_readOnlyRefreshCurrent || !s_readOnlyMounts.Count() ||
+		s_readOnlyMounts.Count() != s_readOnlyStamps.Count() ) return false;
+	int index = 0;
+	for ( KeyValues *entry = list->GetFirstValue(); entry; entry = entry->GetNextValue() )
+	{
+		if ( !entry->GetInt() ) continue;
+		const char *name = entry->GetName();
+		char path[MAX_PATH];
+		if ( index >= s_readOnlyMounts.Count() || !ReadOnlyAddons::IsVpkName( name ) ||
+			V_strlen( modPath ) + sizeof( "addons/" ) + V_strlen( name ) + sizeof( "_dir.vpk" ) > sizeof( path ) )
+			return false;
+		V_snprintf( path, sizeof( path ), "%s%s%c%s", modPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, name );
+		V_FixSlashes( path );
+		if ( V_strcmp( path, s_readOnlyMounts[index] ) ||
+			GetFileAttributesA( CFmtStr( "%s_dir.vpk", path ) ) != INVALID_FILE_ATTRIBUTES ) return false;
+		HANDLE file = CreateFileA( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
+		if ( file == INVALID_HANDLE_VALUE ) return false;
+		const bool same = s_readOnlyStamps[index++].Matches( ReadOnlyStamp( file ) );
+		CloseHandle( file );
+		if ( !same ) return false;
+	}
+	return index == s_readOnlyMounts.Count();
+}
+
 static void MountReadOnlyAddons( const char *modPath, KeyValues *list )
 {
 	int skipped = 0;
@@ -1144,6 +1191,11 @@ static void FileSystem_UpdateAddonSearchPaths( void )
 		if ( !ReadOnlyAddonList( modPath, list ) )
 		{
 			Warning( "Addons: read-only refresh deferred, retained=%d\n", s_readOnlyMounts.Count() );
+			return;
+		}
+		if ( SameReadOnlyMounts( modPath, list ) )
+		{
+			Msg( "Addons: read-only refresh reused=%d\n", s_readOnlyMounts.Count() );
 			return;
 		}
 		const bool hadMounts = s_readOnlyMounts.Count() != 0;
@@ -1204,6 +1256,13 @@ static void FileSystem_UpdateAddonSearchPaths( void )
 	}
 
 	FileSystem_ManageAddonsForActiveSession( false, NULL, NULL );
+	if ( readOnly && s_vecAddonMetadata.Count() )
+	{
+		int mounted = 0;
+		FOR_EACH_VEC( loadedVPKs, i )
+			if ( IsReadOnlyMount( loadedVPKs[i] ) ) ++mounted;
+		s_readOnlyRefreshCurrent = mounted == s_readOnlyMounts.Count();
+	}
 }
 
 // Need to prevent players from running this command while connected to a game. They could cheat and change the order of the addons

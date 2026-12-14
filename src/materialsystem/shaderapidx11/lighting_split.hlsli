@@ -7,6 +7,20 @@ float2 SceneOctFold(float2 xy)
     return (1 - abs(xy.yx)) * (xy >= 0 ? 1.0 : -1.0);
 }
 
+// The low bits keep the material family for spatial filtering and SSR.
+// Bit 7 marks a brush whose vertex or model transform may change. Keep it
+// in the previous surface too: history is invalid in either direction.
+static const uint SceneUntrackedBrush = 128u;
+uint SceneWorldClass(uint worldFlags, bool pbr)
+{
+    return (pbr ? 4u : 1u) | ((worldFlags & (1u << 16)) ? SceneUntrackedBrush : 0u);
+}
+
+bool SceneStaticReceiver(uint materialClass)
+{
+    return materialClass == 1 || materialClass == 4;
+}
+
 float4 PackSceneSurface(float3 normal, float roughness, uint materialClass)
 {
     float norm = dot(abs(normal), 1.0.xxx);

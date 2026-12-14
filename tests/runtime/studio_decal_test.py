@@ -20,6 +20,24 @@ def trace():
 
 
 class StudioDecalTests(unittest.TestCase):
+    def test_moving_decal_needs_clean_controls_on_both_sides(self):
+        clean = np.zeros((9, 40, 60, 3), dtype=np.uint8)
+        marked = clean.copy()
+        for i in range(9):
+            x = abs(i-4)*6
+            clean[i, :, x:x+16] = 80
+            marked[i] = clean[i]
+            marked[i, 5:20, x:x+12] = 120
+        frames = np.stack([clean, marked, clean])
+        check = suite['motion_metrics']
+        self.assertEqual(check(frames)['recoveredByPose'], [180]*9)
+        for dst, src in [((1, 4), (0, 4)), ((2, 2), (1, 2)),
+                         ((1, 8), (1, 7)), ((0, 2), (0, 1))]:
+            bad = frames.copy()
+            bad[dst] = frames[src]
+            with self.assertRaises(ValueError):
+                check(bad)
+
     def test_projected_door_retains_both_marks(self):
         model = 'props_doors/checkpoint_door_02.mdl'
         build = f'STUDIO_DECAL_BUILD model={model} bones=3 meshes=1 vertices=2346 scratch=28176'

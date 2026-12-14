@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "size": [
+    64,
+    64
+  ],
+  "cases": [
+    {
+      "name": "world_probe",
+      "tolerance": 0.000001,
+      "regions": {
+        "left": [
+          0,
+          0,
+          32,
+          64
+        ],
+        "right": [
+          32,
+          0,
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "name": "model_phong",
+      "tolerance": 0.000001,
+      "regions": {
+        "left": [
+          0,
+          0,
+          32,
+          64
+        ],
+        "right": [
+          32,
+          0,
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "name": "gtao_arc",
+      "tolerance": 0.00001,
+      "regions": {
+        "left": [
+          0,
+          0,
+          32,
+          64
+        ],
+        "right": [
+          32,
+          0,
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "name": "ssgi_history",
+      "tolerance": 0.000001,
+      "regions": {
+        "left": [
+          0,
+          0,
+          32,
+          64
+        ],
+        "right": [
+          32,
+          0,
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "name": "ssr_delta",
+      "tolerance": 0.000001,
+      "regions": {
+        "no_probe": [
+          0,
+          0,
+          32,
+          64
+        ],
+        "reflective": [
+          32,
+          0,
+          64,
+          42
+        ],
+        "rough": [
+          32,
+          42,
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "name": "world_transition",
+      "tolerance": 0.000001,
+      "regions": {
+        "displacement": [0, 0, 32, 64],
+        "masked": [32, 0, 64, 64]
+      }
+    }
+  ]
+}

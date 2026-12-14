@@ -35,6 +35,7 @@ float3 DebugScene(uint mode, float2 uv)
         else if (mode == 3) result = surface.zzz;
         else if (mode == 4)
         {
+            materialClass &= ~SceneUntrackedBrush;
             if (materialClass == 1) result = float3(0.1, 0.45, 1); // BSP
             if (materialClass == 2) result = float3(1, 0.3, 0.05); // legacy model
             if (materialClass == 3) result = float3(0.1, 1, 0.3); // PBR model

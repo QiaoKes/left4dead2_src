@@ -1,12 +1,12 @@
 # DX11 光照性能目标与采样方案
 
-**本方案留给[第五阶段](roadmap.md#第五阶段--最终性能优化与本地验收)执行。** 2.5 已接入基本诊断。当前以可玩场景和画面覆盖为主，日常不跑基准。只有崩溃、内存无界增长或严重停顿才做针对性短检查。最终保留 PC 原有的 300 FPS 上限。
+**正式基准与优化留给[第五阶段](roadmap.md#第五阶段--最终性能优化与本地验收)执行。** 2.5 已接入基本诊断。当前以可玩场景和画面覆盖为主，日常不跑基准。只有崩溃、内存无界增长或严重停顿才做针对性短检查。最终保留 PC 原有的 300 FPS 上限。
 
 ## 参考机与目标
 
 参考机为 i5-12400（6 核 12 线程）、RX 9070 GRE、32 GB 内存，当前显示模式为 2560×1440、144 Hz。按原生分辨率、Release x64、无插帧、无超分、无动态分辨率规划。基准只挂载指定测试资源，重 Mod 和真实联机另列结果。
 
-以下均为**优化目标**。已有前台样本见[第二阶段验收记录](dx11-acceptance.md)，重复长测已后移。表内 FPS 按应用提交帧计算。优先改善开着实时光照时的慢帧，尤其是本地主机同时模拟尸潮的情况。
+**5.8 先测原版资源、无包、默认增强的实际体验。** 下表保留开发组合的优化目标，指定 PBR 包用于额外的材质负载测试。两组分开报告，不能用无包结果代替 PBR 压力结果。FPS 按应用提交帧计算，重点观察本地主机模拟尸潮时的慢帧。历史样本见[第二阶段验收记录](dx11-acceptance.md)。
 
 | DX11 开发对照 | 固定开启的效果 | 普通路线平均 FPS | 平均帧间隔预算 | 普通 1% Low | 本地尸潮 1% Low |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -24,9 +24,9 @@
 
 ### 四档复现
 
-当前代码未传参数时使用 `-dx11quality 0`，用于 DX11 旧光照对照。四个数字组合仅供开发复现，不要求玩家选择兼容档。`1` 开启 PBR 与 IBL，`2` 加 GTAO 和 6 样本 SSGI，`3` 使用 12 样本 SSGI 并开启 SSR。各档均使用原生分辨率主画面。`-dx11pbr`、`-dx11ibl`、`-dx11gtao`、`-dx11ssgi`、`-dx11ssr` 各接 `0` 或 `1` 覆盖档位，重启生效。SSR 依赖 IBL，IBL 依赖增强材质。可在 0 档单开 AO 或 GI。只在诊断时用 `-dx11scene 11` 至 `14` 依次显示环境可见度、间接光放大 16 倍、反射置信度和反射颜色。
+显式 `-dx11quality 0` 固定旧光照。无参数时优先用有效保存值，否则当前使用内置档 0。`1` 开 PBR 与 IBL，`2` 加 GTAO、6 样本 SSGI 和 SMAA High，`3` 使用 12 样本 SSGI、SSR 和 SMAA Ultra。按[画质设置](visual-upgrade.md#玩家画质设置)记录实际开关。比较光照成本时固定 `-dx11smaa 0`，测默认体验时保留预设 AA。`-dx11pbr`、`-dx11ibl`、`-dx11gtao`、`-dx11ssgi`、`-dx11ssr` 各接 `0` 或 `1`，重启生效。SSR 依赖 IBL，IBL 依赖 PBR。诊断时可用 `-dx11scene 11` 至 `14` 显示环境可见度、间接光放大 16 倍、反射置信度和反射颜色。
 
-以下命令用于复现历史样例。3.7 与 4.5 冻结后，按固定版本分别记录原版、自制基础色对照、自制 PBR 成品和叠加玩家 Mod 的结果。注明实际启用的资源、分辨率和覆盖范围，历史试验包不能代替最终资源。
+以下命令用于复现历史样例。3.7 与 4.5 均冻结后，固定构建与负载，分开记录无包默认画面、指定 PBR 包和重 Mod。注明生效资源、分辨率、开关与实际绘制路径。
 
 ```powershell
 ./tests/runtime/new-pbr-fixtures.ps1 -Variants coverage,gray
@@ -69,7 +69,7 @@ pwsh -NoProfile -File scripts/measure-perf.ps1 -Scene roof -AllowBackgroundDiagn
 | 是否画错、重复绘制或绑定错误 | [RenderDoc](https://github.com/baldurk/renderdoc) 检查自编译 DX11 客户端的单帧、资源、状态与着色器 | 仅在隔离场景抓帧，抓帧轮次不用于帧率验收 |
 | 哪个并行任务让主线程等了很久 | 先看 WPA。跨线程依赖仍无法解释时，再评估 [Tracy](https://github.com/wolfpld/tracy) 的任务、锁和 DX11 时间线 | 5.3 按需试点，保持可关闭，不随游戏强制分发 |
 
-画质开发不要求开启 PresentMon。进入性能阶段后，基准轮只开 PresentMon。详细采样和最终成绩分轮获取，先测同场景开关采样后的波动。首轮不另建性能服务、常驻覆盖层或独立测试框架。沿用 Xmake、现有 GTest 和 Source `-testscript`。
+画质开发不要求开启 PresentMon。进入性能阶段后，基准轮只开 PresentMon。详细采样和最终成绩分轮获取，先测同场景开关采样后的波动。离线 Render Lab 与正式采集分开，无需性能服务或常驻覆盖层。沿用 Xmake、现有 GTest 和 Source `-testscript`。
 
 ## 可复现的采样流程
 
@@ -89,7 +89,7 @@ pwsh -NoProfile -File scripts/measure-perf.ps1 -Scene roof -AllowBackgroundDiagn
 
 1. 使用隔离运行目录和明确的 Release 构建。记录提交、工作区改动、资源 Build、CPU、GPU、驱动、窗口大小、刷新率、垂直同步、驱动限帧、画质和 Mod 清单。保持游戏窗口前台。
 2. 光照吞吐对照使用 `-windowed -noborder -w 2560 -h 1440 -mat_vsync 0`。保持 [PC 默认限帧](../src/engine/sys_engine.cpp)，进图后只查询 `fps_max`。本地[开图](../src/engine/sv_main.cpp)会恢复默认值。核对实际交换链尺寸、日志 `vsync 0` 和 Present 模式。用玩家正常同步配置另测 144 Hz 显示体验，两组结果分开。
-3. 性能运行使用默认材质队列设置，记录配置值及实际线程模式。[画面对照命令](build.md#固定视角画面对照)强制 `mat_queue_mode 0`，且该变量可存档。使用独立配置或确认测试目录未沿用该值。不能仅凭 `-1` 判断实际启用了多线程。
+3. 性能运行使用默认材质队列设置，记录配置值及实际线程模式。[可选 DX9 双后端对照](build.md#固定视角画面对照)强制 `mat_queue_mode 0`，且该变量可存档。使用独立配置或确认测试目录未沿用该值。不能仅凭 `-1` 判断实际启用了多线程。
 4. 仅测稳定游玩时先预热约 30 秒，确认地图就绪后再取连续 60 秒。性能优化期先测受影响场景一次，出现差异或做里程碑对照时按 A/B、B/A、A/B 交替跑三对。比较各轮中位数并附范围。变化落在重复运行波动内时不下结论。保留真实游玩卡顿，启动、换图、失焦和抓图分开记录。
 
 ### PresentMon 采集示例
@@ -120,7 +120,7 @@ Import-Csv -LiteralPath $csv | Group-Object ProcessID,SwapChainAddress | Select-
 | 平均 FPS | `1000 × N / sum(t)` |
 | 1% Low | `1000 / mean(最慢 ceil(N × 0.01) 个 t)` |
 | 0.1% Low | 同法取最慢 0.1%，同时报告样本数。样本过少时仅作诊断 |
-| P50 / P99 / P99.9 | 帧间隔升序排列，按 `ceil(N × 分位数)` 取第几个样本。P99 的倒数与本项目 1% Low 分开记录 |
+| P50 / P95 / P99 / P99.9 | 帧间隔升序排列，按 `ceil(N × 分位数)` 取第几个样本。P99 的倒数与本项目 1% Low 分开记录 |
 | 卡顿 | 每分钟超过 16.67 ms、33.33 ms 的次数，附最长帧及当时事件。冷启动和换图另报秒数 |
 
 现有 [`-dx11stats`](../src/materialsystem/shaderapidx11/dx11_backend.cpp) 每 300 次 Present 汇总一次，只用于快速排查。各组分位数无法还原整段 Low，累计上传量和实例数也不能直接当成单帧数据。
@@ -169,3 +169,24 @@ try {
     if (!$LASTEXITCODE) { Copy-Item build/windows/x64/release/shaderapidx11.dll "$stage/bin" -Force }
 }
 ```
+
+## 快速性能回归工具
+
+日常执行 [Render Lab](render-lab.md)，不反复启动游戏。离屏计时和游戏采样分开判定，见[黄金图与性能](render-lab.md#黄金图与性能)。需要排查时复用上面的 `measure-perf.ps1`，先检查两轮有效性、硬件、驱动、场景、负载、画质、分辨率、工具版本和前台状态。只传已裁剪的同条件主交换链数据，裸 CSV 无法证明这些条件相同。
+
+```powershell
+python scripts/analyze-presentmon.py build/perf/candidate/main-chain.csv --baseline build/perf/baseline/main-chain.csv --thresholds tests/performance/thresholds.json --json build/perf/comparison.json
+```
+
+单轮输出平均 FPS、1% Low 和各指标 P50、P95、P99。带 QPCTime 时各列只统计两端均在采样窗内的完整间隔。默认比较提交间隔和 GPU 活跃时间 P95，阈值分别为 +5% 和 +8%。显式选择 CPU 帧时间时需有相应列，阈值 +5%。这些是初始预警值，正式签收仍需复测波动。缺少指标不能用显示间隔或其他计时替代。
+
+在独立诊断轮，对已启动的隔离客户端可另开终端执行：
+
+```powershell
+$exe = (Resolve-Path build/windows/x64/release/game/left4dead2.exe).Path
+$client = @(Get-Process left4dead2 | Where-Object Path -eq $exe)
+if ($client.Count -ne 1) { throw 'Expected one isolated client' }
+./scripts/sample-render-load.ps1 -ProcessId $client[0].Id -Samples 10 -OutputFile build/perf/load.csv
+```
+
+约每秒记录进程 CPU 时间增量占逻辑处理器总时间的比例、该 PID 最忙 3D 引擎的占用、工作集和私有内存。GPU 计数器不可用时留空。占用率无法代替单帧耗时或显存。分段仍用 `-perfcpu` 和 `-dx11gputime`，失败样本按需用 RenderDoc，Tracy 保留为可选诊断方案。

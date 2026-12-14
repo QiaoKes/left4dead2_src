@@ -1,6 +1,6 @@
 # Windows x64 构建与测试
 
-构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX11 和 DX9、VPhysics / IVP 及 Steamworks。编译无需安装游戏或登录 Steam，实际启动需要准备原版资源。当前默认进入 DX11 主菜单，未指定增强参数时沿用旧光照。DX9 仅作开发对照。下文启动示例为隔离测试，不能用于验证[原版 Workshop 与自建服](official-compatibility.md#原版-workshop-与自建社区服)。
+构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX11 和 DX9、VPhysics / IVP 及 Steamworks。编译无需安装游戏或登录 Steam，实际启动需要准备原版资源。默认进入 DX11 主菜单，画质依次取显式参数、有效保存值和内置档 0。DX9 仅作手动对照。下文隔离测试不能用于验证[原版 Workshop 与自建服](official-compatibility.md#原版-workshop-与自建社区服)。
 
 > 构建和启动均不依赖本地增强包、OpenUSD 或外部材质制作工具。安装边界见[一键构建](#一键构建)。
 
@@ -83,6 +83,8 @@ Get-Content "$stage/left4dead2/console.log" -Tail 150 | Select-String 'DX11:|COM
 
 ### C1 本地预览与同机位对照
 
+**此处只复现含可选成品的 C1 预览样板。** [Play-C1.cmd](../tests/runtime/Play-C1.cmd)启动前检查 `local/materials.kv`，E/B 同为档 3，R 也会加载增强包。数字 0、3 均使用空包根并关闭 SMAA，可直接试玩两档。验证引擎本身请直接用[无包命令](#固定视角画面对照)，无需制作任何素材。
+
 先完成上面的 Release 构建和隔离原版资源准备。旧开发树需重新运行 [prepare-runtime.ps1](../scripts/prepare-runtime.ps1)，包含 C1 四图的地图、导航和更新。按[材质审计](remix-alignment.md)准备已核实的离线输入，缺失时不能使用空素材替代。以下名称须未被使用。
 
 ~~~powershell
@@ -113,7 +115,22 @@ node scripts/c1-stability.cjs "$out/enhanced-c1_$on" "$out/stock-c1_$off"
 ./scripts/check-dx11-menu.ps1 -Run quality1 -Height 1440
 ~~~
 
-测试从主菜单进入原生高级视频选项，分别核对重置、取消、重新打开、自定义联动、保存与重启。通过控件点击触发，仍需手动检查不同字号、分辨率和手柄焦点。
+测试从主菜单进入原生高级视频选项。[菜单用例](../tests/runtime/dx11-menu.cjs)通过控件操作、键盘和手柄键码核对焦点、重置、取消、重新打开、自定义联动、保存与重启。测试带 `-nojoy`，方向键、摇杆和 A/B 键码覆盖窗口的输入处理。实体手柄连接、实际摇杆输入和其他字号的排版仍需现场检查。
+
+#### C1 隔离包复验与已知限制
+
+2026-12-14 的 `c1studio17` 配套本地包为 `robe01`。以下记录保存在 `build/perf/install-c1studio17/`。ZIP 的 SHA-256 为 `EE1E31D83C86D1F99EA1E0BCC6C2069562DEAFF40985A7C11AE54A21A45C3942`。复核时先比对 `coverage.json` 中的 ZIP 和清单摘要，避免混入其他版本。
+
+| 项目 | 同构建记录 | 结论与边界 |
+| --- | --- | --- |
+| 装配与回退 | `install.json`、`sentinels.json`、`9f1abe2987` 增强、`3a85b39580` 空包、`7aa862f304` 补充路线 | 31 个程序文件和 9 个哨兵摘要一致，包含旧 DLL、配置、存档、EMS 与本地包样例。档 3 两组各 15 图，11 个同机位可比较。补拍 20 个机位后合计绘制清单全部 55 项，保留原版的两种睡袋、货架和烟灰缸不计入覆盖 |
+| 画质配置 | `profile_01379d379e`、720p `menu_0aae4767a7`、1440p `menu_f07c75a656` | 九组启动覆盖无配置、v1/v2、命令行覆盖与无效值。两种分辨率各采集编辑 11 图、重启 4 图，均保存并恢复 `v2 3001100`。无配置默认档 0 |
+| 旧 Mod | `cycle-stability.json` 和五张 `cycle_*.jpg` | 同进程街道地面 VTF 依次来自离线 Workshop 样例、手动包、经酒店返回后的手动包、停用后的原版、恢复后的 Workshop 样例。首尾检查点本地显存相差 −5 MiB，仅为单次采样。该轮原始控制台记录已被后续场景覆盖 |
+| 正常战役 | `audit_aa22a742e7` | 负对照记录到按钮 152，播放、淡出、停声分别在 tick 440、500、533，正式判定为 `campaignAccepted=false`。仍需真人正常合作完成三次安全屋交接、商场警报、加油和撤离 |
+
+复跑[旧 Mod 五阶段检查](../scripts/check-c1-addon-cycle.ps1)时使用[全新样板和离线样例](official-compatibility.md#只读挂载开发对照)。新版驱动在客户端退出后将原始记录移到样板外层的 `cycle-console.log`。用 `node scripts/c1-stability.cjs "<样板目录>"` 回读。旧样板缺此文件时才尝试原游戏目录的 `console.log`，后续机位可能已覆盖它。
+
+增强和空包两组均出现 `joint27`、`block size 16` 和地图模板警告。正常路线中的反光、烟火遮挡和场景切换仍需现场复核。存档哨兵只证明文件保留，合作模式的存读限制见下节。真实 Workshop 订阅、自建服联机和长期内存稳定性另验。里程碑签收进度见[进度页](progress.md#c1-预览签收)。
 
 #### 合作模式存档边界
 
@@ -134,12 +151,34 @@ R 选项以 `-condebug` 记录控制台，进程退出后归档并恢复原有 `
 
 ### 固定视角画面对照
 
-沿用上面的隔离目录和 compatibility.nut。依次运行两个后端，每次退出后保留本轮截图。脚本固定相机，角色、粒子和手电筒仍随模拟变化。
+**无包引擎对照。** 在[隔离 Release 目录](#dx11-主菜单)准备对应地图。确认没有额外挂载或测试 VPK。用 PowerShell 7 在仓库根目录逐次运行，脚本给每轮创建独立空包根，固定 SMAA 关闭，保存启动参数、实际脚本、相机、六模块摘要、日志和截图。
+
+~~~powershell
+foreach ($scene in 'pbr_temporal','pbr_swamp') {
+    foreach ($q in 0,3) {
+        ./scripts/check-visual.ps1 -StockLighting -Scene $scene -Quality $q -HighInputs
+    }
+}
+foreach ($swamp in $false,$true) {
+    $common = @{StockLighting=$true; Scene='lighting_sources'; HighInputs=$true; Swamp=$swamp}
+    ./scripts/check-visual.ps1 @common -Quality 0
+    ./scripts/check-visual.ps1 @common -Quality 3
+    ./scripts/check-visual.ps1 @common -Quality 3 -Omit shadowfilter
+    ./scripts/check-visual.ps1 @common -Quality 3 -Omit ssgi
+    ./scripts/check-visual.ps1 @common -Quality 3 -SceneView 5
+}
+~~~
+
+[诊断场景](../tests/runtime/lighting_sources.txt)在街道或沼泽临时放置同款原版角色和点光，固定曝光记录点灯前、点亮、熄灭、切换手电，再恢复自动曝光往返转动。手电初始状态依地图而定。`-HighInputs` 请求原生高档材质和投影深度，须核对实际绑定，去掉该参数可复查本机原设置。`-Omit` 还支持 `gtao`、`ssr` 和 `pbr`，关闭 PBR 会连带关闭 IBL 与 SSR。普通 `-Pack stock` 不保证空包根。
+
+用 [compare-lighting.py](../scripts/compare-lighting.py) 读取 `lighting_sources-vis_` 后的编号，需 NumPy 和 Pillow。示例见[验收记录](dx11-acceptance.md#无包光照跨战役对照)。配对时可加 `--html`，在 `build/perf/` 输出引用原图的滑块页面。一次只改变档位或一个开关。两轮都加 `-NoGrain` 可请求关闭原生胶片颗粒。分项 5 单独看动态漫反射，不能与正常画面混比。按[无包验收](visual-upgrade.md#无包画质对照)另行复核真实游玩。
+
+**可选 DX9 旧材质对照。** 需要定位后端差异时，准备上面的 compatibility.nut，依次运行两个后端。脚本固定相机，角色、粒子和手电筒仍随模拟变化。
 
 ```powershell
 Copy-Item tests/runtime/rendercompare.txt "$stage/left4dead2/testscripts/"
 foreach ($backend in 'dx9','dx11') {
-    $api = if ($backend -eq 'dx9') { '-shaderapi shaderapidx9.dll' } else { '' }
+    $api = if ($backend -eq 'dx9') { '-shaderapi shaderapidx9.dll' } else { '-dx11quality 0 -dx11smaa 0' }
     $argsCompare = "-game left4dead2 $api -localbaseline -insecure -windowed -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript rendercompare.txt -condebug -conclearlog +mat_queue_mode 0 +sv_lan 1"
     $start = Get-Date
     $p = Start-Process "$stage/left4dead2.exe" -WorkingDirectory $stage -ArgumentList $argsCompare -PassThru -RedirectStandardOutput "$PWD/build/$backend-render.log"
@@ -159,9 +198,9 @@ foreach ($backend in 'dx9','dx11') {
 
 脚本为两次加载各预留 30 秒。若仍在加载时执行了定位命令，或第二张图仍打印酒店坐标，该次对照无效。两图均须核对实际画面和退出码。高画质专项在两个后端使用相同的 `-noborder +gpu_level 3 +gpu_mem_level 2 +mat_bumpmap 1 +mat_specular 1 +r_flashlightdepthtexture 1`。这些参数只用于复测，不改玩家默认设置。
 
-当前脚本比较 DX9 和 DX11 旧材质。按改动选取酒店屋顶、街道室内或沼泽水面，涉及换图和资源释放时跑完整双地图。PBR、SSGI、SSR 和分阶段 GPU 计时已接入。增强材质还需对应的资源包，见[开发组合](performance.md#四档复现)与[单场景复测](dx11-acceptance.md#只跑一个场景)。
+双地图脚本只比较 DX9 和 DX11 旧材质。日常先跑 [Render Lab](#render-lab)，需要实机定位时再选[单场景复测](dx11-acceptance.md#只跑一个场景)，涉及换图和资源释放时再跑完整双地图。只有依赖显式 PBR 输入的专项才需要原生声明或匹配成品。
 
-**性能采样另跑。** 上面的命令固定了 720p 和同步单线程材质模式，还会读回截图、切换地图。测量四档光照时沿用 300 FPS 上限，按[采样流程](performance.md#可复现的采样流程)在 1440p 采集稳定游玩时段，分开记录应用提交和显示间隔。外部分析工具不参与游戏构建或发布装配。
+**性能采样另跑。** 上述两组对照都在 720p 读回截图，双后端脚本还会切换地图，并强制同步单线程材质模式。测量四档光照时沿用 300 FPS 上限，按[采样流程](performance.md#可复现的采样流程)在 1440p 采集稳定游玩时段，分开记录应用提交和显示间隔。外部分析工具不参与游戏构建或发布装配。
 
 DX11 诊断开关可单独使用。
 
@@ -233,6 +272,18 @@ xmake run win64_sdk_tests
 ```
 
 测试使用项目的 Steam 头文件和 `VERSION_SAFE_STEAM_API_INTERFACES`，验证客户端和服务端初始化入口、上下文所需符号能链接并加载，不调用 Steam 初始化。旧库与新库的导出集合不同，客户端仍需核对接口版本。另两个用例检查 D3DX9 版本及 JPEG 解压结构体兼容性。JPEG 使用 Xrepo 的 libjpeg-turbo 3.1.4+1（JPEG 6 ABI），与引擎的 `JPEG_LIB_VERSION=62` 对齐。
+
+## Render Lab
+
+Release x64 启用 `--game=y --tests=y`，Python 3.10+ 安装 NumPy 和 Pillow。日常运行 `./scripts/check-renderlab.ps1`，批量执行 WARP 离屏渲染。加 `-WithTests` 同时跑渲染 GTest 和 Python 反例。硬件计时用 `-Hardware`。详见[离屏测试、黄金图与失败诊断](render-lab.md)。
+
+涉及材质绑定或 DLL 时再跑[模块测试](#googletest)。需要确认整条流程时，在准备好两张地图的隔离目录上运行以下命令。加 `-PlanOnly` 只检查计划和输入。
+
+```powershell
+./scripts/check-campaign-visual.ps1 -Run "smoke-$(Get-Date -Format yyyyMMddHHmmss)" -Smoke
+```
+
+单进程从酒店换到街道，各留一帧。集中验收时使用[实机光照与全战役快检](dx11-acceptance.md#实机光照与全战役快检)，按档和战役复用进程。正常运动、完整战役和画质签收单独安排。性能数据按[快速性能回归工具](performance.md#快速性能回归工具)处理。
 
 ## GoogleTest
 

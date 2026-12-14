@@ -16,8 +16,21 @@ CWorkshopFileInfoManager::CWorkshopFileInfoManager( IWorkshopFileInfoManagerCall
 	m_mapPublishedFileInfoDepot.SetLessFunc( DefLessFunc( PublishedFileId_t ) );
 }
 
+static void FreePublishedTags( PublishedFileInfo_t &info )
+{
+	// V_SplitString uses AllocString (new char[]).
+	FOR_EACH_VEC( info.m_vTags, i )
+		delete[] info.m_vTags[i];
+	info.m_vTags.Purge();
+}
+
 CWorkshopFileInfoManager::~CWorkshopFileInfoManager( void )
 {
+	delete m_pActivePublishedFileRequest;
+	while ( m_vecPublishedFileInfoQueryList.Count() )
+		delete m_vecPublishedFileInfoQueryList.RemoveAtHead();
+	FOR_EACH_MAP( m_mapPublishedFileInfoDepot, i )
+		FreePublishedTags( m_mapPublishedFileInfoDepot[i] );
 }
 
 //-----------------------------------------------------------------------------
@@ -58,36 +71,20 @@ bool CWorkshopFileInfoManager::AddFileInfoQuery( CBasePublishedFileRequest *pReq
 //-----------------------------------------------------------------------------
 void CWorkshopFileInfoManager::Steam_OnGetPublishedFileDetails( RemoteStorageGetPublishedFileDetailsResult_t *pResult, bool bError )
 {
-	if ( bError || pResult->m_eResult != k_EResultOK )
+	// Detach before invoking user code. OnError can synchronously unsubscribe.
+	CBasePublishedFileRequest *request = m_pActivePublishedFileRequest;
+	if ( !request ) return;
+	m_pActivePublishedFileRequest = NULL;
+	const PublishedFileId_t id = request->GetTargetID();
+	if ( bError || !pResult || pResult->m_eResult != k_EResultOK || pResult->m_nPublishedFileId != id )
 	{
-		// This file may have been revoked from the network, don't display it
-		if ( pResult->m_eResult == k_EResultFileNotFound )
-		{
-			// FIXME: Do file clean-up at this point!
-			Log_Msg( LOG_WORKSHOP, "[BaseModPanel] Error: Failed to retrieve data for %llu (File Not Found)\n", m_pActivePublishedFileRequest->GetTargetID() );
-		}
-		else
-		{
-			Log_Msg( LOG_WORKSHOP, "[BaseModPanel] Error: Failed to retrieve data for %llu (Error: %d)\n", m_pActivePublishedFileRequest->GetTargetID(), pResult->m_eResult );
-		}
-
-		// Clean up and move forward
-		m_pActivePublishedFileRequest->OnError( pResult->m_eResult );
-		
-		if ( m_pCallbackInterface )
-		{
-			m_pCallbackInterface->OnFileRequestError( pResult->m_nPublishedFileId );
-		}
-
-		delete m_pActivePublishedFileRequest;
-		m_pActivePublishedFileRequest = NULL;
+		const EResult result = !bError && pResult && pResult->m_eResult != k_EResultOK
+			? pResult->m_eResult : k_EResultFail;
+		request->OnError( result );
+		if ( m_pCallbackInterface ) m_pCallbackInterface->OnFileRequestError( id );
+		delete request;
 		return;
 	}
-
-	// If this happens, it means that the request was nuked mid-flight!
-	Assert( m_pActivePublishedFileRequest != NULL );
-	if ( m_pActivePublishedFileRequest == NULL )
-		return;
 
 	// We're going to either update a current copy of this information, or create a new entry
 	int nIndex = m_mapPublishedFileInfoDepot.Find( pResult->m_nPublishedFileId );
@@ -130,20 +127,18 @@ void CWorkshopFileInfoManager::Steam_OnGetPublishedFileDetails( RemoteStorageGet
 	}
 
 	//Store all the tags
-	m_mapPublishedFileInfoDepot[nIndex].m_vTags.PurgeAndDeleteElements();
+	FreePublishedTags( m_mapPublishedFileInfoDepot[nIndex] );
 	V_SplitString( m_mapPublishedFileInfoDepot[nIndex].m_rgchTags, ",", m_mapPublishedFileInfoDepot[nIndex].m_vTags );
 
 	// Call our post-load operation
-	m_pActivePublishedFileRequest->OnLoaded( m_mapPublishedFileInfoDepot[nIndex] );
+	request->OnLoaded( m_mapPublishedFileInfoDepot[nIndex] );
 
 	if ( m_pCallbackInterface )
 	{
 		m_pCallbackInterface->OnFileRequestFinished( pResult->m_nPublishedFileId );
 	}
 
-	// FIXME: Can we assure that the request is done at this point?
-	delete m_pActivePublishedFileRequest;
-	m_pActivePublishedFileRequest = NULL;
+	delete request;
 }
 
 //-----------------------------------------------------------------------------
@@ -151,32 +146,18 @@ void CWorkshopFileInfoManager::Steam_OnGetPublishedFileDetails( RemoteStorageGet
 //-----------------------------------------------------------------------------
 void CWorkshopFileInfoManager::Steam_OnGetPublishedItemVoteDetails( RemoteStorageGetPublishedItemVoteDetailsResult_t *pResult, bool bError )
 {
-	// Make sure this callback was successful
-	if ( bError || pResult->m_eResult != k_EResultOK )
-	{
-		Assert(0);
-		return;
-	}
-
-	// Take this information into the published file info (if present)
-	PublishedFileInfo_t *pInfo = (PublishedFileInfo_t *) GetPublishedFileInfoByID( pResult->m_unPublishedFileId );	
-	if ( pInfo == NULL )
-	{
-		// This means that you've requested voting data for a piece of information we no longer hold
-		// The info is going to leak at this point
-		Assert( pInfo != NULL );
-		return;
-	}
+	m_bActiveVotingRequest = false;
+	if ( bError || !pResult || pResult->m_eResult != k_EResultOK ) return;
+	const int index = m_mapPublishedFileInfoDepot.Find( pResult->m_unPublishedFileId );
+	if ( index == m_mapPublishedFileInfoDepot.InvalidIndex() ) return;
+	PublishedFileInfo_t *pInfo = &m_mapPublishedFileInfoDepot[index];
 
 	// Update the data
 	pInfo->m_bVotingDataValid = true;
 	pInfo->m_flVotingScore = pResult->m_fScore;
 	pInfo->m_unUpVotes = pResult->m_nVotesFor;
 	pInfo->m_unDownVotes = pResult->m_nVotesAgainst;
-	pInfo->m_unDownVotes = pResult->m_nReports;
-
-	// Clear our mutex for more requests
-	m_bActiveVotingRequest = false;
+	pInfo->m_unNumReports = pResult->m_nReports;
 }
 
 #endif // !_GAMECONSOLE
@@ -195,11 +176,14 @@ void CWorkshopFileInfoManager::UpdatePublishedFileInfoQueries( void )
 		{
 			CBasePublishedFileRequest *pRequest = m_vecPublishedFileInfoQueryList.RemoveAtHead();
 
-			SteamAPICall_t hSteamAPICall = GetISteamRemoteStorage()->GetPublishedFileDetails( pRequest->GetTargetID() );
+			ISteamRemoteStorage *storage = GetISteamRemoteStorage();
+			const auto id = pRequest->GetTargetID();
+			SteamAPICall_t hSteamAPICall = storage ? storage->GetPublishedFileDetails( id ) : k_uAPICallInvalid;
 			if ( hSteamAPICall == k_uAPICallInvalid )
 			{
-				//TODO: Handle the error case
-				Log_Msg( LOG_WORKSHOP, "[BaseModPanel] Failed to query for details on published file: %llu\n", pRequest->GetTargetID() );
+				pRequest->OnError( k_EResultFail );
+				if ( m_pCallbackInterface ) m_pCallbackInterface->OnFileRequestError( id );
+				delete pRequest;
 				continue;
 			}
 
@@ -230,11 +214,13 @@ void CWorkshopFileInfoManager::UpdatePublishedFileVotingInfoQueries( void )
 	if ( m_bActiveVotingRequest == false ) // FIXME: Need to only let one be active at a time
 	{
 		// Iterate over all our files until we hit one that's valid
-		while ( 1 )
+		while ( m_vecVotingInfoRequests.Count() )
 		{
 			PublishedFileId_t nTargetID = m_vecVotingInfoRequests.RemoveAtHead();
 
-			SteamAPICall_t hSteamAPICall = GetISteamRemoteStorage()->GetPublishedItemVoteDetails( nTargetID );
+			ISteamRemoteStorage *storage = GetISteamRemoteStorage();
+			if ( !storage || !GetPublishedFileInfoByID( nTargetID ) ) continue;
+			SteamAPICall_t hSteamAPICall = storage->GetPublishedItemVoteDetails( nTargetID );
 			if ( hSteamAPICall == k_uAPICallInvalid )
 			{
 				//TODO: Handle the error case
@@ -298,8 +284,23 @@ bool CWorkshopFileInfoManager::AddFileVoteInfoRequest( const PublishedFileInfo_t
 //-----------------------------------------------------------------------------
 bool CWorkshopFileInfoManager::RemovePublishedFileInfo( PublishedFileId_t nID )
 {
-	// Nuke this from our mapping
-	bool bFound = m_mapPublishedFileInfoDepot.Remove( nID );
+	bool bFound = false;
+#if !defined( _GAMECONSOLE )
+	if ( m_pActivePublishedFileRequest && m_pActivePublishedFileRequest->GetTargetID() == nID )
+	{
+		m_callbackGetPublishedFileDetails.Cancel();
+		delete m_pActivePublishedFileRequest;
+		m_pActivePublishedFileRequest = NULL;
+		bFound = true;
+	}
+#endif
+	const int index = m_mapPublishedFileInfoDepot.Find( nID );
+	if ( index != m_mapPublishedFileInfoDepot.InvalidIndex() )
+	{
+		FreePublishedTags( m_mapPublishedFileInfoDepot[index] );
+		m_mapPublishedFileInfoDepot.RemoveAt( index );
+		bFound = true;
+	}
 
 	// Delete it from our pending queries
 	if ( m_vecPublishedFileInfoQueryList.Count() )

@@ -15,6 +15,35 @@ metrics = module['metrics']
 
 
 class SmokeOcclusionTests(unittest.TestCase):
+    def test_fast_screen_requires_timed_motion_and_both_reveals(self):
+        log, hot = [], {}
+        for direction, y, sign in [('out', 5092, -1), ('back', 5012, 1)]:
+            for i in range(48):
+                log.append(f'FAST_SCREEN {direction} {i} {i/30} {y+sign*min(8*i, 80)}')
+                hot[f'fast_{direction}_{i:02}'] = .4 if i == 5 else float((i > 5) == (sign < 0))
+        check = module['fast_metrics']
+        trace = '\n'.join(log)
+        self.assertEqual(check(trace, hot)['back']['positions'], 11)
+        for bad in [trace.replace('5084', '5050'), trace.replace('back 4 ', 'back 5 '),
+                    trace.replace('0.1 ', 'nan '), trace.replace('5012', '5020')]:
+            with self.assertRaises(ValueError):
+                check(bad, hot)
+        for name, value in [('back_05', 1), ('out_06', 0), ('back_45', .6), ('out_47', 0)]:
+            with self.assertRaises(ValueError):
+                check(trace, {**hot, 'fast_'+name: value})
+
+    def test_sun_control_separates_sky_and_plume(self):
+        base = np.full((10, 10, 3), 160., dtype=np.float32)
+        frames = {f'sun_{i}': base-20 for i in range(6)}
+        frames.update(sun_clear=base, sun_enabled=base, sun_disabled=base-40,
+                      sun_off=base, sun_return=base-12)
+        check = module['sun_metrics']
+        self.assertTrue(check(frames)['visibleSun'])
+        self.assertFalse(check(dict(frames, sun_disabled=base))['visibleSun'])
+        for key, value in [('sun_off', base-12), ('sun_return', base), ('sun_2', base)]:
+            with self.assertRaises(ValueError):
+                check({**frames, key: value})
+
     def setUp(self):
         self.frames = {name: [np.zeros((10, 10, 3), np.float32) for _ in range(3)] for name in module['NAMES']}
         for name in ('out_2', 'out_3', 'out_4', 'open', 'back_0', 'back_1', 'revealed', 'restored'):

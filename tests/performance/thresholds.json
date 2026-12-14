@@ -1,0 +1,4 @@
+{
+  "limits": {"frame": 5.0, "gpu": 8.0, "cpu": 5.0},
+  "notes": "Percent limits compare candidate p95 milliseconds with the same scene and machine baseline."
+}

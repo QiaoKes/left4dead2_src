@@ -2,20 +2,29 @@
 # Run one isolated visual check. Screenshots are never performance samples.
 [CmdletBinding()]
 param(
-    [ValidateSet('studio_decal','mall_glass','smoke_fire','smoke_occlusion','smoke_roof','smaa_edges','smaa_motion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','survivor_motion','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world')]
+    [ValidateSet('studio_decal','mall_glass','smoke_fire','smoke_occlusion','smoke_roof','smaa_edges','smaa_motion','pbr_temporal','pbr_lifecycle','pbr_swamp','street_lighting','survivor_motion','remix_batch','courtyard_light','dds_lifecycle','remix_floor','pbr_outdoor','pbr_world','lighting_sources','lighting_play')]
     [string]$Scene='smoke_fire',
     [ValidateRange(0,3)][int]$Quality=3,
     [ValidateSet('stock','coverage','gray','legacy-props','world','world-gray','world-vtf',
                  'world-1k-base','world-1k-pbr','world-2k-base','world-2k-pbr','world-4k-base','world-4k-pbr')]
     [string]$Pack='stock',
     [ValidateSet('preset','gi','ao','ssr','off')][string]$Effect='preset',
+    [switch]$StockLighting,
+    [ValidateRange(0,14)][int]$SceneView=0,
+    [ValidateSet('gtao','ssgi','ssr','pbr','shadowfilter')][string]$Omit,
+    [switch]$HighInputs,
+    [switch]$NoGrain,
+    [switch]$Swamp,
     [switch]$ReadOnlyFixture,
     [switch]$ConflictFixture,
     [switch]$PrecacheTrace,
     [switch]$ParticleTrace,
     [switch]$SmokeOblique,
     [switch]$StudioSurvivor,
+    [switch]$StudioMotion,
     [switch]$SmokeSweep,
+    [switch]$SmokeFast,
+    [switch]$SmokeSun,
     [ValidateSet('off','probe','full','confidence')][string]$ShelfReflection,
     [switch]$SmokeLegacy,
     [ValidateSet('12','24')][string]$SmokeFade,
@@ -37,6 +46,18 @@ param(
 )
 $ErrorActionPreference='Stop'
 if ($ConflictFixture) { $ReadOnlyFixture=$true }
+if ($StockLighting) {
+    # Only accept options which cannot add a fixture or replace the lighting overrides.
+    $allowed='Scene','Quality','StockLighting','SceneView','Omit','Width','Height','HighInputs','Swamp','NoGrain'
+    if (($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed }) -or
+        $Scene -notin 'pbr_temporal','pbr_swamp','street_lighting','pbr_outdoor','pbr_world','lighting_sources','lighting_play' -or
+        ($Swamp -and $Scene -notin 'lighting_sources','lighting_play') -or
+        ($NoGrain -and $Scene -ne 'lighting_sources') -or
+        ($Scene -eq 'pbr_swamp' -and ($Width -ne 1280 -or $Height -ne 720)) -or
+        ($Omit -and $Quality -ne 3)) { throw 'Invalid stock lighting comparison.' }
+} elseif ($SceneView -or $Omit -or $HighInputs -or $Swamp -or $NoGrain -or $Scene -in 'lighting_sources','lighting_play') {
+    throw 'Use StockLighting for stock lighting cases.'
+}
 $root=Split-Path $PSScriptRoot
 $stage=(Resolve-Path "$root/build/windows/x64/release/game").Path
 $mod="$stage/left4dead2"
@@ -65,6 +86,7 @@ if ($Scene -in 'smaa_edges','smaa_motion') {
     throw 'Use -Scene smaa_edges or smaa_motion or survivor_motion for the SMAA comparison.'
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
+if ($StudioMotion) { $StudioSurvivor=$true }
 if ($StudioSurvivor -and $Scene -ne 'studio_decal') { throw 'Use -Scene studio_decal for model decals.' }
 if ($Scene -eq 'studio_decal') {
     if ($Pack -ne 'stock' -or $Effect -ne 'preset' -or $Width -ne 1280 -or $Height -ne 720 -or $Dx9 -or $Quality -ne 3) { throw 'Use stock DX11 Ultra model decals at 1280x720.' }
@@ -74,6 +96,7 @@ if ($Scene -eq 'mall_glass') {
     if ($Dx9 -or $Quality -ne 3 -or $Pack -ne 'stock' -or $Effect -ne 'preset' -or $Width -ne 1280 -or $Height -ne 720) { throw 'Use the isolated Ultra glass scene at 1280x720.' }
     $flags+=' -nomouse -dx11order -dx11tracetexture glass/hotel_glass001 -tracevpk materials\glass\hotel_glass001.vmt'
 }
+if ($SmokeSun -and $Scene -ne 'smoke_roof') { throw 'Use -Scene smoke_roof for the sun control.' }
 if ($Scene -eq 'smoke_roof') {
     if ($Dx9 -or $Quality -ne 3 -or $Pack -ne 'stock' -or $Effect -ne 'preset' -or $Width -ne 1280 -or $Height -ne 720) { throw 'Use isolated Ultra rooftop smoke at 1280x720.' }
     $ParticleTrace=$true
@@ -81,7 +104,7 @@ if ($Scene -eq 'smoke_roof') {
     if (!$SmokeFade) { $flags+=' -tracevpk materials\particle\smoke1\smoke1.vmt' }
 }
 if ($SmokeSweep) { $SmokeOblique=$true }
-if ($SmokeOblique -or $SmokeLegacy) {
+if ($SmokeOblique -or $SmokeLegacy -or $SmokeFast) {
     if ($Scene -ne 'smoke_occlusion' -or $Dx9 -or $Quality -ne 3 -or $Width -ne 1280 -or $Height -ne 720) {
         throw 'Use the 1280x720 DX11 quality 3 smoke occlusion fixture.'
     }
@@ -173,7 +196,36 @@ if ($NoSoundPrecache) {
 }
 $id='vis_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $out=(New-Item -ItemType Directory "$root/build/perf/$Scene-$id").FullName
+if ($StockLighting) {
+    $empty=(New-Item -ItemType Directory "$out/empty").FullName
+    if ([Text.Encoding]::Default.GetByteCount($empty) -ge 260) { throw 'Pack root too long.' }
+    $flags+=' -nomouse -dx11smaa 0 -pbrpackroot "'+$empty+'"'
+    if ($SceneView) { $flags+=" -dx11scene $SceneView" }
+    if ($Omit -eq 'shadowfilter') { $flags+=' -dx11legacyshadowfilter' }
+    elseif ($Omit) { $flags+=" -dx11$Omit 0" }
+    if ($HighInputs) { $flags+=' +gpu_level 3 +gpu_mem_level 2 +mat_bumpmap 1 +mat_specular 1 +r_flashlightdepthtexture 1' }
+}
 $source=Get-Content -LiteralPath "$root/tests/runtime/$Scene.txt" -Raw
+if ($Swamp) {
+    $source=$source.Replace('c1m1_hotel','c3m2_swamp').Replace('c1m2_streets','c3m2_swamp').Replace('2300 4890 444','-8192 7104 40').Replace('2300,4770,448','-8192,6984,44').Replace('2300,4840,502','-8192,7054,98')
+}
+if ($StockLighting) {
+    if ($Scene -eq 'lighting_sources') {
+        if ($NoGrain) { $source=$source.Replace('mat_force_tonemap_scale 1',"mat_grain_scale_override 0`nmat_force_tonemap_scale 1") }
+        $motion=foreach ($i in 0..12) {
+            $yaw=-90+[math]::Min($i,12-$i)
+            "setang_exact 6 $yaw 0`nTest_Wait 0.18`njpeg light_turn_$($i.ToString('D2')) 100`nTest_RunFrame"
+        }
+        $source=$source.Replace('// MOTION',"Test_Wait 2`n"+($motion -join "`n")+"`nTest_Wait 0.5")
+    }
+    # Capture the actual camera at each exposure. Do not change the simulation tick.
+    $source=$source -replace '(?m)^jpeg ', "getpos`njpeg "
+    $source=$source -replace '(?m)^getpos\r?\ngetpos\r?$', 'getpos'
+}
+if ($SmokeSun) {
+    $sun=(Get-Content -LiteralPath "$root/tests/runtime/smoke_sun.txt" -Raw).TrimEnd()
+    $source=$source.Replace('echo SMOKE_ROOF_END',$sun+"`necho SMOKE_ROOF_END")
+}
 if ($StudioSurvivor) {
     $source=$source.Replace('props_doors/checkpoint_door_02.mdl','survivors/survivor_gambler.mdl').Replace('2326,4770,501','2300,4770,448').Replace('distance=48','distance=60')
     $source=$source.Replace('solid=6','solid=6,DefaultAnim="Heal_Self_Standing_06"')
@@ -186,6 +238,40 @@ script NetProps.SetPropInt(panel,"m_nNewSequenceParity",(NetProps.GetPropInt(pan
 Test_Wait 1
 '@
     $source=$source.Replace('script printl("PANEL ', $freeze+"`n"+'script printl("PANEL ')
+    if ($StudioMotion) {
+        $motion=foreach ($pass in 'clean','marked','removed') {
+            "echo SKIN_BEGIN_$pass"
+            if ($pass -eq 'marked') { "script Mark()`nTest_Wait 0.5`nent_fire mark Activate`nTest_Wait 1" }
+            if ($pass -eq 'removed') { "r_cleardecals`nTest_Wait 1" }
+            $index=0
+            foreach ($frame in 8,12,16,20,24,20,16,12,8) {
+                $cycle=($frame/64.0).ToString('0.000000',[cultureinfo]::InvariantCulture)
+                'script NetProps.SetPropFloat(panel,"m_flCycle",'+$cycle+')'
+                'script NetProps.SetPropInt(panel,"m_nNewSequenceParity",(NetProps.GetPropInt(panel,"m_nNewSequenceParity")+1)%8)'
+                'Test_Wait 0.35'
+                'script printl("SKIN_POSE "+panel.GetSequenceName(panel.GetSequence())+" "+NetProps.GetPropFloat(panel,"m_flCycle"))'
+                "getpos`njpeg skin_${pass}_$index 100`nTest_Wait 0.15"
+                ++$index
+            }
+            'r_printdecalinfo detail'
+        }
+        $source=$source.Replace('r_drawparticles 1',($motion -join "`n")+"`necho SKIN_DONE`nr_drawparticles 1")
+    }
+}
+if ($SmokeFast) {
+    $fast=(Get-Content -Raw "$root/tests/runtime/smoke_fast.txt").TrimEnd()
+    $samples=foreach ($pass in 'out','back') {
+        if ($pass -eq 'out') { 'script ::fastMove = {start=Time(),y=5092,dir=-1}' }
+        else { 'script ::fastMove = {start=Time(),y=5012,dir=1}' }
+        foreach ($i in 0..47) {
+            $frame=$i.ToString('D2')
+            'script printl("FAST_SCREEN '+$pass+' '+$i+' "+(Time()-fastMove.start)+" "+fastScreen.GetOrigin().y)'
+            "getpos`njpeg fast_${pass}_$frame 100`nTest_RunFrame`nTest_RunFrame`nTest_RunFrame"
+        }
+        'Test_Wait 0.5'
+    }
+    $fast=$fast.Replace('// FAST_SAMPLES',($samples -join "`n"))
+    $source=$source.Replace('ent_fire smoke_screen Kill',$fast+"`nent_fire smoke_screen Kill")
 }
 if ($SmokeOblique) {
     $side=(Get-Content -Raw "$root/tests/runtime/smoke_side.txt").TrimEnd()
@@ -399,6 +485,41 @@ try {
     $p.ExitCode | Set-Content "$out/exit.txt"
     if ($p.ExitCode -ne 0) { throw "Client exit $($p.ExitCode)" }
     if (!(Select-String -LiteralPath $log -SimpleMatch $end -Quiet)) { throw "Missing $end" }
+    if ($StockLighting) {
+        $lines=Get-Content -LiteralPath $log
+        if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch 'ShaderAPI: connected shaderapidx11.dll' -Quiet) -or
+            $lines -match '^DX11_PBR draw=|^Unknown command: |DX11: cannot upload texture|AN ERROR HAS OCCURR?ED' -or
+            (Get-ChildItem -LiteralPath $empty -Force)) { throw 'Unexpected backend, material or script failure in stock run.' }
+        $pbr=[int]($Quality -ge 1 -and $Omit -ne 'pbr')
+        $ao=[int]($Quality -ge 2 -and $Omit -ne 'gtao')
+        $gi=[int]($Quality -ge 2 -and $Omit -ne 'ssgi')
+        $ssr=[int]($Quality -eq 3 -and $pbr -and $Omit -ne 'ssr')
+        $settings="DX11: quality=$Quality pbr=$pbr ibl=$pbr gtao=$ao ssgi=$gi ssr=$ssr smaa=0"
+        if (!(Select-String -LiteralPath $log,"$out/game.log" -SimpleMatch $settings -Quiet)) { throw "Missing $settings" }
+        if (($SceneView -or $ao -or $gi -or $ssr) -and
+            !($lines -match "^DX11_SCENE frame=\d+ size=${Width}x${Height} mode=$SceneView ")) { throw 'Missing scene buffer pass.' }
+        if ($Scene -eq 'lighting_play') {
+            $poses=@($lines -match '^setpos .*;setang ')
+            if ($poses.Count -ne 5) { throw 'Incomplete movement trace' }
+            $start=[double[]]($poses[0].Replace(';setang','').Split(' ')[1..6])
+            $walk=[double[]]($poses[1].Replace(';setang','').Split(' ')[1..6])
+            $turn=[double[]]($poses[3].Replace(';setang','').Split(' ')[1..6])
+            $distance=[math]::Sqrt([math]::Pow($walk[0]-$start[0],2)+[math]::Pow($walk[1]-$start[1],2))
+            $yaw=[math]::Abs([math]::IEEERemainder($turn[4]-$walk[4],360))
+            if ($distance -lt 8 -or $yaw -lt 60) { throw "Insufficient movement distance=$distance angle=$yaw" }
+            Write-Output "Movement distance=$distance angle=$yaw"
+        }
+        if ($Scene -eq 'lighting_sources') {
+            if (!($lines -match '^RECEIVER models/survivors/survivor_gambler\.mdl') -or
+                !($lines -match '^POINT_SOURCE true') -or @($lines -match '^setpos .*;setang ').Count -ne $expected.Count) {
+                throw 'Missing model, light or camera evidence.'
+            }
+            if ($HighInputs) {
+                $area=[int]($Quality -ge 2 -and $Omit -ne 'shadowfilter')
+                if (!($lines -match "^DX11: sampled flashlight shadow depth .* area=$area$")) { throw 'Missing requested shadow mode.' }
+            }
+        }
+    }
     if ($ParticleTrace -and !(Select-String -LiteralPath $log -Pattern '^DX11_PARTICLE material=' -Quiet)) { throw 'Missing particle binding trace' }
     if ($Scene -eq 'smoke_roof') {
         $lines=Get-Content $log
@@ -414,7 +535,9 @@ try {
             !($lines -match '^SCREEN_READY models/props/cs_office/vending_machine\.mdl\s*$') -or
             !($lines -match '^PLUME_READY true\s*$') -or !($lines -match '^FLAME_READY true\s*$')) { throw 'Incomplete smoke fixture' }
         if (!$Dx9 -and !($lines -match '^DX11: first particle depth fade ')) { throw 'Missing particle depth fade' }
-        if ($SmokeOblique -or $SmokeLegacy) {
+        if ($SmokeFast -and (@($lines -match '^FAST_SCREEN (out|back) \d+ [\d.eE+-]+ [\d.]+\s*$').Count -ne 96 -or
+            $lines -match 'FAILED to call script think function')) { throw 'Incomplete fast smoke screen movement' }
+        if ($SmokeOblique -or $SmokeLegacy -or $SmokeFast) {
             if (!($lines -match '^DX11_SMAA mode=2 size=1280x720 passes=3$')) { throw 'Missing Ultra SMAA' }
             if (!$SmokeFade -and !($lines -match '^VPK_SOURCE file=materials\\particle\\smoke1\\smoke1\.vmt winner=".*\\left4dead2\\pak01_dir\.vpk"')) {
                 throw 'Missing stock smoke source'

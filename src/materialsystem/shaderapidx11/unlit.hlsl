@@ -1,4 +1,5 @@
 #include "fog.hlsli"
+#include "effect_filters.hlsli"
 cbuffer DrawConstants : register(b0)
 {
     row_major float4x4 modelViewProjection;
@@ -20,7 +21,7 @@ cbuffer DrawConstants : register(b0)
     float4 flow, flowScroll;
     float addBaseTexture2, addSelf, particleFog;
     uint blendFrames;
-    uint particleFlags;
+    uint particleFlags, filterEdges, linearFlow, linearNoise;
     row_major float4x4 decalModel;
 };
 
@@ -165,7 +166,7 @@ float4 EffectPS(Interpolants input) : SV_Target
         {
             float depth = sceneDepth.Load(int3(input.position.xy, 0));
             float fade = saturate((EyeDistance(depth) - EyeDistance(input.position.z)) / featherDistance);
-            coverage *= inverseFade ? 1 - fade : fade;
+            coverage *= ParticleIntersection(fade, filterEdges != 0, inverseFade != 0);
         }
         result = float4(texel.rgb * input.color.rgb, texel.a * coverage);
         if (addBaseTexture2 != 0)
@@ -212,8 +213,14 @@ float4 EffectPS(Interpolants input) : SV_Target
         if (effect == 6 && flowScroll.x > 0)
         {
             float2 world = input.worldPosition.xy * float2(1, -1);
-            float2 direction = 2 * RawChannels(flowMap.Sample(flowSampler, input.uv * flow.x).rgb).rg - 1;
-            float noise = flowScroll.w ? RawChannels(flowNoise.Sample(noiseSampler, world * flowScroll.z).rgb).g : 0;
+            float3 flowData = flowMap.Sample(flowSampler, input.uv * flow.x).rgb;
+            float2 direction = 2 * (linearFlow ? flowData.rg : RawChannels(flowData).rg) - 1;
+            float noise = 0;
+            if (flowScroll.w)
+            {
+                float3 noiseData = flowNoise.Sample(noiseSampler, world * flowScroll.z).rgb;
+                noise = linearNoise ? noiseData.g : RawChannels(noiseData).g;
+            }
             float2 phase = (flow.w + noise) / (2 * flowScroll.x) + float2(0, 0.5);
             float2 shifts = floor(phase) * 0.311 + float2(0, 0.5);
             float2 offset = frac(phase) * flowScroll.y;
@@ -237,19 +244,46 @@ float4 EffectPS(Interpolants input) : SV_Target
             }
         }
         float2 uv = saturate(screenUV + distortion * refractAmount);
+        if (filterEdges) uv = ScreenDistortion(screenUV, distortion * refractAmount, float2(w,h));
         float thickness = 0;
-        if (projectionZ.y != 0)
+        float3 background;
+        [branch] if (filterEdges && projectionZ.y != 0)
         {
-            int2 coord = min(int2(uv * float2(w,h)), int2(w-1,h-1));
+            float2 samplePos = uv * float2(w, h) - 0.5;
+            int2 corner = int2(floor(samplePos));
+            int2 last = int2(w,h) - 1;
             float surface = EyeDistance(input.position.z);
-            thickness = EyeDistance(sceneDepth.Load(int3(coord, 0))) - surface;
-            if (thickness < 0 || (shoreline && (thickness - waterFogStart) * waterFog.a < 0.05))
+            int2 taps[4];
+            float4 gaps;
+            [unroll] for (int i = 0; i < 4; ++i)
             {
-                uv = screenUV;
-                thickness = max(0, EyeDistance(sceneDepth.Load(int3(input.position.xy, 0))) - surface);
+                taps[i] = clamp(corner + int2(i & 1, i >> 1), 0, last);
+                gaps[i] = EyeDistance(sceneDepth.Load(int3(taps[i], 0))) - surface;
             }
+            float minGap = shoreline ? max(0, waterFogStart + 0.05 / max(waterFog.a, 1e-8)) : 0;
+            float4 weights = RefractionWeights(frac(samplePos), gaps, minGap);
+            float original = saturate(1 - dot(weights, 1.0.xxxx));
+            int3 pixel = int3(input.position.xy, 0);
+            background = original * sceneColor.Load(pixel).rgb;
+            thickness = original * max(0, EyeDistance(sceneDepth.Load(pixel)) - surface) + dot(weights, gaps);
+            [unroll] for (int j = 0; j < 4; ++j)
+                background += weights[j] * sceneColor.Load(int3(taps[j], 0)).rgb;
         }
-        float3 background = sceneColor.SampleLevel(sceneSampler, uv, 0).rgb;
+        else
+        {
+            if (projectionZ.y != 0)
+            {
+                int2 coord = min(int2(uv * float2(w,h)), int2(w-1,h-1));
+                float surface = EyeDistance(input.position.z);
+                thickness = EyeDistance(sceneDepth.Load(int3(coord, 0))) - surface;
+                if (thickness < 0 || (shoreline && (thickness - waterFogStart) * waterFog.a < 0.05))
+                {
+                    uv = screenUV;
+                    thickness = max(0, EyeDistance(sceneDepth.Load(int3(input.position.xy, 0))) - surface);
+                }
+            }
+            background = sceneColor.SampleLevel(sceneSampler, uv, 0).rgb;
+        }
         result = float4(background * input.color.rgb, input.color.a);
         if (effect == 6)
         {
@@ -270,7 +304,16 @@ float4 EffectPS(Interpolants input) : SV_Target
                 if (secondaryKind == 2)
                     reflected = waterCube.Sample(waterCubeSampler, reflect(-view, N)).rgb;
                 else
+                {
+                    if (filterEdges)
+                    {
+                        uint rw, rh;
+                        secondaryTexture.GetDimensions(rw, rh);
+                        reflectedUV = ScreenDistortion(float2(screenUV.x, 1 - screenUV.y),
+                                                       distortion * reflection.a, max(float2(rw,rh), 1));
+                    }
                     reflected = secondaryTexture.Sample(secondarySampler, reflectedUV).rgb;
+                }
                 if (shoreline)
                     fresnel *= saturate(2 * fogDepth) * saturate((fogDepth - 0.05) * 20);
                 result.rgb += reflected * reflection.rgb * saturate(fresnel * reflectBlend);

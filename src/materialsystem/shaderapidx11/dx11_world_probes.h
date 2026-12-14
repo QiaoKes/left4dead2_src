@@ -4,6 +4,13 @@
 
 namespace DX11
 {
+// The mutable context cube and error placeholders do not identify a surface.
+// A single level cannot represent the filtered response at distant LODs.
+inline bool IsWorldProbe( bool cube, int levels, bool placeholder, bool error )
+{
+    return cube && levels > 1 && !placeholder && !error;
+}
+
 // Immediate DX11 only. Cache positive and negative queries, never GPU handles.
 // Exact position comparison prevents an alias at a wall from leaking a probe.
 class WorldProbes final : public IWorldProbe

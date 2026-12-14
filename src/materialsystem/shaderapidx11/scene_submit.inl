@@ -49,11 +49,14 @@ bool SceneProjector( DX11::Projector &projector )
         p.shadow[1] = MAX( state.m_flShadowFilterSize, 0.f ) * 0.5f;
         p.shadow[2] = state.m_flShadowDepthBias;
         p.shadow[3] = clamp( state.m_flShadowAtten, 0.f, 1.f );
+        const bool smoothFilter = DX11::SceneShadowFilter();
+        p.attenuation[3] = smoothFilter ? 1.f : 0.f;
         static bool firstShadow = true;
         if ( firstShadow )
         {
-            Msg( "DX11: sampled flashlight shadow depth %dx%d, filter %.1f\n",
-                 record->width, record->height, state.m_flShadowFilterSize );
+            Msg( "DX11: sampled flashlight shadow depth %dx%d, filter %.1f area=%d\n",
+                 record->width, record->height, state.m_flShadowFilterSize,
+                 smoothFilter && p.shadow[1] > 0.f && p.shadow[1] <= 1.5f );
             firstShadow = false;
         }
     }
@@ -189,9 +192,12 @@ void UISubmitWorld( IMaterial *material, bool staticWorld, const DX11::WorldVert
     if ( !SceneProjector( draw.projector ) )
         return;
     draw.model = s_uiTransform.current[MATERIAL_MODEL].Base();
+    draw.staticReceiver = staticWorld && s_uiTransform.current[MATERIAL_MODEL].IsIdentity();
     // CMatLightmaps uses three different encodings. The SRV decodes LDR
     // sRGB, while float and UNORM16 pages are already linear.
     const auto *record = UIRecord( s_lightmap );
+    if ( record->dynamicLight.Levels() && DX11::IsMainTarget() && !draw.projector.Active() )
+        draw.dynamicLight = &record->dynamicLight;
     if ( record->format == IMAGE_FORMAT_RGBA16161616 )
         draw.lightmapScale = 16;
     else if ( record->format == IMAGE_FORMAT_RGBA16161616F )
@@ -206,34 +212,60 @@ void UISubmitWorld( IMaterial *material, bool staticWorld, const DX11::WorldVert
     if ( auto *transform = UIParameter( material, "$basetexturetransform" );
          transform && transform->GetType() == MATERIAL_VAR_TYPE_MATRIX )
         memcpy( draw.baseTransform, transform->GetMatrixValue().Base(), sizeof( draw.baseTransform ) );
-    auto layer = [material]( const char *name, const char *frame, bool *bc5 = nullptr ) -> const DX11::Texture * {
+    const bool enhancedWorld = DX11Quality::Pbr();
+    auto layer = [material, enhancedWorld]( const char *name, const char *frame, bool *bc5 = nullptr ) -> const DX11::Texture * {
         auto *param = UIParameter( material, name );
         const auto *texture = UITextureParameter( material, param, frame );
-        if ( !texture || texture->IsCube() )
+        if ( !texture || texture->IsCube() || ( enhancedWorld && param->GetTextureValue()->IsError() ) )
             return nullptr;
         if ( bc5 )
             *bc5 = param->GetTextureValue()->GetImageFormat() == IMAGE_FORMAT_ATI2N;
         return texture;
     };
     draw.second = layer( "$basetexture2", "$frame2" );
-    draw.vertexAlpha = !draw.second && material->GetMaterialVarFlag( MATERIAL_VAR_VERTEXALPHA );
+    // A missing second texture must not turn displacement blend weights into opacity.
+    draw.vertexAlpha = !draw.second && !( enhancedWorld && UIParameter( material, "$basetexture2" ) ) &&
+                       material->GetMaterialVarFlag( MATERIAL_VAR_VERTEXALPHA );
+    if ( enhancedWorld )
+        draw.baseAlphaMask = material->GetMaterialVarFlag( MATERIAL_VAR_BASEALPHAENVMAPMASK );
+    auto usableProbe = []( ITexture *source, const DX11::Texture *cube ) {
+        if ( !source || IsTextureInternalEnvCubemap( static_cast<ITextureInternal *>( source ) ) || !cube )
+            return false;
+        return DX11::IsWorldProbe( cube->IsCube(), cube->Levels(),
+                                   !V_stricmp( source->GetName(), "engine/defaultcubemap" ), source->IsError() );
+    };
+    auto readTransform = [material]( const char *name, float (&rows)[2][4] ) {
+        if ( auto *transform = UIParameter( material, name ); transform && transform->GetType() == MATERIAL_VAR_TYPE_MATRIX )
+            memcpy( rows, transform->GetMatrixValue().Base(), sizeof( rows ) );
+    };
     if ( draw.second )
+    {
         draw.blend = layer( "$blendmodulatetexture", "$frame" );
+        if ( enhancedWorld )
+        {
+            draw.maskedBlend = UIFloat( material, "$maskedblending", 0 ) != 0;
+            draw.noEnvFirst = UIFloat( material, "$basetexturenoenvmap", 0 ) != 0;
+            draw.noEnvSecond = UIFloat( material, "$basetexture2noenvmap", 0 ) != 0;
+            if ( draw.blend ) readTransform( "$blendmasktransform", draw.blendTransform );
+        }
+    }
     draw.bump = layer( "$bumpmap", "$bumpframe", &draw.linearBump );
     if ( draw.bump )
     {
         if ( draw.second )
             draw.bump2 = layer( "$bumpmap2", "$bumpframe2", &draw.linearBump2 );
-        if ( auto *transform = UIParameter( material, "$bumptransform" );
-             transform && transform->GetType() == MATERIAL_VAR_TYPE_MATRIX )
-            memcpy( draw.bumpTransform, transform->GetMatrixValue().Base(), sizeof( draw.bumpTransform ) );
+        readTransform( "$bumptransform", draw.bumpTransform );
+        draw.flatLightmap = enhancedWorld && UIFloat( material, "$nodiffusebumplighting", 0 ) != 0;
         draw.ssBump = UIFloat( material, "$ssbump", 0 ) != 0;
         const float fix = UIFloat( material, "$ssbumpmathfix", 0 );
         draw.ssBumpScale = fix > 0 ? 0.57735027f * fix : 1.f;
     }
     const bool singleLayer = !draw.second && !V_stricmp( material->GetShaderName(), "LightmappedGeneric" );
     bool detailReady = true;
-    if ( auto *detail = singleLayer ? UIParameter( material, "$detail" ) : nullptr )
+    const bool transitionDetail = enhancedWorld && draw.second && !UIFloat( material, "$seamless_scale", 0 ) &&
+                                  ( !V_stricmp( material->GetShaderName(), "WorldVertexTransition" ) ||
+                                    !V_stricmp( material->GetShaderName(), "WorldVertexTransition_DX9" ) );
+    if ( auto *detail = singleLayer || transitionDetail ? UIParameter( material, "$detail" ) : nullptr )
     {
         auto *source = detail->IsTexture() ? detail->GetTextureValue() : nullptr;
         draw.detailScale = UIFloat( material, "$detailscale", 4.f );
@@ -283,15 +315,30 @@ void UISubmitWorld( IMaterial *material, bool staticWorld, const DX11::WorldVert
             const auto format = IsTextureInternalEnvCubemap( texture ) ? local->format : texture->GetImageFormat();
             if ( record->format == IMAGE_FORMAT_RGBA16161616 &&
                  ( format == IMAGE_FORMAT_RGBA16161616 || format == IMAGE_FORMAT_RGBA16161616F ) )
+            {
+                draw.scaledProbe = true;
                 for ( auto &channel : draw.envTint )
                     channel *= 16.f;
+            }
             draw.fresnel = UIFloat( material, "$fresnelreflection", 1.f );
             draw.mask = layer( "$envmapmask", "$envmapmaskframe" );
             draw.normalAlphaMask = material->GetMaterialVarFlag( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK );
             draw.baseAlphaMask = material->GetMaterialVarFlag( MATERIAL_VAR_BASEALPHAENVMAPMASK );
+            if ( enhancedWorld && draw.mask ) readTransform( "$envmapmasktransform", draw.maskTransform );
+            // A mutable env_cubemap can refer to a preceding model or the fallback
+            // black cube. Only a resolved, authored mip chain is replaceable.
+            if ( DX11::SceneIbl() && !s_projectorDepthPass && !draw.alphaTest && !draw.translucent &&
+                 !draw.vertexAlpha && !material->UsesEnvCubemap() && !IsTextureInternalEnvCubemap( texture ) &&
+                 usableProbe( texture, cube ) && DX11::IsMainTarget() &&
+                 ( !draw.normalAlphaMask || ( draw.bump && !draw.linearBump && !draw.linearBump2 &&
+                   ( !draw.second || !UIParameter( material, "$bumpmap2" ) || draw.bump2 ) ) ) )
+            {
+                auto *mask = UIParameter( material, "$envmapmask" );
+                draw.legacyProbe = !mask || ( draw.mask && !mask->GetTextureValue()->IsError() );
+            }
         }
     }
-    if ( draw.pbr.base && !draw.projector.Active() && DX11Quality::Ibl() )
+    if ( draw.pbr.base && !draw.projector.Active() && DX11::SceneIbl() )
     {
         if ( draw.ssBump )
             if ( auto *tint = UIParameter( material, "$envmaptint" ); tint && tint->GetType() == MATERIAL_VAR_TYPE_VECTOR )
@@ -301,8 +348,8 @@ void UISubmitWorld( IMaterial *material, bool staticWorld, const DX11::WorldVert
         // GetTextureValue resolves env_cubemap to the mutable render-context
         // texture. Only an actual named cube may override the BSP face lookup.
         if ( !probe && !material->UsesEnvCubemap() ) probe = UIParameter( material, "$envmap" );
-        if ( !probe && staticWorld && DX11::IsMainTarget() && s_worldProbes.Active() &&
-             s_uiTransform.current[MATERIAL_MODEL].IsIdentity() && indexCount && indexCount % 3 == 0 )
+        if ( !probe && draw.staticReceiver && DX11::IsMainTarget() && s_worldProbes.Active() &&
+             indexCount && indexCount % 3 == 0 )
         {
             Vector eye;
             SceneCamera( eye.Base() );
@@ -310,7 +357,7 @@ void UISubmitWorld( IMaterial *material, bool staticWorld, const DX11::WorldVert
             ITexture *current = nullptr;
             auto submit = [&]( unsigned end ) {
                 const auto *cube = SceneTexture( current );
-                draw.pbr.environment = cube && cube->IsCube() ? cube : nullptr;
+                draw.pbr.environment = usableProbe( current, cube ) ? cube : nullptr;
                 draw.pbr.envScale = 1.f;
                 if ( draw.pbr.environment )
                 {
@@ -335,7 +382,7 @@ void UISubmitWorld( IMaterial *material, bool staticWorld, const DX11::WorldVert
             return;
         }
         const auto *cube = UITextureParameter( material, probe, "$envmapframe" );
-        if ( cube && cube->IsCube() && !probe->GetTextureValue()->IsError() )
+        if ( cube && usableProbe( probe->GetTextureValue(), cube ) )
         {
             draw.pbr.environment = cube;
             const auto format = probe->GetTextureValue()->GetImageFormat();
@@ -473,8 +520,7 @@ void SceneModelSurface( IMaterial *material, DX11::ModelDraw &draw )
         auto *map = UITextureParameter( material, UIParameter( material, "$phongexponenttexture" ), "$frame" );
         surface.exponents[1] = map ? 1.f : 0.f;
         surface.exponents[2] = map ? UIFloat( material, "$phongalbedotint", 0 ) : 0.f;
-        if ( map )
-            map->Bind( DX11::Context(), 10 );
+        draw.exponentMap = map;
     }
     if ( infected )
     {
@@ -536,10 +582,60 @@ void SceneDrawInstances( int count, const MeshInstanceData_t *instances )
     s_studioBatch = previous;
 }
 
+// StudioRender updates these vectors per eye, even when both use one material.
+// Read them at submission time. Never cache the prior actor's gaze or maps.
+void SceneEye( IMaterial *material, unsigned mode, DX11::ModelDraw &draw )
+{
+    auto map = [material]( const char *name, const char *frame = "$frame", bool cube = false ) {
+        auto *var = UIParameter( material, name );
+        auto *texture = var && var->IsTexture() ? var->GetTextureValue() : nullptr;
+        const auto *view = texture && !IsTextureInternalEnvCubemap( static_cast<ITextureInternal *>( texture ) ) &&
+            !texture->IsError() ? UITextureParameter( material, var, frame ) : nullptr;
+        return view && view->IsCube() == cube ? view : nullptr;
+    };
+    auto vector = [material]( const char *name, float *dst, int n ) {
+        auto *var = UIParameter( material, name );
+        if ( !var || var->GetType() != MATERIAL_VAR_TYPE_VECTOR || var->VectorSize() < n ) return false;
+        var->GetVecValue( dst, n );
+        return true;
+    };
+    auto &eye = draw.eye;
+    draw.iris = map( "$iris", "$irisframe" );
+    if ( !draw.iris || !vector( "$irisu", eye.u, 4 ) || !vector( "$irisv", eye.v, 4 ) ) return;
+    eye.mode = mode;
+    if ( mode == 1 )
+    {
+        if ( vector( "$glintu", eye.glintU, 4 ) && vector( "$glintv", eye.glintV, 4 ) )
+            draw.glint = map( "$glint" );
+        return;
+    }
+    if ( !vector( "$eyeorigin", eye.origin, 3 ) )
+    {
+        eye.mode = 0;
+        return;
+    }
+    if ( UIFloat( material, "$raytracesphere", 0 ) )
+    {
+        eye.radius = UIFloat( material, "$eyeballradius", .5f );
+        eye.clipSphere = UIFloat( material, "$spheretexkillcombo", 0 ) != 0;
+    }
+    eye.dilation = UIFloat( material, "$dilation", eye.dilation );
+    eye.parallax = UIFloat( material, "$parallaxstrength", eye.parallax );
+    eye.bump = UIFloat( material, "$corneabumpstrength", eye.bump );
+    eye.gloss = UIFloat( material, "$glossiness", eye.gloss );
+    vector( "$ambientocclcolor", eye.occlusion, 3 );
+    draw.cornea = map( "$corneatexture" );
+    draw.socket = map( "$ambientoccltexture" );
+    draw.reflection = map( "$envmap", "$envmapframe", true );
+}
+
 void UISubmitModel( IMaterial *material, const DX11::ModelVertex *vertices, unsigned count,
                     const unsigned short *indices, unsigned indexCount )
 {
-    const auto *base = UIBaseTexture( material );
+    const unsigned eyeMode = StudioEyeMode( material->GetShaderName() );
+    const auto *base = eyeMode == 2 && !s_projectorDepthPass ?
+        UITextureParameter( material, UIParameter( material, "$iris" ), "$irisframe" ) : UIBaseTexture( material );
+    if ( !base && eyeMode ) base = UIBaseTexture( material );
     if ( !base )
         return;
     const auto &m = s_uiTransform.current;
@@ -607,8 +703,16 @@ void UISubmitModel( IMaterial *material, const DX11::ModelVertex *vertices, unsi
         return;
     draw.glow = !V_stricmp( material->GetName(), "dev/glow_color" );
     draw.ignoreDepth = draw.glow && material->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ );
-    if ( !draw.glow ) SceneModelSurface( material, draw );
+    if ( eyeMode && !s_projectorDepthPass ) SceneEye( material, eyeMode, draw );
+    else if ( !draw.glow ) SceneModelSurface( material, draw );
     const auto *instance = s_studioBatch ? s_studioBatch->instance : s_boundModelColors;
+    auto instanceProbe = [instance]() -> const DX11::Texture * {
+        auto *local = instance ? const_cast<ITexture *>( instance->m_pEnvCubemap ) : nullptr;
+        const auto *cube = SceneTexture( local );
+        if ( !cube || !DX11::IsWorldProbe( cube->IsCube(), cube->Levels(),
+               !V_stricmp( local->GetName(), "engine/defaultcubemap" ), local->IsError() ) ) return nullptr;
+        return cube;
+    };
     if ( DX11Quality::Pbr() && !s_projectorDepthPass && !V_stricmp( material->GetShaderName(), "VertexLitGeneric" ) &&
          draw.AllowsPbr( instance && instance->m_pWoundRenderData,
                          draw.skinned && material->GetMaterialVarFlag( MATERIAL_VAR_SELFILLUM ) ) )
@@ -617,17 +721,15 @@ void UISubmitModel( IMaterial *material, const DX11::ModelVertex *vertices, unsi
         if ( draw.skinned && draw.pbr.base && UIParameter( material, "$lightwarptexture" ) ) draw.pbr = {};
         if ( draw.pbr.base )
         {
-            if ( DX11Quality::Ibl() && !draw.projector.Active() )
+            if ( DX11::SceneIbl() && !draw.projector.Active() )
             {
                 // The queued static-prop path supplies a probe per instance.
                 // The global binding can still be the default black cube here.
-                // A skinned draw must never inherit the previous prop's probe.
-                auto *local = instance ? const_cast<ITexture *>( instance->m_pEnvCubemap ) : nullptr;
-                const auto *cube = local ? SceneTexture( local ) : ( draw.skinned ? nullptr : UITexture( s_localEnvCube ) );
-                if ( cube && cube->IsCube() )
+                // Neither a rigid nor a skinned draw may inherit the previous prop's probe.
+                if ( const auto *cube = instanceProbe() )
                 {
                     draw.pbr.environment = cube;
-                    const auto format = local ? local->GetImageFormat() : UIRecord( s_localEnvCube )->format;
+                    const auto format = const_cast<ITexture *>( instance->m_pEnvCubemap )->GetImageFormat();
                     // Integer HDR also quantizes FP16 file probes through the
                     // UNORM path. Match world reflections without touching LDR.
                     if ( format == IMAGE_FORMAT_RGBA16161616 ||
@@ -635,6 +737,24 @@ void UISubmitModel( IMaterial *material, const DX11::ModelVertex *vertices, unsi
                         draw.pbr.envScale = 16.f;
                 }
             }
+        }
+    }
+    // Native Phong gets its own bounded indirect term. Require an actual
+    // per-instance light-cache sample, never the previously bound global cube.
+    if ( DX11::SceneIbl() && !s_projectorDepthPass && instance && instance->m_pEnvCubemap &&
+         !V_stricmp( material->GetShaderName(), "VertexLitGeneric" ) &&
+         draw.AllowsPhongProbe( instance->m_pWoundRenderData != nullptr,
+                                material->GetMaterialVarFlag( MATERIAL_VAR_SELFILLUM ) ) &&
+         !UIParameter( material, "$lightwarptexture" ) )
+    {
+        auto *local = const_cast<ITexture *>( instance->m_pEnvCubemap );
+        if ( const auto *cube = instanceProbe() )
+        {
+            const auto format = local->GetImageFormat();
+            draw.phongProbe = cube;
+            draw.surface.probeLastMip = float( cube->Levels() - 1 );
+            draw.surface.probeScale = format == IMAGE_FORMAT_RGBA16161616 ||
+                ( format == IMAGE_FORMAT_RGBA16161616F && SceneIntegerHDR() ) ? 16.f : 1.f;
         }
     }
     draw.halfLambert = material->GetMaterialVarFlag( MATERIAL_VAR_HALFLAMBERT );

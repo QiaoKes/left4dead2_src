@@ -12,6 +12,7 @@
 #include "dx11_mesh.h"
 #include "dx11_world.h"
 #include "dx11_world_probes.h"
+#include "shaderapi/idynamiclightmap.h"
 #include "dx11_model.h"
 #include "materialsystem/dx11_quality.h"
 #include "texture_group_names.h"
@@ -157,6 +158,17 @@ bool UIProcessPost( IMaterial *material )
         static ConVarRef grain( "mat_grain_scale_override", true );
         if ( grain.IsValid() && grain.GetFloat() != -1 )
             params.grain *= grain.GetFloat();
+        // A/B captures must share the same noise floor even when a map
+        // reapplies its video settings. Keep every other post effect intact.
+        static const bool captureWithoutGrain = CommandLine()->FindParm( "-dx11testnograin" ) &&
+            CommandLine()->FindParm( "-localbaseline" ) && CommandLine()->FindParm( "-insecure" ) &&
+            CommandLine()->FindParm( "-testscript" );
+        if ( captureWithoutGrain )
+        {
+            static const bool announced = [] { Msg( "DX11_TEST_NOGRAIN active\n" ); return true; }();
+            (void)announced;
+            params.grain = 0;
+        }
     }
     const int mode = static_cast<int>( value( "$fade" ) );
     auto *fade = material->FindVar( "$fadecolor", &found, false );
@@ -668,6 +680,7 @@ CShaderAPIDX11 s_api;
 bool SceneIntegerHDR() { return s_api.GetHDRType() == HDR_TYPE_INTEGER; }
 }
 
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR( DynamicLightmapTextures, IDynamicLightmap, DYNAMIC_LIGHTMAP_TEXTURE_VERSION, s_dynamicLightmaps )
 using DX11::WorldProbes;
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( WorldProbes, IWorldProbe, WORLD_PROBE_VERSION, s_worldProbes )
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderDeviceMgrDX11, IShaderDeviceMgr, SHADER_DEVICE_MGR_INTERFACE_VERSION, s_manager )

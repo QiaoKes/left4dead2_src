@@ -1,6 +1,78 @@
-# DX11 第二阶段功能验收记录
+# DX11 画质功能验收记录
 
-2026-12-13，Windows x64、MSVC、C++23、Xmake。本轮默认 DX11 旧光照，`-dx11quality 3` 请求全部增强。第二阶段只验证了显式声明的刚性道具 PBR。第三阶段新增[街道单层世界材质对照](#街道庭院单层世界表面)，两轮结果分开记录。以下为平台样例证据，全游戏交付范围见[画质计划](visual-upgrade.md)。测试包生成和四档参数见[性能采样方案](performance.md#四档复现)。以下路径均相对于本机 `build/perf/`，原始资源和日志不随 Git 分发。
+Windows x64、MSVC、C++23、Xmake。2026-12-13 的第二阶段只验证了显式声明的刚性道具 PBR，第三阶段的[单层世界材质](#街道庭院单层世界表面)和[无包光照](#无包光照跨战役对照)分别记录。全游戏交付范围见[画质计划](visual-upgrade.md)，测试包生成和四档参数见[性能采样方案](performance.md#四档复现)。以下证据目录均相对于本机 `build/perf/`，原始资源和日志不随 Git 分发。
+
+## 实机光照与全战役快检
+
+先按 [Render Lab](build.md#render-lab) 跑离屏和单测。实机只用隔离的 Release 目录，保留原版 VPK、地图和导航，关闭其他客户端。以下命令需要 PowerShell 7、Node 和装有 NumPy、Pillow 的 Python。每轮使用新编号。
+
+~~~powershell
+./scripts/stage-campaign-maps.ps1 -MapSource 'D:/Games/Left 4 Dead 2'
+./scripts/run-lighting-review.ps1 -Run light01 -Python python
+./scripts/run-campaign-review.ps1 -Run full01 -Full -Python python
+~~~
+
+第三条仅用于候选构建的全量覆盖。日常先离线重算报告，参数或算法变更优先用 Render Lab，实机只补缺失证据。第一条可选。将示例路径替换为原版根目录，只补齐 57 图对应的 BSP、NAV、LMP 和排除清单。遇到同名异版文件停下，保留原件。后两条均可加 `-PlanOnly`。光照脚本输出计划，战役脚本还检查实际资源。游戏采集串行执行，离线报告可独立重算。
+
+### 3.5 固定曝光与单项对照
+
+[编排器](../scripts/lighting-review.cjs)复用 [Source TestScript 模板](../tests/runtime/lighting_sources.txt)，按档 0、档 3 各启动一次，每次从街道换到沼泽。使用空增强包目录、1280×720、曝光 1、SMAA 0。两档都用 `-dx11testnograin` 消除随机颗粒，必须同时有本地基线、非安全模式和测试脚本。以日志中的曝光、阴影深度、颗粒关闭和合成回执为准。地图机位与测试灯只存在于测试脚本中。
+
+- 单独采集可用 `-Quality 0` 或 `-Quality 3`，双档只采集可用 `-CaptureOnly`。整档包含材质、探针等启动期状态，必须分别启动。
+- 仅在 `-dx11test -localbaseline -insecure -dx11quality 3 -dx11smaa 0` 且增强项齐全时可使用 `dx11_test_gtao`、`dx11_test_ssgi`、`dx11_test_ssr`、`dx11_test_ibl`、`dx11_test_shadow`，取值 0 或 1。关闭 IBL 同时抑制依赖它的 SSR。shadow 只切投影阴影过滤。用 `dx11_test_view 0..14` 切换分项，0 恢复正常画面。`dx11_test_reset_history` 单独清历史。每次变更需在下一次主视图合成收到 `DX11_TEST` 与 `history=0`。
+- [自动评审](../scripts/review-lighting.py)逐图核对构建、机位、尺寸、哈希和开关恢复。比对点灯、撤灯、手电、横移、转向、切镜与回位。横移和转向只作序列观察。单项统计用相同状态的重复截图估算背景变化，剔除左侧提示区和底部 HUD。手电确认开启后再单独比对阴影过滤。分项 11～13 保持同一视图，在点光和手电确认开启后依次抓取开启、关闭、恢复三帧。扣除恢复残差，再定位重复出现的同向变化，不能按显示亮度推断实际命中率。
+- 报告位于 `build/test-results/lighting-light01/report.html` 和 `results.json`。退出 1 表示证据无效，2 表示发现黑白屏等硬错误。退出 0 表示报告可评审。仍需看正常图、最明显的变化区域和运动恢复，记录收益、持平或退化。稀疏截图无法排除逐帧拖影。
+
+### 3.7 批量回归
+
+[战役入口](../scripts/run-campaign-review.ps1)按 14 个战役各启动一次，档 3、SMAA 2、无增强包。用 `map ... coop` 进入首图，后续按顺序 `changelevel`。逐图等加载检查点，取出生与移动转向后两帧，核对位姿、截图、设备、模块和退出码。全量共 57 图、43 次换图、114 帧。每个战役分别保留同一进程的 CPU、最忙 3D 引擎、内存和显存采样，峰值含加载时间。Present 逐窗口保留 P50 与 P99，含垂直同步和换图，不用作稳定帧性能结论。
+
+- 省略 `-Full` 和 `-Campaign` 时只回读现有证据，不启动游戏。可用 `-Campaign 1,3` 先采子集，汇总仍按 57 图检查，缺证时非零退出。创建 `build/perf/campaign-full01.pause` 可在战役边界暂停。移除该标记后用同一编号加 `-Full -Resume` 续跑，保留失败现场，最终重新校验各批证据。更换构建要换编号。
+- [战役报告](../scripts/review-campaign.py)生成 `build/test-results/campaign-full01/report.html` 和 `report.json`。黑白屏、缺证和混用构建阻断，移动不足或高饱和洋红区域标为复核。出生点受阻不等于地图加载失败。快速换图不验证安全屋触发和正常合作通关。
+- 设置和旧 Mod 在独立 ZIP 上另跑 `check-dx11-profile.ps1`、`check-c1-addon-cycle.ps1`。无画质参数启动仍使用内置档 0，显式档 0 应覆盖保存档 3。保留真实联机、真实订阅与本地样例的边界。
+
+## 第三阶段分项与正常画面复核
+
+本节是[第三阶段通用渲染](visual-upgrade.md#第三阶段通用渲染范围)的复核方法。下文历史编号只证明当时的构建，不能替新增路径签收。每次在隔离目录串行运行，保留同构建、同镜头、同资源与同曝光的正常图。一次只替换一个条件，再在另一战役复核。正常图需单列改善、持平或退化及对应位置。
+
+~~~powershell
+pwsh -File scripts/check-visual.ps1 -StockLighting -HighInputs -Scene lighting_sources -Quality 3
+pwsh -File scripts/check-visual.ps1 -StockLighting -HighInputs -Scene lighting_sources -Quality 3 -Omit ssgi
+pwsh -File scripts/check-visual.ps1 -StockLighting -HighInputs -Scene lighting_sources -Quality 3 -SceneView 5
+~~~
+
+以上三条分别用于正常画面、仅关反弹和光源定位。加 `-Swamp` 换到 C3，按需将 `-SceneView` 换成下表编号。分项模式不强制开启对应效果。档 3 可用 `-Omit gtao`、`-Omit ssr` 或 `-Omit shadowfilter` 分别复核。`-Omit pbr` 同时关闭 IBL 和 SSR，不能用来单独归因反射。运动检查选 `lighting_play`，沿用 Director、碰撞和自动曝光。
+
+| 检查对象 | 诊断与判断条件 |
+| --- | --- |
+| 世界与角色表面 | [分项 2～4](../src/materialsystem/shaderapidx11/scene_debug.hlsli)依次看法线、粗糙度和类别。用 `DX11_WORLD_FEATURE` 定位双层、裁剪、SSBump 和平面光照，核对过渡带与投影。用 `DX11_MODEL_INFECTED` 的 `linearMasks` 位 0、1、2 核对主遮罩、细节、伤口。首条日志只代表相应绘制，仍需对动作、肤色、烧灼和贴花做正常画面对照 |
+| 动态光与反弹 | 分项 5 对照开灯前、开灯、熄灯。核对 `DX11_MODEL_DYNAMIC` 与 `DX11_WORLD_DYNAMIC`，分开检查刚体、蒙皮和世界受光区。世界增量只在 SSGI 开启且原引擎重建有效平面页时产生，熄灯重建应清除旧区域。分项 12 将反弹放大 16 倍后压缩显示，不能直接计作正常画面增亮 |
+| 遮蔽与运动 | 分项 6、9 查看可遮蔽环境项和漫反射接收量，11 查看 GTAO 可见度。核对相机往返、突然关灯、遮挡物移出和切镜，分项 7 检查重投影资格。静态世界可复用历史，移动刷子与模型不应沿用上一帧。可见度下降不代表整块烘焙光都应变暗 |
+| 探针与 SSR | 用 `DX11_WORLD_FEATURE probe=1`、`DX11_MODEL_PROBE` 定位候选，分项 8 和 10 核对原反射及其权重。分项 13 是命中置信度，14 是乘置信度的命中辐射，均未计入最终材质权重。将反射物移出画面时应恢复探针。无有效探针、权重为零或粗糙度过高时不应出现替换 |
+| 特效与最终输出 | 档 2、3 可在隔离启动参数中加 `-dx11legacyeffects` 对照旧过滤。复用[烟火遮挡](#街道烟火运动遮挡)、[商场玻璃](#商场玻璃与感染者)和 [SMAA](smaa.md) 的取景。检查遮挡物边缘、折射越界、亮点闪烁、明暗适应和 HUD。该开关同时影响粒子、折射及后处理，单独归因仍需相应场景或改动前后构建 |
+
+单元验证见[世界材质与光照](../tests/render/world_lighting_tests.cpp)、[模型动态光与蒙皮](../tests/render/model_dynamic_light_tests.cpp)和[屏幕空间重建](../tests/render/screen_space_tests.cpp)。通过这些测试只能确认受测输入下的计算与边界，实机缺少对应绘制时记为未覆盖。
+
+## 无包光照跨战役对照
+
+2026-12-14，Release x64，DX11，1280×720，SMAA 关。[运行命令](build.md#固定视角画面对照)使用独立空包根。下列编号对应 `lighting_sources-vis_<编号>`。每轮四个固定曝光画面和 13 个自动曝光往返画面，光源和人物由测试脚本临时放置。街道实测世界 t10～13、模型 t7 使用线性视图。启动阶段存在部分原生画质命令未识别的提示，以实际纹理绑定和 512×512 投影深度日志为准。
+
+| 地图 | 档 0 | 档 3 | 仅关 SSGI | 仅换回旧阴影 | 分项 5 |
+| --- | --- | --- | --- | --- | --- |
+| C1 街道 | 7f077a3cfa | 9648bd0c73 | 523162169a | 77609c724b | 1a1ddc1e72 |
+| C3 沼泽 | b7a922ecc1 | f4030d8555 | 971c9b495a | 3cf645730a | 3b2e5a9b13 |
+
+~~~powershell
+python scripts/compare-lighting.py 7f077a3cfa 9648bd0c73 --html
+python scripts/compare-lighting.py b7a922ecc1 f4030d8555 --html
+python scripts/compare-lighting.py 9648bd0c73 523162169a
+python scripts/compare-lighting.py 1a1ddc1e72
+~~~
+
+- **动态光传递。** 两图分项 5 都记录刚体和蒙皮各至少一次 `sources=1`。固定框 [550,275) 至 [676,570) 含少量背景，点亮前、点亮、熄灭的红通道均值分别为 8.99 → 34.71 → 8.97、8.67 → 30.39 → 8.80。数值是调试图的八位码值。只能据此确认点光进入了可供 SSGI 使用的动态漫反射缓冲。正常图本来就有直接光，不能把开灯增亮全部归给反弹。
+- **正常画面。** 取点光开启前的 `light_before`，跳过底部 120 行，在其余区域划分 10×10 像素块，先对每块 RGB 取均值，再算两档均值的绝对差。街道中位数 0.19、P95 0.64，沼泽中位数 0.29、P95 1.03，范围 0～255。上述位置大部分画面差异很小，仍有动态背景和提示文字，不能作为画质评分。
+- **阴影。** [WARP 测试](../tests/render/screen_space_tests.cpp)沿深度阶跃每次前进半纹素，新过滤可见度为 1/3、1/2、2/3，旧值为 1/3、2/3、2/3。实机的 `area=1/0` 确认切换。另加 `-NoGrain` 请求关闭胶片，旧版与新版分别为街道 `f89e98dca5/22fcd3db25`、沼泽 `db603d0ecd/fe5a4f711e`。角色动作、曝光和背景波动仍存在。当前常规截图不足以认定两图的阴影或间接光都肉眼明显改善。
+- **运动和切镜。** 街道档 0/3 为 `pbr_temporal-vis_3730d77872/d511aaeee9`，沼泽为 `pbr_swamp-vis_7077eff7ae/973ff7341e`。沼泽沿用原生水面设置。另跑 `./scripts/check-visual.ps1 -StockLighting -HighInputs -Scene lighting_play`，加 `-Swamp` 切换地图。酒店 `21f74ac71f`、沼泽 `b3b95c7117` 保留 Director、碰撞、HUD 与自动曝光，前进约 117、85 单位，转身 149°、143°。脚本只检查实际位移、转角和五帧输出，不能替代逐帧拖影检查或真人合作。
 
 ## 街道植被与角色光照
 
@@ -100,6 +172,18 @@ python scripts/measure-smoke-occlusion.py 667a8679cd 1eb521f0f7 54d8a3fe68 923ba
 街道在前述侧视后增加 13 个机位。每步沿 Y 减少 3 单位，偏航增加 1°，先记录无粒子背景，再打开粒子向前和返回。每轮共 66 图。烟柱上方区域逐视角减去背景，统计红蓝通道差的垂直跳变。原版去程中位和峰值为 89 / 217，回程 118 / 209。24 单位去程为 2 / 4，回程 2 / 6。最弱一帧仍有 2.512 级平均绝对差。离散机位不代表高速运动。
 
 [酒店屋顶](../tests/runtime/smoke_roof.txt)每轮 11 图。原版与 24 单位组在亮天空前的烟区响应中位数为 19.843、13.882，火区为 69.767、65.142。烟区撤除残差 0.001、0.005，恢复响应 24.774、30.820。两组均可见烟火，画面包含原场景远处粒子，随机形态不同，不能据此断言浓度不变或已验证直射逆光。保持独立候选，未修改全局材质优先级。
+
+#### 正对酒店太阳
+
+~~~powershell
+./scripts/check-visual.ps1 -Scene smoke_roof -SmokeSun
+./scripts/check-visual.ps1 -Scene smoke_roof -SmokeSun -SmokeFade 24
+python scripts/measure-smoke-occlusion.py a1963750a0 e23871a627
+~~~
+
+[太阳对照](../tests/runtime/smoke_sun.txt)在原 11 图后增加 11 图。酒店更新实体中的 env_sun 俯角 −12°、偏航 30°，服务端方向为 (−0.847101, −0.489074, 0.207912)。从 (610, 5632, 3080) 朝 (−12°, −150°) 观察。关粒子后对原有太阳做开、关、开核对，中心 112×112 区域两组开关差均为 57.938，恢复差为零。
+
+开启烟柱后，原版与 24 单位候选的最小响应为 13.784、16.525，中位数 15.142、16.821。两组都能看见太阳前的烟气。此项验证太阳精灵方向的逆光可见性，未测粒子物理光照。候选仍只通过独立测试 VPK 加载。
 
 ## 六轮交付
 

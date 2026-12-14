@@ -2,6 +2,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { verifyCycle } = require('../../scripts/c1-addon-evidence.cjs');
+const { inspect } = require('../../scripts/c1-stability.cjs');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 function sample() {
     const log = [];
@@ -30,6 +34,25 @@ function sample() {
 
 test('C1 cycle accepts five fresh reads and the hotel round trip', () => {
     assert.equal(verifyCycle(sample().replaceAll('/','\\')).length,5);
+});
+
+test('stability prefers the archived cycle over later game logs and still reads legacy cycles', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(),'c1-cycle-'));
+    t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+    const write = (file,data)=>fs.writeFileSync(path.join(dir,file),data);
+    const live = 'Game Root/left4dead2/console.log';
+    fs.mkdirSync(path.dirname(path.join(dir,live)),{recursive:true});
+    write('cycle-exit.txt','0');
+    write('runtime.zip.sha256','a'.repeat(64));
+    write('cycle.log','ShaderAPI: connected shaderapidx11.dll\nDX11: static uploads 20 bytes, stream cache hits 10');
+    write('cycle.err','');
+    write(live,sample());
+    assert.equal(inspect(dir).visits.length,6);
+    write('cycle-console.log','fatal error');
+    assert.throws(()=>inspect(dir),/fatal error/);
+    write('cycle-console.log',sample());
+    write(live,'fatal error');
+    assert.equal(inspect(dir).visits.length,6);
 });
 
 test('C1 cycle rejects missing transitions, stale sources and wrong decisions', () => {

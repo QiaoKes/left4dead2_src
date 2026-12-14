@@ -70,7 +70,8 @@ bool DrawUnlit( const Texture &texture, const UnlitDraw &draw, const Vertex *ver
          !BindUnlit( Device(), Context(), draw ) )
         return false;
     if ( draw.effect == UnlitEffect::Particle && !BindParticleBlend( draw ) ) return false;
-    texture.Bind( Context(), 0 );
+    if ( draw.bindLinearNormal ) texture.BindLinear( Context(), 0 );
+    else texture.Bind( Context(), 0 );
     if ( draw.secondary )
         draw.secondary->Bind( Context(), draw.secondary->IsCube() ? 4 : 1 );
     return DrawIndexed( Device(), Context(), vertices, vertexCount, indices, indexCount );

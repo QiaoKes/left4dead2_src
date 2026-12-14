@@ -36,7 +36,24 @@ struct ModelSurface
     float fresnel[4] = { 0, 0.5f, 1, 1 };
     float options[4]{}; // normal encoding, base alpha mask, burn strength, wound threshold
     WoundProjection wounds[2]{};
+    float probeScale = 0, probeLastMip = 0;
+    unsigned linearMasks = 0; // bit 0: Infected base, bit 1: detail, bit 2: wounds
+    unsigned enhanced = 0;
 };
+
+struct ModelEye
+{
+    float u[4]{}, v[4]{}, origin[3]{};
+    unsigned mode = 0; // 1: Eyes, 2: EyeRefract
+    float dilation = .5f, parallax = .25f, bump = 1, gloss = 1;
+    float occlusion[3] = { .33f, .33f, .33f };
+    unsigned maps = 0; // cornea, socket AO, reflection, glint
+    float glintU[4]{}, glintV[4]{};
+    float radius = 0;
+    unsigned clipSphere = 0;
+    float padding[2]{};
+};
+static_assert( sizeof( ModelEye ) == 128 );
 
 struct ModelDraw
 {
@@ -54,7 +71,10 @@ struct ModelDraw
     const Texture *gradient = nullptr;
     const Texture *detail = nullptr;
     const Texture *normal = nullptr, *wound = nullptr, *burn = nullptr;
+    const Texture *exponentMap = nullptr, *phongProbe = nullptr;
     ModelSurface surface;
+    ModelEye eye;
+    const Texture *iris = nullptr, *cornea = nullptr, *socket = nullptr, *reflection = nullptr, *glint = nullptr;
     float sheetGradient[4]{};
     float bloodColor[4] = { 1, 0, 0, 0 };
     float maskDetail[4] = { 0, 1, 4, 0 };
@@ -66,11 +86,17 @@ struct ModelDraw
     float alphaRef = 0.5f;
     PbrDraw pbr;
 
+    bool AllowsPhongProbe( bool hasWoundData, bool selfIllum ) const
+    {
+        return !selfIllum && !projector.Active() && !pbr.base && surface.phong[3] > 0 &&
+               ( normal || surface.options[1] != 0 ) && AllowsPbr( hasWoundData, selfIllum );
+    }
+
     // Shader type, material validation and the depth pass are checked by the
     // submitter. An invalid wound atlas must still keep its actor on ModelPS.
     bool AllowsPbr( bool hasWoundData, bool selfIllum ) const
     {
-        if ( glow || translucent || alphaTest || hasWoundData || wound || burn ||
+        if ( eye.mode || glow || translucent || alphaTest || hasWoundData || wound || burn ||
              gradient || bloodColor[3] != 0 || surface.options[2] != 0 || surface.options[3] != 0 )
             return false;
         return !skinned || ( instances == 1 && !selfIllum );

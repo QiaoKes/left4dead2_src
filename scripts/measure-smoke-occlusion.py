@@ -95,6 +95,46 @@ def smoke_binding(args, log):
     return distance
 
 
+def fast_source():
+    template = (ROOT / 'tests/runtime/smoke_fast.txt').read_text(encoding='ascii').rstrip()
+    lines = []
+    for direction, y, sign in [('out', 5092, -1), ('back', 5012, 1)]:
+        lines.append(f'script ::fastMove = {{start=Time(),y={y},dir={sign}}}')
+        for i in range(48):
+            lines.extend([f'script printl("FAST_SCREEN {direction} {i} "+(Time()-fastMove.start)+" "+fastScreen.GetOrigin().y)',
+                          'getpos', f'jpeg fast_{direction}_{i:02} 100', *(['Test_RunFrame'] * 3)])
+        lines.append('Test_Wait 0.5')
+    kill = 'ent_fire smoke_screen Kill'
+    return SOURCE.replace(kill, template.replace('// FAST_SAMPLES', '\n'.join(lines))+'\n'+kill)
+
+
+def fast_metrics(log, hot):
+    rows = re.findall(r'^FAST_SCREEN (\w+) (\d+) (\S+) (\S+)$', log, re.M)
+    if [(d, int(i)) for d, i, _, _ in rows] != [(d, i) for d in ('out', 'back') for i in range(48)]:
+        raise ValueError('Incomplete fast screen sequence')
+    result = {}
+    for direction, start, sign in [('out', 5092, -1), ('back', 5012, 1)]:
+        t, y = np.array([(float(t), float(y)) for d, _, t, y in rows if d == direction]).T
+        travel = sign * (y-start)
+        if (not np.isfinite([t, y]).all() or t[0] != 0 or np.any(np.diff(t) < 0) or
+                np.any(np.diff(travel) < 0) or travel[0] != 0 or travel[-1] != 80 or
+                len(np.unique(y)) < 6 or np.max(np.abs(travel-np.minimum(240*t, 80))) > 8.1):
+            raise ValueError('Unexpected fast screen trajectory: '+direction)
+        # Interpolation can lag server coordinates. Compare settled endpoints and
+        # look for a partial reveal between them without requiring tick alignment.
+        values = np.array([hot[f'fast_{direction}_{i:02}'] for i in range(48)])
+        reveal = values if direction == 'out' else values[::-1]
+        partial = np.where((reveal > .10) & (reveal < .65))[0]
+        if (not np.isfinite(values).all() or reveal[0] > .05 or reveal[-1] < .35 or
+                not np.all(values[-8:] >= .35 if direction == 'out' else values[-8:] <= .05) or
+                not len(partial) or np.any(reveal[partial[0]:] <= .05)):
+            raise ValueError(f'Incomplete fast reveal: {direction} {values}')
+        result[direction] = dict(positions=len(np.unique(y)), arrival=float(t[travel == 80][0]),
+                                 partialFrames=len(partial),
+                                 settledMin=float(values[-8:].min()), settledMax=float(values[-8:].max()))
+    return result
+
+
 def metrics(crops):
     def delta(a, b):
         return float(np.abs(crops[a][0] - crops[b][0]).mean())
@@ -185,6 +225,20 @@ def roof_metrics(frames):
     return result
 
 
+def sun_metrics(frames):
+    # Match the central solar sprite independently of the skybox colour.
+    delta = lambda a, b: float(np.abs(frames[a] - frames[b]).mean())
+    disabled = delta('sun_clear', 'sun_disabled')
+    enabled = delta('sun_enabled', 'sun_disabled')
+    drift = max(delta('sun_enabled', 'sun_clear'), delta('sun_off', 'sun_clear'))
+    response = [delta('sun_off', f'sun_{i}') for i in range(6)] + [delta('sun_off', 'sun_return')]
+    if drift > 2 or min(response) <= max(2, 3*drift):
+        raise ValueError('Missing sun-aligned smoke or unstable background')
+    return dict(sunToggle=round(min(disabled, enabled), 3), drift=round(drift, 3),
+                visibleSun=min(disabled, enabled) > max(1, 3*drift),
+                minSmoke=round(min(response), 3), medianSmoke=round(float(np.median(response)), 3))
+
+
 def capture(run):
     if not re.fullmatch(r'[a-f0-9]{10}', run):
         raise ValueError('Expected ten-digit capture suffix')
@@ -203,21 +257,34 @@ def capture(run):
         raise ValueError('Expected isolated smoke preset and a clean exit')
     scenario = read('scenario.txt').replace('jpeg vis_'+run+'_', 'jpeg ').strip()
     roof_run = folder == roof
+    fast = not roof_run and 'jpeg fast_out_00 ' in scenario
+    if fast:
+        scenario = scenario.replace(fast_source().strip(), SOURCE.strip())
     sweep = scenario == SWEEP_SOURCE.strip()
     side = sweep or scenario == SIDE_SOURCE.strip()
     source = (ROOT / 'tests/runtime/smoke_roof.txt').read_text(encoding='ascii') if roof_run else SOURCE
+    sun = roof_run and 'jpeg sun_clear ' in scenario
+    if sun:
+        extra = (ROOT / 'tests/runtime/smoke_sun.txt').read_text(encoding='ascii').rstrip()
+        source = source.replace('echo SMOKE_ROOF_END', extra + '\necho SMOKE_ROOF_END')
     if (roof_run or not side) and scenario != source.strip():
         raise ValueError('Changed scenario or capture order')
     log = read('console.log')
     if '-readonlyaddons ' in args:
         verify_legacy(folder)
-    if (side or roof_run) and ('DX11_SMAA mode=2 size=1280x720 passes=3' not in log.splitlines() or
+    if (side or roof_run or fast) and ('DX11_SMAA mode=2 size=1280x720 passes=3' not in log.splitlines() or
                  '-dx11traceparticles' not in args or '-tracevpk ' not in args or quality[1] != '3'):
         raise ValueError('Missing side-view diagnostics')
     markers = ['SCREEN_READY models/props/cs_office/vending_machine.mdl', 'PLUME_READY true',
                'FLAME_READY true', 'SMOKE_OCCLUSION_END']
     if roof_run:
         markers = ['Map: c1m1_hotel', 'ROOF_PLUME true', 'SMOKE_ROOF_END']
+    if sun:
+        markers.append('SUN_PLUME true')
+        dirs = re.findall(r'^SUN_DIR \(vector : \(([^)]+)\)\)', log, re.M)
+        if len(dirs) != 1 or not np.allclose(list(map(float, dirs[0].split(','))),
+                                             [-.847101, -.489074, .207912], atol=.001, rtol=0):
+            raise ValueError('Unexpected hotel sun direction')
     if (any(marker not in log for marker in markers) or re.search(r'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error ', log) or
             re.search(r'^(Unknown command: |DX11: cannot upload texture)', log, re.M) or
             (backend == 'shaderapidx11.dll' and 'DX11: first particle depth fade ' not in log)):
@@ -228,18 +295,22 @@ def capture(run):
         names = re.findall(r'^jpeg (\w+) 100$', source, re.M)
     if sweep:
         names = names + SWEEP_NAMES
-    if sweep or roof_run:
+    if fast:
+        names = re.findall(r'^jpeg (\w+) 100$', fast_source(), re.M) + names[len(NAMES):]
+    if sweep or roof_run or fast:
         written = re.findall(r"^Wrote 'screenshots/vis_" + run + r"_(\w+)\.jpg'", log, re.M)
         if written != names:
             raise ValueError('Incomplete smoke sweep or wrong frame order')
     if len(poses) != len(names):
         raise ValueError('Incomplete camera record')
-    frames, sides, moving = {}, {}, {}
+    frames, sides, moving, solar = {}, {}, {}, {}
     for k, (pos, ang) in zip(names, poses):
         actual = list(map(float, (pos+' '+ang).split()))
         target = [2278, 5152, 510, -1, -14, 0] if k in SIDE_NAMES else [2270.051514, 5111.726562, 510.03125, 5, 0, 0]
         if roof_run:
             target = [610, 5632, 3010, -6, 90, 0]
+        if k.startswith('sun_'):
+            target = [610, 5632, 3080, -12, -150, 0]
         if k in SWEEP_NAMES:
             i = int(k.split('_')[-1])
             target = [2278, 5152-3*i, 510, -1, -14+i, 0]
@@ -248,6 +319,9 @@ def capture(run):
         with Image.open(folder / (k+'.jpg')) as im:
             if im.size != (1280, 720) or im.mode != 'RGB':
                 raise ValueError('Unexpected screenshot layout')
+            if k.startswith('sun_'):
+                solar[k] = np.asarray(im.crop((584, 304, 696, 416)), dtype=np.float32)
+                continue
             if roof_run:
                 frames[k] = tuple(np.asarray(im.crop(box), dtype=np.float32)
                                   for box in ((585, 85, 785, 350), (738, 436, 833, 556)))
@@ -265,6 +339,10 @@ def capture(run):
     result = dict(run=run, backend=backend, quality=int(quality[1]), fade=smoke_binding(args, log), **(roof_metrics(frames) if roof_run else metrics(frames)))
     if sweep:
         result['sweep'] = sweep_metrics(moving)
+    if sun:
+        result['sun'] = sun_metrics(solar)
+    if fast:
+        result['fast'] = fast_metrics(log, result['warmFraction'])
     if side:
         result['side'] = side_metrics(sides)
     if '-readonlyaddons ' in args:

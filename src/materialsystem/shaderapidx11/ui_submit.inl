@@ -346,6 +346,7 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
              depthEnabled && ( !feather.IsValid() || feather.GetBool() ) &&
              UIFloat( material, "$depthblend", 0 ) && UIDepthSnapshot( draw ) )
         {
+            draw.filterEdges = DX11Quality::FilteredEffects();
             draw.featherDistance = UIFloat( material, "$depthblendscale", 50 );
             draw.inverseFade = UIFloat( material, "$inversedepthblend", 0 ) != 0;
         }
@@ -371,6 +372,8 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
         // in linear UNORM channels, unlike the current RGBA uploads.
         auto *normal = UIParameter( material, "$normalmap" )->GetTextureValue();
         draw.linearNormal = normal->GetImageFormat() == IMAGE_FORMAT_ATI2N;
+        draw.filterEdges = DX11Quality::FilteredEffects();
+        draw.bindLinearNormal = draw.filterEdges && texture->PrepareLinear();
         draw.translucent = true;
         draw.refractAmount = UIFloat( material, "$refractamount", 0 );
         if ( auto *tint = UIParameter( material, "$refracttint" ); tint && tint->GetType() == MATERIAL_VAR_TYPE_VECTOR )
@@ -417,7 +420,9 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
                 const float interval = UIFloat( material, "$flow_timeintervalinseconds", 0 );
                 if ( worldScale != 0 && normalScale != 0 && interval > 0 )
                 {
-                    flow->Bind( DX11::Context(), 6 );
+                    draw.linearFlow = draw.filterEdges && flow->PrepareLinear();
+                    if ( draw.linearFlow ) flow->BindLinear( DX11::Context(), 6 );
+                    else flow->Bind( DX11::Context(), 6 );
                     draw.flow[0] = 1.f / worldScale;
                     draw.flow[1] = 1.f / normalScale;
                     draw.flow[2] = UIFloat( material, "$flow_bumpstrength", 1 );
@@ -426,7 +431,9 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
                     draw.flowScroll[1] = UIFloat( material, "$flow_uvscrolldistance", 0 );
                     if ( const auto *noise = UITextureParameter( material, UIParameter( material, "$flow_noise_texture" ), "$frame" ) )
                     {
-                        noise->Bind( DX11::Context(), 7 );
+                        draw.linearNoise = draw.filterEdges && noise->PrepareLinear();
+                        if ( draw.linearNoise ) noise->BindLinear( DX11::Context(), 7 );
+                        else noise->Bind( DX11::Context(), 7 );
                         draw.flowScroll[2] = UIFloat( material, "$flow_noise_scale", 0 );
                         draw.flowScroll[3] = 1;
                     }

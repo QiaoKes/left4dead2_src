@@ -95,6 +95,62 @@ def projection(log, model):
     return dict(scratchBytes=scratch, projectedVertices=vertices, maxAddedIndices=max(t[2] for t in geometry))
 
 
+def motion_metrics(frames):
+    clean, marked, removed = frames.astype(np.float32)
+    # The mark may occupy a different set of pixels in every pose.
+    # Use the same pose without it as the control, including after cleanup.
+    diff = lambda a, b: np.abs(a-b).max(axis=-1)
+    change = diff(marked, clean)
+    restored = diff(removed, clean)
+    pixels = ((change >= 16) & (restored <= 8)).sum((1, 2))
+    unstable = (restored > 8).sum((1, 2))
+    motion = diff(clean[1:], clean[:-1]).mean((1, 2))
+    reverse = diff(marked[:4], marked[:4:-1]).mean((1, 2))
+    if motion.min() < .5 or reverse.max() > 1.5:
+        raise ValueError('Frozen or mismatched reverse animation')
+    if pixels.min() < 100 or np.any(unstable >= pixels):
+        raise ValueError('Missing decal or residual pixels in moving poses')
+    return dict(recoveredByPose=pixels.tolist(), maxUnstable=int(unstable.max()),
+                maxReturn=round(float(reverse.max()), 4), minMotion=round(float(motion.min()), 4))
+
+
+def motion_frames(folder, run, block, model):
+    if model != 'models/survivors/survivor_gambler.mdl':
+        raise ValueError('Expected the survivor animation')
+    samples = iter(line.strip() for line in block.splitlines() if line.startswith(
+        ('SKIN_', 'setpos ', "Wrote 'screenshots/", 'STUDIO_DECAL_BUILD ', 'STUDIO_DECAL_ADD ')) or
+        re.match(r'^\d+ decals:', line))
+    frames = []
+    for phase in ('clean', 'marked', 'removed'):
+        if next(samples, '') != 'SKIN_BEGIN_' + phase:
+            raise ValueError('Missing motion phase')
+        if phase == 'marked':
+            if not next(samples, '').startswith('STUDIO_DECAL_BUILD model=survivors/survivor_gambler.mdl '):
+                raise ValueError('Missing moving decal')
+            for lod in (3, 2, 1):
+                if not next(samples, '').startswith(f'STUDIO_DECAL_ADD model=survivors/survivor_gambler.mdl lod={lod} '):
+                    raise ValueError('Missing moving decal LOD')
+        for index, step in enumerate((8, 12, 16, 20, 24, 20, 16, 12, 8)):
+            if next(samples, '') != f'SKIN_POSE Heal_Self_Standing_06 {step/64:g}':
+                raise ValueError('Wrong animation cycle')
+            pose = next(samples, '').replace(';setang', '').split()
+            if len(pose) != 7 or pose[0] != 'setpos' or not np.allclose(
+                    list(map(float, pose[1:])), (2300, 4890, 506, 6, -90, 0), rtol=0, atol=.01):
+                raise ValueError('Moving decal camera drift')
+            name = f'skin_{phase}_{index}.jpg'
+            if not next(samples, '').startswith(f"Wrote 'screenshots/vis_{run}_{name}'"):
+                raise ValueError('Missing ' + name)
+            with Image.open(folder / name) as image:
+                if image.size != (1280, 720) or image.mode != 'RGB':
+                    raise ValueError('Unexpected frame format')
+                frames.append(np.asarray(image.crop((500, 250, 780, 580))))
+        if next(samples, '') != '0 decals: 0 permanent, 0 dynamic':
+            raise ValueError('Unexpected BSP decal')
+    if list(samples) != ['SKIN_DONE']:
+        raise ValueError('Incomplete animation')
+    return motion_metrics(np.stack(frames).reshape(3, 9, 330, 280, 3))
+
+
 def measure(run):
     if not re.fullmatch('[0-9a-f]{10}', run):
         raise ValueError('Expected ten-digit studio_decal ID')
@@ -108,6 +164,15 @@ def measure(run):
             'DX11: quality=3 pbr=1 ibl=1 gtao=1 ssgi=1 ssr=1 smaa=2' not in game):
         raise ValueError('Incomplete DX11 Ultra capture')
     log = read('console.log')
+    start = log.find('SKIN_BEGIN_clean')
+    motion = start >= 0
+    if motion:
+        end = log.index('STUDIO_DECAL_END', start)
+        block = log[start:end]
+        if re.search(r'AN ERROR HAS OCCURR?ED|column = .* : error |^Unknown command: |'
+                     r'Unable to (?:append|project|allocate) decal|Invalid decal mesh', block, re.M):
+            raise ValueError('Motion script or projection failure')
+        log = log[:start] + log[end:]
     model = inspect(log, run)
     extra = {}
     if '-tracestudiodecals' in read('args.txt') or 'STUDIO_DECAL_BUILD ' in log:
@@ -117,6 +182,11 @@ def measure(run):
             raise ValueError('Missing StudioRender digest')
         extra = dict(studioHash=hashes[0]['Hash'], **projection(log, model))
     scenario = read('scenario.txt').replace('jpeg vis_' + run + '_', 'jpeg ')
+    if motion:
+        if 'studioHash' not in extra:
+            raise ValueError('Missing instrumented build')
+        extra['motion'] = motion_frames(folder, run, block, model)
+        scenario = scenario[:scenario.index('echo SKIN_BEGIN_clean')] + scenario[scenario.index('r_drawparticles 1'):]
     template = (ROOT / 'tests/runtime/studio_decal.txt').read_text(encoding='ascii')
     marker = 'echo PANEL_before'
     if (f'model="{model}"' not in scenario or 'texture="decals/graffiti_helpfood"' not in scenario or

@@ -11,8 +11,11 @@ $sentinels = Get-Content -Raw -LiteralPath "$out/sentinels.json" | ConvertFrom-J
 Assert-RuntimeFiles $root $files $sentinels
 $mod = "$root/left4dead2"
 $log = "$mod/console.log"
+$archive = "$out/cycle-console.log"
 $fixture = "$out/cycle-source"
-if ((Test-Path -LiteralPath $fixture) -or (Test-Path -LiteralPath $log)) { throw 'Use a fresh installation fixture' }
+if ((Test-Path -LiteralPath $fixture) -or (Test-Path -LiteralPath $log) -or (Test-Path -LiteralPath $archive)) {
+    throw 'Use a fresh installation fixture'
+}
 [void][IO.Directory]::CreateDirectory("$fixture/addons/workshop")
 $packages = @{'workshop/123.vpk'='world-vtf'; 'manual.vpk'='world-1k-base'}
 $hashes = @{}
@@ -65,8 +68,9 @@ try {
         [IO.File]::WriteAllText($list, $actions[$step])
     }
     if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Addon cycle client failed' }
+    [IO.File]::Move($log, $archive)
     $p.ExitCode | Set-Content -LiteralPath "$out/cycle-exit.txt" -Encoding ascii
-    & node "$PSScriptRoot/c1-addon-evidence.cjs" $log
+    & node "$PSScriptRoot/c1-addon-evidence.cjs" $archive
     if ($LASTEXITCODE -ne 0) { throw 'Unexpected addon cycle evidence' }
     foreach ($step in 'INITIAL','REVERSE','RETURN','DISABLE','RESTORE') {
         if (!(Test-Path -LiteralPath "$mod/screenshots/cycle_$step.jpg")) { throw "Missing screenshot $step" }

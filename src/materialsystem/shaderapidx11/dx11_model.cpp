@@ -15,6 +15,8 @@
 #include <string>
 #include "dx11_texture.h"
 #include "mathlib/lightdesc.h"
+#include "materialsystem/dx11_model_light.h"
+#include "materialsystem/dx11_quality.h"
 #include "mathlib/vector4d.h"
 
 namespace DX11
@@ -41,9 +43,11 @@ struct alignas( 16 ) ModelConstants
     float sheetGradient[4], bloodColor[4], maskDetail[4];
     ProjectorData projector;
     ModelSurface surface;
+    ModelEye eye;
 };
-static_assert( sizeof( ModelSurface ) == 256 && offsetof( ModelConstants, lightCount ) == 560 );
+static_assert( sizeof( ModelSurface ) == 272 && offsetof( ModelConstants, lightCount ) == 560 );
 static_assert( offsetof( ModelConstants, surface ) == 624 + sizeof( ProjectorData ) );
+static_assert( offsetof( ModelConstants, eye ) == 1024 && sizeof( ModelConstants ) == 1152 );
 
 bool Failed( const char *operation, HRESULT hr )
 {
@@ -65,6 +69,10 @@ struct ModelPipeline
     ComPtr<ID3D11Buffer> constants, palette;
     bool reportedShadowWound = false, reportedBurn = false;
     bool reportedSkinnedPbr[2]{};
+    bool reportedDynamicPoint[2][2]{};
+    unsigned reportedDataSlots = 0;
+    bool reportedProbe[2]{}, reportedInfectedMasks = false;
+    bool reportedEye[2]{};
 };
 
 ModelPipeline pipeline;
@@ -156,6 +164,9 @@ static void PackLights( ModelConstants &params, int count, const LightDesc_t *li
         out.attenuation[0] = light.m_Attenuation0;
         out.attenuation[1] = light.m_Attenuation1;
         out.attenuation[2] = light.m_Attenuation2;
+        // cone.z is unused by the original lighting calculation and adds no
+        // constants. A point shape or quadratic attenuation alone is ambiguous.
+        out.cone[2] = DX11ModelLight::IsScenePoint( light ) ? 1.f : 0.f;
         if ( light.m_Type == MATERIAL_LIGHT_SPOT )
         {
             out.directionFalloff[3] = light.m_Falloff;
@@ -222,10 +233,59 @@ bool DrawModel( const Texture &base, const ModelDraw &draw, const ModelVertex *v
     std::memcpy( params.tint, draw.tint, sizeof( params.tint ) );
     params.projector = draw.projector.data;
     params.surface = draw.surface;
-    if ( draw.normal )
-        draw.normal->Bind( context, 7 );
+    params.eye = draw.eye;
+    if ( draw.eye.mode )
+    {
+        if ( draw.iris ) draw.iris->Bind( context, 1 );
+        if ( draw.cornea && draw.cornea->PrepareLinear() )
+        {
+            draw.cornea->BindLinear( context, 2 );
+            params.eye.maps |= 1;
+        }
+        if ( draw.socket ) { draw.socket->Bind( context, 3 ); params.eye.maps |= 2; }
+        if ( draw.reflection ) { draw.reflection->Bind( context, 12 ); params.eye.maps |= 4; }
+        if ( draw.glint ) { draw.glint->Bind( context, 4 ); params.eye.maps |= 8; }
+    }
+    // Preserve the original sampled alpha and slot ownership. Data textures
+    // can use a second SRV, without changing a shared texture's color view.
+    const bool dataViews = DX11Quality::Pbr();
+    params.surface.enhanced = dataViews;
+    auto bindData = [context, dataViews]( const Texture *map, unsigned slot, float &encoding ) {
+        if ( !map ) return;
+        const bool linearView = dataViews && map->PrepareLinear();
+        if ( linearView )
+        {
+            map->BindLinear( context, slot );
+            encoding = 2.f;
+        }
+        else
+            map->Bind( context, slot );
+        static const bool traceData = CommandLine()->FindParm( "-dx11stats" ) != 0;
+        if ( traceData && !( pipeline.reportedDataSlots & ( 1u << slot ) ) )
+        {
+            pipeline.reportedDataSlots |= 1u << slot;
+            Msg( "DX11_MODEL_DATA slot=%u linearView=%d encoding=%.0f\n", slot, linearView, encoding );
+        }
+    };
+    bindData( draw.normal, 7, params.surface.options[0] );
+    bindData( draw.exponentMap, 10, params.surface.exponents[1] );
+    // Base, detail and wound charts are packed data. Gradient and burn
+    // textures are color and must keep their original sRGB views.
+    auto bindMask = [&]( const Texture &texture, unsigned slot, unsigned bit ) {
+        if ( dataViews && texture.PrepareLinear() )
+        {
+            params.surface.linearMasks |= bit;
+            texture.BindLinear( context, slot );
+        }
+        else
+            texture.Bind( context, slot );
+    };
+    if ( draw.gradient )
+        bindMask( base, 0, 1u );
     if ( draw.wound )
-        draw.wound->Bind( context, 8 );
+        bindMask( *draw.wound, 8, 4u );
+    if ( draw.phongProbe )
+        draw.phongProbe->Bind( context, 12 );
     if ( draw.burn )
         draw.burn->Bind( context, 9 );
     if ( draw.projector.cookie )
@@ -236,7 +296,7 @@ bool DrawModel( const Texture &base, const ModelDraw &draw, const ModelVertex *v
     if ( draw.gradient )
         draw.gradient->Bind( context, 5 );
     if ( draw.detail )
-        draw.detail->Bind( context, 4 );
+        bindMask( *draw.detail, 4, 2u );
     params.skinned = draw.instances > 1 ? 2u : unsigned( draw.skinned );
     params.halfLambert = draw.glow ? 2u : unsigned( draw.halfLambert );
     params.alphaRef = draw.alphaTest ? draw.alphaRef : -1.f;
@@ -256,13 +316,45 @@ bool DrawModel( const Texture &base, const ModelDraw &draw, const ModelVertex *v
     if ( !pbr )
     {
         context->PSSetShader( pipeline.ps.Get(), nullptr, 0 );
-        base.Bind( context, 0 );
+        if ( !draw.gradient ) base.Bind( context, 0 );
     }
-    if ( !draw.translucent && !draw.glow )
-        if ( auto *scene = SceneShader( pbr ? SceneVariant::Pbr : SceneVariant::Model, draw.projector.Active() ) )
-            context->PSSetShader( scene, nullptr, 0 );
+    auto *scene = !draw.translucent && !draw.glow ?
+        SceneShader( pbr ? SceneVariant::Pbr : SceneVariant::Model, draw.projector.Active() ) : nullptr;
+    if ( scene )
+        context->PSSetShader( scene, nullptr, 0 );
     if ( !DrawTriangles( device, context, vertices, vertexCount, sizeof( ModelVertex ), indices, indexCount, format, draw.instances ) )
         return false;
+    static const bool trace = CommandLine()->FindParm( "-dx11stats" ) != 0;
+    if ( trace && draw.eye.mode && !pipeline.reportedEye[draw.eye.mode - 1] )
+    {
+        Msg( "DX11_MODEL_EYE mode=%u maps=%u skinned=%d sphere=%d scene=%d\n",
+             draw.eye.mode, params.eye.maps, draw.skinned, draw.eye.radius > 0, !!scene );
+        pipeline.reportedEye[draw.eye.mode - 1] = true;
+    }
+    if ( trace && draw.phongProbe && !pipeline.reportedProbe[draw.skinned] )
+    {
+        Msg( "DX11_MODEL_PROBE skinned=%d levels=%d scale=%.0f scene=%d\n", draw.skinned,
+             draw.phongProbe->Levels(), params.surface.probeScale, !!scene );
+        pipeline.reportedProbe[draw.skinned] = true;
+    }
+    if ( trace && draw.gradient && !pipeline.reportedInfectedMasks )
+    {
+        Msg( "DX11_MODEL_INFECTED linearMasks=%u burn=%d wound=%d\n", params.surface.linearMasks, !!draw.burn, !!draw.wound );
+        pipeline.reportedInfectedMasks = true;
+    }
+    bool &reported = pipeline.reportedDynamicPoint[draw.skinned][pbr];
+    if ( scene && !reported && !draw.projector.Active() && SceneDebugMode() == 5 )
+    {
+        unsigned sources = 0;
+        for ( unsigned i = 0; i < params.lightCount; ++i )
+            if ( params.lights[i].cone[2] ) ++sources;
+        if ( sources )
+        {
+            Msg( "DX11_MODEL_DYNAMIC skinned=%d pbr=%d sources=%u lights=%u\n",
+                 draw.skinned, pbr, sources, params.lightCount );
+            reported = true;
+        }
+    }
     if ( draw.pbr.base ) ReportPbrDraw( pipeline.material, draw.pbr, pbr, "model" );
     if ( pbr && draw.skinned && !pipeline.reportedSkinnedPbr[draw.projector.Active()] )
     {

@@ -1,4 +1,11 @@
-#include "pbr_common.hlsli"
+// model.hlsl supplies pbr_common.hlsli to both model paths.
+
+float3 PbrModelPointSource(PbrSurface s, ModelLight light, float3 L, float attenuation)
+{
+    if (!light.cone.z) return 0;
+    float3 diffuse = PbrDirectDiffuseResponse(s.diffuse, s.F0, dot(s.V, PbrUnit(L + s.V)));
+    return DynamicDiffuseSource(diffuse, ModelPointIrradiance(light, attenuation, dot(s.N, L)), 1);
+}
 
 SceneLightingOutput ShadePbrModel(ModelVaryings input)
 {
@@ -26,16 +33,20 @@ SceneLightingOutput ShadePbrModel(ModelVaryings input)
                          n2.z * ambientCube[s.N.z < 0 ? 5 : 4].rgb;
         IndirectLighting terms;
         float3 rgb = PbrIndirect(s, input.baked, ambient, 1.0.xxx, terms);
+        float3 bounce = 0;
         for (uint i = 0; i < lightCount; ++i)
         {
             float3 L;
             float attenuation;
             if (ModelLightSample(lights[i], input.worldPosition, L, attenuation))
+            {
                 rgb += lights[i].colorType.rgb * (attenuation * saturate(dot(s.N, L))) * PbrResponse(s, L);
+                bounce += PbrModelPointSource(s, lights[i], L, attenuation);
+            }
         }
         float4 scene = float4(min(SceneFog(rgb, input.worldPosition), 65504.0), 1);
         float transmission = SceneTransmission(input.worldPosition);
-        output = PackSceneLighting(scene, PackSceneSurface(s.N, s.roughness, 3), 0, terms, s.ao,
+        output = PackSceneLighting(scene, PackSceneSurface(s.N, s.roughness, 3), min(bounce, 65504.0), terms, s.ao,
                                    transmission, (pbrFlags & 4) != 0);
     }
     return output;

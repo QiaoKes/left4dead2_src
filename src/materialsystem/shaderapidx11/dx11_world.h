@@ -29,6 +29,8 @@ struct WorldDraw
     float tint[4] = { 1, 1, 1, 1 };
     float baseTransform[2][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 } };
     float bumpTransform[2][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 } };
+    float blendTransform[2][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 } };
+    float maskTransform[2][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 } };
     const Texture *second = nullptr, *bump = nullptr, *bump2 = nullptr, *blend = nullptr;
     const Texture *environment = nullptr, *mask = nullptr;
     const Texture *detail = nullptr;
@@ -40,10 +42,15 @@ struct WorldDraw
     bool ssBump = false, linearBump = false, linearBump2 = false;
     bool baseAlphaMask = false, normalAlphaMask = false, vertexAlpha = false;
     // DX9 CHardwareConfig::GetLightMapScaleFactor, LDR GammaToLinearFullRange(2).
+    const Texture *dynamicLight = nullptr;
     float lightmapScale = 4.59479342f;
     bool alphaTest = false;
     float alphaRef = 0.5f;
     bool translucent = false;
+    bool staticReceiver = false;
+    bool maskedBlend = false, flatLightmap = false;
+    bool noEnvFirst = false, noEnvSecond = false;
+    bool legacyProbe = false, scaledProbe = false;
     PbrDraw pbr;
 };
 

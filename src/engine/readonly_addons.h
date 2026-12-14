@@ -6,6 +6,18 @@
 
 namespace ReadOnlyAddons
 {
+// A refresh hint only. Never use this in place of validation on first mount.
+struct FileStamp
+{
+    uint64_t volume, file, size, written, changed;
+    bool Matches( const FileStamp &other ) const
+    {
+        return volume && file && size && written && changed &&
+            volume == other.volume && file == other.file && size == other.size &&
+            written == other.written && changed == other.changed;
+    }
+};
+
 constexpr uint64_t MaxListBytes = 4 * 1024 * 1024;
 
 inline bool ValidListSize( uint64_t bytes )

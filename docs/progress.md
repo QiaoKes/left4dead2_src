@@ -2,25 +2,28 @@
 
 ## 当前状态
 
-**交接重点**　已接入上游 [SMAA 1x](smaa.md)。档 0/1 关、2 High、3 Ultra，默认仍为档 0。720p 与 1440p 定点三档、树篱往返和缩放恢复通过。[衣物三档往返](smaa.md#衣物往返与投射光)已核对 171 张图。c1focus15 已验证九组启动并跑通 720p 和 1440p 键盘和手柄键码导航、保存与重启。c1cloth16 / robe01 已复验挂袍、增强四图、补充路线和空包。c1studio17 仅更新 StudioRender，已装配并复核[模型贴花](mod-stability.md#模型贴花的投影与回收)，增强、空包、补充路线和密集场景已复验。烟柱已补侧视、往返机位与模拟旧包覆盖。正常合作通关与动态画面签收仍缺，暂不打标签。
+**2026-12-15 · 已进入 3.5 集中对照和 3.7 批量回归。** [实机光照与全战役快检](dx11-acceptance.md#实机光照与全战役快检)已将测试开关、Source TestScript 和 Render Lab 指标串联。第三轮复用同构建档 0，配对诊断确认 GTAO、SSGI 在两图均有响应，正常画面差异主要集中在街道 GTAO。全图批次主动暂停于 36/57。保留[第三阶段目标](roadmap.md#第三阶段--全游戏画质升级)，原版资源应在不同战役和正常运动中看出稳定改善。未证明收益前不放大全局效果，3.2 的 C1 资产范围继续冻结。
 
-**2026-12-14 · 通用引擎、离线工具和本地 PBR 包分开维护。** 1.3 已有双图基线，[2.8](dx11-acceptance.md)已验证局部功能。当前默认 DX11 旧光照（`-dx11quality 0`），DX9 仅手动对照。[C1 预览版并行计划](visual-upgrade.md#c1-预览版并行计划)已提供[四图本地预览和同机位对照](build.md#c1-本地预览与同机位对照)。原 27 项外新增[商场与中庭地砖](remix-alignment.md#商场与中庭地砖的独立试验)，并加入四件衣物。55 项绑定，50 张 DDS 上传，41 项在四图快验绘制。同一构建另拍 20 个机位后，55 项均有实绘证据。战役事件记录增加三个安全屋真人状态配对，已通过离线测试，尚未完成正常游玩验收。3.7 先验收配套资源和旧 Mod，再切换默认值并分别核对无第三方包和已装本地成品时的无参数启动。先看[架构总览](architecture.md)和[下一步](#下一步)。
+**启动默认值不变。** 默认 DX11，DX9 仅手动对照。画质按显式参数、有效保存值、内置档 0 取值。3.7 先验无包收益、全战役、旧 Mod 和设置，再切换新安装默认值。v0.3.0 仍缺[正常合作通关和同构建签收](#c1-预览签收)，暂不打标签，不阻塞 3.5。
 
 | 阶段 | 交接结论 |
 | --- | --- |
-| 3.1～3.2 | [独立包](pbr-materials.md#独立增强包格式)支持 DDS 主色或显式复用原主色、BC5 法线、BC4 粗糙度与 ORM。[RTX 清单](remix-alignment.md)已归类 86 个 ID 和 111 份 DDS，16 张特殊编码法线已离线转换。[酒店与街道](remix-alignment.md#双图画面对照)两包 22+8 项均有绘制，56 项暂缓。[两种睡袋、货架和烟灰缸](remix-alignment.md#四项道具的反射与细节复核)保留原版。[庭院](courtyard-surface.md#运动与同会话重载)独立使用 2K 和 Detail 0.36 候选，[贴花与侧光](courtyard-surface.md#庭院投射侧光和贴花)四组可逆变化通过。反向和手电四组撤灯无残留，转身和浓雾两组通过，[近景分层对照](courtyard-surface.md#分离近景高频与普通距离细节)后选择 soft-v1 进入四图候选，需复核材料辨识度 |
-| 3.3～3.7 | 四件普通衣物已实测 BC5 蒙皮 PBR 和手电通道，角色专用材质保留原路径。地形、光照校准、烟火与全战役验收待推进。按[选档规则](visual-upgrade.md#高清资源选材)制作增强，未覆盖处沿用当前有效材质。[街道遮挡与角色高光](dx11-acceptance.md#街道植被与角色光照)已完成原版低档实机对照和 DX11 档 3 回归。烟火往返遮挡已对照，天花板烟柱截边的 24 单位淡化候选仅在独立包验证。画质设置已有旧版启动对照和新版[菜单操作](build.md#画质设置回归) |
-| 4.1～4.3 | [隔离单入口 ZIP](runtime-paths.md#zip-装配与验收)已回读 31 项，中文与空格路径、真实 x86 DLL 共存、覆盖升级后 EMS 和配置跨进程读回已验证。[只读挂载](official-compatibility.md#只读挂载开发对照)可保留异常清单刷新前的挂载，实测单换额外纹理拒绝旧摘要。旧 Mod 离线换序、跨图、停用及恢复已在同进程通过。24 个模型实例和六处独立 BSP 贴花的换图与重启已复测。[预缓存诊断](mod-stability.md#预缓存诊断)已记录街道双端峰值及音频停用首错。[合作存读拒绝](build.md#合作模式存档边界)已复核，真实 .sav 读回、订阅、跨启动索引、重 Mod 和自建非 VAC 服未验 |
+| 3.1～3.2 | [独立包](pbr-materials.md#独立增强包格式)已接入 DDS 主色、显式复用原主色、BC5 法线、BC4 粗糙度和 ORM。单层世界、刚体和普通蒙皮已有样例。[庭院](courtyard-surface.md)与[离线清单](remix-alignment.md)只作回归参考 |
+| **3.5** | [主视图光照分项](architecture.md#通用材质与光照)已接入。旧 BSP 烘焙光未拆出环境项，有效探针可提供受限的反射替换权重，SSGI 可读取手电、可追溯模型点光和世界动态光页。世界与模型数据纹理线性采样、投影阴影面积过滤、半分辨率重建和移动刷子历史限制已接入 |
+| **3.3、3.4、3.6** | 世界过渡、位移覆盖、探针准入、LOD/裁剪回退、非均匀蒙皮、眼睛与 EyeRefract、角色专用通道、粒子/折射边缘、Bloom、曝光、色调映射和 SMAA 已接入。Render Lab 硬件与 WARP 32/32，模型相关 GTest 9/9，FXC 严格入口通过。真实战役中的角色动作、全特效和跨图收益仍需签收 |
+| **4.1～4.2** | [隔离单入口 ZIP](runtime-paths.md#zip-装配与验收)已回读 31 项，中文与空格路径、真实 x86 DLL 共存、覆盖升级后 EMS 和配置跨进程读回已验证。[只读挂载](official-compatibility.md#只读挂载开发对照)第二次刷新可复用 2 个包，源包未写入。两轮独立酒店到街道压力均通过，采样已包含 CPU、私有内存、工作集、专用显存和共享显存。真实订阅、重 Mod 大包和自建非 VAC 服未验 |
 | 4.4～5.9 | 待画面和兼容性汇总。3.7 与 4.5 冻结后再集中优化，保留 300 FPS 上限。WPR/WPA 环境问题不阻塞画质开发 |
 
 ### C1 预览签收
 
-| 并行项 | 当前证据和剩余工作 |
+按[最低签收条件](visual-upgrade.md#c1-预览版并行计划)保留以下证据。各构建分开记录，历史结果不能替代候选构建复验。
+
+| 范围 | 当前证据与缺口 |
 | --- | --- |
-| A1～A3 | 四件问题道具保留原版。55 项候选在两条路线全部绘制，空包恢复已核对。覆盖仅指这份清单，尚需正常路线检查画面 |
-| B1～B3 | 庭院 soft-v1 已补[地面步行](courtyard-surface.md#地面步行与视角起伏)，眼高补偿后仍有较高残差。四件衣物八姿势原位切灯、动态遮挡和 SMAA 双分辨率有实测。[玻璃与感染者](dx11-acceptance.md#商场玻璃与感染者)以及[货架反射](remix-alignment.md#货架探针与屏幕空间反射)已补局部对照。仍需复核正常运动高光、环境光与烟柱跨场景表现 |
-| C1～C3 | c1studio17 的四图、24 个模型实例和六处贴花已复验。旧 Mod 顺序已在 c1focus15 验证。已验证固定角色和门上的两次投影及清除。原生合作拒绝存读，未验真实 .sav，正常换图交接待验 |
-| I1～I3 | c1studio17 已完成 Ultra 四图增强、空包和补充路线对照。I2 缺正常合作通关，I3 等最终同构建复验和已知限制汇总后再定标签 |
+| 资产与画面 | 55 项绑定、50 张 DDS 上传，快验绘制 41 项，加补充路线后 55 项均有实绘。其中 24 项来自[同一地砖材质的地图 Patch](remix-alignment.md#商场与中庭地砖的独立试验)，另有四件衣物。计数不代表视觉签收。[四项道具](remix-alignment.md#四项道具的反射与细节复核)保留原版。[庭院步行](courtyard-surface.md#地面步行与视角起伏)残差和烟柱 24 单位试包仍属局部结果 |
+| 四图与兼容 | light35a 复验四图增强和空包，light35mods 验证旧 Mod、密集场景和重启。同版开发目录复测[模型贴花](mod-stability.md#模型贴花的投影与回收)。[预览入口](build.md#c1-本地预览与同机位对照)的 E/B 只切资源，0/3 空包且 AA 关 |
+| AA 与设置 | 720p、1440p 已有三档定点、树篱往返、缩放、[衣物运动](smaa.md#衣物往返与投射光)和[菜单保存重启](build.md#画质设置回归)证据。手柄键码测试不覆盖实体手柄。正常运动中的高光、烟火、HUD 仍需现场复核 |
+| 正常游玩 | [战役记录](build.md#正常战役事件与反例)已支持三次安全屋真人状态配对，离线测试通过。缺正常合作连续通关和现场画面签收 |
 
 ### 已有验证范围
 
@@ -28,7 +31,7 @@
 
 | 工作项 | 状态 | 证据或待解决问题 |
 | --- | --- | --- |
-| 技术选型与文档 | 已调整 | [技术路线](roadmap.md)以可玩场景、适用材质和全战役交付为主 |
+| 技术选型与文档 | 已调整 | [技术路线](roadmap.md)按通用渲染能力和无包跨图效果验收。可选成品单独评审 |
 | 参考 Fork 调研 | 已完成静态检查 | 构建参考 [WOA 24f6278](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a) 与 [Mac-Port f09f0c2](https://github.com/smounives/l4d2_mac-port/commit/f09f0c2bb764faf9fbd0f3baa508720c8812ed84)。官方兼容性另对照 [WOA 1f95502](official-compatibility.md#来源和取舍)，未独立复现两个分支的构建 |
 | Xmake 与 tier0 | 已验证 | Windows x64、MSVC 19.52、C++23，Debug 和 Release 均生成 DLL 及导入库，均通过 7 个 tier0 用例 |
 | 基础库与第三方依赖 | 已接入 | 自编译 tier1 至 tier3、mathlib、vstdlib、gcsdk 和 bzip2。Steam API x64、D3DX9 和 JPEG 有独立检查。IVP 与 VPhysics 使用固定提交的外部源码 |
@@ -39,16 +42,64 @@
 | Steam 与原版订阅 | 待实测 | 目标由 x64 客户端同步 L4D2 订阅并只读挂载。真实认证、订阅同步和自建非 VAC 服换图未验，见[联机矩阵](official-compatibility.md#验收矩阵) |
 | DX11 | 平台样例可用 | 三处场景已有曝光、蒙皮、伤口、阴影、烟火、水面和时域证据。旧着色器完整性和更多场景留待第三阶段 |
 | 性能采样 | 保留工具和样本 | 1440p 已有六份有效的屋顶和尸潮记录。停止重复长测，等画质与兼容范围冻结后按[方案](performance.md)优化 |
-| PBR 与资源升级 | 街道单层试验 | [道具 v1](pbr-materials.md)与 IBL、GTAO、SSGI、SSR 已有局部实机证据。静态统计 14 个合作战役、57 张图、2,043 个世界材质候选。没有实测全屏覆盖率 |
+| PBR 与资源升级 | 局部样例 | [PBR v1](pbr-materials.md)、IBL、GTAO、SSGI、SSR 已有局部实机证据。2,043 个世界候选来自静态盘点，未测全屏可见覆盖 |
 
 ## 下一步
 
-1. **3.6 抗锯齿**　按[实机复验](smaa.md#实机复验)保留树篱与街道基准，继续复核正常播放时的角色运动、动态高光和实体手柄焦点。保持 AA 和材质开关分离，确认细线与 HUD 清楚、无画面丢失或亮框。
-2. **C1 画面与正常游玩**　按[C1 并行计划](visual-upgrade.md#c1-预览版并行计划)从酒店正常合作走完三次过渡、警报、加油和撤离。复核实体手柄焦点，按[往返取景与酒店亮天空](dx11-acceptance.md#烟柱往返取景与酒店亮天空)继续看高速运动及直射逆光，24 单位仍只作独立候选，在连续游玩中复核四件衣物高光和法线方向，再按地砖的原版反射遮罩分布复查 GPU 过滤和窄面画质。保留原人偶模板及雨棚碰撞行为。按[地面步行](courtyard-surface.md#地面步行与视角起伏)复看近景颗粒，分辨重采样误差和可见闪烁。普通距离有收益、近景无过锐、运动无闪烁才冻结。
-3. **3.1 与 4.1**　保留[四项道具](remix-alignment.md#四项道具的反射与细节复核)原版，[货架分通道](remix-alignment.md#货架-orm-分通道)已确认金属度与粗糙度都影响暗带，[往返对照](remix-alignment.md#货架探针与屏幕空间反射)已定位到 SSR 使左邻变亮，后续在实际入包表面检查反射过渡。挂袍已复验 robe01 组合包及空包，正常游玩时再看手电扫过袖口的表现。原生合作服务器不支持多人 save/load，保持原生拒绝，核对安全屋交接时的玩家状态，另验订阅刷新及完整设备恢复。保持隔离目录。
-4. **4.2**　按[容量与崩溃专项](mod-stability.md)继续验收极限模型、运动蒙皮贴花、粒子控制流和重包跨图。真实订阅、联机和重 Mod 单独验收。
+1. **先复用证据。** 日常只跑受影响的离屏用例，实机仅在存在可检验的画面假设时补一组同视图开关对照。全图批次留给候选构建。 [Render Lab](render-lab.md) 已覆盖屏幕空间、后处理与八帧历史。保留同构建[无包对照](build.md#固定视角画面对照)，查实际场景中受光面和反射有效覆盖。SSR 和 BRDF 微基准波动需同机复核，不据此调低画质。
+2. **验证跨图可见性。** 以原生手电照射遮挡边缘连续横移，固定曝光、同机位比较新旧过滤。验证运动、切镜、遮挡和反射脱屏，保留可靠回退。只有两战役正常画面有可归因的改善且没有明显退化才签收 3.5。旧 BSP 混合烘焙光不能整体乘 AO。
+3. **并行收尾 v0.3.0。** 用同一候选构建从酒店正常合作到撤离，核对三个安全屋、商场警报和终局加油。还需现场复核运动、高光、粒子和 HUD。缺项不打标签。
+4. **并行推进 4.1～4.3。** 按[兼容性矩阵](official-compatibility.md#验收矩阵)和[容量专项](mod-stability.md)分别验证真实订阅、重复加载、重 Mod、指定自建非 VAC 服。崩溃、泄漏和影响游玩的兼容问题随时修复。
 
 ## 开发记录
+
+### 2026-12-15 · 3.5 实机光照与 3.7 战役批次
+
+- **变更**　测试专用开关随主视图下发并清历史，档 0 与档 3 分进程。双图脚本固定机位和曝光，对照点灯、撤灯、手电、单项恢复、移动与回位。战役脚本按原版任务清单批量换图，独立回读 CPU、GPU、内存与 Present 窗口。新增显式档 0 覆盖保存档 3 的设置用例。
+- **离线**　`xmake build -j 8 game_runtime`、`xmake build -j 8 launcher_install`，`./scripts/check-renderlab.ps1 -WithTests -Run hotwarp02 -Python $py` 与 `-Hardware -Flip -Run hotgpu02 -Python $py`。渲染 GTest 68 项、WARP 与硬件各 32 项通过。`node --test tests/runtime/*.test.cjs` 149 项，Python unittest discover 的 runtime、renderlab、performance 分别 58、34、6 项通过。runtime 首次缺编码器，补入本地 courtyard-codec 和 hash-libs 后重跑。
+- **实机**　`./scripts/run-lighting-review.ps1 -Run light01` 首轮 52 帧有颗粒干扰。禁用测试颗粒后 `light02` 采集 64 帧，系统 python 占位程序无法评审，改用 `& $py scripts/review-lighting.py build/perf/lighting-review-light02/q0 build/perf/lighting-review-light02/q3 --out build/test-results/lighting-light02` 成功。第二轮回位档 3 平均绝对差为街道 0、沼泽 0.22（8 位），未据静帧判断没有拖影。脚本现提前检查 Python 依赖。
+- **分项复评**　`./scripts/run-lighting-review.ps1 -Run light03 -Quality 3 -Python $py`，`& $py scripts/review-lighting.py build/perf/lighting-review-light02/q0 build/perf/lighting-review-light03/q3 --out build/test-results/lighting-light03`。复用档 0 的 16 帧，新采档 3 的 60 帧，无硬错误。街道、沼泽的诊断图恢复校正后响应像素分别为 GTAO 35.49% / 26.89%、SSGI 9.27% / 2.52%、SSR 0% / 0.07%。仅说明诊断可见变化，未经材质加权的显示值不代表实际收益。正常图街道 GTAO 超噪声块 4.19%，两图 SSGI 与手电阴影未见可靠改善。下一步只选有明确反射权重和遮挡边缘的机位，保持通用参数，不按图调强度。
+- **独立安装**　`./scripts/package-runtime.ps1 -Run hotzip01 -PrepareGame` 验证 31 项。相同编号的 `check-dx11-profile.ps1` 10 组和 `check-c1-addon-cycle.ps1` 5 阶段通过。该 ZIP 早于仅测试用的颗粒锁定改动，未当作最终同构建交付。
+- **批次**　原版资源只读补齐至隔离目录，`./scripts/run-campaign-review.ps1 -Run full01 -Python $py` 启动 14 战役批次。第 9 战役后主动暂停，36/57 图、27 次换图、72 张截图有效，无移动和黑白屏告警。C10～C14 共 21 图未跑。大量机位落在安全屋，继续采集对 3.5 归因收益低。入口现默认离线回读，候选版显式加 `-Full` 才启动全量。
+
+### 2026-12-15 · 五包并行主体开发与隔离回归
+
+- **代码**　并行完成 3.3 世界与道具、3.4 角色与动态模型、3.6 特效与最终画面，以及 4.1 只读挂载审计和 4.2 重 Mod 证据框架。共享 RT、材质槽位、探针准入和历史资格位未改变默认档与旧路径。
+- **验证**　`xmake build -j 8 game_runtime`、`xmake run runtime_tests` 通过。`./scripts/check-renderlab.ps1 -WithTests -Run pack03` 通过 66 个 Render GTest、28 个 Python Render Lab、6 个性能测试和 32/32 WARP。硬件 HDR-FLIP `packgpu03` 32/32。Node 运行时测试、PowerShell 入口和文档检查通过。
+- **实机**　`./scripts/check-campaign-visual.ps1 -Run packprobe01 -Smoke -Fixture build/perf/install-light35mods/cycle-source` 通过。两次刷新复用计数为 2，酒店和街道各捕获一帧，模块和源包摘要一致。`./scripts/run-mod-cycle.ps1 -Run packcycle01 -Fixture ...` 两轮通过，私有内存峰值变化约 13.2 MiB，专用显存峰值变化约 −2.5 MiB。该短测不代表重 Mod 长期无泄漏。
+- **未签收**　真实 Workshop 更新、停用、退订恢复、重 Mod 大包、真实联机和 3.5/3.7 跨战役画质收益仍未完成。Render Lab 和两轮小包压力不能替代全游戏签收。
+
+### 2026-12-15 · Render Lab 离屏、时域与硬件联调
+
+- **入口**　按[测试说明](render-lab.md)执行 `./scripts/check-renderlab.ps1 -WithTests -Run release-warp04 -Golden build/test-results/rehearsal-warp` 和 `-Hardware -Flip -Run release-gpu04`，用 `-Python` 指定本地解释器。Release x64 渲染 GTest 63 项、Python 25+6 项、两后端各 26 项通过。用 `python scripts/lab_golden.py build/test-results/suite02 build/test-results/rehearsal-warp --approve` 创建演练快照，47 份浮点文件匹配。此次没有启动游戏。
+- **结果**　WARP 含基线比对约 1.58 秒，RX 9070 GRE 含 HDR-FLIP 约 2.09 秒，均不含构建和 Python 启动。合成输入上 SSR 542 处命中与解析交点一致，八帧 SSGI 闪烁 MAE 比值 0.519、亮度漂移 0.95%，斜边 SMAA 覆盖误差降低 56.05%。这些数值不能代表全战役效果。
+- **验证失败路径**　用临时清单将 GTAO 容差收紧至 1e-12，`python scripts/renderlab.py --manifest build/test-results/negative.json --out build/test-results/negative03 --capture-on-failure` 返回 2 并生成 RDC。独立验证 RenderDoc 1.47 抓帧及回放。严格编译曾遇阴影测试常量折叠警告，改由常量缓冲传参后通过。
+- **未签收**　`./scripts/check-renderlab.ps1 -Run final-perf -Hardware -Golden build/test-results/rehearsal-gpu -PerfGate` 使用同构建演练快照，91/92 通过，SSR 三轮 GPU P95 约 4.28～6.71 微秒，跨过 4.64 微秒门槛，返回 3 待复核。该轮在阴影夹具改用常量缓冲之前完成。最终构建用 release-gpu04 创建 rehearsal-gpu04 后跑 release-perf04，仍为 91/92，SSR 通过，BRDF 的 GPU P95 为 0.181～0.435 微秒，跨过 0.283 微秒门槛。两轮未见同一项持续超限。真实帧率、资源覆盖和视觉收益另验，未改运行时或默认档。
+
+### 2026-12-15 · 离线渲染与轻量冒烟
+
+- **日常**　按[构建命令](build.md#render-lab)执行 `xmake build renderlab_warp`、`python scripts/renderlab.py --out build/test-results/renderlab-v1`，五组生产函数全部通过。本机一次读回、差异计算和报告约 0.19 秒，不含构建。首轮解绑 UAV 时传空数组导致崩溃，已改传含空视图的数组。仅覆盖合成输入下的函数，未覆盖完整光栅化和时域序列。
+- **回归**　`xmake build -j 8 render_tests` 和 `xmake run render_tests` 通过 63 项。按构建页运行两个 Python 模块通过 9 项，`node --test tests/runtime/*.test.cjs` 通过 133 项。已测单像素 alpha 差异、缺帧、无效浮点值和阈值反例。
+- **实机**　`./scripts/check-campaign-visual.ps1 -Run labsmoke02 -Smoke` 单进程酒店、街道各一帧，硬件 DX11、模块摘要、换图和退出均通过。首轮采集与验证脚本版本不同，且 JPEG 写盘消息可能延后，已拆分地图顺序和截图身份检查。酒店帧处于开场动画，只证明流程可走通。
+- **性能**　用 `scripts/sample-render-load.ps1 -ProcessId 17820 -Samples 3 -OutputFile build/test-results/loadgame.csv` 在首轮隔离客户端验证 CPU、3D 引擎与内存读数。用 `python scripts/analyze-presentmon.py build/perf/20261213-123151-213-room/main-chain.csv` 回读 3332 个间隔，平均帧率、1% Low 和 P99 与旧摘要一致。未测新构建正式性能，未接入 Tracy 或自动抓帧。
+- **下一项**　以完整 Pass 的浮点目标和历史输入复现局部退化，保持日常零游戏启动。正常画质改善、真人合作和全战役覆盖仍未签收。
+
+### 2026-12-14 · 3.5 通用光照首轮与隔离 Release
+
+- **实现**　[通用材质与光照](architecture.md#通用材质与光照)接入原有世界和模型数据纹理的线性视图、模型点光来源、投影阴影面积过滤、GTAO 与 SSGI 重建和历史限制。档 0 保留旧路径。未新增定制材质或地图渲染分支。
+- **构建**　Release x64，依次执行 `xmake build -j 6` 的 `game_runtime`、`launcher_install`、`render_tests`、`runtime_tests` 目标，`xmake run render_tests` 58 项、`xmake run runtime_tests` 34 项通过。先前嵌套着色器头查找失败已修复。测试与客户端争用启动文件后改为串行装配重跑。
+- **复验**　[无包实机记录](dx11-acceptance.md#无包光照跨战役对照)含档位、手电、点光、阴影、切镜、缩放与正常移动。`node --test tests/runtime/*.test.cjs` 127 项，Python unittest 发现 `tests/runtime/*_test.py` 50 项、`tests/resources/test_*.py` 35 项通过。
+- **样板**　`./scripts/prepare-c1-preview.ps1 -Run light35a -Pack robe01` 与 `./scripts/package-runtime.ps1 -Run light35mods -PrepareGame` 校验 31 项、安装升级和损坏拒绝。ZIP SHA256 为 `BBE21D9C8C69C8E2D70746932EC637A7490A66C614B1F33A730E965F368FF84D`。[四图对照](build.md#c1-本地预览与同机位对照) enhanced `bc99e5d197`、stock `4b89a86e31` 各 15 张，增强组 55 项选中、41 项实绘、50 张上传。旧 Mod 五阶段、同进程换图和密集模型重启 `4486cb30d4` 通过，`c1-stability.cjs` 回读成功。地图原有模板警告仍存在。
+- **专项**　`python scripts/measure-studio-decal.py ff4e420eec` 验证动作往返，单层贴花变化 1105、恢复 1104。`python scripts/measure-smoke-occlusion.py 7845306578 27374e54cc` 通过快速遮挡和屋顶逆光，双向移动均约 0.33 秒，太阳切换亮度差 57.94。SMAA 运动与缩放 `34d80e6145`、画质启动优先级 `2cd2f6cf61` 通过。
+- **补充复验**　单换额外 VTF 前后 `e6a3589d3f/4d32b69e34` 分别命中与回退。按 [SMAA 实机复验](smaa.md#实机复验)执行 `measure-smaa.py`，720p `9331673c87 f2a1ccc195 1ad89f70ec` 和 1440p `9732898100 5f0b52ae61 dc56d3cbff` 三档均通过，准星分别保持 128 和 256 像素。首次菜单流程中断，重新跑 `check-dx11-menu.ps1 -Run light35mods` 的 720p `b22b936cde` 和加 `-Height 1440` 的 `bf9aa6c56d` 均通过编辑与重启，各 11+4 张。开发目录与试玩包的六个被测 DLL 摘要一致。
+- **边界**　未完成真人合作、真实订阅、重 Mod 或自建非 VAC 联机。下一项按上方步骤分离可见性损失，不能把诊断图当作最终收益。
+
+### 2026-12-14 · 第三阶段按无包画质收益验收
+
+- **变更**　保留阶段编号，优先推进 3.5。同步[架构](architecture.md#通用材质与光照)、[路线](roadmap.md#第三阶段--全游戏画质升级)、[场景与验收](visual-upgrade.md#无包画质对照)、材质回退及构建说明。冻结 C1 资产范围，通关签收与通用开发并行。
+- **验证**　核对 `git status --short --branch`、`git log -3 --oneline` 和现有材质选择、光照分项及启动参数。`git diff --check` 通过。用 Node.js 扫描 19 份 Markdown，724 处本地引用中含 303 处标题锚点，均有效。用 PowerShell `Parser.ParseInput` 检查两组命令的语法，并对照街道脚本的九个截图点、曝光切换和结束标志。
+- **未验证项**　本次仅修订文档，未构建、运行 GTest 或启动游戏。未改变运行时默认值，未签收 C1，未验证无包跨图收益。
+- **下一步**　按[街道无包对照](build.md#固定视角画面对照)分离预设与 AA 影响，定位一个可在其他战役复核的光照问题。
 
 ### 2026-12-14 · 庭院地面步速和眼高补偿
 

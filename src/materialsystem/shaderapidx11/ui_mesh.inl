@@ -14,6 +14,13 @@ void UIBindMaterial( IMaterial *material )
 
 enum class MeshLayout { UI, World, Model };
 
+unsigned StudioEyeMode( const char *shader )
+{
+    if ( !V_stricmp( shader, "Eyes" ) || !V_stricmp( shader, "Eyes_dx9" ) ) return 1;
+    if ( !V_stricmp( shader, "EyeRefract" ) || !V_stricmp( shader, "EyeRefract_dx9" ) ) return 2;
+    return 0;
+}
+
 MeshLayout MaterialLayout( IMaterial *material )
 {
     if ( material && !V_stricmp( material->GetName(), "dev/glow_color" ) )
@@ -28,7 +35,7 @@ MeshLayout MaterialLayout( IMaterial *material )
          !V_stricmp( shader, "WorldVertexTransition" ) || !V_stricmp( shader, "WorldVertexTransition_DX9" ) )
         return MeshLayout::World;
     if ( !V_stricmp( shader, "VertexLitGeneric" ) || !V_stricmp( shader, "VertexLitGeneric_DX9" ) ||
-         !V_stricmp( shader, "Infected" ) )
+         !V_stricmp( shader, "Infected" ) || StudioEyeMode( shader ) )
         return MeshLayout::Model;
     return MeshLayout::UI;
 }
@@ -653,12 +660,15 @@ private:
         const auto layout = MaterialLayout( material );
         if ( source.m_layout == MeshLayout::World && layout == MeshLayout::UI )
         {
+            const bool depthOverride = s_projectorDepthPass && DX11Quality::Pbr() &&
+                                       !V_stricmp( material->GetShaderName(), "DepthWrite" );
             m_effects.SetCount( high - low + 1 );
             for ( unsigned i = low; i <= high; ++i )
             {
                 const auto &v = source.m_world[i];
                 m_effects[i-low] = { { v.position[0], v.position[1], v.position[2] },
-                                     { v.uv[0], v.uv[1], v.lightmapUV[0], v.lightmapUV[1] }, v.color };
+                                     { v.uv[0], v.uv[1], v.lightmapUV[0], v.lightmapUV[1] },
+                                     DX11::WorldCasterColor( v.color, depthOverride ) };
             }
             m_rebased.SetCount( count );
             for ( int i = 0; i < count; ++i )

@@ -17,6 +17,9 @@
 #include "materialsystem/ivballoctracker.h"
 #include "modelloader.h"
 #include "lightcache.h"
+#include "materialsystem/dx11_model_light.h"
+#include "materialsystem/dx11_quality.h"
+#include "shaderapi/iworldprobe.h"
 #include "studio_internal.h"
 #include "cdll_engine_int.h"
 #include "vphysics_interface.h"
@@ -294,11 +297,27 @@ bool WorldLightToMaterialLight( dworldlight_t* pWorldLight, LightDesc_t& light )
 
 
 //-----------------------------------------------------------------------------
+// TimeAverageLightingState preserves the current source order and appends
+// fading lights. Only current sources have a reliable runtime identity.
+static bool ModelLightToMaterialLight( dworldlight_t *world, LightDesc_t &light,
+	const LightingState_t *original, int index )
+{
+	if ( !WorldLightToMaterialLight( world, light ) )
+		return false;
+
+	if ( light.m_Type == MATERIAL_LIGHT_POINT && ( !original || index < original->numlights ) &&
+	     IsSceneModelPointLight( original ? original->locallight[index] : world ) )
+		light.m_Flags |= DX11ModelLight::ScenePoint;
+	return true;
+}
+
+//-----------------------------------------------------------------------------
 // Sets the hardware lighting state
 //-----------------------------------------------------------------------------
 
 static void R_SetNonAmbientLightingState( int numLights, dworldlight_t *locallight[MAXLOCALLIGHTS],
-										  int *pNumLightDescs, LightDesc_t *pLightDescs, bool bUpdateStudioRenderLights )
+										  int *pNumLightDescs, LightDesc_t *pLightDescs, bool bUpdateStudioRenderLights,
+										  const LightingState_t *original = NULL )
 {
 	Assert( numLights >= 0 && numLights <= MAXLOCALLIGHTS );
 
@@ -309,7 +328,7 @@ static void R_SetNonAmbientLightingState( int numLights, dworldlight_t *locallig
 	for ( int i = 0; i < numLights; i++)
 	{
 		pLightDesc = &pLightDescs[*pNumLightDescs];
-		if (!WorldLightToMaterialLight( locallight[i], *pLightDesc ))
+		if (!ModelLightToMaterialLight( locallight[i], *pLightDesc, original, i ))
 			continue;
 
 		// Apply lightstyle
@@ -1697,7 +1716,7 @@ void CModelRender::StudioSetupLighting( const DrawModelState_t &state, const Vec
 		}
 
 		R_SetNonAmbientLightingState( pState->numlights, pState->locallight,
-			                          &drawInfo.m_LightingState.m_nLocalLightCount, drawInfo.m_LightingState.m_pLocalLightDesc, true );
+			                          &drawInfo.m_LightingState.m_nLocalLightCount, drawInfo.m_LightingState.m_pLocalLightDesc, true, &lightingState );
 
 		// Cache lighting for decals.
 		if( pModelInst && drawInfo.m_bStaticLighting && bHasDecals )
@@ -1730,7 +1749,7 @@ void CModelRender::EngineLightingToMaterialLighting( MaterialLightingState_t *pL
 	for ( int i = 0; i < srcLightingState.numlights; ++i )
 	{
 		LightDesc_t *pLightDesc = &( pLightingState->m_pLocalLightDesc[nLightCount] );
-		if ( !WorldLightToMaterialLight( srcLightingState.locallight[i], *pLightDesc ) )
+		if ( !ModelLightToMaterialLight( srcLightingState.locallight[i], *pLightDesc, NULL, i ) )
 			continue;
 
 		// Apply lightstyle
@@ -1784,7 +1803,7 @@ int CModelRender::GetLightingConditions( const Vector &vecLightingOrigin, Vector
 	for ( int i = 0; i < pState->numlights; ++i )
 	{
 		LightDesc_t *pLightDesc = &pLocalLights[nLightCount];
-		if ( !WorldLightToMaterialLight( pState->locallight[i], *pLightDesc ) )
+		if ( !ModelLightToMaterialLight( pState->locallight[i], *pLightDesc, &state, i ) )
 			continue;
 
 		// Apply lightstyle
@@ -3331,7 +3350,8 @@ int CModelRender::DrawStaticPropArrayFast( StaticPropRenderInfo_t *pProps, int c
 			rmodel_t &model = modelList[obj.modelIndex];
 			bool bStaticLighting = (model.bStaticLighting && obj.instance != MODEL_INSTANCE_INVALID);
 			bool bVertexLit = model.bVertexLit;
-			bool bNeedsEnvCubemap = bForceCubemap || model.bNeedsCubemap;
+			static const bool modelIbl = DX11Quality::Ibl() && materials->QueryInterface( WORLD_PROBE_VERSION );
+			bool bNeedsEnvCubemap = bForceCubemap || model.bNeedsCubemap || ( bVertexLit && modelIbl );
 			bool bHasDecals = ( m_ModelInstances[obj.instance].m_DecalHandle != STUDIORENDER_DECAL_INVALID ) ? true : false;
 			LightingState_t *pDecalLightState = NULL;
 			if ( bHasDecals )

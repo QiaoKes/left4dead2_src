@@ -1,0 +1,51 @@
+// Face the original hotel env_sun. Measure its visibility separately from the sky texture.
+r_drawparticles 0
+setpos_exact 610 5632 3018
+setang_exact -12 -150 0
+Test_Wait 2
+script ::hotelSun <- Entities.FindByClassname(null,"env_sun")
+script printl("SUN_DIR "+NetProps.GetPropVector(hotelSun,"m_vDirection"))
+getpos
+jpeg sun_clear 100
+Test_Wait 0.3
+ent_fire env_sun TurnOff
+Test_Wait 1
+getpos
+jpeg sun_disabled 100
+Test_Wait 0.3
+ent_fire env_sun TurnOn
+Test_Wait 2
+getpos
+jpeg sun_enabled 100
+Test_Wait 0.3
+script printl("SUN_PLUME "+(SpawnEntityFromTable("info_particle_system",{targetname="sun_smoke",effect_name="smoke_medium_01",origin=Vector(437,5532,3020),start_active=1})!=null))
+r_drawparticles 1
+Test_Wait 3
+getpos
+jpeg sun_0 100
+Test_Wait 0.35
+getpos
+jpeg sun_1 100
+Test_Wait 0.35
+getpos
+jpeg sun_2 100
+Test_Wait 0.35
+getpos
+jpeg sun_3 100
+Test_Wait 0.35
+getpos
+jpeg sun_4 100
+Test_Wait 0.35
+getpos
+jpeg sun_5 100
+Test_Wait 0.35
+r_drawparticles 0
+Test_Wait 1
+getpos
+jpeg sun_off 100
+Test_Wait 0.3
+r_drawparticles 1
+Test_Wait 2
+getpos
+jpeg sun_return 100
+Test_Wait 0.3

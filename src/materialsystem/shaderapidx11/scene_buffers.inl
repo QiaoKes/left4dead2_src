@@ -33,6 +33,8 @@ struct SceneData
     unsigned frames = 0;
 };
 SceneData scene;
+DX11Test::State testState;
+bool reportTest = false;
 struct alignas(16) SceneInputs
 {
     VMatrix inverseProjection, view, projection;
@@ -76,7 +78,8 @@ bool CreateSceneBuffers()
          FAILED( d->CreatePixelShader( g_SsgiPS, sizeof( g_SsgiPS ), nullptr, &scene.giPS ) ) ) ) return false;
     if ( q.ssr && ( !scene.ssr.Create( fp ) ||
          FAILED( d->CreatePixelShader( g_SsrPS, sizeof( g_SsrPS ), nullptr, &scene.ssrPS ) ) ) ) return false;
-    const unsigned flags[4] = { q.gtao, q.ssgi, q.ssr, 0 };
+    const unsigned flags[4] = { q.gtao && testState.gtao, q.ssgi && testState.ssgi,
+                                q.ssr && testState.Reflections(), 0 };
     D3D11_SUBRESOURCE_DATA initial{ flags, 0, 0 };
     desc.ByteWidth = sizeof( flags ); desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     if ( FAILED( d->CreateBuffer( &desc, &initial, &scene.effects ) ) ) return false;
@@ -107,7 +110,7 @@ bool CompositeOpaque()
     if ( !MatrixInverseGeneral( cb.projection, cb.inverseProjection ) ) return false;
     cb.dimensions[0] = float( Width() ); cb.dimensions[1] = float( Height() );
     cb.dimensions[2] = 1.f / Width(); cb.dimensions[3] = 1.f / Height();
-    cb.debug = DX11Quality::SceneDebug(); cb.frame = camera.frame; cb.quality = DX11Quality::Preset();
+    cb.debug = SceneDebugMode(); cb.frame = camera.frame; cb.quality = DX11Quality::Preset();
     cb.valid = BuildTemporalReprojection( camera, scene.previous, cb.temporal );
     if ( !scene.frames || ( cb.valid && !scene.reportedHistory ) )
     {
@@ -129,10 +132,18 @@ bool CompositeOpaque()
     ctx->IASetInputLayout( nullptr );
     ctx->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
     ctx->VSSetShader( scene.fullscreen.Get(), nullptr, 0 );
-    if ( scene.aoPS || scene.giPS )
+    const bool ao = scene.aoPS && testState.gtao;
+    const bool gi = scene.giPS && testState.ssgi;
+    const bool ssr = scene.ssrPS && testState.Reflections();
+    if ( reportTest )
+    {
+        const unsigned flags[4] = { ao, gi, ssr, 0 };
+        ctx->UpdateSubresource( scene.effects.Get(), 0, nullptr, flags, 0, 0 );
+    }
+    if ( ao || gi )
     {
         SetViewport( 0, 0, ( Width()+1 )/2, ( Height()+1 )/2, 0, 1 );
-        if ( scene.aoPS )
+        if ( ao )
         {
             GpuStage( Stage::Gtao );
             ctx->OMSetRenderTargets( 1, scene.ao.target.GetAddressOf(), nullptr );
@@ -140,7 +151,7 @@ bool CompositeOpaque()
             ctx->Draw( 3, 0 );
             CountFullscreenDraw();
         }
-        if ( scene.giPS )
+        if ( gi )
         {
             GpuStage( Stage::Ssgi );
             ctx->OMSetRenderTargets( 1, scene.gi.target.GetAddressOf(), nullptr );
@@ -151,7 +162,7 @@ bool CompositeOpaque()
         }
         SetViewport( 0, 0, Width(), Height(), camera.minZ, camera.maxZ );
     }
-    if ( scene.ssrPS )
+    if ( ssr )
     {
         GpuStage( Stage::Ssr );
         ctx->OMSetRenderTargets( 1, scene.ssr.target.GetAddressOf(), nullptr );
@@ -161,7 +172,8 @@ bool CompositeOpaque()
     }
     GpuStage( Stage::Composite );
     ctx->OMSetRenderTargets( 1, &target, nullptr );
-    ID3D11ShaderResourceView *outputs[] = { scene.ao.view.Get(), scene.gi.view.Get(), scene.ssr.view.Get() };
+    ID3D11ShaderResourceView *outputs[] = { ao ? scene.ao.view.Get() : nullptr,
+        gi ? scene.gi.view.Get() : nullptr, ssr ? scene.ssr.view.Get() : nullptr };
     ctx->PSSetShaderResources( 10, 3, outputs );
     ctx->PSSetConstantBuffers( 1, 1, scene.effects.GetAddressOf() );
     ctx->PSSetShader( scene.composite.Get(), nullptr, 0 );
@@ -169,12 +181,18 @@ bool CompositeOpaque()
     CountFullscreenDraw();
     ID3D11ShaderResourceView *empty[14]{};
     ctx->PSSetShaderResources( 0, 14, empty );
-    if ( scene.giPS ) std::swap( scene.gi, scene.lastGi );
+    if ( gi ) std::swap( scene.gi, scene.lastGi );
     std::swap( scene.layer[0], scene.lastSurface );
     std::swap( renderer.depthCopy, scene.lastDepth );
     renderer.sceneCopy.current = renderer.depthCopy.current = false;
     scene.previous = camera;
     ++scene.frames;
+    if ( reportTest )
+    {
+        Msg( "DX11_TEST frame=%u gtao=%d ssgi=%d ssr=%d ibl=%d shadow=%d view=%u history=%u\n",
+             cb.frame, ao, gi, ssr, SceneIbl(), SceneShadowFilter(), cb.debug, cb.valid );
+        reportTest = false;
+    }
 #ifdef L4D2_RENDERDOC_CAPTURE
     // The RenderDoc launcher owns the DLL. Never load it from game search paths.
     static const int capture = CommandLine()->ParmValue( "-dx11capture", 0 );
@@ -200,6 +218,14 @@ bool CompositeOpaque()
 }
 }
 
+bool SceneIbl() { return DX11Quality::Ibl() && testState.ibl; }
+bool SceneShadowFilter()
+{
+    static const bool enabled = DX11Quality::Preset() >= 2 && !CommandLine()->CheckParm( "-dx11legacyshadowfilter" );
+    return enabled && testState.shadow;
+}
+unsigned SceneDebugMode() { return testState.view ? testState.view : DX11Quality::SceneDebug(); }
+
 void ReleaseSceneBuffers()
 {
     if ( scene.frames ) Msg( "DX11_SCENE composites=%u history_seen=%d gtao=%d ssgi=%d ssr=%d\n", scene.frames, scene.reportedHistory, !!scene.aoPS, !!scene.giPS, !!scene.ssrPS );
@@ -213,7 +239,17 @@ ID3D11PixelShader *SceneShader( SceneVariant variant, bool projected )
 }
 void SceneMarker( unsigned frame, const char *name, const VMatrix &view, const VMatrix &projection )
 {
-    if ( !name || !Ready() || std::strncmp( name, "DX11_ORDER:", 11 ) ) return;
+    if ( !name || !Ready() ) return;
+    if ( !std::strcmp( name, "DX11_TEST:apply" ) && DX11Test::Enabled() )
+    {
+        const auto request = DX11Test::State::Unpack( frame );
+        if ( request.view > 14 ) return;
+        testState = request;
+        scene.previous = {};
+        reportTest = true;
+        return;
+    }
+    if ( std::strncmp( name, "DX11_ORDER:", 11 ) ) return;
     const char *stage = name + 11;
     if ( !std::strcmp( stage, "frame" ) )
     {

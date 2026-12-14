@@ -42,7 +42,7 @@ struct alignas( 16 ) DrawConstants
     float flow[4], flowScroll[4];
     float addBaseTexture2, addSelf, particleFog;
     unsigned blendFrames;
-    unsigned particleFlags, paddingParticle[3];
+    unsigned particleFlags, filterEdges, linearFlow, linearNoise;
     float decalModel[16];
 };
 static_assert( sizeof( DrawConstants ) == 368 && offsetof( DrawConstants, decalModel ) == 304 && offsetof( DrawConstants, baseUV ) == 96 &&
@@ -126,7 +126,10 @@ bool BindUnlit( ID3D11Device *device, ID3D11DeviceContext *context, const UnlitD
     if ( draw.decalModel ) std::memcpy( data.decalModel, draw.decalModel, sizeof( data.decalModel ) );
     data.refractAmount = draw.refractAmount;
     data.featherDistance = draw.featherDistance;
-    data.linearNormal = draw.linearNormal;
+    data.linearNormal = draw.linearNormal || draw.bindLinearNormal;
+    data.filterEdges = draw.filterEdges;
+    data.linearFlow = draw.linearFlow;
+    data.linearNoise = draw.linearNoise;
     std::memcpy( data.projectionZ, draw.projectionZ, sizeof( data.projectionZ ) );
     std::memcpy( data.reflection, draw.reflectTint, sizeof( draw.reflectTint ) );
     data.reflection[3] = draw.reflectAmount;

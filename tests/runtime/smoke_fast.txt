@@ -1,0 +1,13 @@
+// Drive the existing vending machine on server ticks, independently of JPEG capture.
+host_framerate 120
+script ::fastScreen <- Entities.FindByName(null,"smoke_screen")
+script fastScreen.ValidateScriptScope()
+script ::fastMove <- {start=Time(),y=5092,dir=0}
+script ::FastDistance <- function(t){return t*240.0<80.0 ? t*240.0 : 80.0}
+script ::FastY <- function(){return fastMove.y+fastMove.dir*FastDistance(Time()-fastMove.start)}
+script ::FastInterval <- function(unused){return 0.03}
+script fastScreen.GetScriptScope().FastThink <- function(){return ::FastInterval(self.SetOrigin(Vector(2360,::FastY(),448)))}
+script AddThinkToEnt(fastScreen,"FastThink")
+Test_Wait 0.5
+// FAST_SAMPLES
+host_framerate 0

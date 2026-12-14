@@ -3,6 +3,20 @@
 
 namespace
 {
+TEST( ModelPbr, EyeProjectionCannotInheritBodyPbrOrPhongProbe )
+{
+    for ( unsigned mode : { 1u, 2u } )
+    {
+        DX11::ModelDraw draw{};
+        draw.skinned = true;
+        draw.eye.mode = mode;
+        draw.surface.phong[3] = draw.surface.options[1] = 1;
+        EXPECT_FALSE( draw.AllowsPbr( false, false ) );
+        EXPECT_FALSE( draw.AllowsPhongProbe( false, false ) );
+        EXPECT_EQ( draw.eye.maps, 0u );
+    }
+}
+
 TEST( ModelPbr, AcceptsBothSkinningPalettesAndProjectorLight )
 {
     DX11::ModelDraw draw{};
@@ -37,6 +51,32 @@ TEST( ModelPbr, PreservesWoundsBurnAndInfectedColorEvenWithMissingMaps )
         *map = nullptr;
     }
     EXPECT_TRUE( draw.AllowsPbr( false, false ) );
+}
+
+TEST( ModelPbr, NativeProbeNeedsMaskedPhongAndRejectsSpecialPasses )
+{
+    DX11::ModelDraw draw{};
+    draw.skinned = true;
+    draw.surface.phong[3] = 2;
+    EXPECT_FALSE( draw.AllowsPhongProbe( false, false ) );
+    draw.surface.options[1] = 1;
+    EXPECT_TRUE( draw.AllowsPhongProbe( false, false ) );
+    EXPECT_FALSE( draw.AllowsPhongProbe( true, false ) );
+    EXPECT_FALSE( draw.AllowsPhongProbe( false, true ) );
+    draw.surface.options[1] = 0;
+    draw.normal = reinterpret_cast<const DX11::Texture *>( &draw );
+    EXPECT_TRUE( draw.AllowsPhongProbe( false, false ) );
+    draw.gradient = draw.normal;
+    EXPECT_FALSE( draw.AllowsPhongProbe( false, false ) );
+    draw.gradient = nullptr;
+    draw.pbr.base = draw.normal;
+    EXPECT_FALSE( draw.AllowsPhongProbe( false, false ) );
+    draw.pbr.base = nullptr;
+    draw.projector.data.colorEnabled[3] = 1;
+    EXPECT_FALSE( draw.AllowsPhongProbe( false, false ) );
+    draw.projector.data.colorEnabled[3] = 0;
+    draw.surface.phong[3] = 0;
+    EXPECT_FALSE( draw.AllowsPhongProbe( false, false ) );
 }
 
 TEST( ModelPbr, LeavesGlowAndCoverageOnLegacyPath )

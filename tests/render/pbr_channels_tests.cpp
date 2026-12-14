@@ -72,8 +72,17 @@ TEST(DX11Pbr, LinearBcChannelsMatchSourceAxesOrmAndConstants)
         ASSERT_EQ(device->CreateShaderResourceView(color.Get(), nullptr, &v), S_OK);
         context->CSSetShaderResources(slot, 1, v.GetAddressOf());
     }
+    D3D11_SAMPLER_DESC sampling{};
+    sampling.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sampling.AddressU = sampling.AddressV = sampling.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampling.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    sampling.MaxAnisotropy = 1;
+    sampling.MaxLOD = D3D11_FLOAT32_MAX;
+    ComPtr<ID3D11SamplerState> sampler;
+    ASSERT_EQ(device->CreateSamplerState(&sampling, &sampler), S_OK);
+    context->CSSetSamplers(0, 1, sampler.GetAddressOf());
     D3D11_BUFFER_DESC buffer{};
-    constexpr unsigned rows = 24;
+    constexpr unsigned rows = 39;
     buffer.ByteWidth = rows * 4 * sizeof(float);
     buffer.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
     ComPtr<ID3D11Buffer> output, readback;
@@ -93,6 +102,7 @@ TEST(DX11Pbr, LinearBcChannelsMatchSourceAxesOrmAndConstants)
     context->CopyResource(readback.Get(), output.Get());
     D3D11_MAPPED_SUBRESOURCE mapped{};
     ASSERT_EQ(context->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &mapped), S_OK);
+    constexpr float mid = 96.f / 255;
     const float expected[rows][3] = {
         {0.6f, -0.2f, 0.7745967f}, {0, 0, 1}, {0.7071068f, -0.7071068f, 0}, {0, 0, -1},
         {1, 0.2f, 0.25f}, {1, 0.2f, 0.25f}, {1, 0.2f, 0.25f}, {0.3f, 0.8f, 1},
@@ -100,7 +110,12 @@ TEST(DX11Pbr, LinearBcChannelsMatchSourceAxesOrmAndConstants)
         {0.6f, 0.2f, 0.7745967f}, {-0.6f, 0.2f, 0.7745967f}, {0.6f, -0.2f, 0.7745967f},
         {0, 0, 1}, {0, 0, 1},
         {0.75f, 0, 0.64f}, {1, 0.5f, 0}, {3, 1.5f, 0.75f}, {3, 2, 1}, {0, 0, 0},
-        {1, 0.0625f, 0}, {0.1f, 0.2f, 0.4f}, {0, 0.2f, 0.8f}, {0, 0.05f, 0.4f}
+        {1, 0.0625f, 0}, {0.1f, 0.2f, 0.4f}, {0, 0.2f, 0.8f}, {0, 0.05f, 0.4f},
+        {2*mid-1, 2*mid-1, 2*mid-1}, {mid, mid, mid},
+        {0.6f, -0.2f, 0.7745967f}, {0.6f, -0.2f, 0.7745967f},
+        {mid, mid, mid}, {1, mid, mid}, {1, 1, 0}, {0, 0, 4},
+        {0.15625f, 0.84375f, 0.25f}, {0.25f, 0, 0.25f}, {0, 0.125f, 0.375f},
+        {0.6f, 0.3f, 0}, {0.05f, 0.5f, 0}, {0, 0.05f, 0.2f}, {-2, 2, 0}
     };
     for (unsigned row = 0; row < rows; ++row)
         for (int channel = 0; channel < 3; ++channel)

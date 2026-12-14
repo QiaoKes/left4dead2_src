@@ -7,6 +7,7 @@
 
 #include "quakedef.h"
 #include "lightcache.h"
+#include "model_dynamic_light.h"
 #include "cmodel_engine.h"
 #include "istudiorender.h"
 #include "studio_internal.h"
@@ -297,7 +298,8 @@ static PropLightcache_t* s_pAllStaticProps = NULL;
 
 
 // Used to convert RGB colors to greyscale intensity
-static Vector s_Grayscale( 0.299f, 0.587f, 0.114f ); 
+static Vector s_Grayscale( 0.299f, 0.587f, 0.114f );
+static int s_ScenePointFrame[MAX_DLIGHTS];
 
 #define BIT_SET( a, b ) ((a)[(b)>>3] & (1<<((b)&7)))
 
@@ -326,6 +328,7 @@ void R_StudioInitLightingCache( void )
 	unsigned short i;
 
 	memset( lightcache, 0, sizeof(lightcache) );
+	memset( s_ScenePointFrame, 0, sizeof(s_ScenePointFrame) ); // frame numbers restart on map load
 
 	for ( i=0; i < ARRAYSIZE( lightcache ); i++ )
 		lightcache[i].bucket = 0xFFFF;
@@ -1574,6 +1577,18 @@ static void AddLightStylesForStaticProp( PropLightcache_t *pcache, LightingState
 //-----------------------------------------------------------------------------
 static dworldlight_t s_pDynamicLight[MAX_DLIGHTS + MAX_ELIGHTS];
 
+static void StoreModelDLight( int slot, const dlight_t &dl )
+{
+	WorldLightFromDynamicLight( dl, s_pDynamicLight[slot] );
+	s_ScenePointFrame[slot] = ModelDynamicLight::SourceFrame( r_framecount, dl.flags,
+		dl.m_pExclusiveLightReceiver != NULL, dl.m_OuterAngle, dl.radius );
+}
+
+bool IsSceneModelPointLight( const dworldlight_t *pLight )
+{
+	return ModelDynamicLight::IsCurrentPoint( pLight, s_pDynamicLight, s_ScenePointFrame, r_framecount );
+}
+
 static const byte* AddDLights( LightingStateInfo_t& info, LightingState_t& lightingState, 
 			const Vector& origin, int leaf, const byte* pVis, const IClientRenderable* pRenderable )
 {
@@ -1588,16 +1603,14 @@ static const byte* AddDLights( LightingStateInfo_t& info, LightingState_t& light
 
 	// Next, add each world light with a lightstyle into the lighting state,
 	// ejecting less relevant local lights + folding them into the ambient cube
-	dlight_t* RESTRICT dl;
-	for ( int i=0; i<g_nNumActiveDLights; ++i, ++dl )
+	for ( int active = 0; active < g_nNumActiveDLights; ++active )
 	{
-		dl = &(cl_dlights[ g_ActiveDLightIndex[i] ]);
-
-		if ( dl->m_pExclusiveLightReceiver != pRenderable )
+		const int i = ModelDynamicLight::ActiveSlot( g_ActiveDLightIndex[active], r_dlightactive );
+		if ( i < 0 )
 			continue;
 
-		// If the light's not active, then continue
-		if ( (r_dlightactive & (1 << i)) == 0 )
+		dlight_t* RESTRICT dl = &cl_dlights[i];
+		if ( dl->m_pExclusiveLightReceiver != pRenderable )
 			continue;
 
 		// If the light doesn't affect models, then continue
@@ -1614,7 +1627,7 @@ static const byte* AddDLights( LightingStateInfo_t& info, LightingState_t& light
 		// Construct a world light representing the dynamic light
 		// we're making a static list here because the lighting state
 		// contains a set of pointers to dynamic lights
-		WorldLightFromDynamicLight( *dl, s_pDynamicLight[i] );
+		StoreModelDLight( i, *dl );
 
 		// Now add that world light into our list of worldlights
 		pVis = AddWorldLightToLightingState( &s_pDynamicLight[i], NULL, lightingState,
@@ -1637,9 +1650,10 @@ static const byte* AddELights( LightingStateInfo_t& info, LightingState_t& light
 	// Next, add each world light with a lightstyle into the lighting state,
 	// ejecting less relevant local lights + folding them into the ambient cube
 	dlight_t* RESTRICT dl;
-	for ( int i=0; i<g_nNumActiveELights; ++i )
+	for ( int active = 0; active < g_nNumActiveELights; ++active )
 	{
-		dl = &(cl_elights[ g_ActiveELightIndex[i] ]);
+		const int i = g_ActiveELightIndex[active];
+		dl = &cl_elights[i];
 
 		if ( dl->m_pExclusiveLightReceiver != pRenderable )
 			continue;
@@ -1844,7 +1858,7 @@ static void AddDLightsForStaticProps( LightingStateInfo_t& info, LightingState_t
 		// Construct a world light representing the dynamic light
 		// we're making a static list here because the lighting state
 		// contains a set of pointers to dynamic lights
-		WorldLightFromDynamicLight( *dl, s_pDynamicLight[i] );
+		StoreModelDLight( i, *dl );
 
 		// Now add that world light into our list of worldlights
 		AddWorldLightToLightingStateForStaticProps( &s_pDynamicLight[i], lightingState,

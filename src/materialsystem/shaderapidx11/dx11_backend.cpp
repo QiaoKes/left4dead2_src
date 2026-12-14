@@ -18,7 +18,7 @@
 #include "dx11_order.h"
 #include "dx11_scene.h"
 #include "dx11_reprojection.h"
-#include "materialsystem/dx11_quality.h"
+#include "materialsystem/dx11_test.h"
 #include "SceneCompositePS.inc"
 #include "GtaoPS.inc"
 #include "SsgiPS.inc"

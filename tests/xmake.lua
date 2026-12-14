@@ -16,7 +16,7 @@ target_end()
 
 includes("foundation", "physics", "resources")
 if has_config("game") then
-    includes("render", "runtime")
+    includes("render", "runtime", "renderlab")
 end
 
 if has_config("sdk_checks") then

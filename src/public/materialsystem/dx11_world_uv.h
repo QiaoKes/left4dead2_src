@@ -2,6 +2,13 @@
 
 namespace DX11
 {
+// DepthWrite clips the sampled base texture alone. BSP vertex alpha may
+// contain displacement layer weights, even on an otherwise opaque surface.
+inline unsigned WorldCasterColor( unsigned color, bool depthOverride )
+{
+    return depthOverride ? color | 0xff000000u : color;
+}
+
 // Mode 0 multiplies the base RGB by a neutral-gray data texture. Reject
 // unsupported channel semantics rather than interpreting them as gray noise.
 inline bool IsWorldDetail( int mode, bool alphaMask, bool ssBump, float scale, float factor )

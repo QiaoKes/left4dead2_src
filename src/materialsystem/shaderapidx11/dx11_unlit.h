@@ -40,6 +40,8 @@ struct UnlitDraw
     unsigned particleFlags = 0; // dual sequence, max-luma 1/2, then two blend mode bits
     float projectionZ[2] = {};
     bool linearNormal = false;
+    bool bindLinearNormal = false, linearFlow = false, linearNoise = false;
+    bool filterEdges = false;
     bool inverseFade = false;
     bool noFresnel = false;
     const float *decalModel = nullptr;

@@ -2,6 +2,22 @@
 #include <string>
 #include "../../src/engine/readonly_addons.h"
 
+TEST(ReadOnlyAddons, ReuseRequiresKnownIdentityAndBothTimestamps)
+{
+    const ReadOnlyAddons::FileStamp original{1,2,3,4,5};
+    EXPECT_TRUE(original.Matches(original));
+    for (auto field : { &ReadOnlyAddons::FileStamp::volume, &ReadOnlyAddons::FileStamp::file,
+                        &ReadOnlyAddons::FileStamp::size, &ReadOnlyAddons::FileStamp::written,
+                        &ReadOnlyAddons::FileStamp::changed })
+    {
+        auto updated = original;
+        ++(updated.*field);
+        EXPECT_FALSE(original.Matches(updated));
+        updated.*field = 0;
+        EXPECT_FALSE(updated.Matches(updated));
+    }
+}
+
 TEST(ReadOnlyAddons, EmptyAndDisabledListsAreExplicitUnmounts)
 {
     using namespace std::literals;

@@ -117,6 +117,12 @@ python scripts/measure-studio-decal.py a156599ae6 4c1822d41f
 
 [投影边界](../src/studiorender/decal_projection.h)保留跨 LOD 少于 255 个槽、网格局部索引 16 位的约束。网格表与投影顶点由函数作用域内的 CUtlMemory 持有，投影失败时不进入历史清理。追加前检查材质顶点链表的 16 位索引，失败时移除当前未完成层的新顶点和索引，并记录模型与 LOD。既有历史清理顺序不变。[渲染测试](../tests/render/render_tests.cpp)验证计数和范围边界，尚未用真实超限模型触发回收分支，也未对超过单次提交容量的几何做分批。
 
+#### 同一贴花随姿势变化
+
+运行 `./scripts/check-visual.ps1 -Scene studio_decal -StudioMotion` 和 `python scripts/measure-studio-decal.py ae6535b3c8`。固定六图后，Nick 的 Heal_Self_Standing_06 动作按 8、12、16、20、24、20、16、12、8 除以 64 依次取样。先拍无贴花，再投一次并保留到往返结束，最后清除重拍。三组共 27 图，核对动作周期、机位、投影的三个 LOD 和零 BSP 贴花计数。
+
+每个姿势有 1,092～1,263 个同点变化后恢复，最多 1 个不稳定点。同姿势往返差最大 0.3607，相邻动作差最小 2.4792。结果只覆盖离散姿势，连续动画和超限模型待验。
+
 ## 优先修复的客户端路径
 
 1. **验证容量与实际提交。** 继续对照密集粒子、绳索、连续贴花及换图的提交范围。未来若重新启用[队列渲染](../src/materialsystem/cmatqueuedrendercontext.cpp)，须先让 ComputeVertexDescription 和 MST_CopyDynamicVB 使用一致的布局，特别是分离的控制流。仅填入通用 Source 顶点步长再整块复制可能造成错位或越界。当前没有证据将附件崩溃归因于 DX11 的容量查询。
@@ -134,3 +140,27 @@ python scripts/measure-studio-decal.py a156599ae6 4c1822d41f
 | 自管测试地图出现实体或快照告警 | 分开保存服务端实体分类、表项使用量、全量快照字节与客户端错误。先验证原协议，不在公共服务器做压力测试 |
 
 日常只跑命中的一行。边界计算加入现有 GTest，集成使用现有 `-testscript`。有转储时保留匹配符号。大包实测需给出测试清单、有效负载、完成的地图与剩余限制。不能根据一次未崩溃承诺支持任意数量的 Mod。
+
+## 自动化离线审计
+
+4.1 和 4.2 共用 `scripts/audit-addon-state.cjs` 的只读清单审计。它解析 `addonlist.txt`，记录启用状态、包大小和 SHA-256，检查启用包是否缺失，并能与前一轮快照比较源包是否被改写。该工具不访问 Steam、不启动游戏，也不把离线结果当作真实订阅或联机证据。
+
+```powershell
+node scripts/audit-addon-state.cjs --root build/perf/install-mod01/'Game Root/left4dead2' --out build/test-results/mod01-before.json
+# 完成一次隔离换图或重启后，用同一目录复核源包是否变化
+./scripts/check-mod-stability.ps1 -Root build/perf/install-mod01/'Game Root/left4dead2' -Baseline build/test-results/mod01-before.json
+```
+
+`check-mod-stability.ps1` 可选读取客户端日志，只把崩溃、分配失败、实体或快照溢出和源包写入列为诊断证据。`gameRunVerified` 保持为 `false`，除非另有独立的实机脚本和退出码记录。缺包、重复来源或源包变化返回非零，便于接入候选构建流水线。
+
+## 多轮换图与重启证据
+
+候选构建的多轮压力记录放在独立归档目录，每轮包含 `Game Root/left4dead2/console.log`、`exit.txt` 或 `cycle-exit.txt`，以及可选的 PresentMon、内存或显存 CSV。使用 `scripts/check-mod-cycle.ps1` 一次读取多轮，检查地图标记、退出码、首个致命/分配错误、AddonList 和源包摘要，并汇总 CSV 的数值范围。该脚本只读取已经结束的归档，不自动启动游戏，避免多个客户端争用 DLL 或安装目录。
+
+```powershell
+./scripts/check-mod-cycle.ps1 -RunDirectory build/perf/install-mod-cycle01,build/perf/install-mod-cycle02 `
+  -RequiredMarker 'Map: c1m1_hotel','Map: c1m2_streets' `
+  -Output build/test-results/mod-cycle.json
+```
+
+4.1 的离线状态顺序固定为启用 → 更新 → 停用 → 退订 → 恢复。每个状态都保留 `addonlist.txt`、挂载顺序、包摘要和恢复后的原材质证据。真实 Workshop 下载、退订和 Steam 登录仍需单独实机记录，离线状态切换不能替代在线验收。

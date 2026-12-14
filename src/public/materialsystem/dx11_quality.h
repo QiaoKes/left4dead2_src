@@ -10,7 +10,7 @@ struct Settings
     int smaa;
 };
 
-// -1 inherits the preset. An environment probe requires a PBR material.
+// -1 inherits the preset. Enhanced probe handling follows the material switch.
 constexpr Settings Resolve( int preset, int pbr, int ibl, int gtao = -1, int ssgi = -1, int ssr = -1,
                             int smaa = -1 )
 {
@@ -43,6 +43,11 @@ inline bool SceneEnabled()
     return SceneDebug() || s.gtao || s.ssgi || s.ssr;
 }
 inline int Preset() { return Current().preset; }
+inline bool FilteredEffects()
+{
+    static const bool enabled = Preset() >= 2 && !CommandLine()->FindParm( "-dx11legacyeffects" );
+    return enabled;
+}
 inline bool Pbr() { return Current().pbr; }
 inline bool Ibl() { return Current().ibl; }
 inline int Smaa() { return Current().smaa; }

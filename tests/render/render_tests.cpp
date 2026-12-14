@@ -305,7 +305,33 @@ TEST(VGui, LocalizedStringUsesPositionalArgumentsAndHonorsBufferSize)
     EXPECT_EQ(limited[4], L'!');
 }
 
-#include "materialsystem/dx11_quality.h"
+#include "materialsystem/dx11_test.h"
+
+TEST(DX11Test, AllHotSwitchStatesSurviveMaterialQueue)
+{
+    for (unsigned bits = 0; bits < (15u << 5); ++bits)
+    {
+        auto state = DX11Test::State::Unpack(bits);
+        ASSERT_EQ(state.Pack(), bits);
+        EXPECT_EQ(state.Reflections(), (bits & 12) == 12);
+        state.ibl = true;
+        EXPECT_EQ(state.Reflections(), (bits & 4) != 0);
+    }
+}
+
+TEST(DX11Test, RejectMalformedOrUnsupportedOverrides)
+{
+    for (auto value : {"", "-1", "01", "1x", "15", "100", " 1", "+1"})
+        EXPECT_EQ(DX11Test::Parse(value, 14), -1);
+    EXPECT_EQ(DX11Test::Parse("0", 1), 0);
+    EXPECT_EQ(DX11Test::Parse("1", 1), 1);
+    EXPECT_EQ(DX11Test::Parse("2", 1), -1);
+    EXPECT_EQ(DX11Test::Parse("14", 14), 14);
+    EXPECT_TRUE(DX11Test::Supported(DX11Quality::Resolve(3, -1, -1, -1, -1, -1, 0)));
+    EXPECT_FALSE(DX11Test::Supported(DX11Quality::Resolve(3, -1, -1)));
+    EXPECT_FALSE(DX11Test::Supported(DX11Quality::Resolve(3, -1, 0, -1, -1, -1, 0)));
+    EXPECT_FALSE(DX11Test::Supported(DX11Quality::Resolve(2, -1, -1, 1, 1, 1, 0)));
+}
 
 TEST(DX11Quality, LegacyByDefaultAndForUnknownPresets)
 {

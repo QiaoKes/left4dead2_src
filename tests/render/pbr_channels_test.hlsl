@@ -1,5 +1,7 @@
 #include "../../src/materialsystem/shaderapidx11/pbr_channels.hlsli"
+#include "../../src/materialsystem/shaderapidx11/world_channels.hlsli"
 
+#include "../../src/materialsystem/shaderapidx11/effect_filters.hlsli"
 #include "../../src/materialsystem/shaderapidx11/fog.hlsli"
 #include "../../src/materialsystem/shaderapidx11/lighting_split.hlsli"
 
@@ -7,6 +9,7 @@ Texture2D<float2> normalMap : register(t0);
 Texture2D<float> roughnessMap : register(t1);
 Texture2D<float4> albedoMap : register(t2);
 Texture2D<float4> detailMap : register(t3);
+SamplerState dataSampler : register(s0);
 RWBuffer<float4> result : register(u0);
 
 [numthreads(1, 1, 1)]
@@ -55,4 +58,32 @@ void main()
     result[22] = float4(PbrBakedWeights(float3(-1, 0.5, 1), false, 0.5), 0);
     result[23] = float4(PbrReflectionMask(float3(0, 0.125, 1), 0.4), 0);
     result[20] = float4(DecalVisibility(0.1), DecalVisibility(0.45), DecalVisibility(0.8), 0);
+
+    // Halfway between the two BC7 mip levels the authored value is 96/255.
+    // A post-filter sRGB correction cannot reconstruct that midpoint.
+    float4 data = detailMap.SampleLevel(dataSampler, 0.5.xx, 0.5);
+    float4 color = albedoMap.SampleLevel(dataSampler, 0.5.xx, 0.5);
+    float4 normal = DecodeWorldBump(data, WorldBumpLinear, false);
+    result[24] = normal;
+    result[25] = DecodeWorldBump(data, WorldBump2Linear | 64u, true);
+    result[26] = DecodeWorldBump(float4(xy, 0, 0), 128u | WorldBumpLinear, false);
+    result[27] = DecodeWorldBump(float4(xy, 0, 0), 256u, true);
+    result[28] = float4(WorldDataChannels(data.rgb, WorldMaskLinear, WorldMaskLinear).r,
+                        WorldDataChannels(data.rgb, WorldBlendLinear, WorldBlendLinear).r, data.a, 0);
+    float4 fallback = DecodeWorldBump(color, WorldBumpLinear | 64u, true);
+    result[29] = float4(fallback.r > data.r + 0.01 ? 1 : 0, fallback.a, normal.a, 0);
+    uint moving = SceneWorldClass(1u << 16, false);
+    uint movingPbr = SceneWorldClass(1u << 16, true);
+    result[30] = float4(SceneStaticReceiver(SceneWorldClass(0, false)),
+                        SceneStaticReceiver(SceneWorldClass(0, true)), SceneStaticReceiver(2), 0);
+    result[31] = float4(SceneStaticReceiver(moving), SceneStaticReceiver(movingPbr),
+                        movingPbr & ~SceneUntrackedBrush, 0);
+    result[32] = float4(ParticleIntersection(0.25, true, false), ParticleIntersection(0.25, true, true),
+                        ParticleIntersection(0.25, false, false), 0);
+    result[33] = RefractionWeights(0.5.xx, float4(1,-1,2,-3), 0);
+    result[34] = RefractionWeights(float2(0.25,0.5), float4(0,1,2,3), 1);
+    result[35] = float4(ScreenDistortion(0.5.xx, float2(0.1,-0.2), 10.0.xx), 0, 0);
+    result[36] = float4(ScreenDistortion(float2(0.05,0.5), float2(-0.1,0), 10.0.xx), 0, 0);
+    result[37] = float4(BloomContribution(0.5.xxx).x, BloomContribution(0.8.xxx).y, BloomContribution(1.0.xxx).z, 0);
+    result[38] = float4(MeterLog(0.25.xxx), MeterLog(4.0.xxx), MeterLog(1.0.xxx), 0);
 }

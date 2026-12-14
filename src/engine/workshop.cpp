@@ -46,7 +46,7 @@ public:
 
 	virtual void OnFileRequestError( PublishedFileId_t unFileId )
 	{
-		// FIXME: If this occurs, we may want to do real work to try and evict this from our usable set of maps
+		s_Workshop.OnFileRequestFinished( unFileId );
 		Log_Warning( LOG_WORKSHOP, "Failed to download file request (%llu).", unFileId );
 	}
 
@@ -276,15 +276,11 @@ void CWorkshop::RunFrame( void )
 //-----------------------------------------------------------------------------
 void CWorkshop::AddSubscribedFile( PublishedFileId_t nPublishedFileID, uint32 nSubscribeTime )
 {
-	// Queue this ID for an information request
-	CSubscribedFileRequest *pSubscribedFileRequest = new CSubscribedFileRequest( nPublishedFileID, nSubscribeTime );
-	WorkshopManager()->AddFileInfoQuery( pSubscribedFileRequest, true );
-
-	// Retain the notion that we're waiting for word back from Steam on this
-	if ( m_PendingAddOnFiles.Find( nPublishedFileID ) == m_PendingAddOnFiles.InvalidIndex() )
-	{
-		m_PendingAddOnFiles.AddToTail( nPublishedFileID );
-	}
+	// Enumeration and live subscription events can overlap.
+	if ( !nPublishedFileID || m_PendingAddOnFiles.Find( nPublishedFileID ) != m_PendingAddOnFiles.InvalidIndex() )
+		return;
+	m_PendingAddOnFiles.AddToTail( nPublishedFileID );
+	WorkshopManager()->AddFileInfoQuery( new CSubscribedFileRequest( nPublishedFileID, nSubscribeTime ), true );
 
 	// Notify any listeners of a file addition
 	KeyValues *pKV = new KeyValues( "SubscribedFileListener_Added" );
@@ -795,7 +791,7 @@ void CWorkshop::OnEvent( KeyValues *pEvent )
 		PublishedFileId_t fileID = pEvent->GetUint64( "publishedFileID", 0 );
 		AddSubscribedFile( fileID, aclock );
 	}
-	else if ( !V_stricmp( szEvent, "PublishedFile_Unsubscribed") )
+	else if ( !V_stricmp( szEvent, "PublishedFile_Unsubscribed" ) || !V_stricmp( szEvent, "PublishedFile_Deleted" ) )
 	{
 		// Remove this file
 		PublishedFileId_t fileID = pEvent->GetUint64( "publishedFileID", 0 );

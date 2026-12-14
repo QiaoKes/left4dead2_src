@@ -13,15 +13,18 @@ float GtaoHorizon(float2 center, float2 stride, float3 origin, float3 eye,
                   float tangentCos, float radiusSq, float jitter)
 {
     float horizon = tangentCos;
-    [unroll] for (int k = 0; k < 4; ++k)
+    // At close range the first quadratic sample can land 6 pixels away.
+    // Add a one-pixel contact sample and keep the outer horizon unchanged.
+    float2 contact = stride / max(1, length(stride * dimensions.xy));
+    [unroll] for (int k = -1; k < 4; ++k)
     {
         // Quadratic distribution keeps a near contact sample even at close range.
         float step = (k + 0.62 + 0.38 * jitter) * 0.25;
-        float2 sampleUV = center + stride * (step * step);
+        float2 sampleUV = center + (k < 0 ? contact : stride * (step * step));
         if (any(sampleUV < 0) || any(sampleUV >= 1)) break;
         int3 pixel = ScenePixel(sampleUV);
         float z = sceneDepth.Load(pixel).r;
-        if (z >= 1) continue;
+        if (!SceneValidDepth(z)) continue;
         float3 delta = SceneViewPosition((pixel.xy + 0.5) * dimensions.zw, z) - origin;
         float distanceSq = dot(delta, delta);
         if (distanceSq <= 1e-6 || distanceSq >= radiusSq) continue;
@@ -35,12 +38,10 @@ float GtaoHorizon(float2 center, float2 stride, float3 origin, float3 eye,
 
 float GtaoPS(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
-    // Even full sizes place half-pixel centers exactly on a texel boundary.
-    // Bias ties consistently with the resolve pass despite interpolation error.
-    int3 pixel = ScenePixel(uv + 0.001 * dimensions.zw);
+    int3 pixel = int3(SceneRepresentative(int2(position.xy)), 0);
     float4 surface = sceneSurface.Load(pixel);
     float depth = sceneDepth.Load(pixel).r;
-    if (!SceneClass(surface) || depth >= 1) return 1;
+    if (!SceneClass(surface) || !SceneValidDepth(depth)) return 1;
     float2 center = (pixel.xy + 0.5) * dimensions.zw;
     float3 origin = SceneViewPosition(center, depth);
     if (origin.z >= -1e-4) return 1;

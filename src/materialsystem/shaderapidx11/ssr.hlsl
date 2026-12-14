@@ -1,11 +1,47 @@
 #include "scene_inputs.hlsli"
 
+bool SsrReceiver(uint materialClass, float roughness, float3 weight)
+{
+    // Legacy and PBR paths explicitly export the matching, replaceable probe
+    // term. A moving brush can trace this frame even though it cannot reproject.
+    uint family = materialClass & ~SceneUntrackedBrush;
+    return family >= 1 && family <= 4 && roughness < 0.65 && any(weight > 0);
+}
+
+// Sample at the refined intersection rather than jumping one whole texel at
+// a time. A rough surface widens the footprint by at most one texel. Reject
+// taps on other surfaces instead of blurring foreground color across a gap.
+float3 SsrRadiance(float2 hitUv, float4 hit, float hitDepth, float thickness, float roughness)
+{
+    float2 center = hitUv * dimensions.xy - 0.5;
+    int2 first = int2(floor(center));
+    float3 normal = DecodeSceneNormal(hit.xy);
+    float3 sum = 0;
+    float total = 0;
+    [unroll] for (uint i = 0; i < 4; ++i)
+    {
+        int2 offset = int2(i & 1, i >> 1);
+        int3 tap = int3(clamp(first + offset, 0, int2(dimensions.xy) - 1), 0);
+        float4 surface = sceneSurface.Load(tap);
+        float raw = sceneDepth.Load(tap).r;
+        if (SceneClass(surface) != SceneClass(hit) || !SceneValidDepth(raw)) continue;
+        float depth = -SceneViewPosition((tap.xy + 0.5) * dimensions.zw, raw).z;
+        float alignment = saturate((dot(normal, DecodeSceneNormal(surface.xy)) - 0.75) * 4);
+        float2 tent = 1 - abs(center - (first + offset));
+        float weight = lerp(tent.x * tent.y, 0.25, roughness * roughness);
+        weight *= alignment * saturate(1 - abs(depth - hitDepth) / (2 * thickness));
+        sum += sceneColor.Load(tap).rgb * weight;
+        total += weight;
+    }
+    return total > 1e-5 ? sum / total : sceneColor.Load(ScenePixel(hitUv)).rgb;
+}
+
 // D3D perspective depth is affine in reciprocal eye distance. March in screen
 // space to keep the step bounded near the camera, including rays towards it.
 float SsrDepthGap(float2 sampleUv, float inverseRayDepth, float2 depthRange)
 {
     float raw = sceneDepth.Load(ScenePixel(sampleUv)).r;
-    if (raw >= depthRange.y) return -1e8;
+    if (raw < depthRange.x || raw >= depthRange.y) return -1e8;
     float z = (raw - depthRange.x) / (depthRange.y - depthRange.x);
     float eyeDepth = projection[3][2] / min(z + projection[2][2], -1e-8);
     return rcp(inverseRayDepth) - eyeDepth;
@@ -15,10 +51,9 @@ float4 SsrPS(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
     int3 pixel = int3(position.xy, 0);
     float4 surface = sceneSurface.Load(pixel);
-    if ((SceneClass(surface) != 3 && SceneClass(surface) != 4) || surface.z >= 0.65) return 0;
-    if (!any(sceneReflectionWeight.Load(pixel).rgb > 0)) return 0;
+    if (!SsrReceiver(SceneClass(surface), surface.z, sceneReflectionWeight.Load(pixel).rgb)) return 0;
 
-    float2 range = temporal.depth.y > temporal.depth.x ? temporal.depth.xy : float2(0, 1);
+    float2 range = SceneDepthRange();
     float raw = sceneDepth.Load(pixel).r;
     if (raw < range.x || raw >= range.y) return 0;
     float3 p = SceneViewPosition(uv, raw);
@@ -73,7 +108,8 @@ float4 SsrPS(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             }
             float2 hitUv = origin + delta * hi;
             float2 separation = (hitUv - uv) * dimensions.xy;
-            if (dot(separation, separation) < 6.25) return 0;
+            float separationSq = dot(separation, separation);
+            if (separationSq < 6.25) return 0;
             float hitDepth = rcp(invStart + invDelta * hi);
             float thickness = clamp(hitDepth * 0.008, 0.5, 4.0);
             if (gap >= thickness) return 0;
@@ -85,12 +121,15 @@ float4 SsrPS(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             if (backface <= 0) return 0;
             float2 border = min(hitUv, 1 - hitUv);
             float confidence = smoothstep(0, 0.06, min(border.x, border.y));
+            confidence *= smoothstep(6.25, 25, separationSq);
+            confidence *= 1 - smoothstep(0.8, 1, hi);
             confidence *= 1 - smoothstep(0.15, 0.65, surface.z);
             confidence *= smoothstep(0, 0.15, backface) * smoothstep(0, 0.08, facing);
             confidence *= 1 - smoothstep(0.25, 1, gap / thickness);
             // Return unweighted radiance. IndirectLightingDelta replaces only
             // the matching fraction of the existing IBL contribution.
-            return float4(clamp(sceneColor.Load(hitPixel).rgb, 0, 65504), confidence);
+            float3 radiance = SsrRadiance(hitUv, hit, hitDepth - gap, thickness, surface.z);
+            return float4(clamp(radiance, 0, 65504), confidence);
         }
         inFront = gap < 0;
         lo = hi;

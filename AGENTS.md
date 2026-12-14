@@ -16,5 +16,5 @@
 ## 开发与交接
 
 - `main` 是唯一长期主线。高风险改造可用短期分支，里程碑使用带注释的标签。VPC、参考工程 CMake 和相邻 WOA 仓库只供核对。采用参考实现时注明来源提交、依赖及适用架构，不能假定本机有相邻仓库。
-- 按[构建与测试](docs/build.md)运行受影响的构建和 GoogleTest，复用 `tests/`、Xmake 与 `gtest_main`。画面改动优先选[单个相关场景](docs/dx11-acceptance.md#只跑一个场景)。涉及布局、资源优先级、脚本或协议时补对照验证。纯文档改动检查链接、锚点和 `git diff --check`。
+- 按[构建与测试](docs/build.md)运行受影响的构建和 GoogleTest，复用 `tests/`、Xmake 与 `gtest_main`。画面改动先跑 [Render Lab](docs/build.md#render-lab) 和受影响的渲染测试，需要实机定位时再选[单个相关场景](docs/dx11-acceptance.md#只跑一个场景)。涉及布局、资源优先级、脚本或协议时补对照验证。纯文档改动检查链接、锚点和 `git diff --check`。
 - 用中文维护 `docs/`。有实质进展或阻塞时，同次更新进度页的当前状态、下一步和[开发记录](docs/progress.md#后续记录模板)。写清改动、实际命令、结果、未验证项和下一项通过条件。变更设计或排期时同步架构、路线和相关专题，新文档加入索引。避免在多个入口维护当前任务副本。
