@@ -20,6 +20,8 @@
 #include "shaderapi/ishaderapi.h"
 #include "shaderapi/ishadershadow.h"
 #include "shaderapi/ishaderutil.h"
+#include "native_device_base.h"
+#include "vstdlib/ikeyvaluessystem.h"
 
 // Same WMI budget as the frozen PC backend. Its adapter-independent result
 // is an input to the original recommendation rules, not DXGI telemetry.
@@ -49,6 +51,14 @@ public:
         return true;
     }
 };
+
+void PublishDisplayConditions( const ShaderDisplayMode_t &display )
+{
+    const auto conditions = DX11::DisplayConditions::ForSize( display.m_nWidth, display.m_nHeight );
+    KeyValuesSystem()->SetKeyValuesExpressionSymbol( "WIN32WIDE", conditions.wide );
+    KeyValuesSystem()->SetKeyValuesExpressionSymbol( "WIN32HIDEF", conditions.highDefinition );
+    KeyValuesSystem()->SetKeyValuesExpressionSymbol( "WIN32LODEF", !conditions.highDefinition );
+}
 
 void *ModeFactory( const char *name, int *status )
 {
@@ -178,7 +188,7 @@ public:
         const auto &display = mode.m_DisplayMode;
         if ( !m_factory || adapter != m_adapter || adapter < 0 || mode.m_nVersion != SHADER_DEVICE_INFO_VERSION ||
              display.m_nVersion != SHADER_DISPLAY_MODE_VERSION || !mode.m_bWindowed || mode.m_nAASamples > 1 ||
-             mode.m_bUsingMultipleWindows || mode.m_bLimitWindowedSize || mode.m_nAAQuality != 0 )
+             mode.m_bResizing || mode.m_bUsingMultipleWindows || mode.m_bLimitWindowedSize || mode.m_nAAQuality != 0 )
         {
             Warning( "DX11: invalid or unsupported display mode on adapter %d.\n", adapter );
             return nullptr;
@@ -203,6 +213,7 @@ public:
         ShaderDeviceInfo_t actual = mode;
         actual.m_nDXLevel = DX11::ModeLevel( *profile, mode.m_nDXLevel );
         g_pShaderDevice = nullptr;
+        PublishDisplayConditions( display );
         if ( !DX11::Init( window, adapter, display.m_nWidth, display.m_nHeight, mode.m_bWaitForVSync ) )
             return nullptr;
         g_pShaderDevice = static_cast<IShaderDevice *>( Sys_GetFactoryThis()( SHADER_DEVICE_INTERFACE_VERSION, nullptr ) );
@@ -210,6 +221,12 @@ public:
         g_pHardwareConfig->CapsForEdit().m_SupportsCompressedTextures = COMPRESSED_TEXTURES_ON;
         g_pHardwareConfig->CapsForEdit().m_TextureMemorySize = GetVidMemBytes();
         return ModeFactory;
+    }
+    void InvokeModeChangeCallbacks()
+    {
+        CUtlVector<ShaderModeChangeCallbackFunc_t> callbacks;
+        callbacks = m_callbacks;
+        FOR_EACH_VEC( callbacks, i ) callbacks[i]();
     }
     void AddModeChangeCallback( ShaderModeChangeCallbackFunc_t callback ) override
     {
@@ -353,3 +370,68 @@ private:
 NativeDeviceManager s_manager;
 }
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( NativeDeviceManager, IShaderDeviceMgr, SHADER_DEVICE_MGR_INTERFACE_VERSION, s_manager )
+
+namespace DX11
+{
+void NativeDeviceBase::Post( uint32 event ) { g_pShaderUtil->OnThreadEvent( event ); }
+void NativeDeviceBase::DrainSync() { DrainFrameSync(); }
+void NativeDeviceBase::ReleaseMaterials( int flags ) { g_pShaderUtil->ReleaseShaderObjects( flags ); }
+void NativeDeviceBase::ReleaseTargets( bool managed )
+{
+    ReleaseInternalTargets( managed );
+    EvictManagedResourcesInternal();
+}
+bool NativeDeviceBase::RestoreTargetsAndSync() { return RestoreDefaultTargetsAndSync(); }
+void NativeDeviceBase::RestoreMaterials() { g_pShaderUtil->RestoreShaderObjects( ModeFactory ); }
+bool NativeDeviceBase::IsUsingGraphics() const { return Device() != nullptr; }
+bool NativeDeviceBase::IsDeactivated() const { return m_resources.Deactivated() || !Ready(); }
+void NativeDeviceBase::GetBackBufferDimensions( int &width, int &height ) const
+{
+    width = Width();
+    height = Height();
+}
+
+bool NativeDeviceBase::ResizeWindow( const ShaderDeviceInfo_t &mode )
+{
+    const auto &display = mode.m_DisplayMode;
+    if ( !OnOwnerThread() || !Device() || mode.m_bResizing || !mode.m_bWindowed ||
+         mode.m_nVersion != SHADER_DEVICE_INFO_VERSION || display.m_nVersion != SHADER_DISPLAY_MODE_VERSION ||
+         m_resources.PendingRelease() || ( m_resources.Deactivated() && !( m_resizeRetry && m_resources.CanResize() ) ) ||
+         mode.m_nAASamples > 1 || mode.m_nAAQuality || mode.m_bUsingMultipleWindows || mode.m_bLimitWindowedSize ||
+         display.m_nWidth <= 0 || display.m_nHeight <= 0 || m_resizing ) return false;
+    m_resizing = true;
+    // SetPresentParameters(..., true) changes KeyValues symbols only. The old
+    // dimensions are still visible to callbacks until ResizeBuffers succeeds.
+    PublishDisplayConditions( display );
+    s_manager.InvokeModeChangeCallbacks();
+    if ( !m_resources.Deactivated() && !m_resources.PendingRelease() )
+    {
+        ReleaseResources();
+        m_resizeRetry = true;
+    }
+    bool restored = false;
+    if ( m_resizeRetry && m_resources.CanResize() )
+    {
+        PublishDisplayConditions( display );
+        if ( Resize( display.m_nWidth, display.m_nHeight, mode.m_bWaitForVSync ) )
+            restored = m_resources.Acquire( *this, true, true );
+    }
+    if ( restored ) m_resizeRetry = false;
+    m_resizing = false;
+    return restored;
+}
+
+void NativeDeviceBase::HandleThreadEvent( uint32 event )
+{
+    Assert( OnOwnerThread() );
+    switch ( event )
+    {
+    case SHADER_THREAD_RELEASE_RESOURCES: m_resources.DispatchRelease( *this ); break;
+    case SHADER_THREAD_ACQUIRE_RESOURCES: ReacquireResources(); break;
+    case SHADER_THREAD_RESET_RENDER_STATE: ResetState(); break;
+    case SHADER_THREAD_EVICT_RESOURCES: EvictManagedResourcesInternal(); break;
+    case SHADER_THREAD_OTHER_APP_START: OtherAppInitializing( true ); break;
+    case SHADER_THREAD_OTHER_APP_END: OtherAppInitializing( false ); break;
+    }
+}
+}

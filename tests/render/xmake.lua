@@ -16,6 +16,7 @@ target("render_tests")
     add_files("native_texture_tests.cpp", "../../src/materialsystem/shaderapidx11/native_textures.cpp")
     add_files("../../src/materialsystem/shaderapidx11/native_blit.cpp", "../../src/materialsystem/shaderapidx11/native_sync.cpp")
     add_includedirs("../../src/materialsystem")
+    add_files("native_lifecycle_tests.cpp")
     add_files("native_profile_tests.cpp", "../../src/materialsystem/shaderapidx11/native_profile.cpp",
               "../../src/materialsystem/shaderapidx11/native_support.cpp")
     add_syslinks("d3d11")

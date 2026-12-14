@@ -139,6 +139,7 @@ public:
     HRESULT CopyTextureToTarget( ID3D11DeviceContext *context, UINT slot, int handle,
                                  const CopyRect *src = nullptr, const CopyRect *dst = nullptr );
     HRESULT Destroy( ID3D11DeviceContext *context, int handle );
+    bool Empty() const { return m_entries.empty(); }
     void Reset();
 
 private:

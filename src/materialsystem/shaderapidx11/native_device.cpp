@@ -270,13 +270,39 @@ bool ForceHardwareSync()
     return Failure( "frame sync", hr );
 }
 
+void DrainFrameSync()
+{
+    const HRESULT hr = syncObjects.Release();
+    if ( FAILED( hr ) ) Failure( "release frame sync", hr );
+    if ( hr == S_FALSE ) Warning( "DX11: frame sync drain timed out.\n" );
+}
+
+void ReleaseInternalTargets( bool managed )
+{
+    if ( !Context() ) return;
+    const HRESULT hr = textures.UnbindTargets( Context() );
+    if ( FAILED( hr ) ) Failure( "release internal targets", hr );
+    if ( managed && !textures.Empty() )
+        Warning( "DX11: material callbacks left textures allocated after full release.\n" );
+}
+
+bool RestoreDefaultTargetsAndSync()
+{
+    if ( !Ready() ) return false;
+    TargetBindings defaults;
+    defaults.Set( 0, { -1, false }, -1 );
+    HRESULT hr = textures.CommitTargets( Context(), defaults, BackBuffer(), BackBuffer( true ), DepthBuffer() );
+    if ( FAILED( hr ) ) return Failure( "restore default targets", hr );
+    if ( syncObjects.Allocated() ) return true;
+    hr = syncObjects.Allocate( Context() );
+    return SUCCEEDED( hr ) || Failure( "allocate frame sync", hr );
+}
+
 void Shutdown()
 {
     if ( Context() )
     {
-        const HRESULT hr = syncObjects.Release();
-        if ( FAILED( hr ) ) Failure( "release frame sync", hr );
-        if ( hr == S_FALSE ) Warning( "DX11: frame sync drain timed out.\n" );
+        DrainFrameSync();
         ReleaseGpuTiming();
         Context()->ClearState();
     }
@@ -287,16 +313,24 @@ void Shutdown()
     renderer = {};
 }
 
-bool Resize( int width, int height )
+bool Resize( int width, int height, bool vsync )
 {
     if ( renderer.failed || !renderer.chain || width <= 0 || height <= 0 )
         return Failure( "ResizeBuffers dimensions or device", E_INVALIDARG );
-    if ( Ready() && Width() == width && Height() == height ) return true;
+    if ( Ready() && Width() == width && Height() == height )
+    {
+        renderer.vsync = vsync;
+        return true;
+    }
     const HRESULT unbind = textures.UnbindTargets( Context() );
     if ( FAILED( unbind ) ) return Failure( "ResizeBuffers unbind", unbind );
     renderer.surface = {};
     const HRESULT hr = renderer.chain->ResizeBuffers( 0, width, height, DXGI_FORMAT_UNKNOWN, renderer.chainFlags );
-    if ( SUCCEEDED( hr ) && CreateViews() ) return true;
+    if ( SUCCEEDED( hr ) && CreateViews() )
+    {
+        renderer.vsync = vsync;
+        return true;
+    }
     if ( FAILED( hr ) ) Failure( "ResizeBuffers", hr );
     // Keep the old handle table alive until the material release callbacks run.
     return false;
@@ -355,7 +389,7 @@ bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     ComPtr<IDXGIFactory5> factory5;
     BOOL tearing = FALSE;
-    if ( !vsync && SUCCEEDED( adapters.factory.As( &factory5 ) ) &&
+    if ( SUCCEEDED( adapters.factory.As( &factory5 ) ) &&
          SUCCEEDED( factory5->CheckFeatureSupport( DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof( tearing ) ) ) && tearing )
         desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
     renderer.chainFlags = desc.Flags;
@@ -376,10 +410,8 @@ bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
     }
     Msg( "DX11: feature level 11_%d, swap chain %dx%d, vsync %d\n",
          featureLevel == D3D_FEATURE_LEVEL_11_1 ? 1 : 0, Width(), Height(), int( vsync ) );
-    hr = syncObjects.Allocate( Context() );
-    if ( FAILED( hr ) )
+    if ( !RestoreDefaultTargetsAndSync() )
     {
-        Failure( "allocate frame sync", hr );
         Shutdown();
         return false;
     }
@@ -408,7 +440,7 @@ bool Present()
 {
     if ( !Ready() ) return Failure( "Present without valid views", E_UNEXPECTED );
     EndGpuTiming();
-    const UINT flags = renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ? DXGI_PRESENT_ALLOW_TEARING : 0;
+    const UINT flags = !renderer.vsync && ( renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
     const HRESULT hr = renderer.chain->Present( renderer.vsync ? 1 : 0, flags );
     if ( FAILED( hr ) )
     {

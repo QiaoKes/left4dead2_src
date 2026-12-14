@@ -23,7 +23,7 @@ bool GetDisplayName( int index, wchar_t *name, int count );
 
 // A negative adapter selects the GPU driving the window's nearest monitor.
 bool Init( void *hwnd, int adapter, int width, int height, bool vsync );
-bool Resize( int width, int height );
+bool Resize( int width, int height, bool vsync );
 bool Ready();
 // Borrowed on the render thread only. Invalidated by Shutdown / Init.
 ID3D11Device *Device();
@@ -33,6 +33,9 @@ TextureStore &Textures();
 int CurrentAdapter();
 int Width();
 int Height();
+void DrainFrameSync();
+bool RestoreDefaultTargetsAndSync();
+void ReleaseInternalTargets( bool managed );
 bool ForceHardwareSync();
 bool Present();
 void Shutdown();
