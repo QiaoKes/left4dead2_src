@@ -17,7 +17,7 @@ foreach ($file in $files) {
 foreach ($name in 'dxgi.dll','d3d11.dll') { $expected.Add($name, [IO.Path]::Combine([Environment]::SystemDirectory, $name)) }
 function Invoke-InstalledMap([string]$Scenario, [string]$Prefix) {
     $seen = @{}
-    $command = "-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $Scenario.txt -condebug -perfbackground -dx11stats -dx11quality 3 +sv_lan 1"
+    $command = "-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $Scenario.txt -condebug -perfbackground -dx11stats +sv_lan 1"
     $p = Start-Process "$root/left4dead2.exe" -WindowStyle Hidden -WorkingDirectory $out -ArgumentList $command -PassThru -RedirectStandardOutput "$out/${Prefix}game.log" -RedirectStandardError "$out/${Prefix}game.err"
     try {
         # Windows PowerShell 5 loses ExitCode after redirected processes exit
@@ -50,7 +50,7 @@ function Invoke-InstalledMap([string]$Scenario, [string]$Prefix) {
     }
 }
 
-$source = [IO.File]::ReadAllText("$PSScriptRoot/../tests/runtime/pbr_world.txt")
+$source = [IO.File]::ReadAllText("$PSScriptRoot/../tests/runtime/installed_world.txt")
 if ($Persistence) {
     $ems = "$mod/ems/MyMod/settings.txt"
     if (Test-Path -LiteralPath $ems) { throw 'Use a new installation fixture' }
@@ -60,13 +60,13 @@ if ($Persistence) {
     [IO.File]::WriteAllText("$mod/ems/exact.txt", ('x' * 16383) + 'Z')
     [IO.File]::WriteAllText("$mod/ems/oversize.txt", ('x' * 16385))
     [IO.File]::WriteAllText("$mod/cfg/installed_persistence.cfg", "echo INSTALLED_CFG_PASS`n")
-    $source = $source.Replace('echo PBR_WORLD_END', "script_execute installed_ems`nscript VerifyInstalledEMS(true)`necho PBR_WORLD_END")
+    $source = $source.Replace('echo INSTALLED_WORLD_END', "script_execute installed_ems`nscript VerifyInstalledEMS(true)`necho INSTALLED_WORLD_END")
 }
-[IO.File]::WriteAllText("$mod/testscripts/pbr_world.txt", $source)
-Invoke-InstalledMap 'pbr_world' ''
-if (!(Select-String -LiteralPath "$mod/console.log" -SimpleMatch 'PBR_WORLD_END' -Quiet)) { throw 'Incomplete map test' }
+[IO.File]::WriteAllText("$mod/testscripts/installed_world.txt", $source)
+Invoke-InstalledMap 'installed_world' ''
+if (!(Select-String -LiteralPath "$mod/console.log" -SimpleMatch 'INSTALLED_WORLD_END' -Quiet)) { throw 'Incomplete map test' }
 foreach ($shot in 'floor','light','reload','close','room') {
-    if (!(Test-Path -LiteralPath "$mod/screenshots/pbr_world_$shot.jpg")) { throw "Missing $shot screenshot" }
+    if (!(Test-Path -LiteralPath "$mod/screenshots/installed_world_$shot.jpg")) { throw "Missing $shot screenshot" }
 }
 Write-Output 'Verified 5 screenshots.'
 if ($Persistence) {

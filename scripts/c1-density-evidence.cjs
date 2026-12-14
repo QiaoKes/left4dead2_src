@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { indexVpk } = require('./world-pbr.cjs');
+const { indexVpk } = require('./vpk-index.cjs');
 const shots = ['empty','dense','marked','clear','removed'];
 
 function inspectPass(log,stdout,stderr,exit,phase) {

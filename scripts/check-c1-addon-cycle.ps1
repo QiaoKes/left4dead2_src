@@ -1,4 +1,4 @@
-# Check old addon winners and PBR restoration across map changes on a disposable ZIP installation.
+# Check old addon winners across map changes on a disposable ZIP installation.
 param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run)
 $ErrorActionPreference = 'Stop'
 if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
@@ -17,12 +17,17 @@ if ((Test-Path -LiteralPath $fixture) -or (Test-Path -LiteralPath $log) -or (Tes
     throw 'Use a fresh installation fixture'
 }
 [void][IO.Directory]::CreateDirectory("$fixture/addons/workshop")
-$packages = @{'workshop/123.vpk'='world-vtf'; 'manual.vpk'='world-1k-base'}
+$packages = @{'workshop/123.vpk'='world-vtf'; 'manual.vpk'='world-material'}
 $hashes = @{}
 foreach ($name in $packages.Keys) {
-    $folder = "$perf/fixtures/pbr-$($packages[$name])"
-    $hashes[$name] = (Get-Content -LiteralPath "$folder/manifest.json" -Raw | ConvertFrom-Json).sha256
-    [IO.File]::Copy("$folder/pak01_dir.vpk", "$fixture/addons/$name")
+    $variant = $packages[$name]
+    $source = "$out/$variant/materials/concrete"
+    [void][IO.Directory]::CreateDirectory($source)
+    & node "$PSScriptRoot/../tests/runtime/addon-texture.cjs" $source $variant
+    if ($LASTEXITCODE) { throw 'Failed to generate legacy addon fixture' }
+    $vpk = & "$PSScriptRoot/../tests/runtime/new-fixture-vpk.ps1" -Name "$Run-$variant" -Source "$out/$variant"
+    $hashes[$name] = $vpk.SHA256
+    [IO.File]::Copy($vpk.Path, "$fixture/addons/$name")
     if ((Get-FileHash -LiteralPath "$fixture/addons/$name").Hash -ne $hashes[$name]) { throw "Stale $name" }
 }
 $list = "$fixture/addonlist.txt"
@@ -32,8 +37,6 @@ $actions = [ordered]@{
     DISABLE = '"AddonList" { "manual.vpk" "0" "workshop\123.vpk" "0" }'
     RESTORE = $both
 }
-$pack = "$perf/courtyard-packs/channels-v1/bc4-half"
-if (!(Test-Path -LiteralPath "$pack/local/materials.kv")) { throw 'Missing courtyard pack' }
 [IO.File]::WriteAllText($list, $both)
 $scenario = @('Test_Wait 6','Test_SendKey \r','Test_Wait 3')
 foreach ($step in 'INITIAL','REVERSE','RETURN','DISABLE','RESTORE') {
@@ -55,7 +58,7 @@ foreach ($step in 'INITIAL','REVERSE','RETURN','DISABLE','RESTORE') {
 }
 $scenario += 'disconnect','Test_Wait 1','echo CYCLE_COMPLETE','quit'
 [IO.File]::WriteAllLines("$mod/testscripts/addon_cycle.txt", [string[]]$scenario)
-$cmd = "-game left4dead2 -readonlyaddons `"$fixture`" -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript addon_cycle.txt -condebug -perfbackground -dx11quality 3 -dx11stats -pbrpackroot `"$pack`" -tracevpk materials\concrete\concrete_floor_02.vtf +sv_lan 1"
+$cmd = "-game left4dead2 -readonlyaddons `"$fixture`" -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript addon_cycle.txt -condebug -perfbackground -dx11stats -tracevpk materials\concrete\concrete_floor_02.vtf +sv_lan 1"
 $p = Start-Process "$root/left4dead2.exe" -WindowStyle Hidden -WorkingDirectory $out -ArgumentList $cmd -PassThru -RedirectStandardOutput "$out/cycle.log" -RedirectStandardError "$out/cycle.err"
 try {
     $null = $p.Handle

@@ -14,7 +14,7 @@ const refresh = ['FIXTURE_REFRESH_1 ','Addons: read-only list C:\\fixture\\addon
     'FIXTURE_REFRESH_2 ','Addons: read-only refresh reused=2','FIXTURE_REFRESH_END ',''].join('\r\n');
 
 function sample(batchPlan=batch) {
-    const lines = ['DX11_SMAA mode=0 size=1280x720 passes=0','DX11_SCENE frame=17 size=1280x720 mode=0 history=0'];
+    const lines = [];
     for (const map of batchPlan.route) {
         lines.push('Map: '+map,'CAMPAIGN_BEGIN_'+map);
         for (const [i,frame] of batchPlan.frames.entries()) {
@@ -104,15 +104,14 @@ for (const mode of ['campaign','smoke','fixture']) test(mode+' readback checks p
     const root=fs.mkdtempSync(path.join(os.tmpdir(),'campaign-visual-'));
     t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
     const write=(file,data)=>fs.writeFileSync(path.join(root,file),data);
-    fs.mkdirSync(path.join(root,'empty'));
     const args='-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nomouse -nobreakpad -testscript '+id+
-        '.txt -condebug -perfbackground -dx11stats -dx11quality 3 -dx11smaa 0 -pbrpackroot "'+path.join(root,'empty')+'" +sv_lan 1';
+        '.txt -condebug -perfbackground -dx11stats +sv_lan 1';
     write('args.txt',fixture ? args.replace('-localbaseline','-readonlyaddons "'+fixture+'"') : args);
     const modules=['engine','shaderapidx11','materialsystem','client','server','stdshader_dx9'];
     const manifest=['"Algorithm","Hash","Path"',...modules.map(m=>'"SHA256","'+'A'.repeat(64)+'","bin/'+m+'.dll"')].join('\n');
     write('hashes.csv',manifest);
     write('after.csv',manifest);
-    const game='Could not load chromehtml library.DX11: adapter 0 AMD GPU (1002:7550), 12000 MiB, driver 1\nDX11: feature level 11_1, swap chain 1280x720, vsync 1\nShaderAPI: connected shaderapidx11.dll\nDX11: quality=3 pbr=1 ibl=1 gtao=1 ssgi=1 ssr=1 smaa=0\nDX11: first Present succeeded (1280x720)';
+    const game='Could not load chromehtml library.DX11: adapter 0 AMD GPU (1002:7550), 12000 MiB, driver 1\nDX11: feature level 11_1, swap chain 1280x720, vsync 1\nShaderAPI: connected shaderapidx11.dll\nDX11: first Present succeeded (1280x720)';
     write('game.log',game);
     write('console.log',(fixture ? refresh : '')+sample(batch));
     write('game.err','');
@@ -122,13 +121,13 @@ for (const mode of ['campaign','smoke','fixture']) test(mode+' readback checks p
         fs.mkdirSync(path.join(root,map));
         for (const frame of batch.frames) write(map+'/'+frame+'.jpg',Buffer.from('ffd81122ffd9','hex'));
     }
-    const check=()=>fixture ? verifyFixture(root,id,'3',size,fixture) : smoke ? verifySmoke(root,id,'3',size) : verify(root,id,'3',size,route);
+    const check=()=>fixture ? verifyFixture(root,id,'0',size,fixture) : smoke ? verifySmoke(root,id,'0',size) : verify(root,id,'0',size,route);
     assert.equal(check().results.length,2);
     if (fixture) {
         assert.equal(check().refreshReused,2);
         assert.equal(check().fixture,fixture);
-        assert.throws(()=>verifySmoke(root,id,'3',size));
-        assert.throws(()=>verifyFixture(root,id,'3',size,fixture+'-other'));
+        assert.throws(()=>verifySmoke(root,id,'0',size));
+        assert.throws(()=>verifyFixture(root,id,'0',size,fixture+'-other'));
         write('console.log',sample(batch));
         assert.throws(check);
         write('console.log',refresh+sample(batch));
@@ -138,17 +137,16 @@ for (const mode of ['campaign','smoke','fixture']) test(mode+' readback checks p
         assert.throws(check,/adapter/);
         write('game.log',game);
     }
-    for (const [name,data] of [['game.err','DXGI_ERROR_DEVICE_REMOVED'],['game.log',game+'\nDX11 Present failed.'],['game.log',game.replace('dx11.dll','dx9.dll')],['game.log',game.replace('ssgi=1','ssgi=0')],
+    for (const [name,data] of [['game.err','DXGI_ERROR_DEVICE_REMOVED'],['game.log',game+'\nDX11 Present failed.'],['game.log',game.replace('dx11.dll','dx9.dll')],['game.log',game.replace('1280x720)','640x480)')],
         ['exit.txt','1'],['args.txt',args+' -dx11smaa 2'],['after.csv',manifest.replace('engine','other')],
-        ['scenario.txt',batch.scenario+'\nquit'],['console.log',sample(batch).replace('passes=0','passes=3')],
+        ['scenario.txt',batch.scenario+'\nquit'],['console.log',sample(batch).replace('CAMPAIGN_VISUAL_END','MISSING')],
         [maps[1]+'/'+batch.frames[0]+'.jpg','corrupt']]) {
         const saved=fs.readFileSync(path.join(root,name));
         write(name,data);
         assert.throws(check);
         write(name,saved);
     }
-    write('empty/materials.kv','unexpected');
-    assert.throws(check);
+    assert.throws(()=>verify(root,id,'3',size,route));
 });
 
 test('quick campaign coverage verifies both endpoints and measures yaw against spawn',()=>{

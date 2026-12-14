@@ -31,8 +31,6 @@ static void check(HRESULT hr, const char* what)
     }
 }
 
-void RunPasses(ID3D11Device*, ID3D11DeviceContext*, const fs::path&);
-void RunEffects(ID3D11Device*, ID3D11DeviceContext*, const fs::path&);
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -286,7 +284,7 @@ int RunLab(int argc, wchar_t** argv)
 
     constexpr UINT width = 64;
     constexpr UINT height = 64;
-    constexpr UINT frames = 6;
+    constexpr UINT frames = 1;
     constexpr UINT count = width * height * frames;
     D3D11_BUFFER_DESC bufferDesc{};
     bufferDesc.ByteWidth = sizeof(float) * 4 * count;
@@ -332,6 +330,20 @@ int RunLab(int argc, wchar_t** argv)
         std::cerr << "cannot open frames.bin\n";
         return 2;
     }
+    // Exercise the production BC5 decoder over the unit disk and its clamped rim.
+    const float *values = static_cast<const float *>(mapped.pData);
+    bool valid = true;
+    for (UINT i = 0; i < count; ++i) {
+        const float x = (i % width + 0.5f) * 2 / width - 1;
+        const float y = (i / width + 0.5f) * 2 / height - 1;
+        const float expected[] = {x, y, std::sqrt((std::max)(0.f, 1 - x*x - y*y)), 1.f};
+        for (UINT c = 0; c < 4; ++c)
+            valid &= std::abs(values[4*i+c] - expected[c]) <= 1e-5f;
+    }
+    if (!valid) {
+        context->Unmap(staging.Get(), 0);
+        throw std::runtime_error("World BC5 normal mismatch");
+    }
     output.write(static_cast<const char*>(mapped.pData), sizeof(float) * 4 * count);
 
     output.close();
@@ -342,9 +354,6 @@ int RunLab(int argc, wchar_t** argv)
     }
 
     context->ClearState();
-    RunPasses(device.Get(), context.Get(), out);
-    context->ClearState();
-    RunEffects(device.Get(), context.Get(), out);
 #ifdef LAB_RENDERDOC_DLL
     if (capturing) capture.Finish(out);
 #endif

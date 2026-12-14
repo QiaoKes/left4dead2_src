@@ -11,13 +11,12 @@ $sentinels=Get-Content -Raw "$out/sentinels.json" | ConvertFrom-Json
 Assert-RuntimeFiles $root $files $sentinels
 $id='density_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $dir=(New-Item -ItemType Directory "$out/$id").FullName
-$empty=(New-Item -ItemType Directory "$dir/empty").FullName
 $log="$mod/console.log"
 $scenario="$mod/testscripts/$id.txt"
 $nut="$mod/scripts/vscripts/$id.nut"
 $template=Get-Content -Raw "$PSScriptRoot/../tests/runtime/c1_density.txt"
 $template=$template.Trim().Replace('SCRIPT_NAME',$id).Replace('jpeg ',"jpeg $($id)_")
-$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats -dx11quality 3 -pbrpackroot ""$empty"" +sv_lan 1"
+$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats +sv_lan 1"
 $command | Set-Content "$dir/args.txt"
 Write-Output $dir
 if ((Test-Path $scenario) -or (Test-Path $nut)) { throw 'Scenario name collision' }

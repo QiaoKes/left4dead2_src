@@ -127,19 +127,15 @@ function verifyLog(log, batch, size) {
 
 function verify(root, id, quality, size, route, smoke=false, fixture=null, quick=false) {
     const batch = plan(id, route, smoke, !!fixture, quick);
-    assert(/^[0-3]$/.test(quality) && /^(1280x720|2560x1440)$/.test(size),'Invalid preset or size');
+    assert(quality === '0' && /^(1280x720|2560x1440)$/.test(size),'Invalid preset or size');
     const read = file => fs.readFileSync(path.join(root,file),'utf8').replace(/\r\n/g,'\n').trimEnd();
     assert.equal(read('scenario.txt'),batch.scenario);
     assert.equal(read('exit.txt'),'0');
     const [width,height] = size.split('x');
-    const aa = quick && quality==='3' ? 2 : 0;
-    const empty = path.resolve(root,'empty');
     const addons = fixture ? '-readonlyaddons "'+fixture+'"' : '-localbaseline';
     assert.equal(read('args.txt'),'-game left4dead2 '+addons+' -insecure -windowed -noborder -w '+width+
         ' -h '+height+' -novid -nojoy -nomouse -nobreakpad -testscript '+id+
-        '.txt -condebug -perfbackground -dx11stats -dx11quality '+quality+' -dx11smaa '+aa+' -pbrpackroot "'+empty+'" +sv_lan 1');
-    assert(!fs.lstatSync(empty).isSymbolicLink(),'Linked package directory');
-    assert.deepEqual(fs.readdirSync(path.join(root,'empty')),[]);
+        '.txt -condebug -perfbackground -dx11stats +sv_lan 1');
     const manifest = read('hashes.csv');
     assert.equal(read('after.csv'),manifest,'Modules changed during capture');
     const [header,...files] = manifest.split('\n');
@@ -157,12 +153,8 @@ function verify(root, id, quality, size, route, smoke=false, fixture=null, quick
         assert(/DX11: adapter \d+ .+$/m.test(game) && !/DX11: adapter .*(WARP|Microsoft Basic Render Driver)/im.test(game),'Missing hardware adapter');
         assert(/^DX11: feature level 11_[01], swap chain /m.test(game),'Missing DX11 device');
     }
-    const q = Number(quality), p = +(q>=1), g = +(q>=2);
     assert.deepEqual(game.match(/^ShaderAPI: connected .+$/gm),['ShaderAPI: connected shaderapidx11.dll']);
-    assert.deepEqual(game.match(/^DX11: quality=.+$/gm),['DX11: quality='+q+' pbr='+p+' ibl='+p+' gtao='+g+' ssgi='+g+' ssr='+Number(q===3)+' smaa='+aa]);
     assert(game.includes('DX11: first Present succeeded ('+size+')'),'Wrong frame size');
-    assert.deepEqual([...new Set(log.match(/^DX11_SMAA .+$/gm))],['DX11_SMAA mode='+aa+' size='+size+' passes='+(aa ? 3 : 0)]);
-    if (g) assert(log.includes('DX11_SCENE frame=') && log.includes('size='+size+' mode=0 '),'Missing scene pass');
     const results = verifyLog(log,batch,size);
     for (const {map} of results) {
         const dir = path.join(root,map);
@@ -171,7 +163,7 @@ function verify(root, id, quality, size, route, smoke=false, fixture=null, quick
             assert(data.length>4 && data.readUInt16BE()===0xffd8 && data.readUInt16BE(data.length-2)===0xffd9,'Missing JPEG data');
         }
     }
-    return {id,quality:q,size,results,...(fixture ? {fixture,refreshReused:verifyRefresh(log)} : {})};
+    return {id,quality:0,size,results,...(fixture ? {fixture,refreshReused:verifyRefresh(log)} : {})};
 }
 
 function verifySmoke(root,id,quality,size) {

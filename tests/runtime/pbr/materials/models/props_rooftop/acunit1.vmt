@@ -1,9 +1,0 @@
-"VertexLitGeneric"
-{
-    "$basetexture" "Models/props_rooftop/ACunit1"
-    "$surfaceprop" "default"
-    "$pbrversion" "1"
-    "$pbrbasecolor" "models/props_rooftop/acunit1"
-    "$pbrroughness" "0.2"
-    "$pbrmetallic" "0"
-}

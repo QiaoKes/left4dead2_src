@@ -32,7 +32,7 @@ foreach ($i in ($Campaign | Sort-Object -Unique)) {
     if ($Resume -and (Test-Path -LiteralPath $dir) -and (Get-Process left4dead2 -ErrorAction SilentlyContinue)) {
         throw 'Cannot resume while another capture is in progress.'
     }
-    $argsMap=@{Run=$key; Quick=$true; Maps=$routes[$i-1]; Quality=3}
+    $argsMap=@{Run=$key; Quick=$true; Maps=$routes[$i-1]}
     & "$PSScriptRoot/check-campaign-visual.ps1" @argsMap -PlanOnly | Out-Null
     if ($PlanOnly) { Write-Output "$key $($argsMap.Maps)"; continue }
     if (Test-Path -LiteralPath $dir) {

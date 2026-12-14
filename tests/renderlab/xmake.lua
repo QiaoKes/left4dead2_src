@@ -2,7 +2,7 @@ if not has_config("game") then return end
 
 target("renderlab_warp")
     set_kind("binary")
-    add_files("warp.cpp", "effects.cpp", "passes.cpp")
+    add_files("warp.cpp")
     add_includedirs("../render")
     -- Only the isolated test executable can opt in at run time. Neither the
     -- client nor the Lab links against RenderDoc or redistributes its DLL.

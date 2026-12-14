@@ -3,8 +3,6 @@
 param(
     [Parameter(ParameterSetName='Capture')][ValidateSet('roof','room','horde')][string]$Scene='roof',
     [Parameter(ParameterSetName='Capture')][string]$Stage='build/windows/x64/release/game',
-    [Parameter(ParameterSetName='Capture')][ValidateRange(0,3)][int]$Quality=0,
-    [Parameter(ParameterSetName='Capture')][string]$PbrVpk,
     [ValidateRange(320,16384)][int]$Width=2560, [ValidateRange(240,16384)][int]$Height=1440,
     [ValidateRange(1,600)][int]$Warmup=30, [ValidateRange(3,600)][int]$Seconds=60,
     [string]$ExtraArgs='', [string]$PresentMon=$env:PRESENTMON_EXE,
@@ -21,12 +19,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot
-if ($PSCmdlet.ParameterSetName -eq 'Capture' -and !$PrepareOnly -and
-    (Test-Path -LiteralPath "$root/build/perf/stop-capture.flag")) {
-    throw 'Capture queue stopped by build/perf/stop-capture.flag before launching the game.'
-}
 $frequency = [Diagnostics.Stopwatch]::Frequency
-$gpuMetrics = 'frame_ms','scene_ms','shadow_ms','post_ms','other_ms','gtao_ms','ssgi_ms','ssr_ms','composite_ms'
 function Write-JsonFile($Value, $Path) { ConvertTo-Json -InputObject $Value -Depth 7 | Set-Content -LiteralPath $Path -Encoding utf8 }
 function Get-TraceLoss([string]$Messages) {
     $lost = 0L
@@ -34,57 +27,6 @@ function Get-TraceLoss([string]$Messages) {
         $lost += [long]$m.Groups[1].Value.Replace(',','')
     }
     return $lost
-}
-function Get-RequestedEffects([int]$Preset, [string]$Options) {
-    # Match DX11Quality::Resolve, including the dependencies of IBL and SSR.
-    $enabled = [ordered]@{ PBR=$Preset -ge 1; IBL=$Preset -ge 1; GTAO=$Preset -ge 2; SSGI=$Preset -ge 2; SSR=$Preset -ge 3 }
-    foreach ($effect in @($enabled.Keys)) {
-        $flags = [regex]::Matches($Options, "(?i)(?:^|\s)-dx11$effect(?=\s|$)(?:\s+([01])(?=\s|$))?")
-        if ($flags.Count -gt 1 -or ($flags.Count -and !$flags[0].Groups[1].Success)) {
-            throw "Specify -dx11$effect once with value 0 or 1."
-        }
-        if ($flags.Count) { $enabled[$effect] = $flags[0].Groups[1].Value -eq '1' }
-    }
-    $enabled.IBL = $enabled.IBL -and $enabled.PBR
-    $enabled.SSR = $enabled.SSR -and $enabled.IBL
-    $enabled.Keys | Where-Object { $enabled[$_] }
-}
-function Get-EffectEvidence([string]$Console, [string]$Shutdown, [int]$Preset) {
-    # Shutdown totals are process-wide. A submitted draw need not cover a pixel
-    # in the capture interval, and an SSR pass can miss on every ray.
-    $logs = "$Console`n$Shutdown"
-    $evidence = [ordered]@{ Scope='Process'; Quality=$Preset; PixelCoverage=$null; SsrHitRate=$null }
-    foreach ($kind in 'PBR','SCENE') {
-        $prefix = if ($kind -eq 'PBR') { 'total_draws' } else { 'composites' }
-        $pattern = "DX11_$kind $prefix=[^\r\n]+"
-        # Some builds mirror console.log to stdout. Never count both copies.
-        $reports = [regex]::Matches($Shutdown, $pattern)
-        if (!$reports.Count) { $reports = [regex]::Matches($Console, $pattern) }
-        $totals = @($reports | ForEach-Object {
-            $fields = [ordered]@{}
-            foreach ($field in [regex]::Matches($_.Value, '(\w+)=(\d+)')) {
-                $fields[$field.Groups[1].Value] = [long]$field.Groups[2].Value
-            }
-            $fields
-        })
-        $evidence[$kind] = $totals
-    }
-    $evidence.Materials = @([regex]::Matches($logs,'DX11_PBR draw=(.+?) roughness=') |
-        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
-    $evidence.Fallbacks = @([regex]::Matches($logs,'DX11_PBR fallback=[^\r\n]+') |
-        ForEach-Object { $_.Value } | Sort-Object -Unique)
-    $requested = @(Get-RequestedEffects $Preset $ExtraArgs)
-    $submitted = @()
-    if (($evidence.PBR | Where-Object { $_['total_draws'] -gt 0 }) -or $evidence.Materials.Count) { $submitted += 'PBR' }
-    if (($evidence.PBR | Where-Object { $_['ibl_draws'] -gt 0 }) -or $logs -match 'DX11_PBR draw=[^\r\n]*\bibl=1\b') { $submitted += 'IBL' }
-    foreach ($effect in 'GTAO','SSGI','SSR') {
-        if ($evidence.SCENE | Where-Object { $_['composites'] -gt 0 -and $_[$effect] -gt 0 }) { $submitted += $effect }
-    }
-    $evidence.Requested = $requested
-    $evidence.Submitted = $submitted
-    $evidence.Unconfirmed = @($requested | Where-Object { $_ -notin $submitted })
-    $evidence.Unexpected = @($submitted | Where-Object { $_ -notin $requested })
-    return $evidence
 }
 function Get-GameDiagnostics($Console, $Memory, $Markers, $Directory) {
     $detail = [ordered]@{ VProfRequested=[bool]$VProf; GpuRequested=($ExtraArgs -match '(?:^|\s)-dx11gputime(?:\s|$)') }
@@ -117,10 +59,7 @@ function Get-GameDiagnostics($Console, $Memory, $Markers, $Directory) {
     $full = @($blocks | Where-Object InWindow)
     if ($full.Count) {
         $detail.GpuSamples = ($full | Measure-Object samples -Sum).Sum
-        foreach ($key in $gpuMetrics) {
-            # Earlier binaries omit individual screen-space timings. Keep those
-            # metrics absent rather than reporting an unmeasured zero.
-            if ($full | Where-Object { !$_.PSObject.Properties[$key] } | Select-Object -First 1) { continue }
+        foreach ($key in 'frame_ms','scene_ms','shadow_ms','post_ms','other_ms') {
             $sum = 0.0
             foreach ($block in $full) { $sum += $block.$key * $block.samples }
             $detail[$key] = [math]::Round($sum / $detail.GpuSamples, 5)
@@ -128,10 +67,6 @@ function Get-GameDiagnostics($Console, $Memory, $Markers, $Directory) {
     } elseif ($detail.GpuRequested) { $detail.GpuFailure = 'No complete GPU timing blocks in sample window' }
     # The shutdown summary can be emitted after the engine closes console.log.
     $shutdown = [IO.File]::ReadAllText("$Directory/game.log")
-    $detail.Effects = Get-EffectEvidence $Console $shutdown $Quality
-    if ($detail.Effects.Unconfirmed.Count -or $detail.Effects.Unexpected.Count) {
-        $detail.EffectFailure = "Quality $Quality draw evidence mismatch. Unconfirmed [$($detail.Effects.Unconfirmed -join ', ')], unexpected [$($detail.Effects.Unexpected -join ', ')]."
-    }
     if (($Console + "`n" + $shutdown) -match 'PERF_GPU_END valid=(\d+) busy=(\d+) invalid=(\d+) skipped=(\d+)') {
         $detail.GpuRunTotals = [ordered]@{ Valid=[long]$Matches[1]; Busy=[long]$Matches[2]; Invalid=[long]$Matches[3]; Skipped=[long]$Matches[4] }
     }
@@ -261,7 +196,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Compare') {
         throw 'Mismatch in scene, duration, warmup, swap chain or material thread mode'
     }
     $metrics = @('AverageFps','Low1Fps','Low01Fps','P50ms','P99ms','P999ms','MaxMs','Over16PerMinute','Over33PerMinute')
-    foreach ($metric in @('PeakWorkingSetMiB','PeakPrivateMiB') + $gpuMetrics) {
+    foreach ($metric in 'PeakWorkingSetMiB','PeakPrivateMiB','frame_ms','scene_ms','shadow_ms','post_ms','other_ms') {
         if ($a.Data['Diagnostics'] -and $b.Data['Diagnostics'] -and $a.Data.Diagnostics.Contains($metric) -and $b.Data.Diagnostics.Contains($metric)) {
             $metrics += $metric
             $a.Data[$metric] = $a.Data.Diagnostics[$metric]
@@ -282,20 +217,6 @@ if ($Summarize) {
     $result = Get-PerfSummary $Summarize $ProcessId $BeginQpc $EndQpc $out
     Write-JsonFile $result "$out/summary.json"
     return [pscustomobject]$result
-}
-if ($ExtraArgs -match '(?i)(^|\s)-(dx11quality|vpk)(\s|$)') {
-    throw 'Use -Quality and -PbrVpk to keep the requested preset and mounted package unambiguous.'
-}
-$requestedEffects = @(Get-RequestedEffects $Quality $ExtraArgs)
-$qualityArgs = "-dx11quality $Quality"
-if ($PbrVpk) {
-    if (![IO.Path]::IsPathFullyQualified($PbrVpk) -or $PbrVpk -match '[\r\n"]|\.vpk$') {
-        throw 'Expected an absolute -PbrVpk base path without _dir.vpk.'
-    }
-    $PbrVpk = [IO.Path]::GetFullPath($PbrVpk)
-    $package = "${PbrVpk}_dir.vpk"
-    if (!(Test-Path -LiteralPath $package -PathType Leaf)) { throw "Missing test package: $package" }
-    $qualityArgs += " -vpk `"$PbrVpk`""
 }
 $stage = (Resolve-Path -LiteralPath $Stage).Path
 $exe = (Resolve-Path -LiteralPath "$stage/left4dead2.exe").Path
@@ -342,12 +263,7 @@ $vStop = if ($VProf) { "vprof_generate_report`nTest_RunFrame`nTest_RunFrame`nvpr
 $template = $template.Replace('@VPROF_START@',$vStart).Replace('@VPROF_STOP@',$vStop)
 $template.Replace('@MAP@',$map).Replace('@WARMUP@',"$Warmup").Replace('@SETUP@',$setup).Replace('@CAMERA@',$camera).Replace('@ROUTE@',($route -join "`n")).Replace('echo PERF_',"echo $id PERF_") | Set-Content -Encoding ascii -LiteralPath "$out/perf.txt"
 Copy-Item -LiteralPath "$root/tests/runtime/perf_load.nut" -Destination $out
-$background = if ($AllowBackgroundDiagnostic) { '-perfbackground' } else { '' }
-$gameArgs = "-game left4dead2 -localbaseline -insecure -windowed -noborder -w $Width -h $Height -mat_vsync 0 -novid -nojoy -nobreakpad -testscript perf_$id.txt -condebug -conclearlog -perfmonitor $qualityArgs $background +sv_lan 1 $ExtraArgs"
-if ($PrepareOnly) {
-    Write-JsonFile ([ordered]@{ Quality=$Quality; Requested=$requestedEffects; PbrVpk=$PbrVpk; Command=$gameArgs }) "$out/prepare.json"
-    return $out
-}
+if ($PrepareOnly) { return $out }
 if (!$PresentMon) { $PresentMon = "$root/build/tools/PresentMon.exe" }
 $PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path
 if ($ExtraArgs -match '(?i)(^|\s)-perfbackground(\s|$)') { throw 'Use -AllowBackgroundDiagnostic to mark background runs' }
@@ -368,11 +284,9 @@ public static class PerfForeground {
 }
 '@
 }
+$background = if ($AllowBackgroundDiagnostic) { '-perfbackground' } else { '' }
+$gameArgs = "-game left4dead2 -localbaseline -insecure -windowed -noborder -w $Width -h $Height -mat_vsync 0 -novid -nojoy -nobreakpad -testscript perf_$id.txt -condebug -conclearlog -perfmonitor $background +sv_lan 1 $ExtraArgs"
 $meta = [ordered]@{ Scene=$Scene; Map=$map; Stage=$stage; Command=$gameArgs; Warmup=$Warmup; Seconds=$Seconds; Frequency=$frequency; StartUtc=[datetime]::UtcNow; Commit=(git -C $root rev-parse HEAD); Tool=(Get-Item -LiteralPath $PresentMon).VersionInfo.FileVersion }
-$meta.Quality = $Quality
-$meta.Requested = $requestedEffects
-$meta.PbrVpk = $PbrVpk
-if ($PbrVpk) { $meta.PbrVpkSha256 = (Get-FileHash -LiteralPath $package).Hash }
 if (!$meta.Tool) { $meta.Tool = [string](& $PresentMon --help 2>&1 | Select-Object -First 1) }
 if (Test-Path -LiteralPath "$gameDir/steam.inf") { Copy-Item -LiteralPath "$gameDir/steam.inf" -Destination $out }
 git -C $root status --short | Set-Content "$out/worktree.txt"
@@ -417,20 +331,14 @@ try {
         }
         if ($now -ge $nextPoll) {
             $nextPoll = $now + [long]($frequency / 5)
-            if (!$AllowBackgroundDiagnostic -and !$markers.Contains('BEGIN') -and !$markers.Contains('WARM') -and
-                !$meta.Contains('ActivationAttempt')) {
+            if (!$AllowBackgroundDiagnostic -and !$meta.Contains('ActivationAttempt') -and !$markers.Contains('BEGIN')) {
                 $game.Refresh()
                 if ($game.MainWindowHandle -ne [IntPtr]::Zero) {
-                    # One request at launch. Never take focus back from the user.
                     $meta.ActivationAttempt = [PerfForeground]::SetForegroundWindow($game.MainWindowHandle)
                 }
             }
             $owner = [PerfForeground]::Owner()
             $focus.Add([pscustomobject]@{ Qpc=$now; OwnerPid=$owner; Foreground=($owner -eq $game.Id) })
-            if (!$AllowBackgroundDiagnostic -and $markers.Contains('BEGIN') -and
-                !$markers.Contains('END') -and $owner -ne $game.Id) {
-                throw 'Focus lost during sampling. Capture stopped early. No automatic retry.'
-            }
         }
         if ($markers.Count -eq 3) { continue }
         if (!$reader) {
@@ -446,9 +354,6 @@ try {
                 $markers[$key] = [Diagnostics.Stopwatch]::GetTimestamp()
                 Write-Host "PERF_$key $($markers[$key])"
                 if ($key -eq 'WARM') {
-                    if (!$AllowBackgroundDiagnostic -and [PerfForeground]::Owner() -ne $game.Id) {
-                        throw 'Game is not in the foreground after warmup. PresentMon was not started.'
-                    }
                     $pm = Start-Process -FilePath $PresentMon -ArgumentList $pmArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput "$out/pm.log" -RedirectStandardError "$out/pm.err"
                 }
             }
@@ -521,13 +426,11 @@ try {
         $result.HordeAlive = $loads | Measure-Object Alive -Minimum -Maximum -Average | Select-Object Minimum,Maximum,Average
     }
     $focused = $observations.Count -gt 0 -and !$result.LostFocusPolls -and !$result.EngineFocusLosses
-    $meta.Valid = $result.Valid = $focused -and !$AllowBackgroundDiagnostic -and !$VProf -and
-        !$meta.Diagnostics.Contains('GpuFailure') -and !$meta.Diagnostics.Contains('EffectFailure')
+    $meta.Valid = $result.Valid = $focused -and !$AllowBackgroundDiagnostic -and !$VProf -and !$meta.Diagnostics.Contains('GpuFailure')
     Write-JsonFile $result "$out/summary.json"
     if (!$focused -and !$AllowBackgroundDiagnostic) { throw 'Focus lost during sampling. Raw capture retained, invalid for comparison.' }
     if ($meta.Diagnostics.Contains('VProfFailure')) { throw $meta.Diagnostics.VProfFailure }
     if ($meta.Diagnostics.Contains('GpuFailure')) { throw $meta.Diagnostics.GpuFailure }
-    if ($meta.Diagnostics.Contains('EffectFailure')) { throw $meta.Diagnostics.EffectFailure }
     [pscustomobject]$result
 } catch {
     $meta.Failure = $_.Exception.Message

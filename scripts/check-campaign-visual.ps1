@@ -5,7 +5,6 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run,
     [Parameter(ParameterSetName='Route',Mandatory)][ValidateNotNullOrEmpty()][string[]]$Maps,
     [Parameter(ParameterSetName='Route')][switch]$Quick,
-    [ValidateRange(0,3)][int]$Quality=3,
     [ValidateSet(720,1440)][int]$Height=720,
     [switch]$PlanOnly,
     [Parameter(ParameterSetName='Smoke')][ValidateNotNullOrEmpty()][string]$Fixture,
@@ -102,10 +101,8 @@ function Save-FixtureState([string]$name) {
     return (Get-FileHash -LiteralPath "$out/$name.json").Hash
 }
 if ($Fixture) { $before=Save-FixtureState 'addons-before' }
-$empty=(New-Item -ItemType Directory -Path "$out/empty").FullName
 foreach ($map in $Maps) { [void](New-Item -ItemType Directory -Path "$out/$map") }
-$aa=if ($Quick -and $Quality -eq 3) { 2 } else { 0 }
-$command="-game left4dead2 $source -insecure -windowed -noborder -w $width -h $Height -novid -nojoy -nomouse -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats -dx11quality $Quality -dx11smaa $aa -pbrpackroot `"$empty`" +sv_lan 1"
+$command="-game left4dead2 $source -insecure -windowed -noborder -w $width -h $Height -novid -nojoy -nomouse -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats +sv_lan 1"
 $command | Set-Content -LiteralPath "$out/args.txt"
 $batch.scenario | Set-Content -LiteralPath "$out/scenario.txt" -Encoding ascii
 Get-FileHash -LiteralPath $modules | Export-Csv "$out/hashes.csv"
@@ -150,13 +147,13 @@ try {
 Get-FileHash -LiteralPath $modules | Export-Csv "$out/after.csv"
 if (Compare-Object (Get-Content "$out/hashes.csv") (Get-Content "$out/after.csv")) { throw 'Modules changed during capture.' }
 $report=if ($Fixture) {
-    & node $driver verifyFixture $out $id $Quality "${width}x$Height" $Fixture
+    & node $driver verifyFixture $out $id 0 "${width}x$Height" $Fixture
 } elseif ($Smoke) {
-    & node $driver verifySmoke $out $id $Quality "${width}x$Height"
+    & node $driver verifySmoke $out $id 0 "${width}x$Height"
 } elseif ($Quick) {
-    & node $driver verifyQuick $out $id $Quality "${width}x$Height" @Maps
+    & node $driver verifyQuick $out $id 0 "${width}x$Height" @Maps
 } else {
-    & node $driver verify $out $id $Quality "${width}x$Height" @Maps
+    & node $driver verify $out $id 0 "${width}x$Height" @Maps
 }
 if ($LASTEXITCODE) { throw 'Campaign capture validation failed.' }
 $report | Set-Content -LiteralPath "$out/report.json"

@@ -14,12 +14,17 @@ $log = "$mod/console.log"
 $fixture = "$out/refresh-source"
 if ((Test-Path -LiteralPath $fixture) -or (Test-Path -LiteralPath $log)) { throw 'Use a fresh installation fixture' }
 [void][IO.Directory]::CreateDirectory("$fixture/addons/workshop")
-$packages = @{'workshop/123.vpk'='world-vtf'; 'manual.vpk'='world-1k-base'}
+$packages = @{'workshop/123.vpk'='world-vtf'; 'manual.vpk'='world-material'}
 $hashes = @{}
 foreach ($name in $packages.Keys) {
-    $folder = "$perf/fixtures/pbr-$($packages[$name])"
-    $hashes[$name] = (Get-Content -LiteralPath "$folder/manifest.json" -Raw | ConvertFrom-Json).sha256
-    [IO.File]::Copy("$folder/pak01_dir.vpk", "$fixture/addons/$name")
+    $variant = $packages[$name]
+    $source = "$out/$variant/materials/concrete"
+    [void][IO.Directory]::CreateDirectory($source)
+    & node "$PSScriptRoot/../tests/runtime/addon-texture.cjs" $source $variant
+    if ($LASTEXITCODE) { throw 'Failed to generate legacy addon fixture' }
+    $vpk = & "$PSScriptRoot/../tests/runtime/new-fixture-vpk.ps1" -Name "$Run-$variant" -Source "$out/$variant"
+    $hashes[$name] = $vpk.SHA256
+    [IO.File]::Copy($vpk.Path, "$fixture/addons/$name")
     if ((Get-FileHash -LiteralPath "$fixture/addons/$name").Hash -ne $hashes[$name]) { throw "Stale $name" }
 }
 $list = "$fixture/addonlist.txt"

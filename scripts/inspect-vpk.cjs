@@ -2,7 +2,7 @@
 
 // Supply mounted VPKs in observed order. This deliberately does not infer
 // session priorities, loose files or BSP overrides from an addon list.
-const { indexVpk } = require('./world-pbr.cjs');
+const { indexVpk } = require('./vpk-index.cjs');
 const { createHash } = require('node:crypto');
 const assert = require('node:assert/strict');
 
