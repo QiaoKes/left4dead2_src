@@ -3,7 +3,6 @@
 struct UITextureRecord
 {
     DX11::Texture texture;
-    DX11::Texture dynamicLight; // lazily allocated, dies with the owning atlas
     DX11::ColorVolume correction;
     int depth = 1;
     // CMatLightmaps can lock a whole page, then rewrite only selected faces.
@@ -28,53 +27,6 @@ UITextureRecord *UIRecord( ShaderAPITextureHandle_t handle )
 {
     return handle > 0 && handle <= s_uiTextures.Count() ? s_uiTextures[handle - 1] : nullptr;
 }
-
-class DynamicLightmapTextures final : public IDynamicLightmap
-{
-public:
-    void Update( int handle, int x, int y, int width, int height, const unsigned short *pixels ) override
-    {
-        auto *entry = UIRecord( handle );
-        if ( !entry || !DX11::Ready() || !DynamicLightmap::Fits( entry->width, entry->height, x, y, width, height ) )
-            return;
-        auto &page = entry->dynamicLight;
-        if ( !pixels && !page.Levels() ) return;
-        constexpr int bytes = 8;
-        CUtlVector<unsigned char> zeros;
-        if ( !page.Levels() )
-        {
-            if ( entry->width > INT_MAX / bytes / entry->height ||
-                 !page.CreateAtlas( DX11::Device(), entry->width, entry->height, IMAGE_FORMAT_RGBA16161616, false ) )
-                return;
-            zeros.SetCount( entry->width * entry->height * bytes );
-            V_memset( zeros.Base(), 0, zeros.Count() );
-            if ( !page.UpdateRegion( DX11::Context(), 0, 0, entry->width, entry->height, zeros.Base(), entry->width * bytes ) )
-            {
-                page.Reset();
-                return;
-            }
-        }
-        if ( !pixels )
-        {
-            zeros.SetCount( width * height * bytes );
-            V_memset( zeros.Base(), 0, zeros.Count() );
-        }
-        const auto *data = pixels ? reinterpret_cast<const unsigned char *>( pixels ) : zeros.Base();
-        if ( !page.UpdateRegion( DX11::Context(), x, y, width, height, data, width * bytes ) )
-        {
-            page.Reset();
-            return;
-        }
-        static bool reported[2]{};
-        const int lit = pixels != nullptr;
-        if ( !reported[lit] && CommandLine()->FindParm( "-dx11stats" ) )
-        {
-            Msg( "DX11_WORLD_DYNAMIC lit=%d page=%dx%d region=%dx%d\n", lit, entry->width, entry->height, width, height );
-            reported[lit] = true;
-        }
-    }
-};
-DynamicLightmapTextures s_dynamicLightmaps;
 
 DX11::Texture *UITexture( ShaderAPITextureHandle_t handle )
 {
@@ -145,8 +97,7 @@ void UIWriteTexture( int face, int level, int x, int y, int width, int height, I
     auto &texture = entry->texture;
     if ( !texture.Levels() )
         texture.CreateMutable( DX11::Device(), entry->width, entry->height, entry->levels,
-                               format, format != IMAGE_FORMAT_BC7 || ( entry->flags & TEXTURE_CREATE_SRGB ),
-                               entry->samplerFlags, cube );
+                               format, true, entry->samplerFlags, cube );
     if ( !texture.UpdateMip( DX11::Context(), level, x, y, width, height, format,
                              static_cast<const unsigned char *>( pixels ), stride, face ) && !entry->warned )
     {

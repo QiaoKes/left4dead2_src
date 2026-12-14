@@ -9,7 +9,7 @@ struct ProjectorData
 {
     float worldToTexture[16]{};
     float originRange[4]{};
-    float attenuation[4]{}; // constant, linear, quadratic, area-filtered shadow comparisons
+    float attenuation[4]{};
     float colorEnabled[4]{};
     float shadow[4]{}; // resolution, filter radius in texels, bias, minimum visibility
 };

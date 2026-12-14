@@ -2,7 +2,7 @@
 
 namespace DX11
 {
-enum class Stage { Scene, Shadow, Post, Other, Gtao, Ssgi, Ssr, Composite, Count };
+enum class Stage { Scene, Shadow, Post, Other };
 void StartGpuTiming();
 void BeginGpuTiming();
 void GpuStage( Stage stage );

@@ -2,19 +2,14 @@
 // supplies the remaining legacy contracts until their native paths exist.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include "const.h"
 #include "dx11_backend.h"
 #include "dx11_order.h"
-#include "dx11_scene.h"
 #include "dx11_timing.h"
 #include "dx11_unlit.h"
 #include "dx11_post.h"
 #include "dx11_mesh.h"
 #include "dx11_world.h"
-#include "dx11_world_probes.h"
-#include "shaderapi/idynamiclightmap.h"
 #include "dx11_model.h"
-#include "materialsystem/dx11_quality.h"
 #include "texture_group_names.h"
 #include "mathlib/vector4d.h"
 #include "../../common/infectedwoundrenderdata.h"
@@ -33,7 +28,6 @@
 
 namespace
 {
-DX11::WorldProbes s_worldProbes;
 int s_adapter = 0;
 CUtlVector<ShaderModeChangeCallbackFunc_t> s_modeCallbacks;
 ShaderViewport_t s_viewport;
@@ -76,7 +70,7 @@ bool UIProcessPost( IMaterial *material )
     }
     if ( !V_stricmp( material->GetName(), "dev/lumcompare" ) )
     {
-        if ( DX11::IsMainTarget() && ( DX11Quality::Parity() || !CommandLine()->FindParm( "-dx11nopost" ) ) )
+        if ( DX11::IsMainTarget() && !CommandLine()->FindParm( "-dx11nopost" ) )
         {
             static ConVarRef width( "mat_exposure_center_region_x", true );
             static ConVarRef height( "mat_exposure_center_region_y", true );
@@ -96,7 +90,7 @@ bool UIProcessPost( IMaterial *material )
     }
     if ( !V_stricmp( material->GetShaderName(), "MotionBlur_dx9" ) )
     {
-        if ( DX11::IsMainTarget() && ( DX11Quality::Parity() || !CommandLine()->FindParm( "-dx11nopost" ) ) )
+        if ( DX11::IsMainTarget() && !CommandLine()->FindParm( "-dx11nopost" ) )
         {
             auto *motion = UIParameter( material, "$motionblurinternal" );
             auto *viewport = UIParameter( material, "$motionblurviewportinternal" );
@@ -119,8 +113,8 @@ bool UIProcessPost( IMaterial *material )
     // TERROR uses the original bloom texture for the Boomer overlay.
     // Only override its disabled bloom for an explicit developer comparison.
     const float materialAmount = bloom ? ( found ? scale->GetFloatValue() : 1.f ) : 0.f;
-    const float amount = clamp( DX11Quality::Parity() ? materialAmount : CommandLine()->ParmValue( "-dx11bloom", materialAmount ), 0.f, 8.f );
-    const bool effects = ( DX11Quality::Parity() || !CommandLine()->FindParm( "-dx11nopost" ) );
+    const float amount = clamp( CommandLine()->ParmValue( "-dx11bloom", materialAmount ), 0.f, 8.f );
+    const bool effects = !CommandLine()->FindParm( "-dx11nopost" );
     DX11::PostParams params{};
     if ( effects && value( "$vomitenable" ) )
     {
@@ -158,17 +152,6 @@ bool UIProcessPost( IMaterial *material )
         static ConVarRef grain( "mat_grain_scale_override", true );
         if ( grain.IsValid() && grain.GetFloat() != -1 )
             params.grain *= grain.GetFloat();
-        // A/B captures must share the same noise floor even when a map
-        // reapplies its video settings. Keep every other post effect intact.
-        static const bool captureWithoutGrain = !DX11Quality::Parity() && CommandLine()->FindParm( "-dx11testnograin" ) &&
-            CommandLine()->FindParm( "-localbaseline" ) && CommandLine()->FindParm( "-insecure" ) &&
-            CommandLine()->FindParm( "-testscript" );
-        if ( captureWithoutGrain )
-        {
-            static const bool announced = [] { Msg( "DX11_TEST_NOGRAIN active\n" ); return true; }();
-            (void)announced;
-            params.grain = 0;
-        }
     }
     const int mode = static_cast<int>( value( "$fade" ) );
     auto *fade = material->FindVar( "$fadecolor", &found, false );
@@ -212,7 +195,6 @@ bool UIProcessPost( IMaterial *material )
 }
 #include "ui_submit.inl"
 #include "ui_mesh.inl"
-#include "pbr_material.inl"
 #include "scene_submit.inl"
 
 void UpdateSurfaceSize()
@@ -439,43 +421,13 @@ CShaderDeviceMgrDX11 s_manager;
 class CShaderAPIDX11 final : public CShaderAPIEmpty
 {
 public:
-    void SetPIXMarker( uint32 color, const char *name ) override
-    {
-        DX11::OrderMarker( color, name );
-        if ( DX11Quality::SceneEnabled() )
-            DX11::SceneMarker( color, name, s_uiTransform.current[MATERIAL_VIEW], s_uiTransform.current[MATERIAL_PROJECTION] );
-    }
+    void SetPIXMarker( uint32 color, const char *name ) override { DX11::OrderMarker( color, name ); }
 #include "ui_state_api.inl"
 #include "scene_api.inl"
 #include "environment_api.inl"
 #include "post_api.inl"
 #include "ui_texture_api.inl"
 
-    int GetCurrentDynamicVBSize() override { return m_dynamicVertexBytes; }
-    void DestroyVertexBuffers( bool exitingLevel ) override
-    {
-        // CPU scratch and the streaming GPU buffers grow on demand. This
-        // budget only guides batch builders; it is not an allocation limit.
-        m_dynamicVertexBytes = exitingLevel ? DYNAMIC_VERTEX_BUFFER_MEMORY_SMALL : DYNAMIC_VERTEX_BUFFER_MEMORY;
-    }
-    int GetMaxIndicesToRender() override { return INDEX_BUFFER_SIZE; }
-    int GetMaxVerticesToRender( IMaterial *material ) override
-    {
-        const int stride = DynamicVertexBytes( MaterialLayout( material ), material );
-        return MIN( 65535, m_dynamicVertexBytes / stride );
-    }
-    void GetMaxToRender( IMesh *mesh, bool, int *vertices, int *indices ) override
-    {
-        // Each LockMesh starts at zero, so flushing cannot clear additional room.
-        auto *source = dynamic_cast<CUIMesh *>( mesh );
-        const int stride = source ? source->SourceVertexBytes() : sizeof( DX11::Vertex );
-        *vertices = MIN( 65535, m_dynamicVertexBytes / stride );
-        *indices = GetMaxIndicesToRender();
-    }
-
-private:
-    int m_dynamicVertexBytes = DYNAMIC_VERTEX_BUFFER_MEMORY;
-public:
     IMesh *GetDynamicMesh( IMaterial *material, int, bool, IMesh *vertices, IMesh *indices ) override
     {
         return UIGetMesh( material, vertices, indices );
@@ -677,12 +629,8 @@ private:
 };
 
 CShaderAPIDX11 s_api;
-bool SceneIntegerHDR() { return s_api.GetHDRType() == HDR_TYPE_INTEGER; }
 }
 
-EXPOSE_SINGLE_INTERFACE_GLOBALVAR( DynamicLightmapTextures, IDynamicLightmap, DYNAMIC_LIGHTMAP_TEXTURE_VERSION, s_dynamicLightmaps )
-using DX11::WorldProbes;
-EXPOSE_SINGLE_INTERFACE_GLOBALVAR( WorldProbes, IWorldProbe, WORLD_PROBE_VERSION, s_worldProbes )
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderDeviceMgrDX11, IShaderDeviceMgr, SHADER_DEVICE_MGR_INTERFACE_VERSION, s_manager )
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderDeviceDX11, IShaderDevice, SHADER_DEVICE_INTERFACE_VERSION, s_device )
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderAPIDX11, IShaderAPI, SHADERAPI_INTERFACE_VERSION, s_api )

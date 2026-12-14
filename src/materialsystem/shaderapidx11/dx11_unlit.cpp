@@ -18,32 +18,6 @@
 namespace DX11
 {
 static Microsoft::WRL::ComPtr<ID3D11BlendState> proxyMask;
-static Microsoft::WRL::ComPtr<ID3D11BlendState> particleBlend[3];
-
-static bool BindParticleBlend( const UnlitDraw &draw )
-{
-    // SpriteCard's emissive layer is already weighted in the pixel shader.
-    // Multiplying it by source alpha again suppresses fire in transparent texels.
-    const bool one = draw.addBaseTexture2 != 0 || draw.addSelf != 0 || draw.addOverBlend;
-    const bool additive = !one && draw.additive;
-    auto &state = particleBlend[one ? 2 : additive ? 1 : 0];
-    if ( !state )
-    {
-        D3D11_BLEND_DESC desc{};
-        auto &rt = desc.RenderTarget[0];
-        rt.BlendEnable = TRUE;
-        rt.SrcBlend = one ? D3D11_BLEND_ONE : D3D11_BLEND_SRC_ALPHA;
-        rt.DestBlend = additive ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
-        rt.BlendOp = rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
-        rt.SrcBlendAlpha = D3D11_BLEND_ZERO;
-        rt.DestBlendAlpha = D3D11_BLEND_ONE;
-        rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN |
-                                   D3D11_COLOR_WRITE_ENABLE_BLUE;
-        if ( FAILED( Device()->CreateBlendState( &desc, &state ) ) ) return false;
-    }
-    Context()->OMSetBlendState( state.Get(), nullptr, ~0u );
-    return true;
-}
 
 bool DrawOcclusionProxy( const UnlitDraw &draw, const Vertex *vertices, unsigned vertexCount,
                          const unsigned short *indices, unsigned indexCount )
@@ -64,14 +38,11 @@ bool DrawOcclusionProxy( const UnlitDraw &draw, const Vertex *vertices, unsigned
 bool DrawUnlit( const Texture &texture, const UnlitDraw &draw, const Vertex *vertices,
                 unsigned vertexCount, const unsigned short *indices, unsigned indexCount )
 {
-    const bool modulate = draw.effect == UnlitEffect::Modulate || draw.effect == UnlitEffect::Shadow ||
-                          draw.effect == UnlitEffect::Decal;
+    const bool modulate = draw.effect == UnlitEffect::Modulate || draw.effect == UnlitEffect::Shadow;
     if ( !texture.Levels() || !BindState( draw.translucent, draw.depth, draw.clip, draw.additive, modulate ) ||
          !BindUnlit( Device(), Context(), draw ) )
         return false;
-    if ( draw.effect == UnlitEffect::Particle && !BindParticleBlend( draw ) ) return false;
-    if ( draw.bindLinearNormal ) texture.BindLinear( Context(), 0 );
-    else texture.Bind( Context(), 0 );
+    texture.Bind( Context(), 0 );
     if ( draw.secondary )
         draw.secondary->Bind( Context(), draw.secondary->IsCube() ? 4 : 1 );
     return DrawIndexed( Device(), Context(), vertices, vertexCount, indices, indexCount );
@@ -185,7 +156,6 @@ IShaderPreview *Preview() { return &preview; }
 void ReleasePreview()
 {
     proxyMask.Reset();
-    for ( auto &state : particleBlend ) state.Reset();
     preview.backdrop.texture.Reset();
     preview.logo.texture.Reset();
 }

@@ -12,21 +12,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_5.h>
-#ifdef L4D2_RENDERDOC_CAPTURE
-#include <renderdoc_app.h>
-#endif
 #include "dx11_order.h"
-#include "dx11_scene.h"
-#include "dx11_reprojection.h"
-#include "materialsystem/dx11_test.h"
-#include "SceneCompositePS.inc"
-#include "GtaoPS.inc"
-#include "SsgiPS.inc"
-#include "SsrPS.inc"
-#include "WorldScenePS.inc"
-#include "WorldPbrScenePS.inc"
-#include "ModelScenePS.inc"
-#include "ModelPbrScenePS.inc"
 #include <algorithm>
 #include "tier0/icommandline.h"
 #include <wrl/client.h>
@@ -524,7 +510,6 @@ void Shutdown()
                 Sleep( 1 );
             }
         }
-        ReleaseSceneBuffers();
         ReleasePost();
         ReleasePreview();
         DX11::ReleaseMeshes();
@@ -551,7 +536,6 @@ bool Resize( int width, int height )
     renderer.context->OMSetRenderTargets( 0, nullptr, nullptr );
     ID3D11ShaderResourceView *empty[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT]{};
     Context()->PSSetShaderResources( 0, ARRAYSIZE( empty ), empty );
-    ReleaseSceneBuffers();
     ReleasePost();
     renderer.sceneCopy = {};
     renderer.depthCopy = {};
@@ -570,16 +554,11 @@ bool Resize( int width, int height )
     return true;
 }
 
-namespace { bool RestoreSceneLayers( bool useDepth ); }
-
 void BindTarget( const Texture *color, const Texture *depth, bool useDepth )
 {
     if ( !Ready() )
         return;
     renderer.mainTarget = !color && !depth;
-    // A nested render target can be popped before opaque decals finish.
-    if ( renderer.mainTarget && !renderer.resolved && RestoreSceneLayers( useDepth ) )
-        return;
     ID3D11RenderTargetView *target = color ? color->Target() : renderer.resolved ? renderer.color.Get() : SceneTarget();
     ID3D11DepthStencilView *z = depth ? depth->Depth() : renderer.depth.Get();
     if ( color || depth )
@@ -662,8 +641,6 @@ static bool BindSnapshot( unsigned slot, bool depth )
 
 bool BindSceneCopy( unsigned slot ) { return BindSnapshot( slot, false ); }
 bool BindDepthCopy( unsigned slot ) { return BindSnapshot( slot, true ); }
-
-#include "scene_buffers.inl"
 
 bool IsMainTarget() { return renderer.mainTarget; }
 
@@ -758,10 +735,6 @@ bool Present()
     if ( renderer.frequency.QuadPart ) { RecordInterval(); ReportSubmissions(); }
     if ( renderer.firstFrame && hr == S_OK )
     {
-        const auto &q = DX11Quality::Current();
-        if ( DX11Quality::Parity() ) Msg( "DX11: parity active\n" );
-        Msg( "DX11: quality=%d pbr=%d ibl=%d gtao=%d ssgi=%d ssr=%d smaa=%d\n",
-             q.preset, q.pbr, q.ibl, q.gtao, q.ssgi, q.ssr, q.smaa );
         Msg( "DX11: first Present succeeded (%dx%d)\n", Width(), Height() );
         renderer.firstFrame = false;
     }

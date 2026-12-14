@@ -24,8 +24,6 @@ public:
 
     bool Upload( ID3D11Device *device, IVTFTexture *vtf, bool srgb, int frame = 0 );
     void Bind( ID3D11DeviceContext *context, unsigned slot ) const;
-    bool PrepareLinear() const;
-    void BindLinear( ID3D11DeviceContext *context, unsigned slot ) const;
     void Reset();
     bool CreateTarget( ID3D11Device *device, int width, int height, ImageFormat format );
     bool CreateDepth( ID3D11Device *device, int width, int height );
@@ -56,8 +54,6 @@ private:
     ID3D11DepthStencilView *m_depth = nullptr;
     ID3D11ShaderResourceView *m_depthView = nullptr;
     ID3D11ShaderResourceView *m_view = nullptr;
-    mutable ID3D11ShaderResourceView *m_linear = nullptr;
-    mutable bool m_linearAttempted = false;
     ID3D11SamplerState *m_sampler = nullptr;
     int m_width = 0, m_height = 0, m_levels = 0;
     ImageFormat m_mutableFormat = IMAGE_FORMAT_UNKNOWN;

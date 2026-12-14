@@ -1,6 +1,5 @@
 // All sampling and compositing is linear. Do not gamma-correct the output:
 // the flip-chain's sRGB view performs that conversion, including for PostCopyPS.
-#include "effect_filters.hlsli"
 Texture2D<float4> source : register(t0);
 Texture2D<float> exposure : register(t1);
 Texture2D<float4> bloom : register(t2);
@@ -26,7 +25,6 @@ cbuffer PostSettings : register(b0)
     float blurredVignette, topVignette, grain, noiseTime;
     float4 motion, motionViewport;
     float motionLimit, motionSamples;
-    uint filteredEffects;
     float4 vomitColor1, vomitColor2;
 };
 
@@ -73,16 +71,7 @@ void PostLuminancePS(PostVertex v)
 
 float PostReducePS(PostVertex v) : SV_Target
 {
-    float2 offset = 0.25 * float2(ddx(v.uv.x), ddy(v.uv.y));
-    [branch] if (filteredEffects)
-    {
-        float2 other = float2(-offset.x, offset.y);
-        return 0.25 * (MeterLog(source.SampleLevel(linearClamp, v.uv + offset, 0).rgb)
-                     + MeterLog(source.SampleLevel(linearClamp, v.uv - offset, 0).rgb)
-                     + MeterLog(source.SampleLevel(linearClamp, v.uv + other, 0).rgb)
-                     + MeterLog(source.SampleLevel(linearClamp, v.uv - other, 0).rgb));
-    }
-    float3 rgb = Downsample(v.uv, offset);
+    float3 rgb = Downsample(v.uv, 0.25 * float2(ddx(v.uv.x), ddy(v.uv.y)));
     // Mip filtering averages the logarithms, giving the geometric mean.
     return log2(clamp(dot(rgb, luminanceWeights), 0.001, 65504.0));
 }
@@ -110,20 +99,8 @@ float4 PostBloomPS(PostVertex v) : SV_Target
     rgb *= exposure.Load(int3(0, 0, 0)) * exposureScale;
     float luminance = dot(rgb, luminanceWeights);
     // TERROR needs the blurred display luminance even when bloom is disabled.
-    float3 contribution = rgb * saturate(1.0 - 0.8 / max(luminance, 0.001));
-    [branch] if (filteredEffects && bloomScale > 0)
-    {
-        // Filter radiance before averaging the four quadrants. A small
-        // emitter must not disappear when its 4x4 neighbourhood is dark.
-        float2 offset = 0.25 * float2(ddx(v.uv.x), ddy(v.uv.y));
-        float2 other = float2(-offset.x, offset.y);
-        float gain = exposure.Load(int3(0, 0, 0)) * exposureScale;
-        contribution = 0.25 * (BloomContribution(max(source.SampleLevel(linearClamp, v.uv + offset, 0).rgb, 0) * gain)
-                            + BloomContribution(max(source.SampleLevel(linearClamp, v.uv - offset, 0).rgb, 0) * gain)
-                            + BloomContribution(max(source.SampleLevel(linearClamp, v.uv + other, 0).rgb, 0) * gain)
-                            + BloomContribution(max(source.SampleLevel(linearClamp, v.uv - other, 0).rgb, 0) * gain));
-    }
-    return float4(filteredEffects ? min(contribution, 65504.0) : contribution, dot(ToDisplay(rgb), float3(0.299, 0.587, 0.114)));
+    return float4(rgb * saturate(1.0 - 0.8 / max(luminance, 0.001)),
+                  dot(ToDisplay(rgb), float3(0.299, 0.587, 0.114)));
 }
 
 float4 PostBlurPS(PostVertex v) : SV_Target
@@ -139,25 +116,13 @@ float4 PostBlurPS(PostVertex v) : SV_Target
 
 float3 MotionColor(float2 uv, float3 color)
 {
-    if (motionSamples < 1)
+    if (motionSamples < 1 || any(uv < motionViewport.xy) || any(uv > motionViewport.wz))
         return color;
     float2 radial = uv * 2 - 1;
     float2 offset = motion.xy * float2(1, -1) - radial * dot(radial, radial) * abs(motion.z)
                   + float2(radial.y, -radial.x) * motion.w;
     offset *= min(1.0, motionLimit / max(length(offset), 1e-7));
-    float2 low = motionViewport.xy, high = motionViewport.wz;
-    if (filteredEffects && (any(low > 0) || any(high < 1)))
-    {
-        // Source supplies normalized texel indices (extent - 1). A bilinear
-        // read must stay within the centers of the player's outermost texels.
-        uint w, h;
-        source.GetDimensions(w,h);
-        float2 extent = float2(w,h);
-        low = (saturate(low) * (extent - 1) + 0.5) / extent;
-        high = (saturate(high) * (extent - 1) + 0.5) / extent;
-    }
-    if (any(uv < low) || any(uv > high)) return color;
-    offset = (clamp(uv + offset, low, high) - uv) / motionSamples;
+    offset = (clamp(uv + offset, motionViewport.xy, motionViewport.wz) - uv) / motionSamples;
     [loop] for (int i = 1; i <= (int)motionSamples; ++i)
         color += source.SampleLevel(linearClamp, uv + offset * i, 0).rgb;
     return color / (motionSamples + 1);

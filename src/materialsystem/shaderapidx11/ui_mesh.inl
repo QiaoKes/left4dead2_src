@@ -1,6 +1,6 @@
 // CMeshBuilder writes Source descriptor streams. Only the immediate thread
 // owns the scratch meshes. Static meshes retain CPU data across map batches.
-void UISubmitWorld( IMaterial *, bool, const DX11::WorldVertex *, unsigned, const unsigned short *, unsigned );
+void UISubmitWorld( IMaterial *, const DX11::WorldVertex *, unsigned, const unsigned short *, unsigned );
 void UISubmitModel( IMaterial *, const DX11::ModelVertex *, unsigned, const unsigned short *, unsigned );
 
 IMaterial *s_meshMaterial = nullptr;
@@ -13,13 +13,6 @@ void UIBindMaterial( IMaterial *material )
 }
 
 enum class MeshLayout { UI, World, Model };
-
-unsigned StudioEyeMode( const char *shader )
-{
-    if ( !V_stricmp( shader, "Eyes" ) || !V_stricmp( shader, "Eyes_dx9" ) ) return 1;
-    if ( !V_stricmp( shader, "EyeRefract" ) || !V_stricmp( shader, "EyeRefract_dx9" ) ) return 2;
-    return 0;
-}
 
 MeshLayout MaterialLayout( IMaterial *material )
 {
@@ -35,7 +28,7 @@ MeshLayout MaterialLayout( IMaterial *material )
          !V_stricmp( shader, "WorldVertexTransition" ) || !V_stricmp( shader, "WorldVertexTransition_DX9" ) )
         return MeshLayout::World;
     if ( !V_stricmp( shader, "VertexLitGeneric" ) || !V_stricmp( shader, "VertexLitGeneric_DX9" ) ||
-         !V_stricmp( shader, "Infected" ) || StudioEyeMode( shader ) )
+         !V_stricmp( shader, "Infected" ) )
         return MeshLayout::Model;
     return MeshLayout::UI;
 }
@@ -64,135 +57,6 @@ unsigned MeshColor( unsigned c )
 // Only SplineRope supplies four float4 control streams. Expand its dynamic
 // ribbons once per lock so ordinary UI vertices keep their compact stride.
 struct RopeControls { float point[4][4]; };
-
-// Source emits the particle center four times. Keep the sheet rectangles
-// separate from the GPU vertices until the material's orientation is known.
-struct SpriteControls { float tex[8][4]; };
-
-// The immediate mesh allocates a separate control stream for sprites and
-// ropes. Account for both writes when callers split dynamic batches.
-int DynamicVertexBytes( MeshLayout layout, IMaterial *material )
-{
-    if ( layout == MeshLayout::World ) return sizeof( DX11::WorldVertex );
-    if ( layout == MeshLayout::Model ) return sizeof( StudioInput );
-    int bytes = sizeof( DX11::Vertex );
-    if ( material && !V_stricmp( material->GetShaderName(), "SpriteCard" ) && material->IsSpriteCard() )
-        bytes += sizeof( SpriteControls );
-    else if ( material && !V_stricmp( material->GetShaderName(), "SplineRope" ) )
-        bytes += sizeof( RopeControls );
-    return bytes;
-}
-
-void ExpandSpriteCards( IMaterial *material, DX11::Vertex *vertices, const SpriteControls *controls, int count )
-{
-    const auto &view = s_uiTransform.current[MATERIAL_VIEW];
-    Vector eye;
-    SceneCamera( eye.Base() );
-    const int orientation = clamp( int( UIFloat( material, "$orientation", 0 ) ), 0, 3 );
-    const bool dual = orientation != 3 && !UIFloat( material, "$perparticleoutline", 0 ) &&
-        UIFloat( material, "$dualsequence", 0 ) != 0;
-    static bool reported[2]{};
-    if ( !reported[dual] && CommandLine()->FindParm( "-dx11stats" ) )
-    {
-        Msg( "DX11: packed SpriteCard %s vertices=%d orientation=%d dual=%d blend=%g\n",
-             material->GetName(), count, orientation, int( dual ), controls[0].tex[2][0] );
-        reported[dual] = true;
-    }
-    const float zoom = MAX( 1.f, UIFloat( material, "$zoomanimateseq2", 1 ) );
-    const float zoomStep = 0.5f * ( 1.f - 1.f / zoom );
-    const float minSize = UIFloat( material, "$minsize", 0 ), maxSize = UIFloat( material, "$maxsize", 20 );
-    const float start = UIFloat( material, "$startfadesize", 10 ), end = UIFloat( material, "$endfadesize", 20 );
-    const float farEnd = UIFloat( material, "$maxdistance", 100000 );
-    const float farStart = MAX( 1.f, farEnd - UIFloat( material, "$farfadeinterval", 400 ) );
-    float crop[2] = { 1, 1 };
-    if ( auto *v = UIParameter( material, "$cropfactor" ); v && v->GetType() == MATERIAL_VAR_TYPE_VECTOR )
-        v->GetVecValue( crop, 2 );
-    VMatrix basis;
-    basis.Identity();
-    if ( orientation == 2 )
-        if ( auto *v = UIParameter( material, "$orientationmatrix" ); v && v->GetType() == MATERIAL_VAR_TYPE_MATRIX )
-            basis = v->GetMatrixValue();
-
-    for ( int i = 0; i < count; i += 4 )
-    {
-        const auto &t = controls[i].tex;
-        const auto &pos = vertices[i].position;
-        const Vector center( pos[0], pos[1], pos[2] );
-        const Vector ray = center - eye;
-        const float distance = ray.Length();
-        float radius = MAX( t[2][2], minSize * distance );
-        float fade = clamp( ( farEnd - distance ) / MAX( 1e-5f, farEnd - farStart ), 0.f, 1.f );
-        if ( radius > start * distance )
-            fade *= clamp( ( end * distance - radius ) / MAX( 1e-5f, ( end - start ) * distance ), 0.f, 1.f );
-        radius = MIN( radius, maxSize * distance );
-        float sr, cr, sy, cy;
-        SinCos( t[2][1], &sr, &cr );
-        SinCos( t[2][3], &sy, &cy );
-        Vector right, up;
-        if ( orientation == 0 )
-        {
-            for ( int j = 0; j < 3; ++j )
-            {
-                right[j] = -cy * view[j][0] + sy * view[j][2];
-                up[j] = view[j][1];
-            }
-        }
-        else if ( orientation == 2 )
-        {
-            for ( int j = 0; j < 3; ++j )
-            {
-                right[j] = basis[j][1];
-                up[j] = basis[j][0];
-            }
-        }
-        else
-        {
-            if ( orientation == 1 )
-            {
-                up.Init( 0, 0, 1 );
-                CrossProduct( up, ray, right );
-                VectorNormalize( right );
-                right.Init( right.x * cy + right.y * sy, right.y * cy - right.x * sy, 0 );
-            }
-            else
-            {
-                const Vector normal( t[5][0], t[5][1], t[5][2] );
-                CrossProduct( normal, fabsf( normal.z ) > 0.9f ? Vector( 1, 0, 0 ) : Vector( 0, 0, 1 ), up );
-                VectorNormalize( up );
-                CrossProduct( normal, up, right );
-            }
-            const float f = clamp( 2.f * distance / MAX( radius, 1e-5f ) - 1.f, 0.f, 1.f );
-            fade *= f * f * ( 3.f - 2.f * f );
-        }
-
-        for ( int k = i; k < MIN( i + 4, count ); ++k )
-        {
-            auto &v = vertices[k];
-            const auto &corner = controls[k].tex[3];
-            const float dx = ( 2 * corner[0] - 1 ) * crop[0], dy = ( 2 * corner[1] - 1 ) * crop[1];
-            const Vector world = center + radius * ( ( dx * cr + dy * sr ) * right + ( dy * cr - dx * sr ) * up );
-            memcpy( v.position, world.Base(), sizeof( v.position ) );
-            v.color = ( v.color & 0xffffffu ) | ( unsigned( ( v.color >> 24 ) * fade + 0.5f ) << 24 );
-            for ( int j = 0; j < 2; ++j )
-            {
-                auto sheet = [&]( int stream, float scale ) {
-                    const float u = ( corner[j] - 0.5f ) * scale + 0.5f;
-                    return t[stream][j+2] + u * ( t[stream][j] - t[stream][j+2] );
-                };
-                v.uv[j] = sheet( 0, crop[j] );
-                v.uv[j+2] = sheet( 1, crop[j] );
-                v.particle[j] = sheet( 4, 1 );
-                if ( dual )
-                {
-                    v.sequence[j] = sheet( 5, 1 - zoomStep * ( 1 + t[7][0] ) );
-                    v.sequence[j+2] = sheet( 6, 1 - zoomStep * t[7][0] );
-                }
-            }
-            v.particle[2] = t[2][0];
-            v.particle[3] = dual ? t[7][0] : 0;
-        }
-    }
-}
 
 void ExpandRope( DX11::Vertex *vertices, const RopeControls *controls, int count )
 {
@@ -253,15 +117,6 @@ public:
     }
 
     void SetPrimitiveType( MaterialPrimitiveType_t type ) override { m_type = type; }
-    int SourceVertexBytes() const
-    {
-        if ( m_vertexSource->m_lighting )
-            return m_vertexSource->m_lighting == VERTEX_NORMAL ? 12 : 4;
-        // A borrowed static stream can outlive its original material. Its
-        // control data has already been expanded by UnlockMesh.
-        return DynamicVertexBytes( m_vertexSource->m_layout,
-                                   m_vertexSource->IsDynamic() ? m_vertexSource->m_material : nullptr );
-    }
     int VertexCount() const override { return m_vertexSource->m_vertexCount; }
     int IndexCount() const override { return m_indexSource->m_indexCount; }
     MaterialIndexFormat_t IndexFormat() const override { return MATERIAL_INDEX_FORMAT_16BIT; }
@@ -323,21 +178,6 @@ public:
                     m_vertices[i] = { {}, {}, ~0u };
                 SetBasicStreams( desc, m_vertices[0] );
                 m_rope.RemoveAll();
-                m_sprites.RemoveAll();
-                if ( m_material && !V_stricmp( m_material->GetShaderName(), "SpriteCard" ) &&
-                     m_material->IsSpriteCard() )
-                {
-                    m_sprites.SetCount( vertices );
-                    memset( m_sprites.Base(), 0, vertices * sizeof( SpriteControls ) );
-                    const int streams = UIFloat( m_material, "$orientation", 0 ) == 3 ||
-                        UIFloat( m_material, "$perparticleoutline", 0 ) ? 6 :
-                        UIFloat( m_material, "$dualsequence", 0 ) ? 8 : 5;
-                    for ( int stream = 0; stream < streams; ++stream )
-                    {
-                        desc.m_pTexCoord[stream] = m_sprites[0].tex[stream];
-                        desc.m_VertexSize_TexCoord[stream] = sizeof( SpriteControls );
-                    }
-                }
                 if ( m_material && !V_stricmp( m_material->GetShaderName(), "SplineRope" ) )
                 {
                     m_rope.SetCount( vertices );
@@ -401,8 +241,6 @@ public:
                 m_vertices[i].color = MeshColor( m_vertices[i].color );
             if ( vertices <= m_rope.Count() )
                 ExpandRope( m_vertices.Base(), m_rope.Base(), vertices );
-            if ( vertices <= m_sprites.Count() )
-                ExpandSpriteCards( m_material, m_vertices.Base(), m_sprites.Base(), vertices );
         }
         else if ( m_layout == MeshLayout::World && vertices <= m_world.Count() )
         {
@@ -660,15 +498,12 @@ private:
         const auto layout = MaterialLayout( material );
         if ( source.m_layout == MeshLayout::World && layout == MeshLayout::UI )
         {
-            const bool depthOverride = s_projectorDepthPass && DX11Quality::Pbr() &&
-                                       !V_stricmp( material->GetShaderName(), "DepthWrite" );
             m_effects.SetCount( high - low + 1 );
             for ( unsigned i = low; i <= high; ++i )
             {
                 const auto &v = source.m_world[i];
                 m_effects[i-low] = { { v.position[0], v.position[1], v.position[2] },
-                                     { v.uv[0], v.uv[1], v.lightmapUV[0], v.lightmapUV[1] },
-                                     DX11::WorldCasterColor( v.color, depthOverride ) };
+                                     { v.uv[0], v.uv[1], v.lightmapUV[0], v.lightmapUV[1] }, v.color };
             }
             m_rebased.SetCount( count );
             for ( int i = 0; i < count; ++i )
@@ -715,7 +550,7 @@ private:
             UISubmit( material, source.m_vertices.Base() + low, vertexCount, indices, count );
             break;
         case MeshLayout::World:
-            UISubmitWorld( material, !source.IsDynamic(), source.m_world.Base() + low, vertexCount, indices, count );
+            UISubmitWorld( material, source.m_world.Base() + low, vertexCount, indices, count );
             break;
         case MeshLayout::Model:
         {
@@ -778,7 +613,6 @@ private:
     DX11::StaticStream m_gpuVertices, m_gpuIndices;
     CUtlVector<DX11::Vertex> m_vertices, m_lineVertices, m_effects;
     CUtlVector<RopeControls> m_rope;
-    CUtlVector<SpriteControls> m_sprites;
     CUtlVector<DX11::WorldVertex> m_world;
     CUtlVector<DX11::ModelVertex> m_model;
     CUtlVector<StudioInput, CUtlMemoryAligned<StudioInput, 16>> m_studio;

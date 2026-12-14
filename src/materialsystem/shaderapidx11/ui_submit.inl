@@ -92,22 +92,6 @@ bool UIDepthSnapshot( DX11::UnlitDraw &draw )
     return true;
 }
 
-// Trace only successful main-view draws. Store names, never borrowed material pointers.
-void UITraceParticle( IMaterial *material, const DX11::UnlitDraw &draw )
-{
-    static CUtlVector<CUtlString> reported;
-    if ( !DX11::IsMainTarget() || reported.Count() >= 96 ) return;
-    const char *name = material->GetName();
-    for ( int i = 0; i < reported.Count(); ++i )
-        if ( !V_stricmp( reported[i].Get(), name ) ) return;
-    reported.AddToTail( CUtlString( name ) );
-    Msg( "DX11_PARTICLE material=%s shader=%s readonly=%d depthblend=%g scale=%g snapshot=%d fade=%g inverse=%d dual=%d frames=%d\n",
-         name, material->GetShaderName(), draw.depth == DX11::DepthMode::ReadOnly,
-         UIFloat( material, "$depthblend", 0 ), UIFloat( material, "$depthblendscale", 50 ),
-         draw.projectionZ[1] != 0, draw.featherDistance, draw.inverseFade,
-         ( draw.particleFlags & 1 ) != 0, draw.blendFrames );
-}
-
 void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned vertexCount,
                const unsigned short *indices, unsigned indexCount )
 {
@@ -196,13 +180,7 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
     const bool blocker = !V_stricmp( shader, "Black" ) && !V_stricmp( material->GetName(), "dev/black_cheap" );
     const bool sky = !V_stricmp( shader, "Sky_HDR_DX9" ) || !V_stricmp( shader, "Sky" );
     const bool dual = !V_stricmp( shader, "UnlitTwoTexture" ) || !V_stricmp( shader, "UnlitTwoTexture_DX9" );
-    // CEngineSprite creates a separate procedural material per RenderMode_t.
-    // Glow visibility is evaluated by C_Sprite. TransAdd still tests scene depth.
-    const int spriteMode = !V_stricmp( shader, "Sprite_DX9" ) ?
-                           int( UIFloat( material, "$spriterendermode", -1 ) ) : -1;
-    const bool glow = spriteMode == kRenderGlow || spriteMode == kRenderWorldGlow;
-    const bool spriteAdd = glow || spriteMode == kRenderTransAdd;
-    const bool particle = spriteAdd || !V_stricmp( shader, "Spritecard" ) || !V_stricmp( shader, "Sprite" );
+    const bool particle = !V_stricmp( shader, "Spritecard" ) || !V_stricmp( shader, "Sprite" );
     const bool decal = !V_stricmp( shader, "DecalModulate_dx9" ) || !V_stricmp( shader, "DecalModulate" );
     const bool shadow = !V_stricmp( shader, "Shadow" );
     const bool water = !V_stricmp( shader, "Water_DX9_HDR" ) ||
@@ -315,38 +293,15 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
         if ( !draw.translucent && draw.depth == DX11::DepthMode::ReadOnly )
             draw.depth = DX11::DepthMode::ReadWrite;
         draw.effect = UIFloat( material, "$mod2x", 0 ) ? Effect::Modulate : Effect::Particle;
-        const bool card = !V_stricmp( shader, "Spritecard" );
-        const bool spline = card && UIFloat( material, "$splinetype", 0 ) != 0;
-        if ( card && draw.effect == Effect::Particle )
-        {
-            draw.addBaseTexture2 = UIFloat( material, "$addbasetexture2", 0 );
-            draw.addSelf = UIFloat( material, "$addself", 0 );
-            draw.addOverBlend = UIFloat( material, "$addoverblend", 0 ) != 0;
-            draw.blendFrames = !spline && UIFloat( material, "$blendframes", 1 ) != 0;
-            if ( !spline )
-            {
-                if ( UIFloat( material, "$dualsequence", 0 ) )
-                {
-                    const int mode = int( UIFloat( material, "$sequence_blend_mode", 0 ) );
-                    draw.particleFlags = 1u | ( unsigned( mode >= 0 && mode <= 2 ? mode : 0 ) << 3 );
-                    if ( UIFloat( material, "$maxlumframeblend2", 0 ) ) draw.particleFlags |= 4u;
-                }
-                if ( UIFloat( material, "$maxlumframeblend1", 0 ) ) draw.particleFlags |= 2u;
-            }
-            draw.particleFog = UIFloat( material, "$vertexfogamount", 0 );
-            if ( draw.particleFog != 0 ) BindEnvironment( material );
-            draw.secondary = UITextureParameter( material, UIParameter( material, "$ramptexture" ), "$frame" );
-        }
         const float scale = UIFloat( material, "$overbrightfactor", 1 );
         for ( int i = 0; i < 3; ++i )
             draw.tint[i] *= scale;
         static ConVarRef feather( "mat_depthfeather_enable", true );
         static const bool depthEnabled = !CommandLine()->FindParm( "-nodepthtexture" );
-        if ( draw.effect == Effect::Particle && !spline && draw.depth == DX11::DepthMode::ReadOnly &&
+        if ( draw.effect == Effect::Particle && draw.depth == DX11::DepthMode::ReadOnly &&
              depthEnabled && ( !feather.IsValid() || feather.GetBool() ) &&
              UIFloat( material, "$depthblend", 0 ) && UIDepthSnapshot( draw ) )
         {
-            draw.filterEdges = DX11Quality::FilteredEffects();
             draw.featherDistance = UIFloat( material, "$depthblendscale", 50 );
             draw.inverseFade = UIFloat( material, "$inversedepthblend", 0 ) != 0;
         }
@@ -355,12 +310,7 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
     {
         if ( texture == &s_uiWhite )
             return;
-        draw.effect = shadow ? Effect::Shadow : Effect::Decal;
-        if ( decal )
-        {
-            BindEnvironment( material );
-            draw.decalModel = s_uiTransform.current[MATERIAL_MODEL].Base();
-        }
+        draw.effect = shadow ? Effect::Shadow : Effect::Modulate;
     }
     else if ( water || refract )
     {
@@ -372,8 +322,6 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
         // in linear UNORM channels, unlike the current RGBA uploads.
         auto *normal = UIParameter( material, "$normalmap" )->GetTextureValue();
         draw.linearNormal = normal->GetImageFormat() == IMAGE_FORMAT_ATI2N;
-        draw.filterEdges = DX11Quality::FilteredEffects();
-        draw.bindLinearNormal = draw.filterEdges && texture->PrepareLinear();
         draw.translucent = true;
         draw.refractAmount = UIFloat( material, "$refractamount", 0 );
         if ( auto *tint = UIParameter( material, "$refracttint" ); tint && tint->GetType() == MATERIAL_VAR_TYPE_VECTOR )
@@ -420,9 +368,7 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
                 const float interval = UIFloat( material, "$flow_timeintervalinseconds", 0 );
                 if ( worldScale != 0 && normalScale != 0 && interval > 0 )
                 {
-                    draw.linearFlow = draw.filterEdges && flow->PrepareLinear();
-                    if ( draw.linearFlow ) flow->BindLinear( DX11::Context(), 6 );
-                    else flow->Bind( DX11::Context(), 6 );
+                    flow->Bind( DX11::Context(), 6 );
                     draw.flow[0] = 1.f / worldScale;
                     draw.flow[1] = 1.f / normalScale;
                     draw.flow[2] = UIFloat( material, "$flow_bumpstrength", 1 );
@@ -431,9 +377,7 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
                     draw.flowScroll[1] = UIFloat( material, "$flow_uvscrolldistance", 0 );
                     if ( const auto *noise = UITextureParameter( material, UIParameter( material, "$flow_noise_texture" ), "$frame" ) )
                     {
-                        draw.linearNoise = draw.filterEdges && noise->PrepareLinear();
-                        if ( draw.linearNoise ) noise->BindLinear( DX11::Context(), 7 );
-                        else noise->Bind( DX11::Context(), 7 );
+                        noise->Bind( DX11::Context(), 7 );
                         draw.flowScroll[2] = UIFloat( material, "$flow_noise_scale", 0 );
                         draw.flowScroll[3] = 1;
                     }
@@ -465,13 +409,6 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
             }
         }
     }
-    // World detail sprites share UnlitGeneric with orthographic HUD draws.
-    // Test them against the scene without occluding later transparent draws.
-    const auto &projection = s_uiTransform.current[MATERIAL_PROJECTION];
-    if ( draw.effect == Effect::Plain && draw.translucent && !draw.additive &&
-         projection[2][3] != 0 && projection[3][3] == 0 &&
-         !material->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) )
-        draw.depth = DX11::DepthMode::ReadOnly;
     draw.alphaTest = material->GetMaterialVarFlag( MATERIAL_VAR_ALPHATEST );
     if ( draw.alphaTest )
     {
@@ -479,42 +416,8 @@ void UISubmit( IMaterial *material, const DX11::Vertex *vertices, unsigned verte
         if ( ref && ref->GetFloatValue() > 0.f )
             draw.alphaRef = ref->GetFloatValue();
     }
-    DX11::Vertex quad[4];
-    if ( spriteAdd )
-    {
-        draw.additive = true;
-        if ( glow ) draw.depth = DX11::DepthMode::Disabled;
-        draw.particleFog = 1.f;
-        BindEnvironment( material );
-        auto *scale = UIParameter( material, "$hdrcolorscale" );
-        if ( scale )
-        {
-            float rgb[3];
-            if ( scale->GetType() == MATERIAL_VAR_TYPE_VECTOR ) scale->GetVecValue( rgb, 3 );
-            else rgb[0] = rgb[1] = rgb[2] = scale->GetFloatValue();
-            for ( int i = 0; i < 3; ++i ) draw.tint[i] *= rgb[i];
-        }
-        // C_Sprite emits one quad. Do not alter the source mesh in place.
-        if ( !glow && vertexCount == 4 && UIFloat( material, "$ignorevertexcolors", 1 ) )
-        {
-            memcpy( quad, vertices, sizeof( quad ) );
-            for ( auto &v : quad ) v.color = 0xffffffffu;
-            vertices = quad;
-        }
-    }
     if ( !DX11::DrawUnlit( *texture, draw, vertices, vertexCount, indices, indexCount ) )
         Error( "DX11: failed to draw UI material %s.\n", material->GetName() );
-    static const bool traceParticles = CommandLine()->FindParm( "-dx11traceparticles" ) != 0;
-    if ( traceParticles && particle ) UITraceParticle( material, draw );
-    if ( spriteAdd )
-    {
-        static bool reported[2]{};
-        if ( !reported[glow] && CommandLine()->FindParm( "-dx11stats" ) )
-        {
-            Msg( "DX11: first additive sprite %s, vertices=%u\n", material->GetName(), vertexCount );
-            reported[glow] = true;
-        }
-    }
     if ( DX11::orderTrace.active )
     {
         if ( water ) DX11::OrderEvent( "draw.water", 1 );

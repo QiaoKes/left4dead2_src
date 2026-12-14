@@ -12,10 +12,8 @@ struct Vertex
     float position[3];
     float uv[4];
     unsigned color;
-    float particle[4]{}; // secondary sheet UV, then sequence 1/2 interpolation
-    float sequence[4]{}; // sequence 2 current and next frame UV
 };
-static_assert( sizeof( Vertex ) == 64 );
+static_assert( sizeof( Vertex ) == 32 );
 
 bool DrawIndexed( ID3D11Device *device, ID3D11DeviceContext *context,
                   const Vertex *vertices, unsigned vertexCount,

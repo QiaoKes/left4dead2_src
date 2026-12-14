@@ -8,7 +8,6 @@
 
 #include "dx11_texture.h"
 #include "dx11_mesh.h"
-#include "materialsystem/dx11_quality.h"
 #include "vtf/vtf.h"
 #include "tier0/dbg.h"
 
@@ -38,7 +37,6 @@ Layout GetLayout( ImageFormat format, bool srgb )
         return { srgb ? DXGI_FORMAT_BC2_UNORM_SRGB : DXGI_FORMAT_BC2_UNORM, 16, 4 };
     case IMAGE_FORMAT_DXT5:
         return { srgb ? DXGI_FORMAT_BC3_UNORM_SRGB : DXGI_FORMAT_BC3_UNORM, 16, 4 };
-    case IMAGE_FORMAT_BC7: return { srgb ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM, 16, 4 };
     case IMAGE_FORMAT_ATI1N: return { DXGI_FORMAT_BC4_UNORM, 8, 4 };
     case IMAGE_FORMAT_ATI2N: return { DXGI_FORMAT_BC5_UNORM, 16, 4 };
     case IMAGE_FORMAT_UV88: return { DXGI_FORMAT_R8G8_SNORM, 2 };
@@ -68,21 +66,6 @@ Layout GetLayout( ImageFormat format, bool srgb )
     }
 }
 
-DXGI_FORMAT SharedStorage( DXGI_FORMAT format )
-{
-    switch ( format )
-    {
-    case DXGI_FORMAT_BC1_UNORM_SRGB: return DXGI_FORMAT_BC1_TYPELESS;
-    case DXGI_FORMAT_BC2_UNORM_SRGB: return DXGI_FORMAT_BC2_TYPELESS;
-    case DXGI_FORMAT_BC7_UNORM_SRGB: return DXGI_FORMAT_BC7_TYPELESS;
-    case DXGI_FORMAT_BC3_UNORM_SRGB: return DXGI_FORMAT_BC3_TYPELESS;
-    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: return DXGI_FORMAT_R8G8B8A8_TYPELESS;
-    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: return DXGI_FORMAT_B8G8R8A8_TYPELESS;
-    case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB: return DXGI_FORMAT_B8G8R8X8_TYPELESS;
-    default: return format;
-    }
-}
-
 D3D11_TEXTURE_ADDRESS_MODE Address( int flags, int clamp )
 {
     if ( flags & TEXTUREFLAGS_BORDER )
@@ -100,8 +83,7 @@ bool Texture::Create( ID3D11Device *device, int width, int height, int levels, I
     desc.MipLevels = levels;
     desc.ArraySize = cube ? 6 : 1;
     desc.MiscFlags = cube ? D3D11_RESOURCE_MISC_TEXTURECUBE : 0;
-    const auto typed = GetLayout( format, srgb ).format;
-    desc.Format = !cube && DX11Quality::Pbr() ? SharedStorage( typed ) : typed;
+    desc.Format = GetLayout( format, srgb ).format;
     desc.SampleDesc.Count = 1;
     desc.Usage = data ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -110,14 +92,7 @@ bool Texture::Create( ID3D11Device *device, int width, int height, int levels, I
     ComPtr<ID3D11ShaderResourceView> view;
     HRESULT hr = device->CreateTexture2D( &desc, data, &texture );
     if ( SUCCEEDED( hr ) )
-    {
-        D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-        srv.Format = typed;
-        srv.ViewDimension = cube ? D3D11_SRV_DIMENSION_TEXTURECUBE : D3D11_SRV_DIMENSION_TEXTURE2D;
-        if ( cube ) srv.TextureCube.MipLevels = levels;
-        else srv.Texture2D.MipLevels = levels;
-        hr = device->CreateShaderResourceView( texture.Get(), &srv, &view );
-    }
+        hr = device->CreateShaderResourceView( texture.Get(), nullptr, &view );
     if ( FAILED( hr ) )
     {
         Warning( "DX11: texture %dx%d, %d mips, DXGI format %d failed (0x%08lX)\n",
@@ -301,53 +276,6 @@ bool Texture::UpdateRegion( ID3D11DeviceContext *context, int x, int y, int widt
            UpdateMip( context, 0, x, y, width, height, m_mutableFormat, pixels, int( pitch ) );
 }
 
-bool Texture::PrepareLinear() const
-{
-    if ( m_linearAttempted ) return m_linear != nullptr;
-    m_linearAttempted = true;
-    if ( !m_view || m_cube || m_target ) return false;
-    D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
-    m_view->GetDesc( &desc );
-    switch ( desc.Format )
-    {
-    case DXGI_FORMAT_BC1_UNORM_SRGB: desc.Format = DXGI_FORMAT_BC1_UNORM; break;
-    case DXGI_FORMAT_BC2_UNORM_SRGB: desc.Format = DXGI_FORMAT_BC2_UNORM; break;
-    case DXGI_FORMAT_BC7_UNORM_SRGB: desc.Format = DXGI_FORMAT_BC7_UNORM; break;
-    case DXGI_FORMAT_BC3_UNORM_SRGB: desc.Format = DXGI_FORMAT_BC3_UNORM; break;
-    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; break;
-    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; break;
-    case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB: desc.Format = DXGI_FORMAT_B8G8R8X8_UNORM; break;
-    case DXGI_FORMAT_R16G16B16A16_FLOAT:
-    case DXGI_FORMAT_R16G16B16A16_UNORM:
-    case DXGI_FORMAT_R32G32B32A32_FLOAT:
-    case DXGI_FORMAT_BC1_UNORM:
-    case DXGI_FORMAT_BC2_UNORM:
-    case DXGI_FORMAT_BC3_UNORM:
-    case DXGI_FORMAT_BC4_UNORM:
-    case DXGI_FORMAT_BC5_UNORM:
-    case DXGI_FORMAT_BC7_UNORM:
-    case DXGI_FORMAT_B8G8R8A8_UNORM:
-    case DXGI_FORMAT_B8G8R8X8_UNORM:
-    case DXGI_FORMAT_R8G8B8A8_UNORM:
-        m_linear = m_view;
-        m_linear->AddRef();
-        return true;
-    default: return false;
-    }
-    ComPtr<ID3D11Resource> resource;
-    ComPtr<ID3D11Device> device;
-    m_view->GetResource( &resource );
-    m_view->GetDevice( &device );
-    return SUCCEEDED( device->CreateShaderResourceView( resource.Get(), &desc, &m_linear ) );
-}
-
-void Texture::BindLinear( ID3D11DeviceContext *context, unsigned slot ) const
-{
-    if ( !context || slot >= D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT || !PrepareLinear() ) return;
-    context->PSSetShaderResources( slot, 1, &m_linear );
-    context->PSSetSamplers( slot, 1, &m_sampler );
-}
-
 void Texture::Bind( ID3D11DeviceContext *context, unsigned slot ) const
 {
     if ( !context || slot >= D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT )
@@ -414,9 +342,6 @@ void Texture::BindDepth( ID3D11DeviceContext *context, unsigned slot ) const
 
 void Texture::Reset()
 {
-    if ( m_linear ) m_linear->Release();
-    m_linear = nullptr;
-    m_linearAttempted = false;
     if ( m_target )
         m_target->Release();
     if ( m_depth )
