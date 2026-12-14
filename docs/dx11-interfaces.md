@@ -36,6 +36,8 @@
 
 ## 纹理与释放
 
+`ctexture.cpp:3634` 在每个 mip 内逐 Z 调用 `TexImage2D`，`texturedx8.cpp:814` 的 `BlitVolumeBits` 仅写该切片。原生 `TextureStore::Upload` 用 3D box 表示局部更新，只有覆盖整个 mip 时才传空 box。`ccolorcorrection.cpp:149` 的 32³ BGRX8888 体纹理按原输入顺序上传，使用 RGBA 存储并令 X 采样为 1。保留 BGRA 的 Alpha。跨格式 `ShaderUtil::ConvertImageFormat`、压缩体纹理和正式 ShaderAPI 仍待接入。
+
 | 文件与入口 | 调用方、输入及读写结果 | DX11 对应职责与缺口 |
 | --- | --- | --- |
 | `shaderapidx8.cpp:8328,8475,9350` `CreateDepthTexture/CreateTexture/ModifyTexture`，`8190,8214,9035` `BindTexture/BindVertexTexture/SetRenderTargetEx` | 纹理上传与更新使用选中的修改句柄，采样按像素或顶点槽绑定，RT 按目标编号、颜色与深度句柄切换 | 2.1 对照尺寸、格式、面、mip、sRGB、深度与默认目标。验证采样→写入→同句柄重绑及子矩形复制，防止缓存保留已解除的视图 |

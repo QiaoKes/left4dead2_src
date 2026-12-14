@@ -19,6 +19,7 @@ struct TextureDesc
     bool renderTarget = false;
     bool depthStencil = false;
     bool sampleable = true; // NV_NULL is always a write-discard color target, never an SRV.
+    UINT depth = 1; // depth > 1 selects a volume, including its one-slice tail mips.
 };
 
 struct TextureUpload
@@ -28,6 +29,7 @@ struct TextureUpload
     ImageFormat format = IMAGE_FORMAT_UNKNOWN;
     std::span<const std::byte> bytes;
     UINT pitch = 0; // zero means tightly packed, including compressed blocks
+    UINT z = 0, depth = 1, slicePitch = 0;
 };
 
 enum class TextureStage { Vertex, Pixel };
@@ -81,7 +83,7 @@ private:
     struct Entry
     {
         TextureDesc desc;
-        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture; // empty only for NV_NULL
+        Microsoft::WRL::ComPtr<ID3D11Resource> texture; // empty only for NV_NULL
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> samples[2];
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> colors[2];
         Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;

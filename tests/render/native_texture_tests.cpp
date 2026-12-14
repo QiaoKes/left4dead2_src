@@ -1,10 +1,12 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <array>
 #include <climits>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 #include "../../src/materialsystem/shaderapidx11/native_textures.h"
 
 namespace
@@ -74,7 +76,199 @@ protected:
         }
         context->Unmap( staging.Get(), index );
     }
+
+    void ExpectVolume( int handle, UINT level, std::span<const uint32_t> expected )
+    {
+        ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 3, handle, false ) );
+        auto view = Input( PS, 3 );
+        ASSERT_NE( nullptr, view.Get() );
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+        view->GetDesc( &srv );
+        ASSERT_EQ( D3D11_SRV_DIMENSION_TEXTURE3D, srv.ViewDimension );
+        EXPECT_EQ( DXGI_FORMAT_R8G8B8A8_UNORM, srv.Format );
+        EXPECT_EQ( 0u, srv.Texture3D.MostDetailedMip );
+        ComPtr<ID3D11Resource> source;
+        view->GetResource( &source );
+        ComPtr<ID3D11Texture3D> texture;
+        ASSERT_EQ( S_OK, source.As( &texture ) );
+        D3D11_TEXTURE3D_DESC desc{};
+        texture->GetDesc( &desc );
+        const auto *info = store.Describe( handle );
+        ASSERT_NE( nullptr, info );
+        EXPECT_EQ( info->width, desc.Width );
+        EXPECT_EQ( info->height, desc.Height );
+        EXPECT_EQ( info->depth, desc.Depth );
+        EXPECT_EQ( info->levels, desc.MipLevels );
+        EXPECT_EQ( desc.MipLevels, srv.Texture3D.MipLevels );
+        ASSERT_LT( level, desc.MipLevels );
+        const UINT width = std::max( 1u, desc.Width >> level );
+        const UINT height = std::max( 1u, desc.Height >> level );
+        const UINT depth = std::max( 1u, desc.Depth >> level );
+        ASSERT_EQ( size_t( width ) * height * depth, expected.size() );
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        desc.BindFlags = desc.MiscFlags = 0;
+        ComPtr<ID3D11Texture3D> staging;
+        ASSERT_EQ( S_OK, device->CreateTexture3D( &desc, nullptr, &staging ) );
+        context->CopySubresourceRegion( staging.Get(), level, 0, 0, 0, source.Get(), level, nullptr );
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        ASSERT_EQ( S_OK, context->Map( staging.Get(), level, D3D11_MAP_READ, 0, &mapped ) );
+        const size_t rowBytes = width * sizeof( uint32_t );
+        const size_t sliceBytes = size_t( height - 1 ) * mapped.RowPitch + rowBytes;
+        EXPECT_GE( mapped.RowPitch, rowBytes );
+        EXPECT_GE( mapped.DepthPitch, sliceBytes );
+        if ( mapped.RowPitch >= rowBytes && mapped.DepthPitch >= sliceBytes )
+        {
+            const auto *actual = static_cast<const std::byte *>( mapped.pData );
+            for ( UINT z = 0; z < depth; ++z )
+                for ( UINT y = 0; y < height; ++y )
+                    EXPECT_EQ( 0, std::memcmp( actual + size_t( z ) * mapped.DepthPitch + y * mapped.RowPitch,
+                                               expected.data() + ( z * height + y ) * width, rowBytes ) )
+                        << "mip " << level << ", slice " << z << ", row " << y;
+        }
+        context->Unmap( staging.Get(), level );
+    }
 };
+
+TEST_F( NativeTexture, VolumePreservesSlicesAndPitchedSubregionsAcrossMips )
+{
+    int handle = 0;
+    TextureDesc desc{ 4, 4, 0, IMAGE_FORMAT_RGBA8888 };
+    desc.depth = 8; // The depth alone determines the final two mip levels.
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, handle ) );
+    ASSERT_NE( nullptr, store.Describe( handle ) );
+    ASSERT_EQ( 4u, store.Describe( handle )->levels );
+    ASSERT_EQ( 8u, store.Describe( handle )->depth );
+    std::array<uint32_t, 4 * 4 * 8> expected{};
+    for ( UINT i = 0; i < expected.size(); ++i ) expected[i] = 0x65430000u + i;
+    TextureUpload volume{ 0, 0, 0, 0, 4, 4, desc.format, std::as_bytes( std::span{ expected } ) };
+    volume.depth = 8;
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle, volume ) );
+
+    // DX9 BlitVolumeBits locks exactly [z, z+1), even for a full-width image.
+    std::array<uint32_t, 16> last{};
+    last.fill( 0xdeadbeef );
+    TextureUpload slice{ 0, 0, 0, 0, 4, 4, desc.format, std::as_bytes( std::span{ last } ) };
+    slice.z = 7;
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle, slice ) );
+    std::copy( last.begin(), last.end(), expected.begin() + 7 * 16 );
+
+    // Two rows per slice with independent row and slice padding. No trailing pad.
+    const std::array<uint32_t, 13> patch{ 1, 2, 99, 3, 4, 99, 99, 99, 5, 6, 99, 7, 8 };
+    const TextureUpload box{ 0, 0, 1, 1, 2, 2, desc.format, std::as_bytes( std::span{ patch } ), 12, 3, 2, 32 };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle, box ) );
+    for ( UINT z = 0; z < 2; ++z )
+        for ( UINT y = 0; y < 2; ++y )
+            for ( UINT x = 0; x < 2; ++x )
+                expected[( z + 3 ) * 16 + ( y + 1 ) * 4 + x + 1] = 1 + z * 4 + y * 2 + x;
+
+    std::array<uint32_t, 16> mip1{};
+    for ( UINT i = 0; i < mip1.size(); ++i ) mip1[i] = 0x12340000u + i;
+    const std::array<uint32_t, 2> mip2{ 71, 72 };
+    const std::array<uint32_t, 1> mip3{ 81 };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle,
+        { 1, 0, 0, 0, 2, 2, desc.format, std::as_bytes( std::span{ mip1 } ), 0, 0, 4 } ) );
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle,
+        { 2, 0, 0, 0, 1, 1, desc.format, std::as_bytes( std::span{ mip2 } ), 0, 0, 2 } ) );
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle,
+        { 3, 0, 0, 0, 1, 1, desc.format, std::as_bytes( std::span{ mip3 } ) } ) );
+    ExpectVolume( handle, 0, expected );
+    ExpectVolume( handle, 1, mip1 );
+    ExpectVolume( handle, 2, mip2 );
+    ExpectVolume( handle, 3, mip3 );
+    ASSERT_EQ( S_OK, store.Bind( context.Get(), VS, 1, handle, true ) );
+    auto srgb = Input( VS, 1 );
+    ASSERT_NE( nullptr, srgb.Get() );
+    D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+    srgb->GetDesc( &srv );
+    EXPECT_EQ( D3D11_SRV_DIMENSION_TEXTURE3D, srv.ViewDimension );
+    EXPECT_EQ( DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, srv.Format );
+    ASSERT_EQ( S_OK, store.Destroy( context.Get(), handle ) );
+    EXPECT_EQ( nullptr, Input( PS, 3 ).Get() );
+    EXPECT_EQ( nullptr, Input( VS, 1 ).Get() );
+}
+
+TEST_F( NativeTexture, ColorCorrectionVolumeSwizzlesBgrAndDistinguishesXFromAlpha )
+{
+    // CColorCorrectionRegen traverses a 32^3 LUT with R fastest, then G, then B.
+    // Padding and non-opaque X bytes make accidental direct copies observable.
+    constexpr UINT side = 32, row = side + 1, slice = row * side + 3;
+    for ( const auto format : { IMAGE_FORMAT_BGRX8888, IMAGE_FORMAT_BGRA8888 } )
+    {
+        SCOPED_TRACE( format );
+        TextureDesc desc{ side, side, 1, format };
+        desc.depth = side;
+        int handle = 0;
+        ASSERT_EQ( S_OK, store.Create( device.Get(), desc, handle ) );
+        ASSERT_NE( nullptr, store.Describe( handle ) );
+        EXPECT_EQ( format, store.Describe( handle )->format );
+        std::vector<uint32_t> input( slice * side, 0xcccccccc ), expected( side * side * side );
+        for ( UINT z = 0; z < side; ++z )
+            for ( UINT y = 0; y < side; ++y )
+                for ( UINT x = 0; x < side; ++x )
+                {
+                    const UINT r = x * 8, g = y * 8, b = z * 8, a = x + 2 * y + 3 * z;
+                    input[z * slice + y * row + x] = b | ( g << 8 ) | ( r << 16 ) | ( a << 24 );
+                    const UINT sampledAlpha = format == IMAGE_FORMAT_BGRX8888 ? 255 : a;
+                    expected[( z * side + y ) * side + x] = r | ( g << 8 ) | ( b << 16 ) | ( sampledAlpha << 24 );
+                }
+        const TextureUpload volume{ 0, 0, 0, 0, side, side, format, std::as_bytes( std::span{ input } ),
+                                    row * 4, 0, side, slice * 4 };
+        ASSERT_EQ( S_OK, store.Upload( context.Get(), handle, volume ) );
+        const std::array<uint32_t, 1> texel{ 0x46010203 };
+        const TextureUpload patch{ 0, 0, 4, 7, 1, 1, format, std::as_bytes( std::span{ texel } ), 0, 11 };
+        ASSERT_EQ( S_OK, store.Upload( context.Get(), handle, patch ) );
+        expected[( 11 * side + 7 ) * side + 4] = format == IMAGE_FORMAT_BGRX8888 ? 0xff030201u : 0x46030201u;
+        ExpectVolume( handle, 0, expected );
+        ASSERT_EQ( S_OK, store.Destroy( context.Get(), handle ) );
+    }
+}
+
+TEST_F( NativeTexture, VolumeRejectsInvalidExtentsPitchesAndTruncatedDataBeforeWriting )
+{
+    int handle = 0;
+    TextureDesc desc{ 4, 4, 0, IMAGE_FORMAT_RGBA8888 };
+    desc.depth = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, handle ) );
+    ASSERT_EQ( 1u, store.Describe( handle )->depth );
+    ASSERT_EQ( S_OK, store.Destroy( context.Get(), handle ) );
+    desc.depth = D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION + 1;
+    EXPECT_TRUE( FAILED( store.Create( device.Get(), desc, handle ) ) );
+    desc.depth = 4;
+    desc.cube = true;
+    EXPECT_TRUE( FAILED( store.Create( device.Get(), desc, handle ) ) );
+    desc.cube = false;
+    desc.renderTarget = true;
+    EXPECT_TRUE( FAILED( store.Create( device.Get(), desc, handle ) ) );
+    desc.renderTarget = false;
+    desc.depthStencil = true;
+    EXPECT_TRUE( FAILED( store.Create( device.Get(), desc, handle ) ) );
+    desc.depthStencil = false;
+    EXPECT_EQ( 0, handle );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, handle ) );
+    std::array<uint32_t, 8> expected{};
+    expected.fill( 0x12345678 );
+    TextureUpload valid{ 1, 0, 0, 0, 2, 2, desc.format, std::as_bytes( std::span{ expected } ), 0, 0, 2 };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle, valid ) );
+    const std::array<uint32_t, 16> zeros{};
+    valid.bytes = std::as_bytes( std::span{ zeros } );
+    auto reject = [&]( TextureUpload data ) {
+        EXPECT_EQ( E_INVALIDARG, store.Upload( context.Get(), handle, data ) )
+            << "z=" << data.z << " depth=" << data.depth << " row=" << data.pitch << " slice=" << data.slicePitch;
+    };
+    auto bad = valid;
+    bad.z = 1; reject( bad ); // mip 1 has only two slices
+    bad.z = UINT_MAX; reject( bad );
+    bad = valid; bad.depth = 0; reject( bad );
+    bad.depth = UINT_MAX; reject( bad );
+    bad = valid; bad.face = 1; reject( bad );
+    bad = valid; bad.pitch = 7; reject( bad );
+    bad = valid; bad.slicePitch = 15; reject( bad );
+    bad = valid; bad.pitch = UINT_MAX; reject( bad );
+    bad = valid; bad.slicePitch = UINT_MAX; reject( bad );
+    bad = valid; bad.pitch = 12; bad.slicePitch = 32; bad.bytes = valid.bytes.first( 51 ); reject( bad );
+    ExpectVolume( handle, 1, expected );
+}
 
 TEST_F( NativeTexture, HandlesSurviveFailedCreationAndExpireOnDestroyOrReset )
 {

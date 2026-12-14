@@ -2,14 +2,19 @@
 
 ## 当前状态
 
-**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 正在实施 2.1。** 冻结 DX9 为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。旧预览适配器已拆除，纹理层已支持无颜色阴影占位目标和整组切换。[新工厂](../src/materialsystem/shaderapidx11/native_factory.cpp)和共享硬件配置提供 `ShaderDeviceMgr001`、`MaterialSystemHardwareConfig013` 的源码入口。默认 DX11 仍不能启动，按材质系统查询顺序，下一处缺失为 `ShaderApi029`。未构建、未运行测试，尚无双端等价证据。共享 WMI 修复须单独对照。
+**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 正在实施 2.1。** 冻结 DX9 为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。旧预览适配器已拆除，纹理层已支持无颜色阴影占位目标、整组切换和颜色校正体纹理。[新工厂](../src/materialsystem/shaderapidx11/native_factory.cpp)和共享硬件配置提供 `ShaderDeviceMgr001`、`MaterialSystemHardwareConfig013` 的源码入口。默认 DX11 仍不能启动，按材质系统查询顺序，下一处缺失为 `ShaderApi029`。未构建、未运行测试，尚无双端等价证据。共享 WMI 修复须单独对照。
 
 ## 下一步
 
-1. 继续 [2.1](dx11-interfaces.md#21-实现映射)。在正式接口接入整组目标提交，处理有实体颜色的较小 RT 配较大共享深度、纹理锁与复制、体纹理。补齐设备资源释放恢复、全屏、MSAA、线程事件和重复缩放，接入正式设备、ShaderAPI、Shadow 及调试纹理接口。缺项须明确报错。
+1. 继续 [2.1](dx11-interfaces.md#21-实现映射)。在正式接口接入整组目标提交，处理有实体颜色的较小 RT 配较大共享深度、纹理锁与复制、格式转换及多副本轮换。补齐设备资源释放恢复、全屏、MSAA、线程事件和重复缩放，接入正式设备、ShaderAPI、Shadow 及调试纹理接口。缺项须明确报错。
 2. 按用户要求暂停构建和端到端测试，必要单元用例沿用 GoogleTest。现有二进制不含本次实现。解除限制后按[构建说明](build.md)重建双端与安装目标，先检查能力字段、配置选择和资源用例，再验 Render Lab、街道、换图与隔离 ZIP。3.7 冻结前不接入增强功能。
 
 ## 开发记录
+
+### 2026-12-15 · 2.1 体纹理与颜色校正
+
+- 对照冻结版 `ctexture.cpp:3634`、`texturedx8.cpp:814` 和 `ccolorcorrection.cpp:149`，扩展 [原生纹理层](../src/materialsystem/shaderapidx11/native_textures.cpp)。深度 0 归一为 1，深度大于 1 创建 3D 资源。按 mip、Z 区间、行距和层距更新，保留其他层。颜色校正的 BGRX8888 按 RGBA 存储，采样 Alpha 为 1。新增三项 [WARP 用例](../tests/render/native_texture_tests.cpp)。
+- 子代理对照冻结源码复核了 32³ LUT、通道、尾 mip、单片与整卷长度。用 `rg -n 'TexImage2D|TexSubImage2D' src/materialsystem/ctexture.cpp`、`git diff --cached --check` 及本地链接与锚点检查静态核对。未构建或运行测试，实际采样、正式 API、跨格式输入和设备恢复仍待验证。
 
 ### 2026-12-15 · 2.1 阴影占位目标与多目标切换
 

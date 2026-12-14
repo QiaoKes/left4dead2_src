@@ -5,6 +5,7 @@
 #include <bit>
 #include <climits>
 #include <utility>
+#include <memory>
 
 namespace DX11
 {
@@ -23,8 +24,13 @@ struct Format
     DXGI_FORMAT depth = DXGI_FORMAT_UNKNOWN;
 };
 
-// Only byte-compatible uploads are accepted. Legacy luminance, palette, and
-// mixed-channel formats need explicit sampling semantics before enabling them.
+// The Source color correction volume is BGRX. Use portable RGBA storage for
+// volumes and explicitly preserve the X-channel sampling rule on every upload.
+bool VolumeSwizzle( const TextureDesc &desc )
+{
+    return desc.depth > 1 && ( desc.format == IMAGE_FORMAT_BGRX8888 || desc.format == IMAGE_FORMAT_BGRA8888 );
+}
+
 Format Layout( ImageFormat format )
 {
     switch ( format )
@@ -148,13 +154,19 @@ HRESULT TextureStore::Publish( ID3D11Device *device, Entry &&entry, int &handle 
     return S_OK;
 }
 
-HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &desc, int &handle )
+HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested, int &handle )
 {
     handle = 0;
+    TextureDesc desc = requested;
+    if ( !desc.depth ) desc.depth = 1; // CreateTextures accepts 0 for a 2D texture.
     if ( !device || ( m_device && device != m_device.Get() ) || !desc.width || !desc.height ||
          desc.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || desc.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
          ( desc.cube && desc.width != desc.height ) || ( desc.renderTarget && desc.depthStencil ) ||
          !( desc.sampleable || desc.renderTarget || desc.depthStencil ) )
+        return E_INVALIDARG;
+    const bool volume = desc.depth > 1;
+    if ( volume && ( desc.cube || desc.renderTarget || desc.depthStencil ||
+         std::max( { desc.width, desc.height, desc.depth } ) > D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION ) )
         return E_INVALIDARG;
     if ( m_next > INT_MAX )
         return E_OUTOFMEMORY;
@@ -172,31 +184,50 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &desc, int
     // A8R8G8B8 and R5G6B5. Describe and uploads use the actual byte order.
     if ( desc.renderTarget && desc.format == IMAGE_FORMAT_ARGB8888 ) entry.desc.format = IMAGE_FORMAT_BGRA8888;
     if ( desc.renderTarget && desc.format == IMAGE_FORMAT_RGB565 ) entry.desc.format = IMAGE_FORMAT_BGR565;
-    const auto layout = Layout( entry.desc.format );
+    const auto layout = Layout( VolumeSwizzle( desc ) ? IMAGE_FORMAT_RGBA8888 : entry.desc.format );
     if ( !layout.bytes || ( desc.cube && ( desc.renderTarget || desc.depthStencil ) ) ||
-         ( desc.renderTarget && layout.block != 1 ) )
+         ( ( desc.renderTarget || volume ) && layout.block != 1 ) )
         return DXGI_ERROR_UNSUPPORTED;
     if ( desc.depthStencil != ( layout.depth != DXGI_FORMAT_UNKNOWN ) )
         return E_INVALIDARG;
-    const UINT full = std::bit_width( std::max( desc.width, desc.height ) );
+    const UINT full = std::bit_width( std::max( { desc.width, desc.height, desc.depth } ) );
     const UINT levels = desc.levels ? desc.levels : full;
     if ( levels > full || ( desc.depthStencil && levels != 1 ) )
         return E_INVALIDARG;
-    D3D11_TEXTURE2D_DESC native{};
-    native.Width = desc.width;
-    native.Height = desc.height;
-    native.MipLevels = levels;
-    native.ArraySize = desc.cube ? 6 : 1;
-    native.Format = layout.resource;
-    native.SampleDesc.Count = 1;
-    native.Usage = D3D11_USAGE_DEFAULT;
-    if ( desc.cube ) native.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
-    if ( desc.sampleable ) native.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
-    if ( desc.renderTarget ) native.BindFlags |= D3D11_BIND_RENDER_TARGET;
-    if ( desc.depthStencil ) native.BindFlags |= D3D11_BIND_DEPTH_STENCIL;
-
     entry.desc.levels = levels;
-    HRESULT hr = device->CreateTexture2D( &native, nullptr, &entry.texture );
+    HRESULT hr;
+    if ( volume )
+    {
+        D3D11_TEXTURE3D_DESC native{};
+        native.Width = desc.width;
+        native.Height = desc.height;
+        native.Depth = desc.depth;
+        native.MipLevels = levels;
+        native.Format = layout.resource;
+        native.Usage = D3D11_USAGE_DEFAULT;
+        native.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture3D> texture;
+        hr = device->CreateTexture3D( &native, nullptr, &texture );
+        entry.texture = std::move( texture );
+    }
+    else
+    {
+        D3D11_TEXTURE2D_DESC native{};
+        native.Width = desc.width;
+        native.Height = desc.height;
+        native.MipLevels = levels;
+        native.ArraySize = desc.cube ? 6 : 1;
+        native.Format = layout.resource;
+        native.SampleDesc.Count = 1;
+        native.Usage = D3D11_USAGE_DEFAULT;
+        if ( desc.cube ) native.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
+        if ( desc.sampleable ) native.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
+        if ( desc.renderTarget ) native.BindFlags |= D3D11_BIND_RENDER_TARGET;
+        if ( desc.depthStencil ) native.BindFlags |= D3D11_BIND_DEPTH_STENCIL;
+        ComPtr<ID3D11Texture2D> texture;
+        hr = device->CreateTexture2D( &native, nullptr, &texture );
+        entry.texture = std::move( texture );
+    }
     if ( FAILED( hr ) ) return hr;
     for ( UINT i = 0; i < 2; ++i )
     {
@@ -206,8 +237,10 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &desc, int
         {
             D3D11_SHADER_RESOURCE_VIEW_DESC view{};
             view.Format = format;
-            view.ViewDimension = desc.cube ? D3D11_SRV_DIMENSION_TEXTURECUBE : D3D11_SRV_DIMENSION_TEXTURE2D;
-            if ( desc.cube ) view.TextureCube.MipLevels = levels;
+            view.ViewDimension = volume ? D3D11_SRV_DIMENSION_TEXTURE3D :
+                desc.cube ? D3D11_SRV_DIMENSION_TEXTURECUBE : D3D11_SRV_DIMENSION_TEXTURE2D;
+            if ( volume ) view.Texture3D.MipLevels = levels;
+            else if ( desc.cube ) view.TextureCube.MipLevels = levels;
             else view.Texture2D.MipLevels = levels;
             hr = device->CreateShaderResourceView( entry.texture.Get(), &view, &entry.samples[i] );
             if ( FAILED( hr ) ) return hr;
@@ -241,26 +274,55 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
         return E_INVALIDARG;
     const UINT width = std::max( 1u, desc.width >> data.level );
     const UINT height = std::max( 1u, desc.height >> data.level );
+    const UINT depth = std::max( 1u, desc.depth >> data.level );
+    if ( !data.depth || data.z >= depth || data.depth > depth - data.z ) return E_INVALIDARG;
     if ( data.x >= width || data.y >= height || data.width > width - data.x || data.height > height - data.y )
         return E_INVALIDARG;
 
     const auto format = Layout( desc.format );
     const auto block = format.block;
-    const bool whole = data.width == width && data.height == height;
+    const bool whole = data.width == width && data.height == height && data.depth == depth;
     if ( !whole && ( data.x % block || data.y % block || data.width % block || data.height % block ) )
         return E_INVALIDARG;
     const UINT rowBytes = ( ( data.width + block - 1 ) / block ) * format.bytes;
     const UINT rows = ( data.height + block - 1 ) / block;
-    const UINT pitch = data.pitch ? data.pitch : rowBytes;
-    if ( pitch < rowBytes || data.bytes.size() < size_t( rows - 1 ) * pitch + rowBytes )
-        return E_INVALIDARG;
+    UINT pitch = data.pitch ? data.pitch : rowBytes;
+    const size_t sliceBytes = size_t( rows - 1 ) * pitch + rowBytes;
+    const size_t stride = data.slicePitch ? data.slicePitch : size_t( rows ) * pitch;
+    if ( pitch < rowBytes || stride < sliceBytes || ( data.depth > 1 && stride > UINT_MAX ) ||
+         data.bytes.size() < size_t( data.depth - 1 ) * stride + sliceBytes ) return E_INVALIDARG;
     if ( desc.renderTarget && CheckOutputs( context, entry->texture.Get(), false ) )
         return DXGI_ERROR_INVALID_CALL;
 
-    const D3D11_BOX box{ data.x, data.y, 0, data.x + data.width, data.y + data.height, 1 };
-    // A null box covers the physical BC block even for a logical 1x1 or 2x2 mip.
+    const std::byte *source = data.bytes.data();
+    UINT slicePitch = data.depth > 1 ? UINT( stride ) : 0;
+    std::unique_ptr<std::byte[]> rgba;
+    if ( VolumeSwizzle( desc ) )
+    {
+        const UINT packed = rows * rowBytes;
+        rgba.reset( new ( std::nothrow ) std::byte[size_t( data.depth ) * packed] );
+        if ( !rgba ) return E_OUTOFMEMORY;
+        for ( UINT z = 0; z < data.depth; ++z )
+            for ( UINT y = 0; y < rows; ++y )
+            {
+                const auto *src = source + size_t( z ) * stride + size_t( y ) * pitch;
+                auto *dst = rgba.get() + size_t( z ) * packed + y * rowBytes;
+                for ( UINT x = 0; x < rowBytes; x += 4 )
+                {
+                    dst[x] = src[x + 2];
+                    dst[x + 1] = src[x + 1];
+                    dst[x + 2] = src[x];
+                    dst[x + 3] = desc.format == IMAGE_FORMAT_BGRX8888 ? std::byte{ 255 } : src[x + 3];
+                }
+            }
+        source = rgba.get();
+        pitch = rowBytes;
+        slicePitch = packed;
+    }
+    const D3D11_BOX box{ data.x, data.y, data.z, data.x + data.width, data.y + data.height, data.z + data.depth };
+    // A null box must cover every slice, not just the entire XY rectangle.
     context->UpdateSubresource( entry->texture.Get(), D3D11CalcSubresource( data.level, data.face, desc.levels ),
-                                whole ? nullptr : &box, data.bytes.data(), pitch, 0 );
+                                whole ? nullptr : &box, source, pitch, slicePitch );
     return S_OK;
 }
 
