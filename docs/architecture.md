@@ -22,16 +22,15 @@ Windows x64、MSVC、C++23 和 Xmake。游戏逻辑、AI Director、VPhysics / I
 
 ### 压缩包里有什么
 
-ZIP 根目录直接放入口和两处模块目录，无额外外壳。仅在有可分发成品时附上增强资源目录。
+ZIP 根目录直接放入口和两处模块目录，无额外外壳。基础版不附带增强资源目录。
 
 ~~~text
 left4dead2.exe                 替换原入口
 bin64/                         launcher、engine、DX11 和配套 x64 运行库
 left4dead2/bin64/              x64 client、server、matchmaking
-enhanced/packs/                可选，随包清单与 base/ 通用成品
 ~~~
 
-只打包允许随包提供的运行文件和成品。[DX11 着色器](../src/materialsystem/shaderapidx11/shaderbuild.lua)嵌入模块。外部转换器、原版资源、Workshop、开发脚本和用户数据不进入 ZIP。
+只打包允许随包提供的运行文件。[DX11 着色器](../src/materialsystem/shaderapidx11/shaderbuild.lua)嵌入模块。外部转换器、原版资源、Workshop、开发脚本和用户数据不进入 ZIP。
 
 ### 解压并启动后
 
@@ -48,16 +47,13 @@ Left 4 Dead 2/
 │   ├── addonlist.txt          复用启用状态和顺序
 │   ├── maps/、pak01*.vpk      原有内容
 │   └── addons/                手装 Mod 和 workshop/ 订阅包
-└── enhanced/
-    ├── packs/                 可选，base/ 随包更新，local/ 留给用户成品
-    ├── cache/                 按需创建，可重建索引
-    └── logs/                  按需创建，增强版诊断
+└── enhanced/                  仅在已有旧数据时保留，基础版不加载增强包
 ~~~
 
 ### 单入口安装与验收
 
 - **程序**　同名替换只涉及原版入口。两处旧 bin 和根目录残留 DLL 不清理、不作为备用来源。按[统一路径设计](runtime-paths.md)核对实际加载的模块及其依赖。
-- **数据**　安装与升级保留已有用户文件。运行时配置、存档、[脚本数据](runtime-paths.md#脚本与-mod-写入兼容)及插件选择沿用原路径读写。挂载和材质增强只读源包，订阅同步独立处理。
+- **数据**　安装与升级保留已有用户文件。运行时配置、存档、[脚本数据](runtime-paths.md#脚本与-mod-写入兼容)及插件选择沿用原路径读写。挂载和索引只读源包，订阅同步独立处理。
 - **升级**　按[ZIP 验收](runtime-paths.md#zip-装配与验收)核对覆盖升级。Steam 更新或验证完整性可能覆盖入口。项目不监控官方版本，不自动修复入口，也不提供原版备份或恢复流程。
 
 ### 资源生命周期

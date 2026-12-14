@@ -13,8 +13,8 @@
 本节描述[单入口替换](architecture.md#目录与写入边界)后的同步与挂载目标。开发版现有能力和限制见[只读挂载开发对照](#只读挂载开发对照)。
 
 1. Steam 管理 L4D2 订阅。x64 客户端沿用 Steamworks 查询、下载和更新，处理退订，不依赖另一个客户端。复用 `left4dead2/addonlist.txt` 和会话排序，用户更改启用状态时按原规则保存。清单缺失或过期时提示确认，不默认启用全部订阅。
-2. [插件管理](../src/engine/filesystem_engine.cpp)将订阅同步、用户选择和挂载分开。只在正常订阅同步时更新对应文件。挂载、索引和材质增强只读已完成的包，不移动、清理或改写源包，不加载包内原生模块。自动化测试只用隔离样例。
-3. 启动时快速核对本地变化，手动刷新或收到订阅变化时重新核对。更新中或不完整的包暂缓处理，明确提示。生效资源发生变化时停用对应过期增强，保留用户的新资源。需要时在游戏外重新核对并制作受影响的条目，游戏内不做转换。
+2. [插件管理](../src/engine/filesystem_engine.cpp)将订阅同步、用户选择和挂载分开。只在正常订阅同步时更新对应文件。挂载和索引只读已完成的包，不移动、清理或改写源包，不加载包内原生模块。自动化测试只用隔离样例。
+3. 启动时快速核对本地变化，手动刷新或收到订阅变化时重新核对。更新中或不完整的包暂缓处理，明确提示。生效资源发生变化时刷新相关依赖，核对实际加载的资源。
 
 ### 只读挂载开发对照
 
@@ -32,7 +32,7 @@
 
 [清单预检](../src/engine/readonly_addons.h)只用于开发参数 `-readonlyaddons`。按原版写出的平面 `AddonList` 读取，接受 0 和 1、引号、行注释与空白。快照上限 4 MiB。拒绝嵌套、条件、包含指令、超长或缺失的键值，避免原生解析错误后使用残缺列表。随后由 KeyValues 解析，核对实际项目数量。未改动常规插件管理和联机限制。
 
-用[全新安装样板](runtime-paths.md#zip-装配与验收)，由脚本生成只换 VTF 和同时换 VMT、VTF 的普通样例，执行[菜单刷新回归](../scripts/check-addon-refresh.ps1)。先运行 `./scripts/package-runtime.ps1 -Run refresh01 -PrepareGame`，再运行 `./scripts/check-addon-refresh.ps1 -Run refresh01 -Extended`。仅测试脚本修改私有样板的清单，结束后比对清单内容、目录文件数和两个 VPK 的摘要。`m5refresh1` 已核对初始顺序、截断和缺失时保留两项、换序、全部禁用、恢复及显式卸载。
+用[全新安装样板](runtime-paths.md#zip-装配与验收)，由脚本生成只换 VTF 和同时换 VMT、VTF 的普通样例，执行[菜单刷新回归](../scripts/check-addon-refresh.ps1)。先运行 `./scripts/package-runtime.ps1 -Run refresh01 -PrepareGame`，再运行 `./scripts/check-addon-refresh.ps1 -Run refresh01 -Extended`。仅测试脚本修改私有样板的清单，结束后比对清单内容、目录文件数和两个 VPK 的摘要。迁移前的 `m5refresh1` 已核对初始顺序、截断和缺失时保留两项、换序、全部禁用、恢复及显式卸载。
 
 扩展样板 `m5ext1` 十段日志中的挂载顺序和元数据数量均符合预期。清单截断、缺失、写入占用、包含指令、超过 4 MiB 均保留原来两项。换序后手动包排在 Workshop 样例之前，禁用和卸载后均为零项，重新启用后顺序恢复。两个源 VPK 摘要未变。该回归只验证菜单挂载顺序和元数据，换图后实际资源绑定需另验。
 
@@ -40,33 +40,13 @@
 
 脚本自动生成两个普通样例。用新编号依次执行 `./scripts/package-runtime.ps1 -Run c1swap2 -PrepareGame`、`./scripts/check-c1-addon-cycle.ps1 -Run c1swap2`。[切换脚本](../scripts/check-c1-addon-cycle.ps1)只在断开后改私有清单，再刷新挂载。街道经酒店返回时保持手动包优先。[日志检查](../scripts/c1-addon-evidence.cjs)逐段核对地图、挂载顺序、庭院同镜位截图、显式重载后 VTF 的实际胜出包。源包摘要由驱动独立核对。
 
-样板 `c1swap1` 在同一进程加载六次地图，五次街道检查各记录两次相同的 VTF 胜出结果。初始与恢复时 Workshop 样例的 VTF 配合手动包的 VMT，摘要为 `22f2a58a`。换序后及跨图返回时两者都来自手动包，摘要为 `a6094c9b`。上述四段均拒绝旧增强。禁用两包后原版摘要 `ba497290` 命中本地增强。退出码为 0。该样板未覆盖真实订阅、存档读回或不执行材质重载时的自动更新。
+迁移前的 `c1swap1` 和 Patch 额外贴图样例见 `git show dd02170:docs/official-compatibility.md`。基础版需重新核对换序、跨图、禁用和恢复时实际生效的 VMT、VTF，并单独验证 Patch 引用的贴图被替换后是否刷新。
 
-#### Patch 引用的额外 VTF 被单独替换
-
-先按[独立 DDS 对照](courtyard-surface.md#独立-dds-对照)准备 `sample-v1`。在 PowerShell 7 下运行样例生成器（`../tests/runtime/courtyard-overrides.cjs`）。每次新建样例换一个名称，已有 `extra-v1` 时跳过首行。两次使用同一份增强清单，仅切换只读挂载根。
-
-~~~powershell
-node tests/runtime/courtyard-overrides.cjs sample-v1 extra-v1
-$p = 'build/perf/overrides-extra-v1'
-./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -ReferenceRoot "$p/extra" -PbrPackRoot "$p/extra" -DdsExpected roughness
-./scripts/check-visual.ps1 -Scene pbr_world -Quality 3 -ReferenceRoot "$p/replaced" -PbrPackRoot "$p/extra" -DdsExpected fallback
-~~~
-
-两次街道庭院运行的 `hashes.csv` 所列六个 DLL 摘要一致。两份 `addons/test.vpk` 内的 `concrete_floor_02.vmt` 都是 Patch（CRC32 `b9956c4a`），包含同一份 `test_parent.vmt`（`1e6629e1`）。父材质仍使用 `left4dead2/pak01_dir.vpk` 的主贴图 `concrete_floor_02.vtf`（`46e86153`）。只有父材质的 `$albedo` 引用的 `test_albedo.vtf` 内容改变。下表目录均在 `build/perf/` 下。
-
-| 证据目录 | 额外 VTF 的 CRC32 | 有效依赖摘要 | 目标材质结果 |
-| --- | --- | --- | --- |
-| `pbr_world-vis_c83c29ffd7` | `164f4c4b` | `crc32:2f8c6122` | 三次命中 local，DX11 绘制记录含 BC5、独立粗糙度和 IBL |
-| `pbr_world-vis_be00a51e62` | `b1f343ff` | `crc32:46c6442a` | 三次 `source_mismatch`，未出现该表面的增强绑定或 PBR 绘制记录 |
-
-两次均挂载一包、跳过零包，各输出五图及 `PBR_WORLD_END`，退出码均为 0。每份场景脚本只执行一次 `mat_reloadmaterial concrete/concrete_floor_02`。三次依赖判定中，前两次在地面截图前，最后一次在手电图与重载图之间。复查回退时应逐条核对 `PBR_SOURCE`、`PBR_DIGEST` 和 `PBR_PACK`，单凭未绘制增强无法确定失配原因。这两次是独立进程，尚未验证同一进程中替换该 VTF 后跨图恢复，也未覆盖真实 Workshop 更新。
-
-**编码边界。** 两份样例的场景脚本、`addonlist.txt` 和增强清单均为无 BOM 的 ASCII 文本。[样例打包器](../tests/runtime/new-fixture-vpk.ps1)只接受 ASCII 材质路径。只读插件清单预检可去掉 UTF-8 BOM，并为带 BOM 的 UTF-16LE 走宽字符检查。原生 KeyValues 解析 UTF-16LE 时还要转成 UTF-8，令牌上限按字节计算。外部包仍经 Win32 窄字符路径打开，未验证不同系统代码页、非 ASCII 插件名或超长多字节键。中文安装目录的[入口及重启测试](runtime-paths.md#zip-装配与验收)不覆盖这些情况。
+**编码边界。** 迁移前的样例只覆盖 ASCII 路径。[样例打包器](../tests/runtime/new-fixture-vpk.ps1)只接受 ASCII 材质路径。只读插件清单预检可去掉 UTF-8 BOM，并为带 BOM 的 UTF-16LE 走宽字符检查。原生 KeyValues 解析 UTF-16LE 时还要转成 UTF-8，令牌上限按字节计算。外部包仍经 Win32 窄字符路径打开，未验证不同系统代码页、非 ASCII 插件名或超长多字节键。中文安装目录的[入口及重启测试](runtime-paths.md#zip-装配与验收)不覆盖这些情况。
 
 ### Workshop 文件复用与重复拷贝
 
-4.1 的目标是订阅一次，增强版直接读取已安装的有效文件。无需把订阅 VPK 手动复制到 addons 根目录，也不把整个包镜像到增强版。首次建立索引只持久化元数据，PBR 成品只保存增强所需的差异。挂载复用已完成的文件，不另建下载队列。
+4.1 的目标是订阅一次，增强版直接读取已安装的有效文件。无需把订阅 VPK 手动复制到 addons 根目录，也不把整个包镜像到增强版。首次建立索引只持久化元数据。挂载复用已完成的文件，不另建下载队列。
 
 - [安装暂存流程](../src/engine/filesystem_engine.cpp)的 CopyStagedAddons 处理 SourceMods/addons/550 下的安装包，会先移除同名目标再移动文件。它和普通订阅包是不同路径。增强版读取原版资源时不得调用这套移动、清理及写回逻辑。
 - [订阅文件请求](../src/engine/workshop.cpp)以 addons/workshop 为目标。[本地命中检查](../src/engine/ugc_utils.cpp)在更新时间非零时要求本地时间严格晚于远端。相同时间可能再次发起请求，不能据此断定每次都发生网络传输。只读接入时不为原版已安装内容另开下载队列。
@@ -75,7 +55,7 @@ $p = 'build/perf/overrides-extra-v1'
 
 ### Workshop 启动与重复加载
 
-**4.1 与 3.1 共用资源身份和依赖定义。** 装配清单、增强资源清单、插件启用清单和可重建索引[分别维护](runtime-paths.md#清单和缓存的边界)。订阅 ID 用于 Steamworks 同步和来源诊断。3.1B 按[通用依赖规则](pbr-materials.md#选择与回退)校验受支持材质的生效资源。增强包使用独立资源路径，避免以同名文件强制覆盖玩家资源。删除索引只触发重建，不删除成品、启用状态或手工设置。
+装配清单、插件启用清单和可重建索引[分别维护](runtime-paths.md#清单和缓存的边界)。订阅 ID 用于 Steamworks 同步和来源诊断。按实际挂载顺序核对生效文件。删除索引只触发重建，不改变启用状态或手工设置。
 
 下表左列描述常规插件流程。开发版 `-readonlyaddons` 已绕开订阅下载和初始空队列刷新，手动刷新仍会重新挂载。
 
@@ -83,7 +63,7 @@ $p = 'build/perf/overrides-extra-v1'
 | --- | --- |
 | [订阅查询](../src/engine/workshop.cpp)发起枚举并创建文件请求。[菜单](../src/gameui/l4d360ui/l4dbasepanel.cpp)等待查询与队列收敛，再[刷新路径和战役](../src/gameui/l4d360ui/l4dbasepanel.cpp) | x64 客户端同步订阅，优先核对本地已完成且启用的内容，在线状态与预览图独立刷新。缺少必要地图或依赖时明确提示，不阻塞无关的本地内容。请求记录不能证明每次都重新下载 |
 | [路径更新](../src/engine/filesystem_engine.cpp)清空元数据、卸载再挂载插件并重新收集战役和模式 | 首次建立索引，后续启动复用未变化包的目录摘要、战役和模式元数据。新进程仍需建立挂载和按需读取实际资源。进程内重复通知合并，只有战役或模式来源变化才重建对应列表 |
-| [会话管理](../src/engine/filesystem_engine.cpp)有活动插件时仍会[刷新音频、HUD、粒子、材质和模型](../src/engine/filesystem_engine.cpp) | 先比较最终有序挂载、内容版本、散装文件、增强绑定与会话规则。仅在可证明等价时跳过资源重载。独立保留模式相关的界面、语言和脚本刷新。首次初始化、强制刷新及无法判定时保留完整路径 |
+| [会话管理](../src/engine/filesystem_engine.cpp)有活动插件时仍会[刷新音频、HUD、粒子、材质和模型](../src/engine/filesystem_engine.cpp) | 先比较最终有序挂载、内容版本、散装文件与会话规则。仅在可证明等价时跳过资源重载。独立保留模式相关的界面、语言和脚本刷新。首次初始化、强制刷新及无法判定时保留完整路径 |
 
 **实施顺序**
 
@@ -97,7 +77,7 @@ $p = 'build/perf/overrides-extra-v1'
 | 项目 | 当前证据 | 通过条件 |
 | --- | --- | --- |
 | 隔离回归 | 显式 VPK 覆盖和恢复已有记录。[Workshop](../src/engine/workshop.cpp) 与常规插件扫描存在跳过路径 | 单独保留无插件基线。带 `-localbaseline` 的截图不计作真实订阅或联网证据 |
-| 只读挂载 | [同进程切换与街道往返](#同进程切换与街道往返)已验证离线换序、跨图、禁用、恢复和增强失配回退 | 复验单包同名更新、无显式材质重载时的刷新和额外 VTF 在同一进程跨图恢复 |
+| 只读挂载 | [同进程切换与街道往返](#同进程切换与街道往返)覆盖离线换序、跨图、禁用和恢复，基础版待复验 | 复验单包同名更新、无显式材质重载时的刷新和额外 VTF 在同一进程跨图恢复 |
 | 原版订阅 | 本机目录有 VPK，启用顺序与真实更新未验 | 对照原版最终路径与启用顺序。更新、关闭、退订后重新进入，验证脚本、VMT、仅换 VTF 和模型恢复。记录首次下载、更新和退订的文件变化，确认无额外复制、无手装包误删 |
 | 自建服直连 | 真实 Steam 会话未验 | 两名真实用户连接指定非 VAC 自建服，核实身份、进入游戏、联机换图和重连。先无 Mod，再验证纯外观包和需双端一致的地图、脚本。内容不匹配应明确提示并尊重服务端限制 |
 | 连接范围 | 现有隔离命令限本机，尚无目标服务器限制的验收证据 | 在连接前核对自建目标及安全状态。用本地测试数据验证未知、非指定、安全服和重定向被拒绝，邀请与重连共用判断。无需试连公共服务器 |
@@ -140,7 +120,7 @@ $p = 'build/perf/overrides-extra-v1'
 - 街道的两份实体都将 `tanker_awning` 指向 `destruction_awning.mdl`。该模型来自 `left4dead2/pak01_010.vpk`，CRC32 为 `ca549ac0`。模型声明跟随 `joint27`，实际 16 根骨骼中没有该名称。保留原有[碰撞跟随逻辑](../src/game/server/physics_bone_follower.cpp)，未替换碰撞体。
 - 商场两份实体中，`@template_mannequin1` 的第三项均引用不存在的 `constraints_mannequin1`。男女两组 setup 模板都存在，各有 77 个生成器触发 ForceSpawn，且模板生成后会在一秒后删除自身。[生成器](../src/game/server/env_entity_maker.cpp)运行时按名称查询。后续查询失败有可能与删除时序有关，仍需运行时跟踪。
 
-执行 `node scripts/c1-stability.cjs build/perf/install-c1swap1 build/perf/install-c1preview03/enhanced-c1_7169f50022 build/perf/install-c1preview03/stock-c1_231344c565`。[换图诊断](../scripts/c1-stability.cjs)读取归档中的 ZIP 摘要，逐次检查退出码、DX11 关停统计、地图和截图标记，按进入地图到换图前的范围统计显存。检查点取标记之前最近一次可用的 DX11 采样，缺测保留为空。
+以下为迁移前的诊断记录。当时执行 `node scripts/c1-stability.cjs build/perf/install-c1swap1 build/perf/install-c1preview03/enhanced-c1_7169f50022 build/perf/install-c1preview03/stock-c1_231344c565`。[换图诊断](../scripts/c1-stability.cjs)读取归档中的 ZIP 摘要，逐次检查退出码、DX11 关停统计、地图和截图标记，按进入地图到换图前的范围统计显存。检查点取标记之前最近一次可用的 DX11 采样，缺测保留为空。
 
 三次退出码均为 0。切换样板的五个街道检查点为 226、224、236、244、223 MiB，首末同序相差 −3 MiB。另一个 ZIP 样板先后启动增强和原版材质两次，各有 14 张图。增强预览的四图检查点为 325、308、266、278 MiB，原版为 243、252、229、231 MiB。短采样不能确认长期泄漏情况，还需重复高密度模型和贴花场景，并对照进程内存及资源计数。
 

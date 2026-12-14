@@ -18,7 +18,7 @@
 | `GAMEBIN` | `left4dead2/bin64/` | client、server、matchmaking。DLC 和 Mod 不提供程序搜索路径 |
 | `GAME`、`MOD` | 现有 gameinfo 和会话搜索路径 | 保留 DLC、地图、散装资源、插件及服务器的优先级 |
 | `DEFAULT_WRITE_PATH` | `left4dead2/` | 沿用游戏写入根，保留显式 `MOD` 操作及配对读取 |
-| 增强数据 | `enhanced/packs/`、`enhanced/cache/`、`enhanced/logs/` | 分别用于增强成品、可重建索引和诊断。禁止把整个 enhanced 加到 GAME 前面 |
+| 预留目录 | `enhanced/` | 基础版不将它加入 GAME 搜索路径，覆盖安装保留已有文件 |
 
 ## 残留 DLL 与加载边界
 
@@ -34,10 +34,8 @@
 | 数据 | 维护者与用途 |
 | --- | --- |
 | 装配清单 | 构建时核对 ZIP 文件归属、相对路径、大小和摘要。不能改写运行时模块路径，不承担 Steam Build 检测或恢复 |
-| 随包资源清单 | 基础版不加载增强包。保留预留目录，升级不写入用户成品 |
-| 用户成品 | 每包的 [materials.kv 与 DDS](pbr-materials.md#独立增强包格式)由外部工具输出到 `enhanced/packs/local/`，按[有效来源](pbr-materials.md#选择与回退)匹配。引擎 ZIP 不写入此目录，目录缺失或为空时照常启动 |
+| 旧版用户成品 | ZIP 不写入 `enhanced/packs/`。基础版不解析增强清单或绑定其中的 DDS，目录缺失不影响启动 |
 | `left4dead2/addonlist.txt` | 沿用已有启用状态与顺序。按用户操作正常保存，扫描、索引或网络异常不能清空列表 |
-| `enhanced/cache/` | 仅保存索引和依赖摘要。删除后从当前来源重建，不恢复已禁用项、不删除成品 |
 
 ## 脚本与 Mod 写入兼容
 
@@ -45,7 +43,7 @@
 
 - [服务端 VScript](../src/game/server/vscript_server.cpp) 的 `StringToFile` 和 `FileToString` 使用 `DEFAULT_WRITE_PATH` 下的 `ems/`。本地主机传入 `MyMod/settings.txt` 时，建目录、写入和读回应落在 `left4dead2/ems/MyMod/settings.txt`。建目录和打开文件均显式指定同一 Path ID，保留原路径限制及尾随空字符。读取保留 16 KiB 上限，另留终止符位置，超限时关闭句柄。远程服脚本由服务器保存。[导演表](../src/game/server/terror/director_challenge.cpp)沿用原生命周期，不能代替 EMS 测试。
 - [配置](../src/engine/host.cpp)与[存档](../src/engine/host_saverestore.cpp)沿用 `cfg/`、`save/`，核对已有数据、异步写入、重命名及重启读回。目录不可写时报告失败，避免误写到当前工作目录。直接操作物理目录的原生扩展和外部工具单独验证，x86 DLL 不能直接加载。
-- [Workshop 同步与挂载](official-compatibility.md#只读接入顺序)分开处理。挂载、索引和增强工具不得改写源包。只有正常订阅流程按授权更新相应订阅文件。开发参数 `-readonlyaddons` 仅用于隔离读取对照，不决定模块路径或正式同步策略。
+- [Workshop 同步与挂载](official-compatibility.md#只读接入顺序)分开处理。挂载和索引不得改写源包。只有正常订阅流程按授权更新相应订阅文件。开发参数 `-readonlyaddons` 仅用于隔离读取对照，不决定模块路径或正式同步策略。
 
 ## ZIP 装配与验收
 
@@ -72,9 +70,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-installed-runt
 
 2026-12-13 的 `m6legacy1` 在两处旧 bin 四个真实 x86 游戏 DLL 及根目录 x86 DXGI 共存时跑完以上两次游戏，均返回 0。街道留下五张截图，酒店读回通过。另用 `m6zh1` 装配含中文路径的样板，回读 31 项，入口检查实测 126、126、0。“游戏 Game Root”内的街道和酒店进程各观察到 30 个程序或系统模块，退出码均为 0，EMS 和配置读回通过。启动检查脚本直接指定单个参数，避免 Windows PowerShell 5.1 的 `Start-Process` 给原始命令行追加空格。这些结果仅覆盖对应的离线样板，未验证其他代码页、真实存档读写和订阅同步。
 
-从空暂存目录按[目标树](architecture.md#压缩包里有什么)装配，检查必需依赖、PE 架构、重复或越界路径和大小写冲突。回读 ZIP 与构建清单逐项对照。程序 ZIP 只需根入口和两处 bin64，可另附获准的通用成品。禁止打包旧 bin、外部制作工具、第三方材质、用户成品、配置、存档、脚本数据、插件列表、源包、缓存与日志。
+从空暂存目录按[目标树](architecture.md#压缩包里有什么)装配，检查必需依赖、PE 架构、重复或越界路径和大小写冲突。回读 ZIP 与构建清单逐项对照。程序 ZIP 只需根入口和两处 bin64。禁止打包旧 bin、外部制作工具、第三方材质、用户成品、配置、存档、脚本数据、插件列表、源包、缓存与日志。
 
-在隔离样板先放入已有用户文件、旧模块和原版资源，记录摘要。首次解压只替换原入口并增加项目文件。运行后再覆盖升级，分别比较安装前后和游戏运行前后的变化。分别验证无本地增强包时独立启动、旧随包成品撤下、用户成品保留和清缓存后数据完整。另测不完整解压、缺依赖、中文及空格路径和非默认工作目录。普通解压不会自动删除旧文件。
+在隔离样板先放入已有用户文件、旧模块和原版资源，记录摘要。首次解压只替换原入口并增加项目文件。运行后再覆盖升级，分别比较安装前后和游戏运行前后的变化。分别验证没有 `enhanced/` 时正常启动，以及已有该目录时覆盖安装不改写其中的用户文件。另测不完整解压、缺依赖、中文及空格路径和非默认工作目录。普通解压不会自动删除旧文件。
 
 ## 4.1 实施与通过条件
 

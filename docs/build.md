@@ -1,6 +1,6 @@
 # Windows x64 构建与测试
 
-构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX11 和 DX9、VPhysics / IVP 及 Steamworks。编译无需安装游戏或登录 Steam，实际启动需要准备原版资源。默认进入 DX11 主菜单，画质依次取显式参数、有效保存值和内置档 0。DX9 仅作手动对照。下文隔离测试不能用于验证[原版 Workshop 与自建服](official-compatibility.md#原版-workshop-与自建社区服)。
+构建目标为 Windows x64 的 Source 1 客户端，使用原生 DX11 和 DX9、VPhysics / IVP 及 Steamworks。编译无需安装游戏或登录 Steam，实际启动需要准备原版资源。默认使用 DX11，沿用原版视频设置。DX9 仅作手动对照。下文隔离测试不能用于验证[原版 Workshop 与自建服](official-compatibility.md#原版-workshop-与自建社区服)。
 
 > 构建和启动均不依赖本地增强包、OpenUSD 或外部材质制作工具。安装边界见[一键构建](#一键构建)。
 

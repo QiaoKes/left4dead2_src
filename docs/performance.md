@@ -8,41 +8,11 @@
 
 参考机为 i5-12400（6 核 12 线程）、RX 9070 GRE、32 GB 内存，当前显示模式为 2560×1440、144 Hz。按原生分辨率、Release x64、无插帧、无超分、无动态分辨率规划。基准只挂载指定测试资源，重 Mod 和真实联机另列结果。
 
-**5.8 先测原版资源、无包、默认增强的实际体验。** 下表保留开发组合的优化目标，指定 PBR 包用于额外的材质负载测试。两组分开报告，不能用无包结果代替 PBR 压力结果。FPS 按应用提交帧计算，重点观察本地主机模拟尸潮时的慢帧。历史样本见[第二阶段验收记录](dx11-acceptance.md)。
-
-| DX11 开发对照 | 固定开启的效果 | 普通路线平均 FPS | 平均帧间隔预算 | 普通 1% Low | 本地尸潮 1% Low |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 0 旧光照 | 原版材质、烘焙光照、原有动态光和阴影 | 290～300 | ≤ 3.45 ms | 240 | 180 |
-| 1 PBR | 上述场景使用指定 PBR 材质包和 IBL | 280 | ≤ 3.57 ms | 210 | 165 |
-| **2 屏幕空间 GI** | **PBR、IBL、GTAO、半分辨率 SSGI** | **240** | **≤ 4.17 ms** | **180** | **144** |
-| 3 增强反射 | 在实时 GI 档上提高 SSGI 采样质量并加 SSR | 180 | ≤ 5.56 ms | 144 | 120 |
-
-- **先确认效果真的开启。** 同一场景保持镜头、阴影、纹理、动态光源和感染者负载一致。记录材质包版本、PBR 实际绘制数量或覆盖率、GI 内部分辨率、采样数、历史有效性和反射路径。2.6 的单道具样例只能验证功能。缺少代表性覆盖、材质回退或关掉某项效果时，不计作对应档位通过。
-- **从慢帧倒推工作量。** 实时 GI 档普通路线最慢 1% 的帧平均要控制在 5.56 ms 内，尸潮为 6.94 ms。若旧材质下尸潮已经超出这个时间，优先调查基础路径和模拟。不要用降低感染者数量或放慢游戏 tick 达标。
-- **区分吞吐和实际显示。** 300 FPS 对应 3.33 ms。两种配置都靠近限帧时，报告 CPU 关键线程工作与等待、GPU 各段耗时及慢帧差值。不能据此推算无限帧率。144 Hz 的显示节奏另测，记录显示帧间隔和长间隔次数。
-- **只按实测分配预算。** 从 280 到 240 FPS 的平均帧间隔只多约 0.60 ms。若 PBR 已经受 GPU 限制，GTAO 和 SSGI 需要共享这部分增量。若受限于 CPU 或限帧，要先测 GPU 余量。两档间隔差不能直接当作 GI 耗时。
+5.8 使用 3.7 冻结的基础画面和原版资源。固定镜头、分辨率、阴影、纹理和感染者负载，记录实际绘制路径。普通路线、本地尸潮和重 Mod 分开报告。旧四档目标只适用于 `dd02170`，不作为基础版的通过条件。
 
 ## 前台基准与后台诊断
 
-### 四档复现
-
-以下四档命令只适用于增强快照。基础版使用 `./scripts/measure-perf.ps1 -Scene roof` 等原版场景，不传画质预设。基础版 `perf_symbols` 仅覆盖 engine、client、server、materialsystem。
-
-显式 `-dx11quality 0` 固定旧光照。无参数时优先用有效保存值，否则当前使用内置档 0。`1` 开 PBR 与 IBL，`2` 加 GTAO、6 样本 SSGI 和 SMAA High，`3` 使用 12 样本 SSGI、SSR 和 SMAA Ultra。按[画质设置](visual-upgrade.md#玩家画质设置)记录实际开关。比较光照成本时固定 `-dx11smaa 0`，测默认体验时保留预设 AA。`-dx11pbr`、`-dx11ibl`、`-dx11gtao`、`-dx11ssgi`、`-dx11ssr` 各接 `0` 或 `1`，重启生效。SSR 依赖 IBL，IBL 依赖 PBR。诊断时可用 `-dx11scene 11` 至 `14` 显示环境可见度、间接光放大 16 倍、反射置信度和反射颜色。
-
-以下命令用于复现历史样例。3.7 与 4.5 均冻结后，固定构建与负载，分开记录无包默认画面、指定 PBR 包和重 Mod。注明生效资源、分辨率、开关与实际绘制路径。
-
-```powershell
-./tests/runtime/new-pbr-fixtures.ps1 -Variants coverage,gray
-$pack = (Resolve-Path build/perf/fixtures/pbr-coverage).Path + '\pak01'
-$opts = '-dx11stats -dx11gputime -perfcpu'
-./scripts/measure-perf.ps1 -Scene roof -Quality 3 -PbrVpk $pack -ExtraArgs $opts -OutputDir build/perf/example/roof-3
-./scripts/report-quality.ps1 -Directory build/perf/example -OutputDir build/perf/example-report
-```
-
-同组各档挂载相同的 VPK，0 档复用原材质字段。覆盖包只涉及 14 个道具材质，实际进入镜头的数量取决于路线。`diagnostics.json` 的 `Effects` 为全进程提交记录，不能推算像素占比或 SSR 命中率。`quality.csv` 按场景、分辨率、构建、资源包和计时条件分组，列出各轮中位数与范围。`quality.json` 保留原始目录，`rejected.csv` 说明无效原因。采样窗第一个 300 帧提交块可能包含预热，汇总将其排除。CPU 渲染段包含等待，不能和 GPU 耗时相加。
-
-正式采样启动时只请求一次前台，预热结束时失焦则不启动 PresentMon，采样中失焦提前停止。创建 `build/perf/stop-capture.flag` 可阻止队列继续启动新样本，移除该文件后恢复。仅在需要分析优化版调用栈时加 `--perf_symbols=y`，再用 `scripts/check-perf-symbols.ps1` 校验。
+`build/perf/stop-capture.flag` 存在时，采集脚本会在启动游戏前停止。`perf_symbols` 默认检查 engine、client、server 和 materialsystem 四个模块。
 
 ### 前台检查
 
@@ -67,9 +37,9 @@ pwsh -NoProfile -File scripts/measure-perf.ps1 -Scene roof -AllowBackgroundDiagn
 
 | 需要回答的问题 | 首选方法 | 使用时机 |
 | --- | --- | --- |
-| 哪些帧慢、不同光照档差多少 | [PresentMon CLI](https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md) 按进程采样，导出逐帧 CSV | 2.5 起作为外部基准，不要求接入 SDK |
+| 哪些帧慢、相同负载下两次采样差多少 | [PresentMon CLI](https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md) 按进程采样，导出逐帧 CSV | 2.5 起作为外部基准，不要求接入 SDK |
 | 慢在模拟、动画还是绘制提交 | [Source VProf](../src/engine/vprof_engine.cpp) 先看已有分组，再用 [WPR](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/wpr-command-line-options) 录制和 [WPA](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/cpu-analysis) 解析 CPU 调用栈与调度 | 复现回退、尸潮或周期性卡顿时短录 |
-| 阴影、GI、反射各花多久 | [DX11 时间戳查询](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/ne-d3d11-d3d11_query) 配合固定镜头开关差分 | 2.5 建立计时，2.6～2.7 逐项接入 |
+| 各绘制阶段花多久 | [DX11 时间戳查询](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/ne-d3d11-d3d11_query) 配合固定镜头开关差分 | 仅报告已有计时标记覆盖的阶段 |
 | 是否画错、重复绘制或绑定错误 | [RenderDoc](https://github.com/baldurk/renderdoc) 检查自编译 DX11 客户端的单帧、资源、状态与着色器 | 仅在隔离场景抓帧，抓帧轮次不用于帧率验收 |
 | 哪个并行任务让主线程等了很久 | 先看 WPA。跨线程依赖仍无法解释时，再评估 [Tracy](https://github.com/wolfpld/tracy) 的任务、锁和 DX11 时间线 | 5.3 按需试点，保持可关闭，不随游戏强制分发 |
 
@@ -131,50 +101,21 @@ Import-Csv -LiteralPath $csv | Group-Object ProcessID,SwapChainAddress | Select-
 
 ## 从慢帧定位原因
 
-1. **先分离光照开销。** 固定镜头依次比较旧材质、PBR + IBL、再加 GTAO、再加 SSGI、提高 GI 采样、最后加 SSR。每轮只变一项。保持时域预热一致，对照室内亮度、运动拖影和遮挡变化。用同一档再跑尸潮，检查 CPU 是否先超时。
+1. **先核对画面和负载。** 固定机位和预热时间，比较同一场景的世界、模型、阴影和透明绘制。逐项排除漏绘和设置差异，再用相同设置采集尸潮。
 2. **再检查 CPU。** [VProf 命令](../src/engine/vprof_engine.cpp)按帧延迟执行，依次在不同帧运行 `vprof_on`、`vprof_reset`，复现后执行 `vprof_generate_report` 和 `vprof_off`。[默认级别](../src/public/tier0/vprof.h)保留预算分组，详细节点可能被编译掉。需要函数级证据时，使用带匹配 PDB 的优化构建。WPR 的 `CPU` 配置短录问题时段，WPA 用 `CPU Usage (Sampled)` 找热点，用 `CPU Usage (Precise)` 区分运行、等待和已就绪未调度。只停止本次发起的录制。
 3. **核对关键路径。** 从[主循环](../src/engine/host.cpp)、[服务端模拟](../src/game/server/gameinterface.cpp)、[Director](../src/game/server/terror/director.cpp)、[NextBot](../src/game/server/nextbot/nextbotmanager.cpp)及[材质队列](../src/materialsystem/cmaterialsystem.cpp)定位。不要把渲染帧和模拟 tick 一一对应。CPU 和 GPU 可重叠，不能直接相加或用整机 CPU 占用排除单线程瓶颈。
-4. **分段测 GPU。** `-dx11gputime` 在即时上下文中按帧使用一组 `TIMESTAMP_DISJOINT` 包围成对 `TIMESTAMP`。结果跨帧读取，未就绪时跳过，不忙等或强制刷新。记录查询溢出、无效计时和覆盖率，换图及设备关闭时释放。整帧与子区间分开汇总，PBR 与旧路径共用前向绘制时采用开关差分，避免重复计算。
-5. **只优化有证据的部分。** 两档都触顶时看各段毫秒数和等待。若只在首次看到新资源时卡顿，用 WPR 的文件和磁盘配置另录首次加载。若 GPU 分段随分辨率明显变化，优先检查相应效果。修复后先复跑同一场景，最后关闭详细诊断复核。
+4. **分段测 GPU。** `-dx11gputime` 在即时上下文中按帧使用一组 `TIMESTAMP_DISJOINT` 包围成对 `TIMESTAMP`。结果跨帧读取，未就绪时跳过，不忙等或强制刷新。记录查询溢出、无效计时和覆盖率，换图及设备关闭时释放。整帧与子区间分开汇总，对重叠区间单独标注，避免重复计算。
+5. **只优化有证据的部分。** 两轮都触及帧率上限时看各段毫秒数和等待。若只在首次看到新资源时卡顿，用 WPR 的文件和磁盘配置另录首次加载。若 GPU 分段随分辨率明显变化，优先检查相应效果。修复后先复跑同一场景，最后关闭详细诊断复核。
 
 ## 自动化交付边界
 
-2.5 已通过 [measure-perf.ps1](../scripts/measure-perf.ps1) 和 report-quality.ps1（`../scripts/report-quality.ps1`） 复用 `-testscript`，负责选场景、记录进程与时间窗口、调用 PresentMon、汇总 CSV 和比较结果。保留游戏检查点和退出码。引擎新增标记使用帧号、模拟 tick、场景名与高精度时间，便于跨工具匹配。采集失败、效果未生效和性能未达目标分别记录。
+[measure-perf.ps1](../scripts/measure-perf.ps1) 复用 `-testscript` 选择场景、记录进程与采样窗口、调用 PresentMon、汇总 CSV 和比较结果。保留游戏检查点和退出码，区分采集失败、画面差异和性能回退。
 
-原始 CSV、ETL、抓帧、符号和配置保存在 `build/perf/` 或本机符号目录。提交到 `docs/` 的摘要只写构建、场景、设置、样本量、各档结果、瓶颈证据和下一项改动。新增计算逻辑复用已有测试体系，普通构建和游戏运行不依赖这些分析工具。
+原始 CSV、ETL、抓帧、符号和配置保存在 `build/perf/` 或本机符号目录。提交到 `docs/` 的摘要只写构建、场景、设置、样本量、各场景结果、瓶颈证据和下一项改动。新增计算逻辑复用已有测试体系，普通构建和游戏运行不依赖这些分析工具。
 
 ## RenderDoc 单帧检查
 
-以下游戏内捕获操作仅适用于 `dd02170`。基础版移除了无调用方的 `renderdoc_sdk` 选项，Render Lab 可选捕获仍独立保留。
-
-在隔离的本地客户端使用官方 Windows x64 便携包。普通构建的 `renderdoc_sdk` 为空，不包含抓帧接口。诊断构建只查询启动器已加载的模块，不复制 DLL 到游戏目录。使用 `-localbaseline -insecure -dx11capture N`，在第 N 次主视图合成之后请求捕获下一帧。选择 2 或 3 档，或主动开启一项屏幕空间效果。场景尺寸变化会重置合成计数，只发起一次抓帧请求。
-
-以下命令在仓库根目录运行，要求已按[构建与测试](build.md)装配隔离客户端，已生成覆盖包。抓帧和回放均不能计入性能对照。使用未占用的测试脚本名，保留已有文件。
-
-```powershell
-$sdk = (Resolve-Path build/tools/renderdoc/RenderDoc_1.47_64).Path
-$stage = (Resolve-Path build/windows/x64/release/game).Path
-$pack = (Resolve-Path build/perf/fixtures/pbr-coverage).Path + '\pak01'
-$out = (New-Item -ItemType Directory "build/perf/rdoc-$(Get-Date -Format yyyyMMdd-HHmmss)").FullName
-xmake f -m release --game=y --tests=y --sdk_checks=y --perf_background=y "--renderdoc_sdk=$sdk"
-xmake build --shallow shaderapidx11
-Copy-Item build/windows/x64/release/shaderapidx11.dll "$stage/bin" -Force
-$name = "rdoc_$([guid]::NewGuid().ToString('N')).txt"
-$file = "$stage/left4dead2/testscripts/$name"
-Copy-Item tests/runtime/smoke_fire.txt $file
-try {
-    & "$sdk/renderdoccmd.exe" capture -w -d $stage -c "$out/frame" "$stage/left4dead2.exe" -game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $name -condebug -perfbackground -dx11stats -dx11quality 3 -dx11capture 1200 -vpk $pack +sv_lan 1
-    $capture = (Get-ChildItem $out -Filter '*.rdc' -File | Select-Object -First 1).FullName
-    if (!$capture) { throw 'No capture was saved' }
-    & "$sdk/renderdoccmd.exe" thumb -o "$out/thumb.png" $capture
-    & "$sdk/renderdoccmd.exe" replay -l 1 $capture
-} finally {
-    Remove-Item -LiteralPath $file
-    xmake f --renderdoc_sdk=
-    xmake build --shallow shaderapidx11
-    if (!$LASTEXITCODE) { Copy-Item build/windows/x64/release/shaderapidx11.dll "$stage/bin" -Force }
-}
-```
+基础版仅保留 [Render Lab](render-lab.md) 的可选捕获。旧游戏内 SDK 配置及抓帧命令仅见 `git show dd02170:docs/performance.md`。
 
 ## 快速性能回归工具
 
