@@ -2,14 +2,19 @@
 
 ## 当前状态
 
-**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 正在实施 2.1。** 冻结 DX9 为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。旧预览适配器已拆除，纹理层已支持阴影占位目标、小颜色目标复用较大深度、视口与裁剪范围内的清除、整组切换、颜色校正体纹理、光照页锁定、过程纹理副本轮换、按颜色槽双向复制和常用未压缩格式转换、RGBA16 高精度上传与 BC1 别名。[新工厂](../src/materialsystem/shaderapidx11/native_factory.cpp)和共享硬件配置提供 `ShaderDeviceMgr001`、`MaterialSystemHardwareConfig013` 的源码入口。默认 DX11 仍不能启动，按材质系统查询顺序，下一处缺失为 `ShaderApi029`。未构建、未运行测试，尚无双端等价证据。共享 WMI 修复须单独对照。
+**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 正在实施 2.1。** 冻结 DX9 为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。旧预览适配器已拆除。[资源层](dx11-interfaces.md#21-实现映射)已有格式探测与选择、纹理上传和锁定、阴影占位、共享深度、MRT 切换、双向复制和局部清除。[新工厂](../src/materialsystem/shaderapidx11/native_factory.cpp)和共享硬件配置提供 `ShaderDeviceMgr001`、`MaterialSystemHardwareConfig013` 的源码入口。默认 DX11 仍不能启动，按材质系统查询顺序，下一处缺失为 `ShaderApi029`。未构建、未运行测试，尚无双端等价证据。共享 WMI 修复须单独对照。
 
 ## 下一步
 
-1. 继续 [2.1](dx11-interfaces.md#21-实现映射)。先按设备能力选择创建格式，保留请求格式并核对亮度、打包颜色、压缩能力和特殊输入，再处理设备生命周期。核对复制的边缘过滤、遮挡查询和多采样边界。正式接口须串起整组目标提交、纹理修改和锁定。补齐设备资源释放恢复、全屏、MSAA、线程事件和重复缩放，接入正式设备、ShaderAPI、Shadow 及调试纹理接口。缺项须明确报错。
+1. 继续 [2.1](dx11-interfaces.md#21-实现映射)。先对照设备生命周期、释放和恢复回调，再接入模式切换与线程事件。保留特殊纹理输入和打包颜色的 sRGB 差异清单。核对复制的边缘过滤、遮挡查询和多采样边界。正式接口须串起整组目标提交、纹理修改和锁定。补齐全屏、MSAA 和重复缩放，接入正式设备、ShaderAPI、Shadow 及调试纹理接口。缺项须明确报错。
 2. 按用户要求暂停构建和端到端测试，必要单元用例沿用 GoogleTest。现有二进制不含本次实现。解除限制后按[构建说明](build.md)重建双端与安装目标，先检查能力字段、配置选择和资源用例，再验 Render Lab、街道、换图与隔离 ZIP。3.7 冻结前不接入增强功能。
 
 ## 开发记录
+
+### 2026-12-15 · 2.1 按设备能力选择纹理格式
+
+- 高精度上传提交 `abfe5fb`。对照冻结版 `colorformatdx8.cpp:100–451`、`texturedx8.cpp:183`、`shaderapidx8.cpp:8633,9328` 和 `shaderdevicedx8.cpp:2218`。[设备初始化](../src/materialsystem/shaderapidx11/native_device.cpp)检查 DXT1、DXT3、DXT5。[纹理层](../src/materialsystem/shaderapidx11/native_textures.cpp)分开公开查询、实际创建和请求格式记录。加入 I8、IA88、A8、5551、4444，补三项 [WARP 用例](../tests/render/native_texture_tests.cpp)。
+- 子代理复核后分开线性与双视图能力，按实际采样、立方体和体纹理维度检查候选，A8 共用线性视图。在 [CPixelWriter](../src/public/pixelwriter.h)只新增内联原始锁区入口，无新成员或虚函数。IA88、UV88 可按原始字节读写，逐像素写入大小保持零。`git diff 491f7e1 -- src/materialsystem/shaderapidx9/colorformatdx8.cpp src/materialsystem/shaderapidx9/shaderdevicedx8.cpp src/materialsystem/ctexture.cpp` 无差异。静态检查暂存差异、文档链接与锚点。未构建或运行测试，未验证正式接口、同卡格式表与旧 DX9 复验。
 
 ### 2026-12-15 · 2.1 高精度纹理上传与 BC1 别名
 

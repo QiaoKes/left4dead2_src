@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <climits>
+#include <initializer_list>
 #include <cstdint>
 #include <utility>
 #include <cstring>
@@ -34,6 +35,11 @@ bool VolumeSwizzle( const TextureDesc &desc )
     return desc.depth > 1 && ( desc.format == IMAGE_FORMAT_BGRX8888 || desc.format == IMAGE_FORMAT_BGRA8888 );
 }
 
+bool Luminance( ImageFormat format )
+{
+    return format == IMAGE_FORMAT_I8 || format == IMAGE_FORMAT_IA88;
+}
+
 // Only formats with a PC byte converter in bitmap/colorconversion.cpp.
 // Block codecs and floating point paths have separate stride/precision rules.
 bool ByteDestination( ImageFormat format )
@@ -44,6 +50,12 @@ bool ByteDestination( ImageFormat format )
     case IMAGE_FORMAT_BGRA8888:
     case IMAGE_FORMAT_BGRX8888:
     case IMAGE_FORMAT_BGR565:
+    case IMAGE_FORMAT_I8:
+    case IMAGE_FORMAT_IA88:
+    case IMAGE_FORMAT_A8:
+    case IMAGE_FORMAT_BGRX5551:
+    case IMAGE_FORMAT_BGRA5551:
+    case IMAGE_FORMAT_BGRA4444:
     case IMAGE_FORMAT_UV88:
     case IMAGE_FORMAT_UVWQ8888: return true;
     default: return false;
@@ -60,12 +72,6 @@ bool ByteSource( ImageFormat format )
     case IMAGE_FORMAT_BGR888:
     case IMAGE_FORMAT_RGB888_BLUESCREEN:
     case IMAGE_FORMAT_BGR888_BLUESCREEN:
-    case IMAGE_FORMAT_I8:
-    case IMAGE_FORMAT_IA88:
-    case IMAGE_FORMAT_A8:
-    case IMAGE_FORMAT_BGRX5551:
-    case IMAGE_FORMAT_BGRA5551:
-    case IMAGE_FORMAT_BGRA4444:
     case IMAGE_FORMAT_UVLX8888: return true;
     default: return ByteDestination( format );
     }
@@ -91,6 +97,14 @@ Format Layout( ImageFormat format )
 {
     switch ( format )
     {
+    case IMAGE_FORMAT_A8: return { DXGI_FORMAT_A8_UNORM, DXGI_FORMAT_A8_UNORM, 1 };
+    case IMAGE_FORMAT_BGRX5551:
+    case IMAGE_FORMAT_BGRA5551: return { DXGI_FORMAT_B5G5R5A1_UNORM, DXGI_FORMAT_B5G5R5A1_UNORM, 2 };
+    case IMAGE_FORMAT_BGRA4444: return { DXGI_FORMAT_B4G4R4A4_UNORM, DXGI_FORMAT_B4G4R4A4_UNORM, 2 };
+    // Store replicated luminance so that filtering and sampling need no
+    // per-material shader variant. CPU locks retain their original byte pitch.
+    case IMAGE_FORMAT_I8:
+    case IMAGE_FORMAT_IA88: return Layout( IMAGE_FORMAT_RGBA8888 );
     case IMAGE_FORMAT_BGR565: return { DXGI_FORMAT_B5G6R5_UNORM, DXGI_FORMAT_B5G6R5_UNORM, 2 };
     case IMAGE_FORMAT_RGBA8888: return { DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM, 4, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB };
     case IMAGE_FORMAT_BGRA8888: return { DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_FORMAT_B8G8R8A8_UNORM, 4, 1, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB };
@@ -176,6 +190,145 @@ bool CheckOutputs( ID3D11DeviceContext *context, ID3D11Resource *resource, bool 
             color->Release();
     return found;
 }
+}
+
+HRESULT TextureFormats::Probe( ID3D11Device *device )
+{
+    if ( !device ) return E_INVALIDARG;
+    m_ready = false;
+    m_support.fill( {} );
+    for ( int i = 0; i < NUM_IMAGE_FORMATS; ++i )
+    {
+        const auto format = static_cast<ImageFormat>( i );
+        const auto layout = Layout( format );
+        if ( !layout.bytes ) continue;
+        UINT support = 0;
+        if ( FAILED( device->CheckFormatSupport( layout.linear, &support ) ) ) continue;
+        if ( layout.depth != DXGI_FORMAT_UNKNOWN )
+        {
+            UINT depth = 0;
+            if ( FAILED( device->CheckFormatSupport( layout.depth, &depth ) ) || !( depth & D3D11_FORMAT_SUPPORT_DEPTH_STENCIL ) ) continue;
+            support |= D3D11_FORMAT_SUPPORT_DEPTH_STENCIL;
+        }
+        if ( Luminance( format ) || format == IMAGE_FORMAT_BGRX5551 ) support &= ~D3D11_FORMAT_SUPPORT_RENDER_TARGET;
+        m_support[i].linear = support;
+        if ( layout.srgb != DXGI_FORMAT_UNKNOWN )
+        {
+            UINT srgb = 0;
+            if ( FAILED( device->CheckFormatSupport( layout.srgb, &srgb ) ) ) continue;
+            support &= srgb; // Allocate creates both views.
+        }
+        m_support[i].views = support;
+    }
+    const HRESULT hr = device->GetDeviceRemovedReason();
+    m_ready = SUCCEEDED( hr );
+    return hr;
+}
+
+ImageFormat TextureFormats::Nearest( ImageFormat requested, TextureUsage usage ) const
+{
+    return Resolve( requested, usage, nullptr );
+}
+
+ImageFormat TextureFormats::Resolve( ImageFormat requested, TextureUsage usage, const TextureDesc *allocation ) const
+{
+    if ( !m_ready || requested < 0 || requested >= NUM_IMAGE_FORMATS ) return IMAGE_FORMAT_UNKNOWN;
+    if ( requested == IMAGE_FORMAT_NV_NULL ) return usage.renderTarget ? requested : IMAGE_FORMAT_UNKNOWN;
+    auto first = [&]( std::initializer_list<ImageFormat> candidates ) {
+        for ( const auto format : candidates )
+        {
+            const auto layout = Layout( format );
+            UINT required = D3D11_FORMAT_SUPPORT_TEXTURE2D;
+            if ( layout.depth != DXGI_FORMAT_UNKNOWN ) required |= D3D11_FORMAT_SUPPORT_DEPTH_STENCIL;
+            else if ( usage.renderTarget ) required |= D3D11_FORMAT_SUPPORT_RENDER_TARGET;
+            if ( usage.vertex || usage.filter ) required |= D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+            if ( ( m_support[format].linear & required ) != required ) continue;
+            if ( allocation )
+            {
+                auto candidate = *allocation;
+                candidate.format = format;
+                const auto physical = VolumeSwizzle( candidate ) ? IMAGE_FORMAT_RGBA8888 : format;
+                if ( candidate.sampleable ) required |= D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+                if ( candidate.cube ) required |= D3D11_FORMAT_SUPPORT_TEXTURECUBE;
+                if ( candidate.depth > 1 ) required |= D3D11_FORMAT_SUPPORT_TEXTURE3D;
+                if ( ( m_support[physical].views & required ) != required ) continue;
+            }
+            return format;
+        }
+        return IMAGE_FORMAT_UNKNOWN;
+    };
+    // Frozen colorformatdx8.cpp:100. Windows DXGI has no three-byte R8G8B8.
+    switch ( requested )
+    {
+    case IMAGE_FORMAT_RGBA8888:
+    case IMAGE_FORMAT_ABGR8888:
+    case IMAGE_FORMAT_ARGB8888:
+    case IMAGE_FORMAT_BGRA8888: return first( { IMAGE_FORMAT_BGRA8888, IMAGE_FORMAT_BGRA4444 } );
+    case IMAGE_FORMAT_RGB888:
+    case IMAGE_FORMAT_BGR888:
+    case IMAGE_FORMAT_BGRX8888:
+        return first( { IMAGE_FORMAT_BGRX8888, IMAGE_FORMAT_BGRA8888, IMAGE_FORMAT_BGR565,
+                        IMAGE_FORMAT_BGRX5551, IMAGE_FORMAT_BGRA5551 } );
+    case IMAGE_FORMAT_RGB565:
+    case IMAGE_FORMAT_BGR565:
+        return first( { IMAGE_FORMAT_BGR565, IMAGE_FORMAT_BGRX5551, IMAGE_FORMAT_BGRA5551,
+                        IMAGE_FORMAT_BGRX8888, IMAGE_FORMAT_BGRA8888 } );
+    case IMAGE_FORMAT_BGRX5551:
+        return first( { IMAGE_FORMAT_BGRX5551, IMAGE_FORMAT_BGRA5551, IMAGE_FORMAT_BGR565,
+                        IMAGE_FORMAT_BGRX8888, IMAGE_FORMAT_BGRA8888 } );
+    case IMAGE_FORMAT_BGRA5551: return first( { requested, IMAGE_FORMAT_BGRA4444, IMAGE_FORMAT_BGRA8888 } );
+    case IMAGE_FORMAT_BGRA4444:
+    case IMAGE_FORMAT_A8:
+    case IMAGE_FORMAT_I8:
+    case IMAGE_FORMAT_IA88: return first( { requested, IMAGE_FORMAT_BGRA8888 } );
+    case IMAGE_FORMAT_RGBA16161616: return first( { requested, IMAGE_FORMAT_RGBA16161616F } );
+    case IMAGE_FORMAT_RGBA16161616F: return first( { requested, IMAGE_FORMAT_RGBA16161616 } );
+    default: return first( { CanonicalBlock( requested ) } );
+    }
+}
+
+bool TextureFormats::SupportsCompression() const
+{
+    for ( auto format : { IMAGE_FORMAT_DXT1, IMAGE_FORMAT_DXT3, IMAGE_FORMAT_DXT5 } )
+        if ( Nearest( format, { false, false, false } ) != format ) return false;
+    return true;
+}
+
+HRESULT TextureStore::InitializeFormats( ID3D11Device *device )
+{
+    if ( !device || ( m_device && device != m_device.Get() ) ) return E_INVALIDARG;
+    if ( m_formats.m_ready ) return S_OK;
+    const HRESULT hr = m_formats.Probe( device );
+    if ( FAILED( hr ) ) return hr;
+    m_device = device;
+    return S_OK;
+}
+
+HRESULT TextureStore::CreateFromSource( ID3D11Device *device, const TextureDesc &requested, int &handle,
+                                        bool vertexTexture, bool unfilterableOK )
+{
+    handle = 0;
+    const HRESULT hr = InitializeFormats( device );
+    if ( FAILED( hr ) ) return hr;
+    auto desc = requested;
+    // texturedx8.cpp:183 passes UNFILTERABLE_OK directly, without negating it.
+    const TextureUsage usage{ vertexTexture, desc.renderTarget || desc.depthStencil, unfilterableOK };
+    desc.format = m_formats.Resolve( requested.format, usage, &requested );
+    if ( desc.format == IMAGE_FORMAT_UNKNOWN ) return DXGI_ERROR_UNSUPPORTED;
+    if ( Layout( desc.format ).depth != DXGI_FORMAT_UNKNOWN )
+    {
+        desc.depthStencil = true;
+        desc.renderTarget = false;
+    }
+    const HRESULT result = Create( device, desc, handle );
+    if ( SUCCEEDED( result ) ) Find( handle )->requested = requested.format;
+    return result;
+}
+
+ImageFormat TextureStore::RequestedFormat( int handle ) const
+{
+    const auto *entry = Find( handle );
+    return entry ? entry->requested : IMAGE_FORMAT_UNKNOWN;
 }
 
 const TextureStore::Entry *TextureStore::Find( int handle ) const
@@ -279,6 +432,7 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested
         return E_OUTOFMEMORY;
     Entry entry;
     entry.desc = desc;
+    entry.requested = requested.format;
     // _rt_ShadowDummy has its own lifetime and size. The flashlight pass
     // supplies a separate depth texture; no color storage or sampling exists.
     if ( desc.format == IMAGE_FORMAT_NV_NULL )
@@ -291,6 +445,8 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested
     // A8R8G8B8 and R5G6B5. Describe and uploads use the actual byte order.
     if ( desc.renderTarget && desc.format == IMAGE_FORMAT_ARGB8888 ) entry.desc.format = IMAGE_FORMAT_BGRA8888;
     if ( desc.renderTarget && desc.format == IMAGE_FORMAT_RGB565 ) entry.desc.format = IMAGE_FORMAT_BGR565;
+    if ( desc.renderTarget && ( Luminance( desc.format ) || desc.format == IMAGE_FORMAT_BGRX5551 ) )
+        return DXGI_ERROR_UNSUPPORTED;
     const auto layout = Layout( VolumeSwizzle( desc ) ? IMAGE_FORMAT_RGBA8888 : entry.desc.format );
     if ( !layout.bytes || ( desc.cube && ( desc.renderTarget || desc.depthStencil ) ) ||
          ( ( desc.renderTarget || volume ) && layout.block != 1 ) )
@@ -413,7 +569,10 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
     const bool whole = data.width == width && data.height == height && data.depth == depth;
     if ( !whole && ( data.x % block || data.y % block || data.width % block || data.height % block ) )
         return E_INVALIDARG;
-    const bool convert = CanonicalBlock( data.format ) != CanonicalBlock( desc.format ) || VolumeSwizzle( desc );
+    const bool luminance = Luminance( desc.format );
+    const bool opaqueBit = desc.format == IMAGE_FORMAT_BGRX5551;
+    const bool convert = CanonicalBlock( data.format ) != CanonicalBlock( desc.format ) || VolumeSwizzle( desc ) ||
+                         luminance || opaqueBit;
     if ( convert && !CanConvertRow( data.format, desc.format ) ) return DXGI_ERROR_UNSUPPORTED;
     const UINT sourceBytes = convert ? UINT( ImageLoader::SizeInBytes( data.format ) ) : format.bytes;
     const UINT rowBytes = ( ( data.width + block - 1 ) / block ) * sourceBytes;
@@ -431,7 +590,13 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
     std::unique_ptr<std::byte[]> converted;
     if ( convert )
     {
-        const auto destination = VolumeSwizzle( desc ) ? IMAGE_FORMAT_RGBA8888 : desc.format;
+        const auto destination = VolumeSwizzle( desc ) || luminance ? IMAGE_FORMAT_RGBA8888 : desc.format;
+        std::unique_ptr<unsigned char[]> intensity;
+        if ( luminance && data.format != desc.format )
+        {
+            intensity.reset( new ( std::nothrow ) unsigned char[data.width * ImageLoader::SizeInBytes( desc.format )] );
+            if ( !intensity ) return E_OUTOFMEMORY;
+        }
         const UINT outputPitch = data.width * format.bytes;
         const size_t packed = size_t( rows ) * outputPitch;
         if ( data.depth > 1 && packed > UINT_MAX ) return E_INVALIDARG;
@@ -457,8 +622,16 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
                 auto *dst = reinterpret_cast<unsigned char *>( converted.get() + size_t( z ) * packed + size_t( y ) * outputPitch );
                 if ( destination == IMAGE_FORMAT_BGRX8888 ) std::memset( dst, 255, outputPitch );
                 // One row keeps all stride arithmetic in size_t outside bitmap.
-                if ( !ImageLoader::ConvertImageFormat( src, data.format, dst, destination, data.width, 1 ) )
+                if ( intensity )
+                {
+                    if ( !ImageLoader::ConvertImageFormat( src, data.format, intensity.get(), desc.format, data.width, 1 ) )
+                        return DXGI_ERROR_UNSUPPORTED;
+                    src = intensity.get();
+                }
+                if ( !ImageLoader::ConvertImageFormat( src, intensity ? desc.format : data.format, dst, destination, data.width, 1 ) )
                     return DXGI_ERROR_UNSUPPORTED;
+                if ( opaqueBit )
+                    for ( UINT x = 1; x < outputPitch; x += 2 ) dst[x] |= 0x80;
                 if ( VolumeSwizzle( desc ) && desc.format == IMAGE_FORMAT_BGRX8888 )
                     for ( UINT x = 3; x < outputPitch; x += 4 ) dst[x] = 255;
             }
@@ -486,10 +659,10 @@ HRESULT TextureStore::Lock( ID3D11DeviceContext *context, int handle, UINT level
     const UINT mipHeight = std::max( 1u, desc.height >> level );
     if ( x >= mipWidth || y >= mipHeight || width > mipWidth - x || height > mipHeight - y ) return E_INVALIDARG;
     const auto layout = Layout( desc.format );
-    // CPixelWriter supports UVWQ but not UV88. No block or volume locks on PC.
+    // UV88 and IA88 expose raw lock bytes without a CPixelWriter codec.
     if ( !entry->texture || desc.depth != 1 || desc.depthStencil || desc.renderTarget ||
-         layout.block != 1 || desc.format == IMAGE_FORMAT_UV88 ) return DXGI_ERROR_UNSUPPORTED;
-    const UINT pitch = width * layout.bytes;
+         layout.block != 1 ) return DXGI_ERROR_UNSUPPORTED;
+    const UINT pitch = width * ( Luminance( desc.format ) ? UINT( ImageLoader::SizeInBytes( desc.format ) ) : layout.bytes );
     if ( pitch > USHRT_MAX ) return DXGI_ERROR_UNSUPPORTED; // CPixelWriter::m_BytesPerRow
 
     // Lightmap updates may lock a full page, seek, and write only a few texels.
@@ -515,11 +688,24 @@ HRESULT TextureStore::Lock( ID3D11DeviceContext *context, int handle, UINT level
     hr = context->Map( staging.Get(), 0, D3D11_MAP_READ, 0, &mapped );
     if ( FAILED( hr ) ) return hr;
     for ( UINT row = 0; row < height; ++row )
-        std::memcpy( pixels.get() + size_t( row ) * pitch,
-                     static_cast<const std::byte *>( mapped.pData ) + size_t( row ) * mapped.RowPitch, pitch );
+    {
+        const auto *src = static_cast<const std::byte *>( mapped.pData ) + size_t( row ) * mapped.RowPitch;
+        auto *dst = pixels.get() + size_t( row ) * pitch;
+        if ( desc.format == IMAGE_FORMAT_I8 )
+            for ( UINT i = 0; i < width; ++i ) dst[i] = src[4 * i];
+        else if ( desc.format == IMAGE_FORMAT_IA88 )
+            for ( UINT i = 0; i < width; ++i )
+            {
+                dst[2 * i] = src[4 * i];
+                dst[2 * i + 1] = src[4 * i + 3];
+            }
+        else std::memcpy( dst, src, pitch );
+    }
     context->Unmap( staging.Get(), 0 );
     m_lock = { handle, level, face, x, y, width, height, pitch, std::move( pixels ) };
-    writer.SetPixelMemory( desc.format, m_lock.pixels.get(), pitch );
+    if ( desc.format == IMAGE_FORMAT_UV88 || desc.format == IMAGE_FORMAT_IA88 )
+        writer.SetRawPixelMemory( m_lock.pixels.get(), static_cast<unsigned short>( pitch ) );
+    else writer.SetPixelMemory( desc.format, m_lock.pixels.get(), pitch );
     return S_OK;
 }
 
@@ -544,7 +730,8 @@ HRESULT TextureStore::Bind( ID3D11DeviceContext *context, TextureStage stage, UI
     {
         const auto *entry = Find( handle );
         if ( !entry ) return E_INVALIDARG;
-        view = entry->samples[srgb].Get();
+        // A8 has no color channel to decode. DX9 still binds it with SRGBTexture enabled.
+        view = entry->samples[srgb && entry->desc.format != IMAGE_FORMAT_A8].Get();
         if ( !view ) return DXGI_ERROR_UNSUPPORTED;
         if ( ( entry->desc.renderTarget || entry->desc.depthStencil ) && IsOutput( context, handle, entry->texture.Get() ) )
             return DXGI_ERROR_INVALID_CALL;
@@ -813,6 +1000,9 @@ HRESULT LinearColorFormat( DXGI_FORMAT &format )
     case DXGI_FORMAT_R8G8B8A8_UNORM:
     case DXGI_FORMAT_B8G8R8A8_UNORM:
     case DXGI_FORMAT_B8G8R8X8_UNORM:
+    case DXGI_FORMAT_A8_UNORM:
+    case DXGI_FORMAT_B5G5R5A1_UNORM:
+    case DXGI_FORMAT_B4G4R4A4_UNORM:
     case DXGI_FORMAT_B5G6R5_UNORM:
     case DXGI_FORMAT_R8G8_SNORM:
     case DXGI_FORMAT_R8G8B8A8_SNORM:
@@ -972,7 +1162,8 @@ HRESULT TextureStore::CopyTarget( ID3D11DeviceContext *context, UINT slot, int h
     if ( !entry->texture || entry->desc.cube || entry->desc.depth != 1 || entry->desc.depthStencil )
         return DXGI_ERROR_UNSUPPORTED;
     const auto format = Layout( entry->desc.format );
-    if ( toTexture && format.block != 1 ) return DXGI_ERROR_UNSUPPORTED;
+    if ( toTexture && ( format.block != 1 || Luminance( entry->desc.format ) || entry->desc.format == IMAGE_FORMAT_BGRX5551 ) )
+        return DXGI_ERROR_UNSUPPORTED;
     // GetRenderTarget(slot) observes actual OM state, including external views
     // and post-Present unbinding. The back buffer is not a synonym for slot 0.
     ID3D11RenderTargetView *views[4]{};
@@ -1042,6 +1233,7 @@ HRESULT TextureStore::Destroy( ID3D11DeviceContext *context, int handle )
 void TextureStore::Reset()
 {
     m_blitter = {};
+    m_formats = {};
     m_lock = {};
     m_modified = 0;
     m_expanded = {};

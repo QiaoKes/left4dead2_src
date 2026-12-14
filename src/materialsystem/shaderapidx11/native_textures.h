@@ -27,6 +27,29 @@ struct TextureDesc
     UINT copies = 1;
 };
 
+// The PC query and allocation paths use different filter flags. Preserve the
+// original lookup dimensions even though FL11 shares VS/PS sampling support.
+struct TextureUsage
+{
+    bool vertex = false;
+    bool renderTarget = false;
+    bool filter = true;
+};
+
+class TextureFormats
+{
+public:
+    HRESULT Probe( ID3D11Device *device );
+    ImageFormat Nearest( ImageFormat requested, TextureUsage usage = {} ) const;
+    bool SupportsCompression() const;
+private:
+    friend class TextureStore;
+    ImageFormat Resolve( ImageFormat requested, TextureUsage usage, const TextureDesc *allocation ) const;
+    struct Capabilities { UINT linear = 0, views = 0; };
+    std::array<Capabilities, NUM_IMAGE_FORMATS> m_support{};
+    bool m_ready = false;
+};
+
 struct TextureUpload
 {
     UINT level = 0, face = 0;
@@ -72,6 +95,12 @@ public:
     TextureStore( const TextureStore & ) = delete;
     TextureStore &operator=( const TextureStore & ) = delete;
 
+    HRESULT InitializeFormats( ID3D11Device *device );
+    const TextureFormats &Formats() const { return m_formats; }
+    HRESULT CreateFromSource( ID3D11Device *device, const TextureDesc &requested, int &handle,
+                              bool vertexTexture = false, bool unfilterableOK = false );
+    ImageFormat RequestedFormat( int handle ) const;
+    // Allocate an already resolved physical format. Tests also exercise native RGBA storage directly.
     HRESULT Create( ID3D11Device *device, const TextureDesc &desc, int &handle );
     const TextureDesc *Describe( int handle ) const;
     HRESULT Modify( int handle );
@@ -116,6 +145,7 @@ private:
     HRESULT CopyTarget( ID3D11DeviceContext *context, UINT slot, int handle, const CopyRect *src,
                         const CopyRect *dst, bool toTexture );
     TextureBlitter m_blitter;
+    TextureFormats m_formats;
     struct Storage
     {
         Microsoft::WRL::ComPtr<ID3D11Resource> texture; // empty only for NV_NULL
@@ -126,6 +156,7 @@ private:
     struct Entry : Storage
     {
         TextureDesc desc;
+        ImageFormat requested = IMAGE_FORMAT_UNKNOWN;
         std::unique_ptr<Storage[]> spare;
         UINT nextSpare = 0;
         bool switchNeeded = false;

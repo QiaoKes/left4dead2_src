@@ -34,6 +34,16 @@ class CPixelWriter
 {
 public:
 	FORCEINLINE void SetPixelMemory( ImageFormat format, void* pMemory, int stride );
+	// A surface can expose raw lock bytes even when the writer has no pixel codec.
+	// Keep the legacy zero pixel size so WritePixel cannot overwrite those bytes.
+	FORCEINLINE void SetRawPixelMemory( void *pMemory, unsigned short stride )
+	{
+		m_pBase = m_pBits = static_cast<unsigned char *>( pMemory );
+		m_BytesPerRow = stride;
+		m_nFlags = m_Size = 0;
+		m_RShift = m_GShift = m_BShift = m_AShift = 0;
+		m_RMask = m_GMask = m_BMask = m_AMask = 0;
+	}
 	FORCEINLINE void *GetPixelMemory() { return m_pBase; }
 
 	// this is no longer used:

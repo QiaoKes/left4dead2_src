@@ -306,7 +306,13 @@ bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
     if ( !OpenDevice( selected, renderer.device ) ) return false;
     renderer.device->GetImmediateContext( &renderer.context );
     const D3D_FEATURE_LEVEL featureLevel = renderer.device->GetFeatureLevel();
-    HRESULT hr;
+    HRESULT hr = textures.InitializeFormats( Device() );
+    if ( FAILED( hr ) || !textures.Formats().SupportsCompression() )
+    {
+        Failure( "required DXT1/DXT3/DXT5 texture support", FAILED( hr ) ? hr : DXGI_ERROR_UNSUPPORTED );
+        Shutdown();
+        return false;
+    }
     if ( CommandLine()->FindParm( "-dx11stats" ) )
     {
         selected->QueryInterface( IID_PPV_ARGS( &renderer.statsAdapter ) );

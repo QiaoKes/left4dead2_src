@@ -554,7 +554,6 @@ TEST_F( NativeTexture, PixelWriterLockRejectsUnsupportedResources )
     const TextureDesc resources[] = {
         { 4, 4, 1, IMAGE_FORMAT_DXT1 },
         { 4, 4, 1, IMAGE_FORMAT_ATI2N },
-        { 4, 4, 1, IMAGE_FORMAT_UV88 },
         { 4, 4, 1, IMAGE_FORMAT_NV_INTZ, false, false, true },
         { 4, 4, 1, IMAGE_FORMAT_RGBA8888, false, true },
         { 4, 4, 1, IMAGE_FORMAT_NV_NULL, false, true },
@@ -569,6 +568,108 @@ TEST_F( NativeTexture, PixelWriterLockRejectsUnsupportedResources )
         EXPECT_TRUE( FAILED( store.Lock( context.Get(), handle, 0, 0, 0, 0, 4, 4, writer ) ) );
         EXPECT_EQ( S_FALSE, store.Unlock( context.Get() ) );
         EXPECT_EQ( S_OK, store.Destroy( context.Get(), handle ) );
+    }
+}
+
+TEST_F( NativeTexture, SourceFormatsKeepRequestedIdentityAndResolvePhysicalByteOrder )
+{
+    ASSERT_EQ( S_OK, store.InitializeFormats( device.Get() ) );
+    const auto &formats = store.Formats();
+    EXPECT_TRUE( formats.SupportsCompression() );
+    for ( auto fmt : { IMAGE_FORMAT_RGBA8888, IMAGE_FORMAT_ARGB8888, IMAGE_FORMAT_ABGR8888, IMAGE_FORMAT_BGRA8888 } )
+        EXPECT_EQ( IMAGE_FORMAT_BGRA8888, formats.Nearest( fmt ) );
+    EXPECT_EQ( IMAGE_FORMAT_BGRX8888, formats.Nearest( IMAGE_FORMAT_RGB888 ) );
+    EXPECT_EQ( IMAGE_FORMAT_DXT1, formats.Nearest( IMAGE_FORMAT_DXT1_ONEBITALPHA ) );
+    EXPECT_EQ( IMAGE_FORMAT_UNKNOWN, formats.Nearest( IMAGE_FORMAT_DXT5, { false, true, false } ) );
+    EXPECT_EQ( IMAGE_FORMAT_RGBA32323232F, formats.Nearest( IMAGE_FORMAT_RGBA32323232F, { true, false, true } ) );
+    EXPECT_EQ( IMAGE_FORMAT_UNKNOWN, formats.Nearest( IMAGE_FORMAT_P8 ) );
+    EXPECT_EQ( IMAGE_FORMAT_UNKNOWN, formats.Nearest( IMAGE_FORMAT_UNKNOWN ) );
+    EXPECT_EQ( IMAGE_FORMAT_UNKNOWN, formats.Nearest( NUM_IMAGE_FORMATS ) );
+    int handle = 0;
+    ASSERT_EQ( S_OK, store.CreateFromSource( device.Get(), { 2, 1, 1, IMAGE_FORMAT_RGBA8888 }, handle ) );
+    EXPECT_EQ( IMAGE_FORMAT_RGBA8888, store.RequestedFormat( handle ) );
+    ASSERT_EQ( IMAGE_FORMAT_BGRA8888, store.Describe( handle )->format );
+    const std::array<uint32_t, 2> pixels{ 0x80402010u, 0x76543210u };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle,
+        { 0, 0, 0, 0, 2, 1, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{ pixels } ) } ) );
+    const std::array<uint32_t, 2> bgra{ 0x80102040u, 0x76103254u };
+    ExpectBytes( handle, 0, 0, 1, std::as_bytes( std::span{ bgra } ) );
+    context->ClearState();
+    store.Reset();
+    EXPECT_FALSE( store.Formats().SupportsCompression() );
+    EXPECT_EQ( IMAGE_FORMAT_UNKNOWN, store.RequestedFormat( handle ) );
+    ASSERT_EQ( S_OK, store.CreateFromSource( device.Get(), { 4, 4, 1, IMAGE_FORMAT_DXT1_ONEBITALPHA }, handle ) );
+    EXPECT_EQ( IMAGE_FORMAT_DXT1, store.Describe( handle )->format );
+    EXPECT_EQ( IMAGE_FORMAT_DXT1_ONEBITALPHA, store.RequestedFormat( handle ) );
+    EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.CreateFromSource( device.Get(), { 1, 1, 1, IMAGE_FORMAT_P8 }, handle ) );
+    EXPECT_EQ( 0, handle );
+}
+
+TEST_F( NativeTexture, LuminanceReplicatesBeforeFilteringAndLocksUseOriginalByteStride )
+{
+    int handle = 0;
+    ASSERT_EQ( S_OK, store.CreateFromSource( device.Get(), { 2, 2, 1, IMAGE_FORMAT_I8 }, handle ) );
+    ASSERT_EQ( IMAGE_FORMAT_I8, store.Describe( handle )->format );
+    const std::array<uint8_t, 5> intensity{ 0, 1, 0xee, 127, 255 };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle,
+        { 0, 0, 0, 0, 2, 2, IMAGE_FORMAT_I8, std::as_bytes( std::span{ intensity } ), 3 } ) );
+    CPixelWriter writer;
+    ASSERT_EQ( S_OK, store.Lock( context.Get(), handle, 0, 0, 0, 0, 2, 2, writer ) );
+    writer.Seek( 1, 1 );
+    writer.WritePixel( 62, 7, 9, 0 );
+    ASSERT_EQ( S_OK, store.Unlock( context.Get() ) );
+    const std::array<uint32_t, 4> rgba{ 0xff000000u, 0xff010101u, 0xff7f7f7fu, 0xff3e3e3eu };
+    ExpectBytes( handle, 0, 0, 2, std::as_bytes( std::span{ rgba } ) );
+    ASSERT_EQ( S_OK, store.CreateFromSource( device.Get(), { 2, 1, 1, IMAGE_FORMAT_IA88 }, handle ) );
+    const std::array<uint32_t, 2> colors{ 0x800000ffu, 0x40ff0000u };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle,
+        { 0, 0, 0, 0, 2, 1, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{ colors } ) } ) );
+    const std::array<uint32_t, 2> gray{ 0x804c4c4cu, 0x401d1d1du };
+    ExpectBytes( handle, 0, 0, 1, std::as_bytes( std::span{ gray } ) );
+    ASSERT_EQ( S_OK, store.Lock( context.Get(), handle, 0, 0, 0, 0, 2, 1, writer ) );
+    ASSERT_EQ( 0, writer.GetPixelSize() );
+    auto *raw = static_cast<uint8_t *>( writer.GetPixelMemory() );
+    ASSERT_NE( nullptr, raw );
+    EXPECT_EQ( 76, raw[0] );
+    EXPECT_EQ( 128, raw[1] );
+    raw[2] = 42;
+    raw[3] = 15;
+    ASSERT_EQ( S_OK, store.Unlock( context.Get() ) );
+    const std::array<uint32_t, 2> edited{ gray[0], 0x0f2a2a2au };
+    ExpectBytes( handle, 0, 0, 1, std::as_bytes( std::span{ edited } ) );
+    ASSERT_EQ( S_OK, store.CreateFromSource( device.Get(), { 2, 1, 1, IMAGE_FORMAT_UV88 }, handle ) );
+    ASSERT_EQ( S_OK, store.Lock( context.Get(), handle, 0, 0, 0, 0, 2, 1, writer ) );
+    ASSERT_EQ( 0, writer.GetPixelSize() );
+    const std::array<uint8_t, 4> uv{ 0x80, 0x7f, 0, 0xff };
+    std::memcpy( writer.GetPixelMemory(), uv.data(), uv.size() );
+    ASSERT_EQ( S_OK, store.Unlock( context.Get() ) );
+    ExpectBytes( handle, 0, 0, 1, std::as_bytes( std::span{ uv } ) );
+}
+
+TEST_F( NativeTexture, PackedColorAndAlphaViewsKeepTheirNativeChannelWidths )
+{
+    ASSERT_EQ( S_OK, store.InitializeFormats( device.Get() ) );
+    const std::array<uint8_t, 4> rgba{ 0xff, 0x80, 0x10, 0x34 };
+    for ( const auto fmt : { IMAGE_FORMAT_A8, IMAGE_FORMAT_BGRX5551, IMAGE_FORMAT_BGRA5551, IMAGE_FORMAT_BGRA4444 } )
+    {
+        SCOPED_TRACE( fmt );
+        int handle = 0;
+        ASSERT_EQ( S_OK, store.CreateFromSource( device.Get(), { 1, 1, 1, fmt }, handle ) );
+        const auto actual = store.Describe( handle )->format;
+        EXPECT_EQ( store.Formats().Nearest( fmt, { false, false, false } ), actual );
+        ASSERT_EQ( S_OK, store.Upload( context.Get(), handle,
+            { 0, 0, 0, 0, 1, 1, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{ rgba } ) } ) );
+        if ( actual == IMAGE_FORMAT_A8 )
+        {
+            ExpectBytes( handle, 0, 0, 1, std::as_bytes( std::span{ rgba } ).last( 1 ) );
+            ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 0, handle, true ) );
+            ASSERT_NE( nullptr, Input( PS, 0 ).Get() );
+        }
+        else if ( actual == IMAGE_FORMAT_BGRX5551 || actual == IMAGE_FORMAT_BGRA5551 || actual == IMAGE_FORMAT_BGRA4444 )
+        {
+            const uint16_t packed = actual == IMAGE_FORMAT_BGRA4444 ? 0x3f81 : actual == IMAGE_FORMAT_BGRX5551 ? 0xfe02 : 0x7e02;
+            ExpectBytes( handle, 0, 0, 1, std::as_bytes( std::span{ &packed, 1 } ) );
+        }
     }
 }
 
