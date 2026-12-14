@@ -845,7 +845,7 @@ bool CSourceAppSystemGroup::Create()
 
 #ifdef _WIN64
 	DX11Quality::Settings saved;
-	if ( !CommandLine()->FindParm( "-dx11quality" ) &&
+	if ( !CommandLine()->FindParm( "-dx11parity" ) && !CommandLine()->FindParm( "-dx11quality" ) &&
 	     DX11Quality::LoadProfile( CommandLine()->ParmValue( "-game", "left4dead2" ), saved ) )
 	{
 		DX11Quality::ApplyProfile( *CommandLine(), saved );

@@ -23,20 +23,33 @@ constexpr Settings Resolve( int preset, int pbr, int ibl, int gtao = -1, int ssg
              ssgi == 1 || ( ssgi == -1 && preset >= 2 ), probe && ( ssr == 1 || ( ssr == -1 && preset == 3 ) ), smaa };
 }
 
-// Read once per module. A change of preset requires a new material load.
-inline const Settings &Current()
+// Keep the comparison run independent of saved profiles and per-effect overrides.
+struct LaunchSettings
 {
-    static const Settings settings = Resolve( CommandLine()->ParmValue( "-dx11quality", 0 ),
-        CommandLine()->ParmValue( "-dx11pbr", -1 ), CommandLine()->ParmValue( "-dx11ibl", -1 ),
-        CommandLine()->ParmValue( "-dx11gtao", -1 ), CommandLine()->ParmValue( "-dx11ssgi", -1 ),
-        CommandLine()->ParmValue( "-dx11ssr", -1 ), CommandLine()->ParmValue( "-dx11smaa", -1 ) );
-    return settings;
-}
-inline int SceneDebug()
+    Settings quality;
+    int sceneDebug;
+    bool parity;
+};
+
+template<class Args> inline LaunchSettings ReadLaunch( const Args &args )
 {
-    static const int mode = CommandLine()->ParmValue( "-dx11scene", 0 );
-    return mode >= 1 && mode <= 14 ? mode : 0;
+    if ( args.FindParm( "-dx11parity" ) ) return { {}, 0, true };
+    const int mode = args.ParmValue( "-dx11scene", 0 );
+    return { Resolve( args.ParmValue( "-dx11quality", 0 ),
+        args.ParmValue( "-dx11pbr", -1 ), args.ParmValue( "-dx11ibl", -1 ),
+        args.ParmValue( "-dx11gtao", -1 ), args.ParmValue( "-dx11ssgi", -1 ),
+        args.ParmValue( "-dx11ssr", -1 ), args.ParmValue( "-dx11smaa", -1 ) ),
+        mode >= 1 && mode <= 14 ? mode : 0, false };
 }
+
+inline const LaunchSettings &Launch()
+{
+    static const LaunchSettings launch = ReadLaunch( *CommandLine() );
+    return launch;
+}
+inline const Settings &Current() { return Launch().quality; }
+inline int SceneDebug() { return Launch().sceneDebug; }
+inline bool Parity() { return Launch().parity; }
 inline bool SceneEnabled()
 {
     const auto &s = Current();

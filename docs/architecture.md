@@ -58,6 +58,17 @@ DX11 前向绘制 → 主视图辅助输出 → 按有效输入合成光照、�
 
 ### 通用材质与光照
 
+### DX11 对照底座
+
+`-dx11parity` 仅用于隔离开发构建。启动器跳过保存档，[ReadLaunch](../src/public/materialsystem/dx11_quality.h) 在各模块统一返回零档并关闭单项增强与场景调试。原有 `-dx11quality 0` 仍允许单项覆盖。两种入口不改写保存档。首次 Present 输出 `DX11: parity active`。此入口隔离运行时功能，共用现有着色器和二进制。
+
+| 处理 | 范围与依据 |
+| --- | --- |
+| 保留 | Xmake、x64 启动、文件系统、VMT/Patch、Mod 优先级、纹理句柄、设备与交换链、网格上传、骨骼提交、测试脚本及 Render Lab。这些模块服务两种模式，保留不代表绘制结果已经等价 |
+| 隔离 | `pbr_pack.cpp`、`pbr_init.inl` 和 `scene_submit.inl` 通过 PBR 开关阻止增强包和绘制。IBL、GTAO、SSGI、SSR、SMAA、增强阴影和特效过滤关闭。场景调试不能触发 `SceneMarker` 创建光照历史。忽略强制 Bloom、关闭后处理与测试去颗粒参数 |
+| 先核对再改 | `dx11_texture.cpp` 的格式与采样、`world.hlsl` 的方向光页与 SSBump、`model.hlsl` 的顶点光与 Phong、`unlit.hlsl` 的混合、`dx11_post.cpp` 的曝光与合成。原材质请求的 Bloom、运动模糊与曝光仍需保留 |
+| 测试 | 保留位图、VTF、材质、设置、光照、绘制和旧 Mod 回归。增强专项与底座共用测试目标，离屏数值和实机路径覆盖不同。继续复用街道脚本和机位检查 |
+
 **现有基础。** [世界](../src/materialsystem/shaderapidx11/world.hlsl)与[模型](../src/materialsystem/shaderapidx11/model.hlsl)的旧路径已参与[主视图多渲染目标输出](../src/materialsystem/shaderapidx11/scene_submit.inl)。旧 BSP 的混合烘焙光没有独立环境项，旧模型可分出环境立方体光。旧路径的粗糙度为 1、反射替换权重为 0，缺失的通道由原路径处理。
 
 **3.5 已接入。** 增强档为世界法线、SSBump、环境遮罩及普通模型法线、Phong 指数图选择线性视图，避免先按颜色解码插值再逆转。各槽独立回退，保留原有 Alpha、BC5 和混合语义。档 2、3 在有投影深度且半径不超过 1.5 纹素时，对比较结果按相交面积加权，其他情况保留原过滤。

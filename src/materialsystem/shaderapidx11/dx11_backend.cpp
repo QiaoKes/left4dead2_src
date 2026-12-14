@@ -759,6 +759,7 @@ bool Present()
     if ( renderer.firstFrame && hr == S_OK )
     {
         const auto &q = DX11Quality::Current();
+        if ( DX11Quality::Parity() ) Msg( "DX11: parity active\n" );
         Msg( "DX11: quality=%d pbr=%d ibl=%d gtao=%d ssgi=%d ssr=%d smaa=%d\n",
              q.preset, q.pbr, q.ibl, q.gtao, q.ssgi, q.ssr, q.smaa );
         Msg( "DX11: first Present succeeded (%dx%d)\n", Width(), Height() );

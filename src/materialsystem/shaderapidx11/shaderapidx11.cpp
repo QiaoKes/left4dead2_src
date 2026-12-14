@@ -76,7 +76,7 @@ bool UIProcessPost( IMaterial *material )
     }
     if ( !V_stricmp( material->GetName(), "dev/lumcompare" ) )
     {
-        if ( DX11::IsMainTarget() && !CommandLine()->FindParm( "-dx11nopost" ) )
+        if ( DX11::IsMainTarget() && ( DX11Quality::Parity() || !CommandLine()->FindParm( "-dx11nopost" ) ) )
         {
             static ConVarRef width( "mat_exposure_center_region_x", true );
             static ConVarRef height( "mat_exposure_center_region_y", true );
@@ -96,7 +96,7 @@ bool UIProcessPost( IMaterial *material )
     }
     if ( !V_stricmp( material->GetShaderName(), "MotionBlur_dx9" ) )
     {
-        if ( DX11::IsMainTarget() && !CommandLine()->FindParm( "-dx11nopost" ) )
+        if ( DX11::IsMainTarget() && ( DX11Quality::Parity() || !CommandLine()->FindParm( "-dx11nopost" ) ) )
         {
             auto *motion = UIParameter( material, "$motionblurinternal" );
             auto *viewport = UIParameter( material, "$motionblurviewportinternal" );
@@ -119,8 +119,8 @@ bool UIProcessPost( IMaterial *material )
     // TERROR uses the original bloom texture for the Boomer overlay.
     // Only override its disabled bloom for an explicit developer comparison.
     const float materialAmount = bloom ? ( found ? scale->GetFloatValue() : 1.f ) : 0.f;
-    const float amount = clamp( CommandLine()->ParmValue( "-dx11bloom", materialAmount ), 0.f, 8.f );
-    const bool effects = !CommandLine()->FindParm( "-dx11nopost" );
+    const float amount = clamp( DX11Quality::Parity() ? materialAmount : CommandLine()->ParmValue( "-dx11bloom", materialAmount ), 0.f, 8.f );
+    const bool effects = ( DX11Quality::Parity() || !CommandLine()->FindParm( "-dx11nopost" ) );
     DX11::PostParams params{};
     if ( effects && value( "$vomitenable" ) )
     {
@@ -160,7 +160,7 @@ bool UIProcessPost( IMaterial *material )
             params.grain *= grain.GetFloat();
         // A/B captures must share the same noise floor even when a map
         // reapplies its video settings. Keep every other post effect intact.
-        static const bool captureWithoutGrain = CommandLine()->FindParm( "-dx11testnograin" ) &&
+        static const bool captureWithoutGrain = !DX11Quality::Parity() && CommandLine()->FindParm( "-dx11testnograin" ) &&
             CommandLine()->FindParm( "-localbaseline" ) && CommandLine()->FindParm( "-insecure" ) &&
             CommandLine()->FindParm( "-testscript" );
         if ( captureWithoutGrain )

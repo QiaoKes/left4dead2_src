@@ -333,6 +333,32 @@ TEST(DX11Test, RejectMalformedOrUnsupportedOverrides)
     EXPECT_FALSE(DX11Test::Supported(DX11Quality::Resolve(2, -1, -1, 1, 1, 1, 0)));
 }
 
+TEST(DX11Quality, ParityIgnoresEnhancedFlagsAndSceneDebug)
+{
+    struct Args {
+        bool parity;
+        bool FindParm(const char *key) const { return parity && !strcmp(key, "-dx11parity"); }
+        int ParmValue(const char *key, int) const {
+            if (!strcmp(key, "-dx11scene")) return 12;
+            if (!strcmp(key, "-dx11quality")) return 3;
+            if (!strcmp(key, "-dx11smaa")) return 2;
+            return 1;
+        }
+    };
+    const auto base = DX11Quality::ReadLaunch(Args{true});
+    EXPECT_TRUE(base.parity);
+    EXPECT_EQ(base.quality.preset, 0);
+    EXPECT_FALSE(base.quality.pbr || base.quality.ibl || base.quality.gtao || base.quality.ssgi || base.quality.ssr);
+    EXPECT_EQ(base.quality.smaa, 0);
+    EXPECT_EQ(base.sceneDebug, 0);
+    const auto enhanced = DX11Quality::ReadLaunch(Args{false});
+    EXPECT_FALSE(enhanced.parity);
+    EXPECT_EQ(enhanced.quality.preset, 3);
+    EXPECT_TRUE(enhanced.quality.pbr && enhanced.quality.ibl && enhanced.quality.gtao && enhanced.quality.ssgi && enhanced.quality.ssr);
+    EXPECT_EQ(enhanced.quality.smaa, 2);
+    EXPECT_EQ(enhanced.sceneDebug, 12);
+}
+
 TEST(DX11Quality, LegacyByDefaultAndForUnknownPresets)
 {
     for (int preset : {-1, 0, 4, 100})

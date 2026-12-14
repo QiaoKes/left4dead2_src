@@ -40,11 +40,19 @@ param(
     [switch]$PackReload,
     [ValidatePattern("^[a-zA-Z0-9_/-]+$")][string]$FloorTexture="concrete/concrete_floor_02",
     [switch]$Dx9,
+    [switch]$Parity,
     [ValidateSet(0,1,2)][int]$Smaa=0,
     [ValidateSet(1280,2560)][int]$Width=1280,
     [ValidateSet(720,1440)][int]$Height=720
 )
 $ErrorActionPreference='Stop'
+if ($Parity) {
+    $allowed='Scene','Parity','Dx9','Width','Height'
+    if ($Scene -ne 'street_lighting' -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+        throw 'Use -Scene street_lighting -Parity with optional -Dx9, -Width and -Height.'
+    }
+    $Quality=0
+}
 if ($ConflictFixture) { $ReadOnlyFixture=$true }
 if ($StockLighting) {
     # Only accept options which cannot add a fixture or replace the lighting overrides.
@@ -86,6 +94,10 @@ if ($Scene -in 'smaa_edges','smaa_motion') {
     throw 'Use -Scene smaa_edges or smaa_motion or survivor_motion for the SMAA comparison.'
 }
 if ($Dx9) { $flags='-shaderapi shaderapidx9.dll' }
+if ($Parity) {
+    $flags+=' -nomouse'
+    if (!$Dx9) { $flags+=' -dx11parity' }
+}
 if ($StudioMotion) { $StudioSurvivor=$true }
 if ($StudioSurvivor -and $Scene -ne 'studio_decal') { throw 'Use -Scene studio_decal for model decals.' }
 if ($Scene -eq 'studio_decal') {
@@ -206,6 +218,9 @@ if ($StockLighting) {
     if ($HighInputs) { $flags+=' +gpu_level 3 +gpu_mem_level 2 +mat_bumpmap 1 +mat_specular 1 +r_flashlightdepthtexture 1' }
 }
 $source=Get-Content -LiteralPath "$root/tests/runtime/$Scene.txt" -Raw
+if ($Parity) {
+    $source=$source.Replace('director_stop',"director_stop`nmat_force_tonemap_scale 1`nmat_grain_scale_override 0")
+}
 if ($Swamp) {
     $source=$source.Replace('c1m1_hotel','c3m2_swamp').Replace('c1m2_streets','c3m2_swamp').Replace('2300 4890 444','-8192 7104 40').Replace('2300,4770,448','-8192,6984,44').Replace('2300,4840,502','-8192,7054,98')
 }
@@ -645,6 +660,14 @@ try {
         }
     }
     if ($Scene -eq 'street_lighting') {
+        if ($Parity -and !$Dx9) {
+            foreach ($marker in 'DX11: parity active','DX11: quality=0 pbr=0 ibl=0 gtao=0 ssgi=0 ssr=0 smaa=0') {
+                if (!(Select-String -LiteralPath $log,"$out/game.log" -SimpleMatch $marker -Quiet)) { throw "Missing $marker" }
+            }
+            if (Select-String -LiteralPath $log -Pattern '^DX11_PBR draw=|DX11: cannot upload texture' -Quiet) {
+                throw 'Unexpected enhanced draw or texture upload failure in parity run.'
+            }
+        }
         $backend=if ($Dx9) { 'shaderapidx9.dll' } else { 'shaderapidx11.dll' }
         if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch "ShaderAPI: connected $backend" -Quiet)) { throw 'Unexpected backend' }
         $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
