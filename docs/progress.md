@@ -2,16 +2,19 @@
 
 ## 当前状态
 
-**2026-12-15 · `codex/dx11-foundation` 已分离基础渲染。** DX11 目录恢复到 `62dea8f`，工程框架沿用 `0f38fa5`。增强版冻结在 `dd02170` 和标签 `snapshot/dx11-enhanced-20261215`。保留安装路径、ZIP 升级、Workshop、Mod 和稳定性修复。当前只完成静态迁移，未构建、未运行测试、未验收画面。旧 build 目录中的二进制不能代表本分支。
-
-[原生 DX11 重构与可选 PBR](dx11-rebuild.md)已完成设计。当前代码仍为 `62dea8f` 预览适配器，新后端尚未实施。迁移期允许等价重构旧代码，业务逻辑与画面按冻结的 DX9 验收。先完成 2.0～2.5 和 3.7，再接入可选 PBR。集中优化仍需等待 3.7 与 4.5 冻结。
+**2026-12-15 · `codex/dx11-native` 完成 2.0 静态审计。** `codex/dx11-foundation` 起点及冻结 DX9 参照为 `491f7e1`，带注释标签 `snapshot/dx11-foundation-20261215`。增强实验仍隔离在 `dd02170`。预览实现尚未替换，未构建、未运行测试或验收画面。
 
 ## 下一步
 
-1. 暂缓构建和测试。按[2.0](dx11-rebuild.md#20-先冻结再拆除)冻结起点、建立重构分支和三份清单，追踪 DX9 完整绘制链与预览接口依赖。按行为记录新旧实现映射和验证方法，明确共享代码、网格容量及贴花风险后，按阶段替换旧后端。
-2. 恢复验证后重新构建 `game_runtime`、`launcher_install`，复验渲染、运行路径、离屏、街道双端和隔离 ZIP 升级。未确认前禁止覆盖 Steam 安装。
+1. 按[依赖清单](dx11-dependencies.md)在同一变更替换工厂、Xmake 和预览依赖。2.1 需对照硬件分级、设备、纹理、缩放与退出，未就绪时明确失败。
+2. 暂停构建与测试。恢复后按[重构方案](dx11-rebuild.md)重新构建双端，先验 Render Lab 与渲染用例，再验隔离实机和部署。
 
 ## 开发记录
+
+### 2026-12-15 · 2.0 冻结与静态审计
+
+- `git status --short --branch` 仅显示 `## codex/dx11-foundation`，`git rev-parse HEAD` 为 `491f7e1a7492f640fcde473b502b622b7d778cad`。执行 `git tag -a snapshot/dx11-foundation-20261215 491f7e1 -m '冻结原生重构前 DX9 行为基准与 DX11 预览底座'` 与 `git switch -c codex/dx11-native 491f7e1`。用 `git rev-parse 'snapshot/dx11-foundation-20261215^{}'` 核实目标。
+- 按 `rg -n 'SHADER_PREVIEW_VERSION|nativeDX11' src` 和冻结源码交叉审查[接口](dx11-interfaces.md)、[Shader](dx11-shaders.md)及[依赖](dx11-dependencies.md)。补入 DLL 探测、贴花条件声明、ATI2N 圆外差异和依赖旧日志的证据脚本。组合清单不代表运行时覆盖。仅静态核对，下一项为替换入口并明确报告缺失接口。
 
 ### 2026-12-15 · 明确等价重构边界
 

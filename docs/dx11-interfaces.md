@@ -1,0 +1,57 @@
+# 冻结 DX9 接口与调用链
+
+参照 `snapshot/dx11-foundation-20261215`（`491f7e1a7492f640fcde473b502b622b7d778cad`）。下列行号指冻结树，使用 `git show 491f7e1:src/materialsystem/shaderapidx9/shaderapidx8.cpp` 等命令复查。仅静态审计。表内右栏是原生后端必须承接的行为与待验项目，尚无双端等价证据。公共文件相对 `src/materialsystem/`，DX9 文件相对其 `shaderapidx9/` 子目录。
+
+## 工厂、材质与静态状态
+
+| 文件与入口 | 调用方、输入及读写结果 | DX11 对应职责与缺口 |
+| --- | --- | --- |
+| `cmaterialsystem.cpp:688` `CMaterialSystem::Connect`，`shaderdevicedx8.cpp:1375` `CShaderDeviceMgrDx8::SetMode` | 连接时按顺序查询 `IShaderDeviceMgr`、硬件配置、`IShaderAPI`、`IShaderDevice`、`IShaderShadow`。硬件配置按 `IHardwareConfigInternal` 使用。缺任一即告警并失败。`RestoreShaderObjects` 可从新工厂重取 API、设备、Shadow | 2.1 工厂必须在设模式前提供真实接口，未齐时阻断连接并定位缺项。核对版本、虚表、模式切换与重取，不能用空后端冒充 |
+| `hardwareconfig.cpp:326,745` `CHardwareConfig::SetupHardwareCaps/GetDXSupportLevel` | 模式请求与实际能力决定材质分级，影响 Shader 选择、HDR、采样器和快照 | 2.1 独立核对原版能力分级与物理设备能力。FL 11_0 不能直接用作材质 DX 等级 |
+| `cmaterial.cpp:2310,1769,1685` `CMaterial::Precache/RecomputeStateSnapshots/InitializeStateSnapshots` | 初始化 Shader 实例，存在队列时延迟重算。已预缓存才清理旧状态并重建。失败清有效位并由重算入口执行 `SetupErrorShader`。清理过程中不能提前让主线程看到无效排序状态 | 共享此链。2.2 核对重载前后快照、贴花排序及上下文释放，区分材质自身失败和后端未实现 |
+| `shadersystem.cpp:1357,1102` `CShaderSystem::InitRenderState/InitStateSnapshots` | 保存并按调制组合设置手电、编辑器、固定烘焙及 GBuffer 标志，过滤不支持的组合，向 `IShader::DrawElements` 传 Shadow、空动态 API 和无压缩，完成后恢复标志。基础组合零 Pass 会失败 | 共享组合枚举和跳过条件。2.2 Shadow 记录每个有效 Pass。按配置比较标志恢复、Pass 数与顺序 |
+| `shaderlib/baseshader.cpp:224` `CBaseShader::Draw` → `shadersystem.cpp:1545` `CShaderSystem::TakeSnapshot` → `shaderapidx8.cpp:3486` `CShaderAPIDx8::TakeSnapshot` → `transitiontable.cpp:1308` `CTransitionTable::TakeSnapshot` | 静态分支在 DX 等级 ≥92 时启用槽 15 及 sRGB 读取。聚合 Shadow 后按状态及 Shader 状态确定快照 ID，按调制和 Pass 追加 | 2.2 不可变快照须保留程序、静态组合、声明和全部静态状态。比较相同状态不同程序、同程序不同写掩码与重建后失效 |
+| `shadersystem.cpp:1287` `ComputeVertexFormatFromSnapshot` → `shaderapidx8.cpp:5430,5510` `ComputeVertexUsage/ComputeVertexFormat` | 合并基础和适用的手电、编辑器快照。在 PC 分别生成使用标志与实际格式，其余调制用法应为子集。材质还从快照推导渲染标志 | 2.2 在材质创建时发布，核对颜色流、UV 维数、骨骼、压缩与贴花。不能等到锁网格时补声明 |
+
+## 绘制与命令
+
+| 文件与入口 | 调用方、输入及读写结果 | DX11 对应职责与缺口 |
+| --- | --- | --- |
+| `meshdx8.cpp:2341,3757,4215` `CBaseMeshDX8::DrawMesh`、静态和动态 `DrawInternal` → `shaderapidx8.cpp:4209` `CShaderAPIDx8::DrawMesh` | 尊重抑制渲染。暂存网格、实例、编译光照与初始模板，清光照及局部 cubemap 标记，设置声明。首实例 Alpha 决定整批调制，提交动态状态后调用当前材质。结束恢复被改模板并清借用指针 | 2.2 统一绘制上下文，核对压缩、附加流、模板恢复与连续两件材质。批内 Alpha 调制类别须一致 |
+| `cmaterial.cpp:3033` `CMaterial::DrawMesh` → `shadersystem.cpp:1429` `CShaderSystem::DrawElements` | 无 Shader 告警，`NO_DRAW` 不绘制。失效延迟常量，合并 Shader 与实例调制，零 Pass 直接返回。保留调试替代分支。正常路径恢复默认态、处理平面着色、准备首 Pass，以材质变更号异或调试签名更新上下文，向标准 Shader 传动态 API 和实例数据 | 共享原调用。2.2～2.3 比较调制、变更号、调试覆盖与深度等值强制状态。不能在后端另按材质名派发 |
+| `shaderapidx8.cpp:10711,10731` `BeginPass/RenderPass`，`shadersystem.cpp:1569` `DrawSnapshot` | `BeginPass` 记当前快照并通知网格。动态 `CBaseShader::Draw` 转到 `DrawSnapshot`，仅实际绘制时调用 `RenderPass`，后者应用快照、提交每 Pass 状态、分派网格或 VB/IB、重置当前 ID。即使 `Draw(false)` 也失效延迟常量并推进至下一 Pass | 2.2 核对跳过首 Pass、末 Pass、多 Pass 继承和临时网格。失活状态与合法跳绘必须和缺失能力分开诊断 |
+| `shaderapidx8.cpp:6926,7200,7921` `ExecuteCommandBuffer/ExecuteInstanceCommandBuffer/InvalidateDelayedShaderConstants` | 标准助手发出 `CBCMD_*`。`JUMP` 改变指令位置，`JSR` 执行子串后继续，`END` 返回。常量、纹理、雾、Shader 索引依序生效，实例命令在提交前执行 | 2.2 核对 x64 指针宽度、嵌套命令、VS/PS 各寄存器类型、重叠写与跨 Pass 失效。未知命令明确失败 |
+| `meshdx8.cpp:3863` `CMeshDX8::RenderPass` | 校验输入格式，普通网格执行实例 0 命令且不强制重设。跳过空段，点和实例四边形走 `DrawPrimitive`，普通索引段走 `DrawIndexedPrimitive`。`m_FirstIndex` 是顶点基址，`pPrim->m_FirstIndex` 才是首索引 | 2.2～2.3 核对图元换算、最小顶点、基址、非零首索引及多个分段。临时网格另见 `CTempMeshDX8::BeginPass/RenderPass` |
+| `shaderapidx8.cpp:4284` `DrawWithVertexAndIndexBuffers` → `meshdx8.cpp:6549` `CMeshMgr::RenderPassWithVertexAndIndexBuffers` | 独立 VB/IB 路径按当前格式设置声明，有材质时使用材质 Alpha 走同一材质链，无材质时直接进入缓冲提交。存在实例批则转 `RenderPassForInstances` | 2.2 保留原入口语义和共享提交状态，核对 `DrawBatch`、空材质与实例批的区别 |
+| `cmatqueuedrendercontext.cpp:2286` `CMatQueuedRenderContext::DrawInstances/DeferredDrawInstances` → `shaderapidx8.cpp:6919` `DrawInstances` → `meshdx8.cpp:5470,6444` `CMeshMgr::DrawInstances/RenderPassForInstances` | 非渲染数据先复制实例数组，骨骼、光照、重映射、模板等指向的数据需存活至消费。延迟执行时动态 IB 缺失或起点为负则返回，否则只为动态 IB 实例修正索引偏移。零实例返回。批次以空网格进入 `DrawMesh`，每 Pass 逐实例按字节绑定顶点流、按索引偏移绘制，强制执行实例命令 | 2.2 比较排队和直接路径，记录每 Pass 的实例顺序、颜色流、动态 IB、骨骼和模板。跨实例不可仅按纹理句柄去重 |
+
+## 纹理与释放
+
+| 文件与入口 | 调用方、输入及读写结果 | DX11 对应职责与缺口 |
+| --- | --- | --- |
+| `shaderapidx8.cpp:8328,8475,9350` `CreateDepthTexture/CreateTexture/ModifyTexture`，`8190,8214,9035` `BindTexture/BindVertexTexture/SetRenderTargetEx` | 纹理上传与更新使用选中的修改句柄，采样按像素或顶点槽绑定，RT 按目标编号、颜色与深度句柄切换 | 2.1 对照尺寸、格式、面、mip、sRGB、深度与默认目标。验证采样→写入→同句柄重绑及子矩形复制，防止缓存保留已解除的视图 |
+| `shaderapidx8.cpp:8820,8790,8706` `DeleteTexture/UnbindTexture/DeleteD3DTexture` | 已解除分配的槽直接返回。先解绑所有匹配的像素及顶点采样槽，再销毁资源并清分配标志，槽可复用 | 2.1 同步清理视图、绑定记录和实际资源。核对重复删除、槽复用、换图后旧命令及重新上传 |
+| `shaderdevicedx8.cpp:2550` `CShaderDeviceDx8::ReleaseResources` → `cmaterialsystem.cpp:1531` `ReleaseShaderObjects` → `shaderapidx8.cpp:4957` `ReleaseShaderObjects` | 非设备所有线程或非主线程转交线程事件。第一次释放进入同步流程。材质系统 Flush、通知上下文，按变更标志处理查询、纹理、标准纹理、光照页和回调，再释放网格缓冲及 API 资源 | 2.1 对照设备所有权、重复释放、仅格式变化、受管资源释放与恢复。缩放前解除后台缓冲全部引用，退出时不残留上下文引用 |
+
+## 预览接口的七处共享查询
+
+以下均指冻结树中的 `SHADER_PREVIEW_VERSION`。DX9 不提供此接口。新后端移除预览专属条件后，仍需验证由此重新启用的路径。
+
+| `src/` 下调用点 | 预览行为 | 原生对照 |
+| --- | --- | --- |
+| `materialsystem/cmaterialsystem.cpp:982` `CMaterialSystem::Init` | 强制 `m_bThreadingNotAvailable` | 恢复原线程选择条件，核对队列资源寿命和即时上下文所有权。删除条件不保证一定启用多线程 |
+| `materialsystem/cmaterial.cpp:2959` `CMaterial::IsSpriteCard` | 强制 SpriteCard 返回假，走 CPU 展开 | 按有效状态和标志返回，覆盖打包顶点布局及粒子变体 |
+| `materialsystem/shadersystem.cpp:1390` `InitRenderState` | 格式与使用均为零时，按 `DecalModulate` 或 `_dx9` 名称补位置、颜色和二维 UV | 从真实快照得到声明。`engine/r_decal.cpp:2393,2709` 和 `engine/disp_interface.cpp:948` 在请求网格前就会跳过零格式，需分别观察 BSP 和位移面 |
+| `vguimatsurface/matsystemsurface.cpp:770` `CMatSystemSurface::StartDrawing` | Windows 默认偏移从 0.5 改成 0，随后允许命令行覆盖 | 保留显式 X/Y 覆盖，以像素中心、裁剪、字形边界核对，必要转换只做一次 |
+| `engine/sys_getmodes.cpp:571` `CVideoMode_Common::CreateGameWindow` | 设模式后提前返回，跳过启动视频等后续逻辑 | 保留正常启动绘制顺序和原命令行条件 |
+| `engine/sys_getmodes.cpp:1263` `CVideoMode_Common::AdjustWindow` | 带边框窗口附加可调整尺寸和最大化样式 | 核对 DX9 窗口样式、全屏和无边框切换 |
+| `engine/sys_dll2.cpp:1287` `CEngineAPI::RunListenServer` | 特定参数转到 `RunMaterialPreview` | 移除私有预览分支，正常客户端走原循环。离屏验证独立迁移 |
+
+## 容量边界
+
+冻结的 `shaderapiempty/shaderapiempty.cpp:1009,2550` 对直接路径固定报告 32,768 顶点和索引，动态 VB 字节数却为零。旧预览继承此行为并限制线程，不能据此宣称排队崩溃已复现。`src/studiorender/r_studiodraw.cpp:2261` 直接比较模型组顶点数与动态容量，`src/engine/r_decal.cpp:2428,2677` 还会按材质容量的四分之一限制贴花批量。
+
+- `src/public/materialsystem/imesh.h:60` 和 `shaderapidx8.cpp:6657` 规定常态动态 VB 为 1,572,864 字节，`DestroyVertexBuffers(true)` 关图后改为 393,216 字节，传假恢复。动态索引预算为 32,768 个 `uint16`。
+- `meshdx8.cpp:5914` 的 `CMeshMgr::GetMaxToRender` 对空网格返回零顶点和动态 IB 容量，静态网格两项均为 65,535。动态网格缺 VB 时两项为零。常规顶点上限取字节预算除以实际步长并限制到 65,535，索引取实际 IB 容量，缺 IB 为零。询问到下一次刷新为止的余量时，顶点和索引各自用剩余值，耗尽的一项回到满额。
+- `meshdx8.cpp:5969` 的 `GetMaxVerticesToRender` 先去掉材质的压缩标志再计算步长，零格式告警并返回 65,535。`GetMaxIndicesToRender` 返回 `INDEX_BUFFER_SIZE`。这两个查询与给定网格的剩余容量不能混用。
+- `cmatqueuedrendercontext.cpp:1794` 的 `GetMaxToRender` 不支持询问刷新余量。常规路径读取当前 VB 字节数和排队网格步长，顶点同样限制到 65,535，索引按字节数除以 `sizeof(uint16)`。`MS_NO_DYNAMIC_BUFFER_COPY` 条件下另取块大小。恢复验证时分别比较上限前一项、上限、超一项，跨越 32,768 和 65,535，覆盖压缩、非零偏移、关图缩容、重建及队列消费。
