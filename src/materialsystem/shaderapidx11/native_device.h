@@ -7,6 +7,7 @@ struct ID3D11Device;
 struct ID3D11DeviceContext;
 namespace DX11
 {
+struct FormatSupport;
 struct AdapterInfo
 {
     char name[512];
@@ -16,7 +17,8 @@ struct AdapterInfo
 
 int AdapterCount();
 bool DesktopSize( int index, int &width, int &height );
-bool GetAdapterInfo( int index, AdapterInfo &out );
+bool ProbeAdapter( int index, AdapterInfo &out, FormatSupport &formats );
+void ReleaseAdapters();
 bool GetDisplayName( int index, wchar_t *name, int count );
 
 // A negative adapter selects the GPU driving the window's nearest monitor.

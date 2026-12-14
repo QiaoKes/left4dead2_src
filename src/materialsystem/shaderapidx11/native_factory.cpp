@@ -2,6 +2,8 @@
 #define NOMINMAX
 #include <windows.h>
 #include "native_device.h"
+#include "native_profile.h"
+#include "native_support.h"
 #include "tier0/icommandline.h"
 #include "tier1/strtools.h"
 #include "tier1/KeyValues.h"
@@ -23,8 +25,18 @@
 // is an input to the original recommendation rules, not DXGI telemetry.
 #include "../shaderapidx9/wmi.h"
 
+// Module-local services used by the same CHardwareConfig as the PC reference.
+IShaderUtil *g_pShaderUtil = nullptr;
+IShaderDevice *g_pShaderDevice = nullptr;
+ConVar mat_fastclip( "mat_fastclip", "0", FCVAR_CHEAT );
+ConVar mat_depthbias_shadowmap( "mat_depthbias_shadowmap", "0.002", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
+ConVar mat_slopescaledepthbias_shadowmap( "mat_slopescaledepthbias_shadowmap", "8", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
+
 namespace
 {
+ConVar mat_hdr_level( "mat_hdr_level", "2" );
+ConVar mat_forcedynamic( "mat_forcedynamic", "0", FCVAR_CHEAT );
+
 // Preserve command-line overrides during material-thread registration.
 class ShaderConVars final : public IConCommandBaseAccessor
 {
@@ -59,7 +71,8 @@ public:
         static ShaderConVars accessor;
         if ( g_pCVar ) ConVar_Register( FCVAR_MATERIAL_SYSTEM_THREAD, &accessor );
         ConnectTier2Libraries( sources, ARRAYSIZE( sources ) );
-        if ( !g_pFullFileSystem || !g_pCVar || !factory( SHADER_UTIL_INTERFACE_VERSION, nullptr ) )
+        auto *util = static_cast<IShaderUtil *>( factory( SHADER_UTIL_INTERFACE_VERSION, nullptr ) );
+        if ( !g_pFullFileSystem || !g_pCVar || !util )
         {
             Warning( "DX11: Connect requires ShaderUtil, filesystem and console services.\n" );
             DisconnectTier2Libraries();
@@ -68,6 +81,7 @@ public:
             return false;
         }
         MathLib_Init( 2.2f, 2.2f, 0.0f, 2 );
+        g_pShaderUtil = util;
         m_factory = factory;
         return true;
     }
@@ -77,6 +91,7 @@ public:
         Shutdown();
         if ( m_support ) m_support->deleteThis();
         m_support = nullptr;
+        g_pShaderUtil = nullptr;
         DisconnectTier2Libraries();
         ConVar_Unregister();
         DisconnectTier1Libraries();
@@ -101,14 +116,23 @@ public:
     }
     void Shutdown() override
     {
+        g_pShaderDevice = nullptr;
         DX11::Shutdown();
+        DX11::ReleaseAdapters();
+        *g_pHardwareConfig = CHardwareConfig{};
+        m_profiles.Purge();
         m_callbacks.Purge();
         m_adapter = -1;
     }
-    int GetAdapterCount() const override { return DX11::AdapterCount(); }
+    int GetAdapterCount() const override
+    {
+        if ( !m_factory ) return 0;
+        EnsureProfiles();
+        return m_profiles.Count();
+    }
     bool SetAdapter( int index, int flags ) override
     {
-        if ( index < 0 || index >= GetAdapterCount() || ( flags & MATERIAL_INIT_REFERENCE_RASTERIZER ) )
+        if ( !m_factory || DX11::Ready() || index < 0 || index >= GetAdapterCount() || ( flags & MATERIAL_INIT_REFERENCE_RASTERIZER ) )
         {
             Warning( "DX11: unsupported hardware adapter %d or flags 0x%x.\n", index, flags );
             return false;
@@ -116,54 +140,22 @@ public:
         ShaderDisplayMode_t desktop;
         GetCurrentModeInfo( &desktop, index );
         if ( desktop.m_nWidth <= 0 || desktop.m_nHeight <= 0 ) return false;
+        HardwareCaps_t actual{};
+        if ( !BuildProfile( index, actual ) ) return false;
+        if ( !m_profiles[index].m_bDeviceOk ) m_profiles[index] = actual;
+        // OnAdapterSet publishes the actual caps before ShaderSystem initializes.
+        // Win32 SetupHardwareCaps keeps the preferred level even on a lower request.
+        g_pHardwareConfig->ActualCapsForEdit() = actual;
+        g_pHardwareConfig->SetupHardwareCaps( DX11::ModeLevel( actual, 0 ), g_pHardwareConfig->ActualCaps() );
+        g_pShaderDevice = static_cast<IShaderDevice *>( Sys_GetFactoryThis()( SHADER_DEVICE_INTERFACE_VERSION, nullptr ) );
         m_adapter = index;
         return true;
     }
     void GetAdapterInfo( int index, MaterialAdapterInfo_t &out ) const override
     {
         out = {};
-        DX11::AdapterInfo gpu{};
-        if ( !DX11::GetAdapterInfo( index, gpu ) ) return;
-        V_strncpy( out.m_pDriverName, gpu.name, sizeof( out.m_pDriverName ) );
-        out.m_VendorID = gpu.vendorId;
-        out.m_DeviceID = gpu.deviceId;
-        out.m_SubSysID = gpu.subSysId;
-        out.m_Revision = gpu.revision;
-        out.m_nDriverVersionHigh = unsigned( gpu.driverVersion >> 32 );
-        out.m_nDriverVersionLow = unsigned( gpu.driverVersion );
-        // PC DX10-capable range in CShaderDeviceMgrDx8::ComputeDXSupportLevel.
-        // Apply the first card-specific override just as ReadDXSupportLevels does.
-        out.m_nMinDXSupportLevel = 92;
-        out.m_nDXSupportLevel = out.m_nMaxDXSupportLevel = 100;
-        if ( !m_factory || CommandLine()->CheckParm( "-ignoredxsupportcfg" ) ) return;
-        if ( !m_support )
-        {
-            KeyValues *cfg = new KeyValues( "dxsupport" );
-            if ( !cfg->LoadFromFile( g_pFullFileSystem, "dxsupport.cfg", "EXECUTABLE_PATH" ) )
-            {
-                cfg->deleteThis();
-                return;
-            }
-            m_support = cfg;
-        }
-        for ( auto *group = m_support->GetFirstSubKey(); group; group = group->GetNextKey() )
-        {
-            auto hex = [group]( const char *key ) {
-                const char *text = group->GetString( key, nullptr );
-                if ( !text ) return -1;
-                char *end = nullptr;
-                const int value = int( strtol( text, &end, 16 ) );
-                return end == text ? -1 : value;
-            };
-            if ( hex( "VendorID" ) != int( gpu.vendorId ) || int( gpu.deviceId ) < hex( "MinDeviceID" ) ||
-                 int( gpu.deviceId ) > hex( "MaxDeviceID" ) ) continue;
-            if ( int maximum = group->GetInt( "setting.MaxDXLevel" ) ) out.m_nMaxDXSupportLevel = maximum;
-            const int minimum = group->GetInt( "setting.MinDXLevel" );
-            if ( minimum && minimum <= out.m_nMaxDXSupportLevel ) out.m_nMinDXSupportLevel = minimum;
-            const int preferred = group->GetInt( "setting.DXLevel" );
-            out.m_nDXSupportLevel = preferred ? preferred : out.m_nMaxDXSupportLevel;
-            break;
-        }
+        if ( !m_factory || index < 0 || index >= GetAdapterCount() ) return;
+        if ( const auto *profile = AdapterProfile( index ) ) out = *profile;
     }
     int GetModeCount( int adapter ) const override { return Enumerate( adapter, -1, nullptr ); }
     void GetModeInfo( ShaderDisplayMode_t *out, int adapter, int index ) const override
@@ -206,8 +198,17 @@ public:
             Warning( "DX11: mode changes require the resource release and restore callbacks.\n" );
             return nullptr;
         }
+        const auto *profile = AdapterProfile( adapter );
+        if ( !profile ) return nullptr;
+        ShaderDeviceInfo_t actual = mode;
+        actual.m_nDXLevel = DX11::ModeLevel( *profile, mode.m_nDXLevel );
+        g_pShaderDevice = nullptr;
         if ( !DX11::Init( window, adapter, display.m_nWidth, display.m_nHeight, mode.m_bWaitForVSync ) )
             return nullptr;
+        g_pShaderDevice = static_cast<IShaderDevice *>( Sys_GetFactoryThis()( SHADER_DEVICE_INTERFACE_VERSION, nullptr ) );
+        g_pHardwareConfig->SetupHardwareCaps( actual, *profile );
+        g_pHardwareConfig->CapsForEdit().m_SupportsCompressedTextures = COMPRESSED_TEXTURES_ON;
+        g_pHardwareConfig->CapsForEdit().m_TextureMemorySize = GetVidMemBytes();
         return ModeFactory;
     }
     void AddModeChangeCallback( ShaderModeChangeCallbackFunc_t callback ) override
@@ -219,6 +220,79 @@ public:
         m_callbacks.FindAndRemove( callback );
     }
 private:
+    KeyValues *SupportConfig() const
+    {
+        if ( CommandLine()->CheckParm( "-ignoredxsupportcfg" ) ) return nullptr;
+        if ( m_support ) return m_support;
+        auto *cfg = new KeyValues( "dxsupport" );
+        if ( !cfg->LoadFromFile( g_pFullFileSystem, "dxsupport.cfg", "EXECUTABLE_PATH" ) )
+        {
+            cfg->deleteThis();
+            return nullptr;
+        }
+        return m_support = cfg;
+    }
+    bool BuildProfile( int index, HardwareCaps_t &out ) const
+    {
+        DX11::AdapterInfo gpu{};
+        DX11::FormatSupport formats{};
+        if ( !DX11::ProbeAdapter( index, gpu, formats ) ) return false;
+        MaterialAdapterInfo_t identity{};
+        V_strncpy( identity.m_pDriverName, gpu.name, sizeof( identity.m_pDriverName ) );
+        auto forcedId = []( const char *key, unsigned fallback ) {
+            const int value = V_atoi( CommandLine()->ParmValue( key, "" ) );
+            return value > 0 ? unsigned( value ) : fallback;
+        };
+        if ( IsOpenGL() && !gpu.vendorId && !gpu.deviceId ) gpu.vendorId = gpu.deviceId = 1;
+        identity.m_VendorID = forcedId( "-force_vendor_id", gpu.vendorId );
+        identity.m_DeviceID = forcedId( "-force_device_id", gpu.deviceId );
+        identity.m_SubSysID = gpu.subSysId;
+        identity.m_Revision = gpu.revision;
+        identity.m_nDriverVersionHigh = unsigned( gpu.driverVersion >> 32 );
+        identity.m_nDriverVersionLow = unsigned( gpu.driverVersion );
+        DX11::ProfileOptions options;
+        options.emulateGL = IsOpenGL();
+        options.hdrLevel = mat_hdr_level.GetInt();
+        options.noSrgb = CommandLine()->CheckParm( "-nosrgb" ) != nullptr;
+        options.tools = CommandLine()->CheckParm( "-tools" ) != nullptr;
+        options.noUserClip = CommandLine()->FindParm( "-arbmode" ) || CommandLine()->CheckParm( "-nouserclip" );
+        options.softwareTL = CommandLine()->CheckParm( "-mat_softwaretl" ) != nullptr;
+        options.disableCompression = CommandLine()->CheckParm( "-no_compressed_verts" ) != nullptr;
+        options.disableStaticFlow = CommandLine()->CheckParm( "-noglslcontrolflow" ) != nullptr;
+        out = DX11::MaterialProfile( identity, formats, options );
+        if ( options.softwareTL ) mat_forcedynamic.SetValue( 1 );
+        if ( !options.emulateGL && !out.m_SupportsShaderModel_3_0 )
+        {
+            mat_slopescaledepthbias_shadowmap.SetValue( 5.9f );
+            mat_depthbias_shadowmap.SetValue( 0.003f );
+        }
+        auto *cfg = SupportConfig();
+        DX11::ApplyAdapterLevels( cfg, out );
+        DX11::ApplyHardwareOverrides( cfg, out, out.m_nMaxDXSupportLevel );
+        if ( const char *shader = CommandLine()->ParmValue( "-shader" ) )
+            V_strncpy( out.m_pShaderDLL, shader, sizeof( out.m_pShaderDLL ) );
+        return true;
+    }
+    void EnsureProfiles() const
+    {
+        if ( !m_profiles.Count() )
+        {
+            m_profiles.SetCount( DX11::AdapterCount() );
+            FOR_EACH_VEC( m_profiles, i )
+            {
+                m_profiles[i] = {};
+                if ( !BuildProfile( i, m_profiles[i] ) )
+                    Warning( "DX11: adapter %d cannot provide a material profile.\n", i );
+            }
+        }
+    }
+    const HardwareCaps_t *AdapterProfile( int index ) const
+    {
+        EnsureProfiles();
+        if ( !m_profiles.IsValidIndex( index ) || !m_profiles[index].m_bDeviceOk ) return nullptr;
+        return &m_profiles[index];
+    }
+    mutable CUtlVector<HardwareCaps_t> m_profiles;
     bool Recommend( int adapter, KeyValues *keys, bool video ) const
     {
         if ( !m_factory || !keys || adapter < 0 || adapter >= GetAdapterCount() ) return false;
@@ -238,7 +312,7 @@ private:
         data.nSystemMemory = unsigned( memory.dwTotalPhys / ( 1024 * 1024 ) );
         data.nVideoMemory = GetVidMemBytes() / ( 1024 * 1024 );
         data.bIsVideo = video;
-        data.nDXLevel = gpu.m_nMaxDXSupportLevel;
+        data.nDXLevel = g_pHardwareConfig->GetMaxDXSupportLevel();
         if ( !DX11::DesktopSize( adapter, data.nPhysicalScreenWidth, data.nPhysicalScreenHeight ) ) return false;
         data.displayModes.SetCount( GetModeCount( adapter ) );
         FOR_EACH_VEC( data.displayModes, i ) GetModeInfo( &data.displayModes[i], adapter, i );

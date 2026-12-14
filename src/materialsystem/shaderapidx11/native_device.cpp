@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <utility>
 #include "native_device.h"
+#include "native_formats.h"
+#include <vector>
 #include "native_textures.h"
 #include "dx11_timing.h"
 #include "tier0/icommandline.h"
@@ -62,53 +64,60 @@ bool DrivesMonitor( IDXGIAdapter1 *adapter, HMONITOR monitor )
     }
 }
 
-// All adapter indices exposed to the engine use the same hardware-only ordering.
-struct Adapters
+// Keep adapter indices stable from InitAdapterInfo through SetMode, including
+// display queries. A new factory and ordering are acquired after manager shutdown.
+struct AdapterList
 {
     ComPtr<IDXGIFactory2> factory;
-    ComPtr<IDXGIAdapter1> selected;
-    int count = 0;
-    int index = -1;
-
-    bool Enumerate( int requested, HWND window = nullptr )
+    std::vector<ComPtr<IDXGIAdapter1>> entries;
+    bool Ensure()
     {
-        HRESULT hr = CreateDXGIFactory1( IID_PPV_ARGS( &factory ) );
-        if ( FAILED( hr ) )
-            return Failure( "CreateDXGIFactory1", hr );
-
-        HMONITOR monitor = window ? MonitorFromWindow( window, MONITOR_DEFAULTTONEAREST ) : nullptr;
+        if ( factory ) return true;
+        ComPtr<IDXGIFactory2> next;
+        HRESULT hr = CreateDXGIFactory1( IID_PPV_ARGS( &next ) );
+        if ( FAILED( hr ) ) return Failure( "CreateDXGIFactory1", hr );
+        std::vector<ComPtr<IDXGIAdapter1>> found;
         for ( UINT i = 0; ; ++i )
         {
             ComPtr<IDXGIAdapter1> adapter;
-            hr = factory->EnumAdapters1( i, &adapter );
-            if ( hr == DXGI_ERROR_NOT_FOUND )
-                return true;
-            if ( FAILED( hr ) )
-                return Failure( "EnumAdapters1", hr );
-
+            hr = next->EnumAdapters1( i, &adapter );
+            if ( hr == DXGI_ERROR_NOT_FOUND ) break;
+            if ( FAILED( hr ) ) return Failure( "EnumAdapters1", hr );
             DXGI_ADAPTER_DESC1 desc{};
             hr = adapter->GetDesc1( &desc );
-            if ( FAILED( hr ) )
-                return Failure( "GetDesc1", hr );
-            if ( ( desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ) || !DrivesMonitor( adapter.Get(), nullptr ) )
-                continue;
-
-            const int current = count++;
-            if ( current == requested || ( requested < 0 && monitor && DrivesMonitor( adapter.Get(), monitor ) ) )
-            {
-                selected = adapter;
-                index = current;
-                return true;
-            }
-            // The nearest monitor may belong to an unavailable adapter.
-            if ( requested < 0 && window && !selected )
-            {
-                selected = adapter;
-                index = current;
-            }
+            if ( FAILED( hr ) ) return Failure( "GetDesc1", hr );
+            if ( !( desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ) && DrivesMonitor( adapter.Get(), nullptr ) )
+                found.push_back( std::move( adapter ) );
         }
+        entries = std::move( found );
+        factory = std::move( next );
+        return true;
     }
-};
+    IDXGIAdapter1 *Get( int index )
+    {
+        return index >= 0 && Ensure() && size_t( index ) < entries.size() ? entries[index].Get() : nullptr;
+    }
+} adapters;
+
+bool OpenDevice( IDXGIAdapter1 *adapter, ComPtr<ID3D11Device> &device )
+{
+    constexpr D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
+    D3D_FEATURE_LEVEL featureLevel{};
+    HRESULT hr = D3D11CreateDevice( adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                                    D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE( levels ),
+                                    D3D11_SDK_VERSION, &device, &featureLevel, nullptr );
+    if ( hr == E_INVALIDARG )
+        hr = D3D11CreateDevice( adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                                D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels + 1, 1, D3D11_SDK_VERSION,
+                                &device, &featureLevel, nullptr );
+    if ( FAILED( hr ) )
+    {
+        Failure( "D3D11CreateDevice (requires FL 11_0)", hr );
+        return false;
+    }
+
+    return true;
+}
 
 bool Describe( IDXGIAdapter1 *adapter, AdapterInfo &out )
 {
@@ -162,24 +171,48 @@ bool CreateViews()
 }
 int AdapterCount()
 {
-    Adapters adapters;
-    return adapters.Enumerate( -1 ) ? adapters.count : 0;
+    return adapters.Ensure() ? int( adapters.entries.size() ) : 0;
 }
 
-bool GetAdapterInfo( int index, AdapterInfo &out )
+void ReleaseAdapters() { adapters = {}; }
+
+bool ProbeAdapter( int index, AdapterInfo &out, FormatSupport &formats )
 {
-    Adapters adapters;
-    return index >= 0 && adapters.Enumerate( index ) && adapters.selected && Describe( adapters.selected.Get(), out );
+    auto *adapter = adapters.Get( index );
+    if ( !adapter || !Describe( adapter, out ) ) return false;
+    // Probes never retain a reference to a device after the capability query.
+    ComPtr<ID3D11Device> device;
+    if ( !OpenDevice( adapter, device ) ) return false;
+    auto supports = [&]( DXGI_FORMAT format, UINT required ) {
+        UINT flags = 0;
+        const HRESULT status = device->CheckFormatSupport( format, &flags );
+        return SUCCEEDED( status ) && ( flags & required ) == required;
+    };
+    constexpr UINT sample = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+    constexpr UINT target = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_RENDER_TARGET;
+    constexpr UINT depth = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_DEPTH_STENCIL;
+    formats.bc1Srgb = supports( DXGI_FORMAT_BC1_UNORM_SRGB, sample );
+    formats.bgraSrgb = supports( DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, sample | target );
+    formats.vertexR32 = supports( DXGI_FORMAT_R32_FLOAT, sample );
+    formats.rgba16 = supports( DXGI_FORMAT_R16G16B16A16_UNORM, sample );
+    formats.rgba16f = supports( DXGI_FORMAT_R16G16B16A16_FLOAT, sample );
+    formats.blend16f = supports( DXGI_FORMAT_R16G16B16A16_FLOAT, target | D3D11_FORMAT_SUPPORT_BLENDABLE );
+    formats.blend32f = supports( DXGI_FORMAT_R32G32B32A32_FLOAT, target | D3D11_FORMAT_SUPPORT_BLENDABLE );
+    formats.rgb565 = supports( DXGI_FORMAT_B5G6R5_UNORM, target );
+    formats.depth16 = supports( DXGI_FORMAT_D16_UNORM, depth ) && supports( DXGI_FORMAT_R16_UNORM, sample );
+    formats.depth24 = supports( DXGI_FORMAT_D24_UNORM_S8_UINT, depth ) && supports( DXGI_FORMAT_R24_UNORM_X8_TYPELESS, sample );
+    const HRESULT reason = device->GetDeviceRemovedReason();
+    return SUCCEEDED( reason ) || Failure( "device removed during format probe", reason );
 }
 
 static bool Display( int index, DXGI_OUTPUT_DESC &desc )
 {
-    Adapters adapters;
-    if ( index < 0 || !adapters.Enumerate( index ) || !adapters.selected ) return false;
+    auto *adapter = adapters.Get( index );
+    if ( !adapter ) return false;
     for ( UINT i = 0; ; ++i )
     {
         ComPtr<IDXGIOutput> output;
-        if ( FAILED( adapters.selected->EnumOutputs( i, &output ) ) ) return false;
+        if ( FAILED( adapter->EnumOutputs( i, &output ) ) ) return false;
         if ( SUCCEEDED( output->GetDesc( &desc ) ) && desc.AttachedToDesktop ) return true;
     }
 }
@@ -251,42 +284,36 @@ bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
     if ( !IsWindow( window ) || width < 0 || height < 0 )
         return Failure( "invalid window or dimensions", E_INVALIDARG );
 
-    Adapters adapters;
-    if ( !adapters.Enumerate( adapter, window ) )
-        return false;
-    if ( !adapters.selected )
+    if ( adapter < 0 )
+    {
+        const auto monitor = MonitorFromWindow( window, MONITOR_DEFAULTTONEAREST );
+        const int count = AdapterCount();
+        adapter = 0;
+        for ( int i = 0; i < count; ++i )
+            if ( DrivesMonitor( adapters.Get( i ), monitor ) ) { adapter = i; break; }
+    }
+    auto *selected = adapters.Get( adapter );
+    if ( !selected )
         return Failure( "hardware adapter selection", DXGI_ERROR_NOT_FOUND );
     AdapterInfo info{};
-    if ( !Describe( adapters.selected.Get(), info ) )
+    if ( !Describe( selected, info ) )
         return false;
     Msg( "DX11: adapter %d %s (%04X:%04X), %llu MiB, driver %u.%u.%u.%u\n",
-         adapters.index, info.name, info.vendorId, info.deviceId, info.videoMemory >> 20,
+         adapter, info.name, info.vendorId, info.deviceId, info.videoMemory >> 20,
          unsigned( info.driverVersion >> 48 ), unsigned( info.driverVersion >> 32 ) & 65535,
          unsigned( info.driverVersion >> 16 ) & 65535, unsigned( info.driverVersion ) & 65535 );
 
-    constexpr D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
-    D3D_FEATURE_LEVEL featureLevel{};
-    HRESULT hr = D3D11CreateDevice( adapters.selected.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
-                                    D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE( levels ),
-                                    D3D11_SDK_VERSION, &renderer.device, &featureLevel, &renderer.context );
-    if ( hr == E_INVALIDARG )
-        hr = D3D11CreateDevice( adapters.selected.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
-                                D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels + 1, 1, D3D11_SDK_VERSION,
-                                &renderer.device, &featureLevel, &renderer.context );
-    if ( FAILED( hr ) )
-    {
-        Failure( "D3D11CreateDevice (requires FL 11_0)", hr );
-        Shutdown();
-        return false;
-    }
-
+    if ( !OpenDevice( selected, renderer.device ) ) return false;
+    renderer.device->GetImmediateContext( &renderer.context );
+    const D3D_FEATURE_LEVEL featureLevel = renderer.device->GetFeatureLevel();
+    HRESULT hr;
     if ( CommandLine()->FindParm( "-dx11stats" ) )
     {
-        adapters.selected.As( &renderer.statsAdapter );
+        selected->QueryInterface( IID_PPV_ARGS( &renderer.statsAdapter ) );
         QueryPerformanceFrequency( &renderer.frequency );
     }
     renderer.window = window;
-    renderer.adapter = adapters.index;
+    renderer.adapter = adapter;
     renderer.vsync = vsync;
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width = width;

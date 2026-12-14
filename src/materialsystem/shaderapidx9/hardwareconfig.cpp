@@ -6,13 +6,27 @@
 //
 //=============================================================================//
 #define DISABLE_PROTECTED_THINGS
+#if defined( SHADERAPIDX11 )
+#include "icvar.h"
+#include "mathlib/mathlib.h"
+#include "shaderapi/ishaderdevice.h"
+#else
 #include "togl/rendermechanism.h"
+#endif
 #include "hardwareconfig.h"
 #include "shaderapi/ishaderutil.h"
+#if defined( SHADERAPIDX11 )
+extern IShaderUtil *g_pShaderUtil;
+extern IShaderDevice *g_pShaderDevice;
+static IShaderUtil *ShaderUtil() { return g_pShaderUtil; }
+#else
 #include "shaderapi_global.h"
+#endif
 #include "materialsystem/materialsystem_config.h"
 #include "tier1/convar.h"
+#if !defined( SHADERAPIDX11 )
 #include "shaderdevicebase.h"
+#endif
 #include "tier0/icommandline.h"
 
 // NOTE: This has to be the last file included!
@@ -382,7 +396,9 @@ void CHardwareConfig::SetupHardwareCaps( int nDXLevel, const HardwareCaps_t &act
 	}
 
 	// Read dxsupport.cfg which has config overrides for particular cards.
+#if !defined( SHADERAPIDX11 )
 	g_pShaderDeviceMgr->ReadHardwareCaps( m_Caps, m_Caps.m_nDXSupportLevel );
+#endif
 
 	// This is the spot to validate read in caps versus actual caps.
 	if ( m_Caps.m_MaxUserClipPlanes > m_ActualCaps.m_MaxUserClipPlanes )
@@ -643,6 +659,13 @@ bool CHardwareConfig::ActualHasFastVertexTextures() const
 
 int CHardwareConfig::MaxHWMorphBatchCount() const
 {
+#if defined( SHADERAPIDX11 )
+	if ( !ShaderUtil() )
+	{
+		Warning( "DX11: morph batch size requested without ShaderUtil.\n" );
+		return 0;
+	}
+#endif
 	return ShaderUtil()->MaxHWMorphBatchCount();
 }
 
