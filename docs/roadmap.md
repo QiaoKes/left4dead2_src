@@ -82,9 +82,9 @@
 ### 改动边界
 
 - **引擎接口**　复用[启动器](../src/launcher/launcher.cpp) 的 `-shaderapi` 和 [MaterialSystem](../src/materialsystem/cmaterialsystem.cpp) 的设备管理、硬件配置、Shader API、设备、状态快照五类接口。保留工厂版本、调用方依赖的执行顺序、游戏逻辑、IVP、Steam 和资源搜索路径。两处默认选择保持一致，显式指定的后端优先。
-- **设备和窗口**　在 [materialsystem 构建配置](../src/materialsystem/xmake.lua) 中构建默认使用的 `shaderapidx11` 共享库，链接 d3d11、dxgi，由 [game_runtime](../scripts/runtime.lua) 装配。按窗口所在显示器优先选择硬件适配器，保留手动指定能力。记录实际适配器、驱动、功能级别和错误码。支持 11_1 时仍以 11_0 的通用能力为基准。软件设备不能算硬件验收通过。
+- **设备和窗口**　在 [materialsystem 构建配置](../src/materialsystem/xmake.lua) 中构建默认使用的 `shaderapidx11` 共享库，链接 d3d11、dxgi，由 [game_runtime](../scripts/runtime.lua) 装配。按窗口所在显示器优先选择硬件适配器，保留手动指定能力。选择须在读取能力前完成，设模式时沿用同一索引。记录实际适配器、驱动、功能级别和错误码。支持 11_1 时仍以 11_0 的通用能力为基准。软件设备不能算硬件验收通过。
 - **绘制和资源**　先用单个即时上下文，按旧状态快照缓存输入布局、混合、深度模板、光栅化和采样状态。用常量缓冲映射旧寄存器，动态网格先用 Map/Unmap。处理纹理读写绑定冲突，窗口缩放前解除后备缓冲绑定、释放相关视图并在缩放后重建。多线程录制和批处理优化由性能数据决定。
-- **材质与着色器**　[ShaderSystem](../src/materialsystem/shadersystem.cpp) 按旧 DX 支持级别枚举材质 DLL。保留旧能力分级，不能直接将其设为 110。优先复用 [stdshader_dx9](../src/materialsystem/stdshaders/xmake.lua) 的 C++ 参数与变体选择逻辑，隔离 DX9 专用调用。保留原版 .vcs，从可用源码按需迁移旧语义、采样器和矩阵约定。用 Windows SDK 的 FXC 离线编译 [SM5 目标](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/specifying-compiler-targets)，将 DXBC 产物与 DX9 分开，按着色器名和静态、动态组合编号查找。当前有跳过绘制的统计，需逐项区分已由其他路径替代的效果和真实缺失，后者保留可定位的诊断。只带旧字节码或原生插件的 Mod 要单独评估。
+- **材质与着色器**　[ShaderSystem](../src/materialsystem/shadersystem.cpp) 按旧 DX 支持级别枚举材质 DLL。保留旧能力分级，不能直接将其设为 110。优先复用 [stdshader_dx9](../src/materialsystem/stdshaders/xmake.lua) 的 C++ 参数与变体选择逻辑，隔离 DX9 专用调用。保留原版 .vcs，从可用源码按需迁移旧语义、采样器和矩阵约定。用 Windows SDK 的 FXC 离线编译 [SM5 目标](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/specifying-compiler-targets)，将 DXBC 产物与 DX9 分开，按着色器名和静态、动态组合编号查找。冻结预览版有跳过绘制的统计，需逐项区分已由其他路径替代的效果和真实缺失，后者保留可定位的诊断。只带旧字节码或原生插件的 Mod 要单独评估。
 
 ### 实施顺序
 

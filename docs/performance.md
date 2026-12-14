@@ -97,7 +97,7 @@ Import-Csv -LiteralPath $csv | Group-Object ProcessID,SwapChainAddress | Select-
 | P50 / P95 / P99 / P99.9 | 帧间隔升序排列，按 `ceil(N × 分位数)` 取第几个样本。P99 的倒数与本项目 1% Low 分开记录 |
 | 卡顿 | 每分钟超过 16.67 ms、33.33 ms 的次数，附最长帧及当时事件。冷启动和换图另报秒数 |
 
-现有 [`-dx11stats`](../src/materialsystem/shaderapidx11/dx11_backend.cpp) 每 300 次 Present 汇总一次，只用于快速排查。各组分位数无法还原整段 Low，累计上传量和实例数也不能直接当成单帧数据。
+[原生设备层](../src/materialsystem/shaderapidx11/native_device.cpp)接通后，`-dx11stats` 每 300 次 Present 汇总一次，只用于快速排查。各组分位数无法还原整段 Low，累计上传量和实例数也不能直接当成单帧数据。
 
 ## 从慢帧定位原因
 

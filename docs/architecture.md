@@ -6,13 +6,13 @@ Windows x64、MSVC、C++23 和 Xmake。游戏逻辑、AI Director、VPhysics / I
 
 ### DX11 对照底座
 
-`codex/dx11-foundation` 继承 `0f38fa5` 的工程框架。[DX11 目录](../src/materialsystem/shaderapidx11) 在迁移提交 `cd5e517` 对齐 `62dea8f`。DX11 默认启用，DX9 只通过 `-shaderapi shaderapidx9.dll` 显式对照。启动器不再读取增强预设，原有配置文件保留。`-dx11parity` 已移除。DX9 与 DX11 共用引擎和材质系统，比较后端时还要排查两端共同受到的改动。
+`codex/dx11-native` 从 `491f7e1` 分出，冻结点为 `snapshot/dx11-foundation-20261215`。`codex/dx11-foundation` 继承 `0f38fa5` 的工程框架。[DX11 目录](../src/materialsystem/shaderapidx11) 在迁移提交 `cd5e517` 对齐 `62dea8f`。DX11 默认启用，DX9 只通过 `-shaderapi shaderapidx9.dll` 显式对照。启动器不再读取增强预设，原有配置文件保留。`-dx11parity` 已移除。DX9 与 DX11 共用引擎和材质系统，比较后端时还要排查两端共同受到的改动。
 
 ## 从资源到画面
 
 ### 通用材质与光照
 
-文件系统按有效挂载顺序解析 VMT、Patch 与 VTF。MaterialSystem 使用原有参数和材质代理，待替换的预览后端通过 `scene_submit.inl` 和 `ui_submit.inl` 选择绘制路径。该版本保留 CPU SpriteCard 展开、原有 Lightmap、环境贴图、模型光和后处理。已知风险见[旧底座迁移清单](foundation.md)。禁止运行时转换资源。
+文件系统按有效挂载顺序解析 VMT、Patch 与 VTF。MaterialSystem 使用原有参数和材质代理，原生后端沿用标准材质助手的 Pass、组合与顶点声明。旧预览分派及其 CPU SpriteCard 特例已移除。风险见[接口清单](dx11-interfaces.md)。禁止运行时转换资源。
 
 不编译独立 DDS 包、PBR / IBL、GTAO、SSGI、SSR、SMAA 及增强画质菜单。保留已有的普通 cubemap 及其换图释放逻辑。后续增强资源目录只作路径预留。
 
@@ -38,7 +38,7 @@ bin64/                         launcher、engine、DX11 和配套 x64 运行库
 left4dead2/bin64/              x64 client、server、matchmaking
 ~~~
 
-只打包允许随包提供的运行文件。[DX11 着色器](../src/materialsystem/shaderapidx11/shaderbuild.lua)嵌入模块。外部转换器、原版资源、Workshop、开发脚本和用户数据不进入 ZIP。
+只打包允许随包提供的运行文件。交付时将[离线 SM5 变体](dx11-rebuild.md#shader-迁移约定)嵌入模块。外部转换器、原版资源、Workshop、开发脚本和用户数据不进入 ZIP。
 
 ### 解压并启动后
 

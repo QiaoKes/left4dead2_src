@@ -8,7 +8,7 @@
 
 C1 已接入官方 SMAA 1x，用于改善模型轮廓、栏杆和斜线的阶梯感，保留原生分辨率和 HUD 清晰度。单帧方案不依赖运动矢量、相机抖动或上一帧，不能保证消除亚像素、高光和植被闪烁。按实测问题复核运动表现，本阶段不并行开发其他抗锯齿方案。
 
-原版 [DX9 设备](../src/materialsystem/shaderapidx9/shaderdevicedx8.cpp)按设备能力创建多采样目标。[DX11 后端](../src/materialsystem/shaderapidx11/shaderapidx11.cpp)继承空实现的 MSAA 能力查询，现有 [DX11 目标](../src/materialsystem/shaderapidx11/dx11_backend.cpp)为单采样。旧菜单里的采样倍数无法启用 SMAA。保留手动 DX9 对照，禁止自动切换后端。
+原版 [DX9 设备](../src/materialsystem/shaderapidx9/shaderdevicedx8.cpp)按设备能力创建多采样目标。DX11 后端（历史文件 `dd02170:src/materialsystem/shaderapidx11/shaderapidx11.cpp`）继承空实现的 MSAA 能力查询，现有 DX11 目标（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_backend.cpp`）为单采样。旧菜单里的采样倍数无法启用 SMAA。保留手动 DX9 对照，禁止自动切换后端。
 
 ## 开发顺序与分工
 
@@ -16,7 +16,7 @@ C1 已接入官方 SMAA 1x，用于改善模型轮廓、栏杆和斜线的阶梯
 
 | 工作 | 入口与做法 | 通过条件 |
 | --- | --- | --- |
-| 渲染 | [编译规则](../src/materialsystem/shaderapidx11/shaderbuild.lua)、[后处理](../src/materialsystem/shaderapidx11/dx11_post.cpp)、[合成着色器](../src/materialsystem/shaderapidx11/post.hlsl) | 开启时主场景每帧只走一次三遍处理。关闭时沿用原输出，不分配 SMAA 专用目标。切换尺寸、换图、重建设备后无残留 |
+| 渲染 | 编译规则（历史文件 `dd02170:src/materialsystem/shaderapidx11/shaderbuild.lua`）、后处理（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_post.cpp`）、合成着色器（历史文件 `dd02170:src/materialsystem/shaderapidx11/post.hlsl`） | 开启时主场景每帧只走一次三遍处理。关闭时沿用原输出，不分配 SMAA 专用目标。切换尺寸、换图、重建设备后无残留 |
 | 设置 | 预设（`../src/public/materialsystem/dx11_quality.h`）、读写（`../src/public/materialsystem/dx11_profile.h`）、[高级视频](../src/gameui/l4d360ui/vvideo.cpp)、DX11 窗口（`../src/gameui/l4d360ui/dx11options.h`） | v1 无损读取，取消不写，保存后重启恢复，显式参数不污染文件。DX9 保留原 MSAA 菜单 |
 | 测试 | [渲染测试](../tests/render/render_tests.cpp)、[场景驱动](../scripts/check-visual.ps1)、设置测试（`../scripts/check-dx11-profile.ps1`）、菜单测试（`../scripts/check-dx11-menu.ps1`） | 固定机位只改变 SMAA，检查边缘、平坦区域、文字与准星。分开记录静帧和运动，报告尺寸、模式、实际执行遍数 |
 | 集成 | [隔离构建与验收](build.md#固定视角画面对照) | [无包光照对照](visual-upgrade.md#无包画质对照)固定 AA。SMAA 专项只切换关、High、Ultra。可选包与空包使用相同 AA。C1 同构建复核四图、旧 Mod、正常战役与已知限制 |

@@ -1,0 +1,281 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include "native_device.h"
+#include "tier0/icommandline.h"
+#include "tier1/strtools.h"
+#include "tier1/KeyValues.h"
+#include "tier1/convar.h"
+#include "icvar.h"
+#include "mathlib/mathlib.h"
+#include "tier2/tier2.h"
+#include "filesystem.h"
+#include "videocfg/videocfg.h"
+#include "tier1/utlvector.h"
+#include "materialsystem/imaterialsystem.h"
+#include "materialsystem/imaterialsystemhardwareconfig.h"
+#include "shaderapi/ishaderdevice.h"
+#include "shaderapi/ishaderapi.h"
+#include "shaderapi/ishadershadow.h"
+#include "shaderapi/ishaderutil.h"
+
+// Same WMI budget as the frozen PC backend. Its adapter-independent result
+// is an input to the original recommendation rules, not DXGI telemetry.
+#include "../shaderapidx9/wmi.h"
+
+namespace
+{
+// Preserve command-line overrides during material-thread registration.
+class ShaderConVars final : public IConCommandBaseAccessor
+{
+public:
+    bool RegisterConCommandBase( ConCommandBase *command ) override
+    {
+        g_pCVar->RegisterConCommand( command );
+        const char *value = g_pCVar->GetCommandLineValue( command->GetName() );
+        if ( value && !command->IsCommand() ) static_cast<ConVar *>( command )->SetValue( value );
+        return true;
+    }
+};
+
+void *ModeFactory( const char *name, int *status )
+{
+    const char *versions[] = { SHADER_DEVICE_INTERFACE_VERSION, SHADERAPI_INTERFACE_VERSION, SHADERSHADOW_INTERFACE_VERSION };
+    if ( status ) *status = IFACE_FAILED;
+    if ( name && DX11::Ready() )
+        for ( const char *version : versions )
+            if ( !V_stricmp( name, version ) ) return Sys_GetFactoryThis()( version, status );
+    return nullptr;
+}
+
+class NativeDeviceManager final : public IShaderDeviceMgr
+{
+public:
+    bool Connect( CreateInterfaceFn factory ) override
+    {
+        if ( !factory || m_factory ) return false;
+        CreateInterfaceFn sources[] = { factory, Sys_GetFactoryThis() };
+        ConnectTier1Libraries( sources, ARRAYSIZE( sources ) );
+        static ShaderConVars accessor;
+        if ( g_pCVar ) ConVar_Register( FCVAR_MATERIAL_SYSTEM_THREAD, &accessor );
+        ConnectTier2Libraries( sources, ARRAYSIZE( sources ) );
+        if ( !g_pFullFileSystem || !g_pCVar || !factory( SHADER_UTIL_INTERFACE_VERSION, nullptr ) )
+        {
+            Warning( "DX11: Connect requires ShaderUtil, filesystem and console services.\n" );
+            DisconnectTier2Libraries();
+            if ( g_pCVar ) ConVar_Unregister();
+            DisconnectTier1Libraries();
+            return false;
+        }
+        MathLib_Init( 2.2f, 2.2f, 0.0f, 2 );
+        m_factory = factory;
+        return true;
+    }
+    void Disconnect() override
+    {
+        if ( !m_factory ) return;
+        Shutdown();
+        if ( m_support ) m_support->deleteThis();
+        m_support = nullptr;
+        DisconnectTier2Libraries();
+        ConVar_Unregister();
+        DisconnectTier1Libraries();
+        m_factory = nullptr;
+    }
+    void *QueryInterface( const char *name ) override
+    {
+        if ( !name ) return nullptr;
+        if ( !V_stricmp( name, SHADER_DEVICE_MGR_INTERFACE_VERSION ) ) return static_cast<IShaderDeviceMgr *>( this );
+        if ( !V_stricmp( name, MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION ) )
+            return Sys_GetFactoryThis()( MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION, nullptr );
+        return nullptr;
+    }
+    InitReturnVal_t Init() override
+    {
+        if ( !m_factory || m_adapter < 0 || m_adapter >= GetAdapterCount() )
+        {
+            Warning( "DX11: Init requires a connected manager and a hardware adapter.\n" );
+            return INIT_FAILED;
+        }
+        return INIT_OK;
+    }
+    void Shutdown() override
+    {
+        DX11::Shutdown();
+        m_callbacks.Purge();
+        m_adapter = -1;
+    }
+    int GetAdapterCount() const override { return DX11::AdapterCount(); }
+    bool SetAdapter( int index, int flags ) override
+    {
+        if ( index < 0 || index >= GetAdapterCount() || ( flags & MATERIAL_INIT_REFERENCE_RASTERIZER ) )
+        {
+            Warning( "DX11: unsupported hardware adapter %d or flags 0x%x.\n", index, flags );
+            return false;
+        }
+        ShaderDisplayMode_t desktop;
+        GetCurrentModeInfo( &desktop, index );
+        if ( desktop.m_nWidth <= 0 || desktop.m_nHeight <= 0 ) return false;
+        m_adapter = index;
+        return true;
+    }
+    void GetAdapterInfo( int index, MaterialAdapterInfo_t &out ) const override
+    {
+        out = {};
+        DX11::AdapterInfo gpu{};
+        if ( !DX11::GetAdapterInfo( index, gpu ) ) return;
+        V_strncpy( out.m_pDriverName, gpu.name, sizeof( out.m_pDriverName ) );
+        out.m_VendorID = gpu.vendorId;
+        out.m_DeviceID = gpu.deviceId;
+        out.m_SubSysID = gpu.subSysId;
+        out.m_Revision = gpu.revision;
+        out.m_nDriverVersionHigh = unsigned( gpu.driverVersion >> 32 );
+        out.m_nDriverVersionLow = unsigned( gpu.driverVersion );
+        // PC DX10-capable range in CShaderDeviceMgrDx8::ComputeDXSupportLevel.
+        // Apply the first card-specific override just as ReadDXSupportLevels does.
+        out.m_nMinDXSupportLevel = 92;
+        out.m_nDXSupportLevel = out.m_nMaxDXSupportLevel = 100;
+        if ( !m_factory || CommandLine()->CheckParm( "-ignoredxsupportcfg" ) ) return;
+        if ( !m_support )
+        {
+            KeyValues *cfg = new KeyValues( "dxsupport" );
+            if ( !cfg->LoadFromFile( g_pFullFileSystem, "dxsupport.cfg", "EXECUTABLE_PATH" ) )
+            {
+                cfg->deleteThis();
+                return;
+            }
+            m_support = cfg;
+        }
+        for ( auto *group = m_support->GetFirstSubKey(); group; group = group->GetNextKey() )
+        {
+            auto hex = [group]( const char *key ) {
+                const char *text = group->GetString( key, nullptr );
+                if ( !text ) return -1;
+                char *end = nullptr;
+                const int value = int( strtol( text, &end, 16 ) );
+                return end == text ? -1 : value;
+            };
+            if ( hex( "VendorID" ) != int( gpu.vendorId ) || int( gpu.deviceId ) < hex( "MinDeviceID" ) ||
+                 int( gpu.deviceId ) > hex( "MaxDeviceID" ) ) continue;
+            if ( int maximum = group->GetInt( "setting.MaxDXLevel" ) ) out.m_nMaxDXSupportLevel = maximum;
+            const int minimum = group->GetInt( "setting.MinDXLevel" );
+            if ( minimum && minimum <= out.m_nMaxDXSupportLevel ) out.m_nMinDXSupportLevel = minimum;
+            const int preferred = group->GetInt( "setting.DXLevel" );
+            out.m_nDXSupportLevel = preferred ? preferred : out.m_nMaxDXSupportLevel;
+            break;
+        }
+    }
+    int GetModeCount( int adapter ) const override { return Enumerate( adapter, -1, nullptr ); }
+    void GetModeInfo( ShaderDisplayMode_t *out, int adapter, int index ) const override
+    {
+        if ( !out ) return;
+        *out = {};
+        if ( index < 0 || !Enumerate( adapter, index, out ) )
+            Warning( "DX11: invalid mode %d on adapter %d.\n", index, adapter );
+    }
+    void GetCurrentModeInfo( ShaderDisplayMode_t *out, int adapter ) const override
+    {
+        if ( !out ) return;
+        *out = {};
+        if ( !Enumerate( adapter, -2, out ) ) Warning( "DX11: no desktop on adapter %d.\n", adapter );
+    }
+    bool GetRecommendedVideoConfig( int adapter, KeyValues *keys ) override { return Recommend( adapter, keys, true ); }
+    bool GetRecommendedConfigurationInfo( int adapter, int, KeyValues *keys ) override { return Recommend( adapter, keys, false ); }
+    CreateInterfaceFn SetMode( void *window, int adapter, const ShaderDeviceInfo_t &mode ) override
+    {
+        const auto &display = mode.m_DisplayMode;
+        if ( !m_factory || adapter != m_adapter || adapter < 0 || mode.m_nVersion != SHADER_DEVICE_INFO_VERSION ||
+             display.m_nVersion != SHADER_DISPLAY_MODE_VERSION || !mode.m_bWindowed || mode.m_nAASamples > 1 ||
+             mode.m_bUsingMultipleWindows || mode.m_bLimitWindowedSize || mode.m_nAAQuality != 0 )
+        {
+            Warning( "DX11: invalid or unsupported display mode on adapter %d.\n", adapter );
+            return nullptr;
+        }
+        // Connect normally rejects an incomplete module first. Direct callers
+        // must also never receive a partial factory or an unrequested Present.
+        const char *required[] = { MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION,
+            SHADERAPI_INTERFACE_VERSION, SHADER_DEVICE_INTERFACE_VERSION, SHADERSHADOW_INTERFACE_VERSION };
+        for ( const char *version : required )
+        {
+            if ( Sys_GetFactoryThis()( version, nullptr ) ) continue;
+            Warning( "DX11: SetMode requires missing interface %s.\n", version );
+            return nullptr;
+        }
+        if ( DX11::Ready() )
+        {
+            Warning( "DX11: mode changes require the resource release and restore callbacks.\n" );
+            return nullptr;
+        }
+        if ( !DX11::Init( window, adapter, display.m_nWidth, display.m_nHeight, mode.m_bWaitForVSync ) )
+            return nullptr;
+        return ModeFactory;
+    }
+    void AddModeChangeCallback( ShaderModeChangeCallbackFunc_t callback ) override
+    {
+        if ( callback && m_callbacks.Find( callback ) == m_callbacks.InvalidIndex() ) m_callbacks.AddToTail( callback );
+    }
+    void RemoveModeChangeCallback( ShaderModeChangeCallbackFunc_t callback ) override
+    {
+        m_callbacks.FindAndRemove( callback );
+    }
+private:
+    bool Recommend( int adapter, KeyValues *keys, bool video ) const
+    {
+        if ( !m_factory || !keys || adapter < 0 || adapter >= GetAdapterCount() ) return false;
+        MaterialAdapterInfo_t gpu{};
+        GetAdapterInfo( adapter, gpu );
+        ShaderDisplayMode_t desktop;
+        GetCurrentModeInfo( &desktop, adapter );
+        if ( !gpu.m_nMaxDXSupportLevel || !desktop.m_nWidth || !desktop.m_nHeight ) return false;
+        VidMatConfigData_t data{};
+        V_strcpy( data.szFileName, video ? "cfg\\moddefaults.txt" : "..\\bin\\dxsupport.cfg" );
+        V_strcpy( data.szPathID, video ? "MOD" : "GAME" );
+        data.pConfigKeys = keys;
+        data.nVendorID = gpu.m_VendorID;
+        data.nDeviceID = gpu.m_DeviceID;
+        MEMORYSTATUS memory{};
+        GlobalMemoryStatus( &memory );
+        data.nSystemMemory = unsigned( memory.dwTotalPhys / ( 1024 * 1024 ) );
+        data.nVideoMemory = GetVidMemBytes() / ( 1024 * 1024 );
+        data.bIsVideo = video;
+        data.nDXLevel = gpu.m_nMaxDXSupportLevel;
+        if ( !DX11::DesktopSize( adapter, data.nPhysicalScreenWidth, data.nPhysicalScreenHeight ) ) return false;
+        data.displayModes.SetCount( GetModeCount( adapter ) );
+        FOR_EACH_VEC( data.displayModes, i ) GetModeInfo( &data.displayModes[i], adapter, i );
+        // The DX9 wrapper updates video convars even when defaults were absent.
+        RecommendedConfig( data );
+        if ( video ) UpdateVideoConfigConVars( keys );
+        return true;
+    }
+    mutable KeyValues *m_support = nullptr;
+    static int Enumerate( int adapter, int selected, ShaderDisplayMode_t *out )
+    {
+        wchar_t name[CCHDEVICENAME]{};
+        if ( !DX11::GetDisplayName( adapter, name, ARRAYSIZE( name ) ) ) return 0;
+        int count = 0;
+        for ( DWORD i = selected == -2 ? ENUM_CURRENT_SETTINGS : 0; ; ++i )
+        {
+            DEVMODEW mode{};
+            mode.dmSize = sizeof( mode );
+            if ( !EnumDisplaySettingsW( name, i, &mode ) ) return out ? 0 : count;
+            if ( selected != -2 )
+            {
+                if ( mode.dmBitsPerPel != 32 ) continue;
+                ++count;
+                if ( !out || count - 1 != selected ) continue;
+            }
+            out->m_nWidth = mode.dmPelsWidth;
+            out->m_nHeight = mode.dmPelsHeight;
+            out->m_Format = IMAGE_FORMAT_BGRX8888;
+            out->m_nRefreshRateNumerator = mode.dmDisplayFrequency;
+            out->m_nRefreshRateDenominator = 1;
+            return 1;
+        }
+    }
+    CreateInterfaceFn m_factory = nullptr;
+    int m_adapter = -1;
+    CUtlVector<ShaderModeChangeCallbackFunc_t> m_callbacks;
+};
+NativeDeviceManager s_manager;
+}
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR( NativeDeviceManager, IShaderDeviceMgr, SHADER_DEVICE_MGR_INTERFACE_VERSION, s_manager )

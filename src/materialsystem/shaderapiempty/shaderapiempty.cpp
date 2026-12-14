@@ -275,10 +275,8 @@ private:
 static CShaderDeviceEmpty s_ShaderDeviceEmpty;
 
 // FIXME: Remove; it's for backward compat with the materialsystem only for now
-#ifndef SHADERAPI_EMPTY_BASE_ONLY
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderDeviceEmpty, IShaderDevice, 
 								  SHADER_DEVICE_INTERFACE_VERSION, s_ShaderDeviceEmpty )
-#endif
 
 
 //-----------------------------------------------------------------------------
@@ -309,12 +307,10 @@ public:
 	virtual void RemoveModeChangeCallback( ShaderModeChangeCallbackFunc_t func ) {}
 };
 
-#ifndef SHADERAPI_EMPTY_BASE_ONLY
 static CShaderDeviceMgrEmpty s_ShaderDeviceMgrEmpty;
 
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderDeviceMgrEmpty, IShaderDeviceMgr, 
 								  SHADER_DEVICE_MGR_INTERFACE_VERSION, s_ShaderDeviceMgrEmpty )
-#endif
 
 
 //-----------------------------------------------------------------------------
@@ -1154,7 +1150,6 @@ static CShaderAPIEmpty g_ShaderAPIEmpty;
 static CShaderShadowEmpty g_ShaderShadow;
 
 // FIXME: Remove; it's for backward compat with the materialsystem only for now
-#ifndef SHADERAPI_EMPTY_BASE_ONLY
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderAPIEmpty, IShaderAPI, 
 									SHADERAPI_INTERFACE_VERSION, g_ShaderAPIEmpty )
 
@@ -1166,7 +1161,6 @@ EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderAPIEmpty, IMaterialSystemHardwareConfi
 
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CShaderAPIEmpty, IDebugTextureInfo, 
 				DEBUG_TEXTURE_INFO_VERSION, g_ShaderAPIEmpty )
-#endif
 
 
 //-----------------------------------------------------------------------------

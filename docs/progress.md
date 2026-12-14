@@ -2,14 +2,20 @@
 
 ## 当前状态
 
-**2026-12-15 · `codex/dx11-native` 完成 2.0 静态审计。** `codex/dx11-foundation` 起点及冻结 DX9 参照为 `491f7e1`，带注释标签 `snapshot/dx11-foundation-20261215`。增强实验仍隔离在 `dd02170`。预览实现尚未替换，未构建、未运行测试或验收画面。
+**2026-12-15 · `codex/dx11-native` 已拆除旧预览适配器，2.1 进行中。** 冻结 DX9 参照为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。[新设备管理器](../src/materialsystem/shaderapidx11/native_factory.cpp)仅导出 `ShaderDeviceMgr001`。默认 DX11 目前不能启动，材质系统会在查询 `MaterialSystemHardwareConfig013` 时失败。未构建、未运行测试、未验收画面。旧二进制不能作为证据。
 
 ## 下一步
 
-1. 按[依赖清单](dx11-dependencies.md)在同一变更替换工厂、Xmake 和预览依赖。2.1 需对照硬件分级、设备、纹理、缩放与退出，未就绪时明确失败。
-2. 暂停构建与测试。恢复后按[重构方案](dx11-rebuild.md)重新构建双端，先验 Render Lab 与渲染用例，再验隔离实机和部署。
+1. 继续 [2.1](dx11-interfaces.md#21-实现映射)。先按冻结硬件配置、ShaderUtil、视频设置及设备所有权接通真实能力与释放恢复，再把纹理操作接入正式 API。补全设备、ShaderAPI、Shadow 和调试纹理接口，禁止空实现。核对较小 RT 共用深度、全屏、MSAA、多卡、重复缩放、纹理锁与复制、体纹理和关图。
+2. 保持暂停构建和测试。恢复后先重建双端与安装目标，按[构建说明](build.md)验 Render Lab、渲染与运行路径用例，再验双端街道、换图和隔离 ZIP。3.7 冻结前不接入增强功能。
 
 ## 开发记录
+
+### 2026-12-15 · 2.1 替换预览入口与原生设备、纹理底层
+
+- 2.0 审计提交 `d32efd6`。根据[依赖表](dx11-dependencies.md)删除手工材质分派、旧 Shader 和预览接口，替换 Xmake 工厂。共享路径恢复 DX9 的启动、线程、SpriteCard、贴花和 UI 条件。保留手动 DX9、无渲染源码与选择入口。冻结点没有独立的 shaderapiempty Xmake 装配目标，未验证该模式可运行。
+- Windows x64 设备枚举和 Present 统计取自 `491f7e1` 的 DXGI 代码，保留 GPU 查询。新增原生纹理及五项 WARP GTest，迁移 [Render Lab](render-lab.md)。正式接口检查保留完整要求，当前预期失败。原生产解码和真实贴花动态网格仍需恢复覆盖。
+- 子代理对照冻结 DX9 复核。修正多卡二次选卡、无桌面模式、工厂查询范围、模式回调时机、sRGB 后备视图、MRT 次槽和设备错误诊断。暂拒绝未接通释放恢复的重复设模式。用 `git diff 491f7e1 -- src/materialsystem/shaderapidx9`、`rg -n 'SHADER_PREVIEW_VERSION|SHADERAPI_EMPTY_BASE_ONLY|dx11_decal.h' src tests` 和 `git diff --cached --check` 静态核对。未执行构建或测试，2.1 未通过验收。
 
 ### 2026-12-15 · 2.0 冻结与静态审计
 
@@ -203,7 +209,7 @@
 
 ### 2026-12-14 · 原生 SMAA、配置和安全屋交接
 
-- 使用上游 iryoku/smaa 71c806a，在 [DX11 主视图](../src/materialsystem/shaderapidx11/dx11_post.cpp)合成后执行三遍。早期 High 样本 6c002647b1 只有 HUD，定位到 PostVS 输出 UV 在寄存器 1，而像素入口读寄存器 0。补齐 SV_Position 后重建。新增图像检查已拒绝旧坏图。
+- 使用上游 iryoku/smaa 71c806a，在 DX11 主视图（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_post.cpp`）合成后执行三遍。早期 High 样本 6c002647b1 只有 HUD，定位到 PostVS 输出 UV 在寄存器 1，而像素入口读寄存器 0。补齐 SV_Position 后重建。新增图像检查已拒绝旧坏图。
 - 按[实机复验命令](smaa.md#实机复验)用同一组模块完成 6 次启动、18 张图。按关、High、Ultra 排列，720p 电线区水平二阶差分为 16.717、10.942、10.814，1440p 为 11.622、7.657、7.678。准星分别保持 128 和 256 像素，天空和路面均值跨档最大差 0.08。720p 原图复查电线和准星。两档差异随场景变化，静态指标不判定运动稳定。
 - 随后合入菜单与[交接观测](build.md)，xmake build -j 3 launcher_install，设置 L4D2_CONTENT 为隔离游戏内容后 xmake test -v 通过 8 个程序、124 项。node --test tests/runtime/dx11-menu.test.cjs tests/runtime/c1-campaign-evidence.test.cjs 通过 13 项。scripts/prepare-c1-preview.ps1 -Run c1smaa14 -Pack survivor01 回读程序 ZIP 31 项，SHA-256 为 CAD971BDCE15C6817328EF98EE5BC03848E1F2FAF53B302028E859003A5EE202。此前静帧组与此 ZIP 的模块摘要不同。
 - scripts/check-dx11-menu.ps1 -Run c1smaa14 归档 menu_135633cae4，两次启动 11+4 图。原抗锯齿行打开 DX11 设置，取消后保留 v1 211110，另存 v2 3001100，重启实读自定义关闭。scripts/check-dx11-profile.ps1 -Run c1smaa14 归档 profile_e2222eaf5e，九组启动均通过，包含损坏配置和临时单项覆盖，启动未改写文件。尚未验证手柄和正常战役。
@@ -442,7 +448,7 @@ Release 依次执行 xmake build -j 8 加 shaderapidx11、stdshader_dx9、render
 ### 2026-12-13 · 街道世界 PBR、只读换肤与预缓存首错
 
 - **3.1**　运行 `node --test tests/runtime/world-pbr.test.cjs`，4 项通过。运行 `node scripts/world-pbr.cjs` 生成三个独立样例及清单。用 `--preview` 分别传入换肤和同名 VMT 样例，均从 13/15 降为 0/15，移除参数后恢复 13/15。仅处理显式输入，未接入自动配对。
-- **3.2**　[世界着色](../src/materialsystem/shaderapidx11/world.hlsl)与刚性道具共用 GGX、ORM、反射和手电响应，保留 BSP 光照贴图和雾。首次镜头被盆栽遮挡，移至 2300 4760 464。禁用不可靠的全局模型探针后，`431c42128f` 记录 0 次 IBL，`af6d7fe9d1` 诊断旧环境图为空。改为显式 [`$pbrprobe`](pbr-materials.md#vmt-字段)，未改默认档位。
+- **3.2**　世界着色（历史文件 `dd02170:src/materialsystem/shaderapidx11/world.hlsl`）与刚性道具共用 GGX、ORM、反射和手电响应，保留 BSP 光照贴图和雾。首次镜头被盆栽遮挡，移至 2300 4760 464。禁用不可靠的全局模型探针后，`431c42128f` 记录 0 次 IBL，`af6d7fe9d1` 诊断旧环境图为空。改为显式 [`$pbrprobe`](pbr-materials.md#vmt-字段)，未改默认档位。
 - **构建和测试**　Release x64 运行 `xmake build -j 8 game_runtime`，设置 `L4D2_CONTENT` 为隔离的 left4dead2 目录，依次运行 `xmake run runtime_tests`、`xmake run render_tests`、`xmake run resource_tests`，19、25、6 项通过。早期游戏运行时装配被文件占用，退出后重跑成功。执行 `node build/perf/verify-roadmap-docs.cjs` 和 `git diff --check`。本轮未复测 Debug 或 DX9。
 - **实机**　运行 `./scripts/check-visual.ps1 -Scene pbr_world -PrecacheTrace`，分别加 `-Pack world-gray`、`-Pack world`、`-Pack stock`。本机 `build/perf/pbr_world-vis_` 后缀依次为 `52c868cf1f`、`c307a87711`、`376e84fed5`。三轮退出 0，各 4 张图。中灰地面可见栏杆反射，原纹理包绘制 4 种世界 PBR 材质，仅地面命中探针，5 级 mip、2,436 次 IBL 绘制。重载后仍可见原纹理，无包恢复旧路径。角色和贴花有变化，未做逐像素等价断言。
 - **4.1～4.2**　同一脚本加 `-ReadOnlyFixture -PrecacheTrace`，`8aa0dc98b6` 在探针修正前验证本地清单，未用 `-localbaseline` 或 `-vpk`。日志一次 accepted=1、skipped=0，青色地面可见，无世界 PBR 绘制，源文件哈希相同，退出 0，4 张图。街道服务端和客户端分别提示声音表达到 90%，清图均记录模型 681/2048、声音 19090/20000，未触发添加或加载首错。未改容量或协议。
@@ -625,7 +631,7 @@ Release 依次执行 xmake build -j 8 加 shaderapidx11、stdshader_dx9、render
 ### 2026-12-13 · 2.2 原版材质与 DX11 绘制接口
 
 - **实现** 三个子任务分别完成 SM5 着色器、VTF 上传与动态网格。引擎通过 FindMaterial 获取原版 VMT，预览读取材质参数，沿 GAME 搜索路径加载 VTF。独立的 ShaderMaterialPreview001 使用同一设备、上下文和交换链绘制，不改变既有 ShaderAPI 的 ABI。当前只覆盖预览所需的 UnlitGeneric 参数，尚未实现通用 IMesh 和纹理句柄管理。
-- **复用** [DrawUnlit](../src/materialsystem/shaderapidx11/dx11_unlit.h) 接收行主序矩阵、线性颜色、透明混合、Alpha 测试、裁剪和深度模式。纹理使用 t0/s0，常量使用 b0。[Texture](../src/materialsystem/shaderapidx11/dx11_texture.h) 支持多槽绑定、图集创建与矩形更新。[DrawTriangles](../src/materialsystem/shaderapidx11/dx11_mesh.h) 支持不同顶点步长和 16/32 位索引。状态缓存与资源在设备关闭时释放，窗口缩放仅重建交换链视图。
+- **复用** DrawUnlit（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_unlit.h`） 接收行主序矩阵、线性颜色、透明混合、Alpha 测试、裁剪和深度模式。纹理使用 t0/s0，常量使用 b0。Texture（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_texture.h`） 支持多槽绑定、图集创建与矩形更新。DrawTriangles（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_mesh.h`） 支持不同顶点步长和 16/32 位索引。状态缓存与资源在设备关闭时释放，窗口缩放仅重建交换链视图。
 - **构建** 设置 L4D2_CONTENT，Debug 使用独立 XMAKE_CONFIGDIR。Debug 和 Release 分别执行 `xmake build -j 6`、`xmake test -v`，各通过 9 个程序、71 项 GTest。FXC 离线编译一个顶点入口和两个像素入口。
 - **实机** 按[材质预览命令](build.md#dx11-材质预览)运行 Release，RX 9070 GRE、FL 11_1。默认加载 shaderapidx11.dll 和 d3d11.dll，960×540 缩放至 624×345，关闭退出码 0。加 `-dx11snapshot` 回读后缓冲区并正常退出。背景为 vgui/maps/background01_exit_widescreen（BC1，256×256），透明标识为 vgui/left4dead2logo（BC3，1024×512）。
 - **像素核对** 独立解码两张 VTF 的基础层，按原版 NOMIP、UV、双线性采样、sRGB 解码、线性空间透明混合和 sRGB 编码计算参考值。对 960×540 截图隔点采样，排除贴图边界，背景、标识和半透明区域共比较 379314 个 RGB 通道值，最大绝对误差 2/255。

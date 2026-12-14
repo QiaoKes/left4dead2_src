@@ -151,7 +151,7 @@ python scripts/measure-courtyard-light.py --require-effects 9e8e21a56d d04171ff4
 
 修复前原版 `0fa0189876` 和增强 `42af8068e2` 均有临时贴花计数 0→1→0，中心变化均为 0 像素。增强 `612c5c05eb` 进一步确认贴花落在 `concrete/concrete_floor_02` 的 2821 号面，已裁剪为四顶点，Alpha 255，但快照顶点格式为 0，BSP 批处理直接跳过。`e44bcabb69` 尝试在 Release 使用开发变量 `r_drawbatchdecals`，命令未生效，不能作为即时模式对照。
 
-修复后保留原有批处理，只在 DX11 的 DecalModulate 快照缺少声明时采用[即时网格布局](../src/materialsystem/dx11_decal.h)。同一面显示 `format=524293 cached=1`。增强组可见暗红贴花跨过板缝，撤去后地面恢复。脚本加 `--require-effects` 会要求动态计数 0→1→0、各项可逆像素至少占区域 0.1% 且多于撤去后的残留，旧组 `612c5c05eb` 会因贴花无变化被拒绝。原版 `685fbd03cb` 在撤去投射光时偏航约 0.66°，不参与比较。
+修复后保留原有批处理，只在 DX11 的 DecalModulate 快照缺少声明时采用即时网格布局（历史文件 `dd02170:src/materialsystem/dx11_decal.h`）。同一面显示 `format=524293 cached=1`。增强组可见暗红贴花跨过板缝，撤去后地面恢复。脚本加 `--require-effects` 会要求动态计数 0→1→0、各项可逆像素至少占区域 0.1% 且多于撤去后的残留，旧组 `612c5c05eb` 会因贴花无变化被拒绝。原版 `685fbd03cb` 在撤去投射光时偏航约 0.66°，不参与比较。
 
 | 组别 | 运行编号 | 贴花可逆像素 | 动态光可逆像素 | 重载后可逆像素 | 投射光可逆像素 | 横移 X 距离 | 最大相邻帧亮度变化 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -188,7 +188,7 @@ python scripts/measure-courtyard-reverse.py --matrix 0160b52db4 173297ee32 8046f
 
 ### DX11 投射光与雾
 
-检查 C1 开局角色、商场道具和酒店门面后，核对着色器发现旧材质的 BSP 与模型分支将投射光直接叠加到已混雾的画面，远处可能过亮。PBR 分支此前已经衰减。现在两种路径都用[相同的透射率](../src/materialsystem/shaderapidx11/fog.hlsli)，在投射光输出（`../src/materialsystem/shaderapidx11/lighting_split.hlsli`）处仅衰减可见的追加光，避免重复加雾色。用于其他接收面的动态漫反射保留原值。已补 WARP 对照（`../tests/render/pbr_channels_test.hlsl`），覆盖水平距离、最大浓度、水下深度、完全遮蔽、Alpha 和动态漫反射分离。四组反向场景不能替代新构建远雾实机复查。
+检查 C1 开局角色、商场道具和酒店门面后，核对着色器发现旧材质的 BSP 与模型分支将投射光直接叠加到已混雾的画面，远处可能过亮。PBR 分支此前已经衰减。现在两种路径都用相同的透射率（历史文件 `dd02170:src/materialsystem/shaderapidx11/fog.hlsli`），在投射光输出（`../src/materialsystem/shaderapidx11/lighting_split.hlsli`）处仅衰减可见的追加光，避免重复加雾色。用于其他接收面的动态漫反射保留原值。已补 WARP 对照（`../tests/render/pbr_channels_test.hlsl`），覆盖水平距离、最大浓度、水下深度、完全遮蔽、Alpha 和动态漫反射分离。四组反向场景不能替代新构建远雾实机复查。
 
 ### 转身回看、贴花与浓雾
 

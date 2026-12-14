@@ -54,6 +54,8 @@ $env:Path = "$env:LOCALAPPDATA\l4d2-build\xmake\xmake;$env:Path"
 
 ## DX11 主菜单
 
+以下是恢复验证且正式接口齐备后的验收步骤。当前阶段和缺口见[进度页](progress.md#当前状态)。禁止用遗留 DLL 代替当前分支。
+
 先按[双地图复测步骤](official-compatibility.md#独立目录双地图复测)准备独立目录中的游戏资源，确认 Steam 已登录。关闭运行中的游戏后再重新装配。以下命令在仓库根目录执行。
 
 ```powershell
@@ -94,9 +96,7 @@ Get-Content "$stage/left4dead2/console.log" -Tail 150 | Select-String 'DX11:|COM
 
 ## DX11 材质预览
 
-在上述启动参数末尾加 `-dx11preview`，可单独显示原版街道背景和透明标识，按 Esc 或关闭窗口退出。此路径不启动完整客户端。
-
-快速复测可将参数改为 `-ArgumentList "$argsGame -dx11snapshot"`。引擎在 Present 前读取后缓冲区，覆盖独立游戏目录下的 `left4dead2/dx11-preview.tga`，提交画面后退出。普通预览不执行回读。两张原版 VTF 带 `NOMIP`，日志中 `fileMips` 为文件层数，`uploadedMips` 均应为 1。
+历史步骤见 `git show 491f7e1:docs/build.md`。原生分支已删除 `-dx11preview` 和 `-dx11snapshot` 专用循环。材质对照使用上方固定视角及 [Render Lab](render-lab.md)。
 
 手动对照 DX9 时将上述 `-ArgumentList $argsGame` 改为 `-ArgumentList "$argsGame -shaderapi shaderapidx9.dll"`。指定错误的模块或无效硬件适配器应返回非零退出码，不会自动切到 DX9。复测地图时使用[带脚本的 DX9 命令](official-compatibility.md#独立目录双地图复测)。
 
@@ -142,7 +142,7 @@ try {
 
 [物理准备脚本](../src/ivp/prepare-physics.ps1)从 [WOA 的固定提交](https://github.com/stephen-cusi/left4dead2_src/commit/24f62787776a038b0f97eaa0375be46762b2bd2a) 导出 IVP 和 VPhysics，保留许可文件。优先使用含该提交的相邻检出，否则从 GitHub 拉取。也可为一键脚本指定 `-PhysicsRepository` 路径或 Git 地址。源码缓存在被忽略的 `src/ivp/vendor/`。若缓存不完整或版本不同，请先将其移出再重试。
 
-语音使用源码编译的 Speex，MP3 使用 minimp3。缺少 x64 Bink 时跳过相关视频，未接入旧 AVI 和 TrackIR 组件。两个后端均不需要 DXVK。DX11 链接 Windows SDK 的 d3d11、dxgi。DX9 着色器继续使用安装资源中的 .vcs，DX11 通过 [Xmake 规则](../src/materialsystem/shaderapidx11/shaderbuild.lua) 调用 Windows SDK 的 `fxc.exe` 离线编译 SM5，并将 DXBC 嵌入 DLL。
+语音使用源码编译的 Speex，MP3 使用 minimp3。缺少 x64 Bink 时跳过相关视频，未接入旧 AVI 和 TrackIR 组件。两个后端均不需要 DXVK。DX11 链接 Windows SDK 的 d3d11、dxgi。DX9 着色器继续使用安装资源中的 .vcs，旧预览 FXC 规则已移除。2.3 起按[离线变体约定](dx11-rebuild.md#shader-迁移约定)接入 SM5。
 
 ### 可选的 x64 SDK 检查
 

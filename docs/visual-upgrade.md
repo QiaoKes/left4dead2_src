@@ -24,9 +24,9 @@
 | 范围 | 实现与边界 | 正常画面的通过条件 |
 | --- | --- | --- |
 | 3.3 世界与道具 | 双层材质（`../src/materialsystem/shaderapidx11/world_channels.hlsli`）区分位移顶点权重和遮罩混合，保留分层反射遮罩、UV 变换、平面光照选择与 SSBump 投影响应。原版双层材质沿用自身通道 | 同一过渡带近远观察无接缝、法线翻转或湿亮串层。植被裁剪边缘、道具与地面接触在移动和手电下稳定 |
-| 3.4 角色与动态模型 | [蒙皮和刚体](../src/materialsystem/shaderapidx11/model.hlsl)校正非均匀缩放、镜像与退化切线。[眼睛](dx11-material-binding.md#眼睛与角色运动)按本次视线投影虹膜。感染者的主遮罩、细节与伤口可独立线性采样，渐变和烧灼贴图保留颜色采样。普通 Phong 探针分支排除感染者、伤口、自发光、光照渐变、透明和裁剪材质 | 同一动作检查第一人称、生还者、普通和特殊感染者，关节转动时高光连续，眼睛、肤色、血迹、烧灼、贴花和伤口投影不串层。高密度替换模型另验 |
-| 3.5 光照与阴影 | [投影阴影](../src/materialsystem/shaderapidx11/flashlight.hlsli)支持面积过滤。动态漫反射、环境项、可替换探针镜面分开合成。半分辨率重建检查表面和深度，模型和移动刷子拒用不可靠历史 | 开关灯、遮挡往返和快速转身无持续光斑、暗边或穿墙漏光。反射退出画面后回到原探针，切镜、换图和缩放后无上一视角残留 |
-| 3.6 特效与最终画面 | 档 2、3 启用粒子交界平滑、折射边界与前景过滤（`../src/materialsystem/shaderapidx11/effect_filters.hlsli`），[自动曝光与 Bloom](../src/materialsystem/shaderapidx11/post.hlsl)分别处理局部亮度和高亮阈值。SMAA 仍可单独切换 | 逆光烟火、玻璃前景和画面边缘没有亮框、拉丝或明显跳变。移动检查水面、雾雨、天空、字幕、准星和 HUD，单一烟柱样例不能覆盖全部特效 |
+| 3.4 角色与动态模型 | 蒙皮和刚体（历史文件 `dd02170:src/materialsystem/shaderapidx11/model.hlsl`）校正非均匀缩放、镜像与退化切线。[眼睛](dx11-material-binding.md#眼睛与角色运动)按本次视线投影虹膜。感染者的主遮罩、细节与伤口可独立线性采样，渐变和烧灼贴图保留颜色采样。普通 Phong 探针分支排除感染者、伤口、自发光、光照渐变、透明和裁剪材质 | 同一动作检查第一人称、生还者、普通和特殊感染者，关节转动时高光连续，眼睛、肤色、血迹、烧灼、贴花和伤口投影不串层。高密度替换模型另验 |
+| 3.5 光照与阴影 | 投影阴影（历史文件 `dd02170:src/materialsystem/shaderapidx11/flashlight.hlsli`）支持面积过滤。动态漫反射、环境项、可替换探针镜面分开合成。半分辨率重建检查表面和深度，模型和移动刷子拒用不可靠历史 | 开关灯、遮挡往返和快速转身无持续光斑、暗边或穿墙漏光。反射退出画面后回到原探针，切镜、换图和缩放后无上一视角残留 |
+| 3.6 特效与最终画面 | 档 2、3 启用粒子交界平滑、折射边界与前景过滤（`../src/materialsystem/shaderapidx11/effect_filters.hlsli`），自动曝光与 Bloom（历史文件 `dd02170:src/materialsystem/shaderapidx11/post.hlsl`）分别处理局部亮度和高亮阈值。SMAA 仍可单独切换 | 逆光烟火、玻璃前景和画面边缘没有亮框、拉丝或明显跳变。移动检查水面、雾雨、天空、字幕、准星和 HUD，单一烟柱样例不能覆盖全部特效 |
 
 ## 场景与兼容性分工
 
@@ -62,8 +62,8 @@
 | 现有代码和证据 | 对画面的影响 | 通用处理原则 |
 | --- | --- | --- |
 | 开关（`../src/public/materialsystem/dx11_quality.h`）、材质选择（`../src/materialsystem/shaderapidx11/pbr_material.inl`） | 开启 PBR 后仍须有有效原生声明或匹配成品。未声明的原版材质不会自动获得 PBR 通道 | 检查[旧材质能贡献的光照分项](architecture.md#通用材质与光照)，保留原法线、Phong 与遮罩语义 |
-| [世界着色器](../src/materialsystem/shaderapidx11/world.hlsl) | 旧世界材质仅对可验证的显式多级立方体输出替换权重，使用实际采样 mip 估计模糊度。可变的 `env_cubemap`、缺失遮罩、超范围染色等保留原反射 | 混合烘焙光仍缺少单独的环境项。GTAO 只遮蔽可分离的间接光，不直接压暗整张 BSP 光照贴图 |
-| [模型](../src/materialsystem/shaderapidx11/model.hlsl)、场景合成（`../src/materialsystem/shaderapidx11/lighting_split.hlsli`） | IBL 开启且实例有有效多级探针时，普通 Phong 可按指数估计粗糙度，按遮罩、染色、菲涅耳和限幅增益添加每通道至多 4% 的间接镜面权重。原直接高光单独保留 | SSR（`../src/materialsystem/shaderapidx11/ssr.hlsl`）只替换已有镜面贡献，要求非零权重且粗糙度低于 0.65。HDR 解码倍率不进入替换权重。原探针普通 mip 只近似粗糙反射 |
+| 世界着色器（历史文件 `dd02170:src/materialsystem/shaderapidx11/world.hlsl`） | 旧世界材质仅对可验证的显式多级立方体输出替换权重，使用实际采样 mip 估计模糊度。可变的 `env_cubemap`、缺失遮罩、超范围染色等保留原反射 | 混合烘焙光仍缺少单独的环境项。GTAO 只遮蔽可分离的间接光，不直接压暗整张 BSP 光照贴图 |
+| 模型（历史文件 `dd02170:src/materialsystem/shaderapidx11/model.hlsl`）、场景合成（`../src/materialsystem/shaderapidx11/lighting_split.hlsli`） | IBL 开启且实例有有效多级探针时，普通 Phong 可按指数估计粗糙度，按遮罩、染色、菲涅耳和限幅增益添加每通道至多 4% 的间接镜面权重。原直接高光单独保留 | SSR（`../src/materialsystem/shaderapidx11/ssr.hlsl`）只替换已有镜面贡献，要求非零权重且粗糙度低于 0.65。HDR 解码倍率不进入替换权重。原探针普通 mip 只近似粗糙反射 |
 | SSGI（`../src/materialsystem/shaderapidx11/ssgi.hlsl`）、[世界动态光](../src/engine/gl_lightmap.cpp) | 反弹输入包括手电、模型上可追溯的运行时点光和世界平面光照页在动态光叠加前后的正增量。方向页、光照样式变化和发亮粒子本身不作为独立光源 | 用分项 5 检查光源，12 检查反弹，再关闭 SSGI 对照正常输出。缺失画外信息由烘焙光与探针承接 |
 
 ## 玩家画质设置

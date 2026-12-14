@@ -15,7 +15,6 @@
 #include <vector>
 #include <wrl/client.h>
 #include "lab_timing.h"
-#include "../render/shader_test_includes.h"
 #ifdef LAB_RENDERDOC_DLL
 #include <renderdoc_app.h>
 #endif
@@ -270,8 +269,7 @@ int RunLab(int argc, wchar_t** argv)
     const fs::path shaderPath = fs::path(RENDERLAB_SHADER_PATH);
     ComPtr<ID3DBlob> code;
     ComPtr<ID3DBlob> errors;
-    ShaderTestIncludes includes;
-    HRESULT hr = D3DCompileFromFile(shaderPath.c_str(), nullptr, &includes, "CSMain", "cs_5_0",
+    HRESULT hr = D3DCompileFromFile(shaderPath.c_str(), nullptr, nullptr, "CSMain", "cs_5_0",
         D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS, 0, &code, &errors);
     if (FAILED(hr)) {
         if (errors) std::cerr << static_cast<const char*>(errors->GetBufferPointer()) << "\n";
@@ -286,6 +284,30 @@ int RunLab(int argc, wchar_t** argv)
     constexpr UINT height = 64;
     constexpr UINT frames = 1;
     constexpr UINT count = width * height * frames;
+    // Each BC5 block holds two BC4 blocks. Zero indices select the first
+    // endpoint in each channel. Keep all XY pairs inside the unit disk.
+    constexpr UINT pitch = width / 4 * 16;
+    std::vector<BYTE> blocks(pitch * (height / 4), 0);
+    for (UINT y = 0; y < height / 4; ++y) {
+        for (UINT x = 0; x < width / 4; ++x) {
+            auto* block = blocks.data() + y * pitch + x * 16;
+            block[0] = static_cast<BYTE>(45 + x * 11);
+            block[8] = static_cast<BYTE>(45 + y * 11);
+        }
+    }
+    D3D11_TEXTURE2D_DESC inputDesc{};
+    inputDesc.Width = width;
+    inputDesc.Height = height;
+    inputDesc.MipLevels = inputDesc.ArraySize = 1;
+    inputDesc.Format = DXGI_FORMAT_BC5_UNORM;
+    inputDesc.SampleDesc.Count = 1;
+    inputDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    inputDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA data{blocks.data(), pitch, 0};
+    ComPtr<ID3D11Texture2D> input;
+    check(device->CreateTexture2D(&inputDesc, &data, &input), "Create BC5 texture");
+    ComPtr<ID3D11ShaderResourceView> srv;
+    check(device->CreateShaderResourceView(input.Get(), nullptr, &srv), "Create BC5 view");
     D3D11_BUFFER_DESC bufferDesc{};
     bufferDesc.ByteWidth = sizeof(float) * 4 * count;
     bufferDesc.Usage = D3D11_USAGE_DEFAULT;
@@ -305,6 +327,8 @@ int RunLab(int argc, wchar_t** argv)
     D3D11_BUFFER_DESC stagingDesc = bufferDesc;
     stagingDesc.Usage = D3D11_USAGE_STAGING;
     stagingDesc.BindFlags = 0;
+    stagingDesc.MiscFlags = 0;
+    stagingDesc.StructureByteStride = 0;
     stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Buffer> staging;
     check(device->CreateBuffer(&stagingDesc, nullptr, &staging), "CreateStaging");
@@ -314,8 +338,11 @@ int RunLab(int argc, wchar_t** argv)
     if (capturing) capture.Begin(device.Get());
 #endif
     context->CSSetShader(shader.Get(), nullptr, 0);
+    context->CSSetShaderResources(0, 1, srv.GetAddressOf());
     context->CSSetUnorderedAccessViews(0, 1, views, nullptr);
-    LabDraw("lab_cs", context.Get(), [&] { context->Dispatch(8, 8, 1); });
+    LabDraw("bc5_probe", context.Get(), [&] { context->Dispatch(width / 8, height / 8, 1); });
+    ID3D11ShaderResourceView* unbound = nullptr;
+    context->CSSetShaderResources(0, 1, &unbound);
     views[0] = nullptr;
     context->CSSetUnorderedAccessViews(0, 1, views, nullptr);
     context->CopyResource(staging.Get(), buffer.Get());
@@ -323,26 +350,26 @@ int RunLab(int argc, wchar_t** argv)
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
     check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped), "Map");
-    const fs::path outputPath = out / "frames.bin";
-    std::ofstream output(outputPath, std::ios::binary);
+    // Check both channel order and reconstructed Z independently of the game.
+    const float *values = static_cast<const float *>(mapped.pData);
+    for (UINT i = 0; i < count; ++i) {
+        const float x = (45 + (i % width) / 4 * 11) * (2.f / 255.f) - 1.f;
+        const float y = (45 + (i / width) / 4 * 11) * (2.f / 255.f) - 1.f;
+        const float expected[] = {x, y, std::sqrt(1 - x*x - y*y), 1.f};
+        for (UINT c = 0; c < 4; ++c) {
+            const float actual = values[4*i+c];
+            if (std::abs(actual - expected[c]) <= 1e-5f) continue;
+            context->Unmap(staging.Get(), 0);
+            std::cerr << "BC5 mismatch at (" << i % width << ", " << i / width << "), channel "
+                      << c << ": expected " << expected[c] << ", got " << actual << "\n";
+            return 2;
+        }
+    }
+    std::ofstream output(out / "frames.bin", std::ios::binary);
     if (!output) {
         context->Unmap(staging.Get(), 0);
         std::cerr << "cannot open frames.bin\n";
         return 2;
-    }
-    // Exercise the production BC5 decoder over the unit disk and its clamped rim.
-    const float *values = static_cast<const float *>(mapped.pData);
-    bool valid = true;
-    for (UINT i = 0; i < count; ++i) {
-        const float x = (i % width + 0.5f) * 2 / width - 1;
-        const float y = (i / width + 0.5f) * 2 / height - 1;
-        const float expected[] = {x, y, std::sqrt((std::max)(0.f, 1 - x*x - y*y)), 1.f};
-        for (UINT c = 0; c < 4; ++c)
-            valid &= std::abs(values[4*i+c] - expected[c]) <= 1e-5f;
-    }
-    if (!valid) {
-        context->Unmap(staging.Get(), 0);
-        throw std::runtime_error("World BC5 normal mismatch");
     }
     output.write(static_cast<const char*>(mapped.pData), sizeof(float) * 4 * count);
 
@@ -360,7 +387,8 @@ int RunLab(int argc, wchar_t** argv)
     if (hardware) WriteHardware(out, adapter.Get(), id);
     std::ofstream manifest(out / "manifest.json");
     manifest << "{\"backend\":\"" << (capturing ? "capture" : hardware ? "hardware" : "warp")
-             << "\",\"width\":64,\"height\":64,\"frames\":" << frames << ",\"elements\":" << count << "}\n";
+             << "\",\"probe\":\"standalone_bc5\",\"width\":64,\"height\":64,\"frames\":" << frames
+             << ",\"elements\":" << count << "}\n";
     manifest.close();
     return manifest.good() ? 0 : 2;
 }

@@ -2,6 +2,13 @@
 
 参照 `snapshot/dx11-foundation-20261215`（`491f7e1a7492f640fcde473b502b622b7d778cad`）。下列行号指冻结树，使用 `git show 491f7e1:src/materialsystem/shaderapidx9/shaderapidx8.cpp` 等命令复查。仅静态审计。表内右栏是原生后端必须承接的行为与待验项目，尚无双端等价证据。公共文件相对 `src/materialsystem/`，DX9 文件相对其 `shaderapidx9/` 子目录。
 
+## 2.1 实现映射
+
+- [设备管理](../src/materialsystem/shaderapidx11/native_factory.cpp)承接适配器、显示模式、首个匹配显卡的级别覆盖和原版视频推荐。复用冻结版 Windows x64 的 `shaderapidx9/wmi.cpp` 与 `videocfg`。硬件能力虚表、驱动例外、线程与资源恢复尚未接通。
+- [设备资源](../src/materialsystem/shaderapidx11/native_device.cpp)负责 FL 11_0 以上硬件、即时上下文、交换链、线性和 sRGB 后备视图、深度、缩放与 Present。设备入口在正式接口缺失时不可达。全屏、MSAA、自动选屏与反复切模式尚待对照。
+- [纹理层](../src/materialsystem/shaderapidx11/native_textures.cpp)的 Create、Upload、Bind、SetTarget、Destroy 对应下表创建、修改、采样、增量切目标和删除。仅槽零改深度，其他槽的后备缓冲标记解除该槽。读取真实 VS/PS/OM 绑定。DX9 允许较小颜色目标配较大共享深度，当前只接收同尺寸组合，遇到差异须保留深度内容并处理视口，不得丢弃深度。[WARP 用例](../tests/render/native_texture_tests.cpp)尚未运行。
+- 除 Connect 的五个版本，`engine/gl_shader.cpp::Shader_ConnectOtherMatSysInterfaces` 还要求 `DebugTextureInfo001`。DX9 在 `shaderapidx8.cpp:1983` 导出，原生端仍需按帧记录纹理绑定、内存和调试渲染排除项。
+
 ## 工厂、材质与静态状态
 
 | 文件与入口 | 调用方、输入及读写结果 | DX11 对应职责与缺口 |

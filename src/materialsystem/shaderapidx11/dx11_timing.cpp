@@ -1,5 +1,5 @@
 #include "dx11_timing.h"
-#include "dx11_backend.h"
+#include "native_device.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>

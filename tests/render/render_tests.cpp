@@ -6,12 +6,7 @@
 #include "tier1/utlbuffer.h"
 #include "vgui/ilocalize.h"
 #include "vtf/vtf.h"
-#include "../../src/materialsystem/ishadersystem.h"
-#include "../../src/materialsystem/dx11_decal.h"
 #include "../../src/studiorender/decal_projection.h"
-#include "materialsystem/imesh.h"
-#include "shaderapi/ishaderapi.h"
-#include "texture_group_names.h"
 
 TEST(StudioDecal, ProjectionBoundsAreMeshLocalAcrossLods)
 {
@@ -153,23 +148,31 @@ struct RenderModule
 
 using Module = std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)>;
 
-TEST(DX11Mesh, DecalLayoutMatchesDynamicMesh)
+TEST(ShaderFactory, ExposesMaterialSystemConnectInterfacesWithoutPreview)
 {
-    Module library(LoadLibraryA("shaderapidx11.dll"), FreeLibrary);
-    ASSERT_NE(library, nullptr);
-    auto factory = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(library.get(), CREATEINTERFACE_PROCNAME));
-    ASSERT_NE(factory, nullptr);
-    auto* api = static_cast<IShaderAPI*>(factory(SHADERAPI_INTERFACE_VERSION, nullptr));
-    auto* device = static_cast<IShaderDevice*>(factory(SHADER_DEVICE_INTERFACE_VERSION, nullptr));
-    ASSERT_NE(api, nullptr);
-    ASSERT_NE(device, nullptr);
-    IMesh* ui = api->GetDynamicMesh(nullptr, 0);
-    ASSERT_NE(ui, nullptr);
-    EXPECT_EQ(DX11::DecalVertexFormat("DecalModulate_dx9"), ui->GetVertexFormat());
-    EXPECT_EQ(DX11::DecalVertexFormat("decalmodulate"), ui->GetVertexFormat());
-    EXPECT_NE(DX11::DecalVertexFormat("DecalModulate"), VERTEX_FORMAT_UNKNOWN);
-    EXPECT_EQ(DX11::DecalVertexFormat("LightmappedGeneric"), VERTEX_FORMAT_UNKNOWN);
-    EXPECT_EQ(DX11::DecalVertexFormat("DecalModulate_custom"), VERTEX_FORMAT_UNKNOWN);
+    // Connect queries these versions before SetMode. Mesh acquisition requires
+    // an initialized device and a material snapshot, unlike the old UI stream.
+    for (const auto* dll : {"shaderapidx9.dll", "shaderapidx11.dll"})
+    {
+        SCOPED_TRACE(dll);
+        Module library(LoadLibraryA(dll), FreeLibrary);
+        ASSERT_NE(library, nullptr) << "LoadLibrary error " << GetLastError();
+        auto factory = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(library.get(), CREATEINTERFACE_PROCNAME));
+        ASSERT_NE(factory, nullptr);
+        for (const auto* version : {"ShaderDeviceMgr001", "MaterialSystemHardwareConfig013",
+                                    "ShaderApi029", "ShaderDevice001", "ShaderShadow010"})
+        {
+            SCOPED_TRACE(version);
+            int status = IFACE_FAILED;
+            auto* object = factory(version, &status);
+            EXPECT_NE(object, nullptr);
+            EXPECT_EQ(status, IFACE_OK);
+            EXPECT_EQ(factory(version, nullptr), object);
+        }
+        int status = IFACE_OK;
+        EXPECT_EQ(factory("ShaderMaterialPreview001", &status), nullptr);
+        EXPECT_EQ(status, IFACE_FAILED);
+    }
 }
 
 class RenderModules : public ::testing::TestWithParam<RenderModule> {};

@@ -1,0 +1,364 @@
+// Hardware selection and Present statistics retained from 491f7e1 (Windows x64).
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_5.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <utility>
+#include "native_device.h"
+#include "native_textures.h"
+#include "dx11_timing.h"
+#include "tier0/icommandline.h"
+#include "tier0/dbg.h"
+
+namespace DX11
+{
+namespace
+{
+using Microsoft::WRL::ComPtr;
+struct Surface
+{
+    ComPtr<ID3D11RenderTargetView> color, srgb;
+    ComPtr<ID3D11DepthStencilView> depth;
+    UINT width = 0, height = 0;
+};
+struct DeviceState
+{
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<IDXGISwapChain1> chain;
+    ComPtr<IDXGIAdapter3> statsAdapter;
+    Surface surface;
+    HWND window = nullptr;
+    int adapter = -1;
+    UINT chainFlags = 0;
+    bool vsync = false, firstFrame = true;
+    LARGE_INTEGER previous{}, frequency{};
+    double intervals[300]{};
+    unsigned samples = 0;
+} renderer;
+TextureStore textures;
+bool Failure( const char *operation, HRESULT hr )
+{
+    Warning( "DX11: %s failed (HRESULT 0x%08lX)\n", operation, static_cast<unsigned long>( hr ) );
+    if ( renderer.device && ( hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ) )
+        Warning( "DX11: device removed reason 0x%08lX\n",
+                 static_cast<unsigned long>( renderer.device->GetDeviceRemovedReason() ) );
+    return false;
+}
+
+bool DrivesMonitor( IDXGIAdapter1 *adapter, HMONITOR monitor )
+{
+    for ( UINT i = 0; ; ++i )
+    {
+        ComPtr<IDXGIOutput> output;
+        if ( FAILED( adapter->EnumOutputs( i, &output ) ) )
+            return false;
+        DXGI_OUTPUT_DESC desc{};
+        if ( SUCCEEDED( output->GetDesc( &desc ) ) && desc.AttachedToDesktop && ( !monitor || desc.Monitor == monitor ) )
+            return true;
+    }
+}
+
+// All adapter indices exposed to the engine use the same hardware-only ordering.
+struct Adapters
+{
+    ComPtr<IDXGIFactory2> factory;
+    ComPtr<IDXGIAdapter1> selected;
+    int count = 0;
+    int index = -1;
+
+    bool Enumerate( int requested, HWND window = nullptr )
+    {
+        HRESULT hr = CreateDXGIFactory1( IID_PPV_ARGS( &factory ) );
+        if ( FAILED( hr ) )
+            return Failure( "CreateDXGIFactory1", hr );
+
+        HMONITOR monitor = window ? MonitorFromWindow( window, MONITOR_DEFAULTTONEAREST ) : nullptr;
+        for ( UINT i = 0; ; ++i )
+        {
+            ComPtr<IDXGIAdapter1> adapter;
+            hr = factory->EnumAdapters1( i, &adapter );
+            if ( hr == DXGI_ERROR_NOT_FOUND )
+                return true;
+            if ( FAILED( hr ) )
+                return Failure( "EnumAdapters1", hr );
+
+            DXGI_ADAPTER_DESC1 desc{};
+            hr = adapter->GetDesc1( &desc );
+            if ( FAILED( hr ) )
+                return Failure( "GetDesc1", hr );
+            if ( ( desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ) || !DrivesMonitor( adapter.Get(), nullptr ) )
+                continue;
+
+            const int current = count++;
+            if ( current == requested || ( requested < 0 && monitor && DrivesMonitor( adapter.Get(), monitor ) ) )
+            {
+                selected = adapter;
+                index = current;
+                return true;
+            }
+            // The nearest monitor may belong to an unavailable adapter.
+            if ( requested < 0 && window && !selected )
+            {
+                selected = adapter;
+                index = current;
+            }
+        }
+    }
+};
+
+bool Describe( IDXGIAdapter1 *adapter, AdapterInfo &out )
+{
+    DXGI_ADAPTER_DESC1 desc{};
+    const HRESULT hr = adapter->GetDesc1( &desc );
+    if ( FAILED( hr ) )
+        return Failure( "GetDesc1", hr );
+
+    out = {};
+    if ( !WideCharToMultiByte( CP_UTF8, 0, desc.Description, -1, out.name, sizeof( out.name ), nullptr, nullptr ) )
+        return Failure( "adapter name conversion", HRESULT_FROM_WIN32( GetLastError() ) );
+    out.vendorId = desc.VendorId;
+    out.deviceId = desc.DeviceId;
+    out.subSysId = desc.SubSysId;
+    out.revision = desc.Revision;
+    out.videoMemory = desc.DedicatedVideoMemory;
+    LARGE_INTEGER version{};
+    if ( SUCCEEDED( adapter->CheckInterfaceSupport( __uuidof( IDXGIDevice ), &version ) ) )
+        out.driverVersion = version.QuadPart;
+    return true;
+}
+
+bool CreateViews()
+{
+    Surface next;
+    ComPtr<ID3D11Texture2D> buffer;
+    HRESULT hr = renderer.chain->GetBuffer( 0, IID_PPV_ARGS( &buffer ) );
+    if ( FAILED( hr ) ) return Failure( "GetBuffer", hr );
+    D3D11_TEXTURE2D_DESC desc{};
+    buffer->GetDesc( &desc );
+    next.width = desc.Width;
+    next.height = desc.Height;
+    hr = renderer.device->CreateRenderTargetView( buffer.Get(), nullptr, &next.color );
+    if ( FAILED( hr ) ) return Failure( "back buffer RTV", hr );
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    view.Format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    hr = renderer.device->CreateRenderTargetView( buffer.Get(), &view, &next.srgb );
+    if ( FAILED( hr ) ) return Failure( "back buffer sRGB RTV", hr );
+    desc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    desc.MiscFlags = 0;
+    ComPtr<ID3D11Texture2D> depth;
+    hr = renderer.device->CreateTexture2D( &desc, nullptr, &depth );
+    if ( FAILED( hr ) ) return Failure( "back buffer depth", hr );
+    hr = renderer.device->CreateDepthStencilView( depth.Get(), nullptr, &next.depth );
+    if ( FAILED( hr ) ) return Failure( "back buffer DSV", hr );
+    renderer.surface = std::move( next );
+    return true;
+}
+}
+int AdapterCount()
+{
+    Adapters adapters;
+    return adapters.Enumerate( -1 ) ? adapters.count : 0;
+}
+
+bool GetAdapterInfo( int index, AdapterInfo &out )
+{
+    Adapters adapters;
+    return index >= 0 && adapters.Enumerate( index ) && adapters.selected && Describe( adapters.selected.Get(), out );
+}
+
+static bool Display( int index, DXGI_OUTPUT_DESC &desc )
+{
+    Adapters adapters;
+    if ( index < 0 || !adapters.Enumerate( index ) || !adapters.selected ) return false;
+    for ( UINT i = 0; ; ++i )
+    {
+        ComPtr<IDXGIOutput> output;
+        if ( FAILED( adapters.selected->EnumOutputs( i, &output ) ) ) return false;
+        if ( SUCCEEDED( output->GetDesc( &desc ) ) && desc.AttachedToDesktop ) return true;
+    }
+}
+
+bool DesktopSize( int index, int &width, int &height )
+{
+    DXGI_OUTPUT_DESC desc{};
+    MONITORINFO info{};
+    info.cbSize = sizeof( info );
+    if ( !Display( index, desc ) || !GetMonitorInfoW( desc.Monitor, &info ) ) return false;
+    width = info.rcMonitor.right - info.rcMonitor.left;
+    height = info.rcMonitor.bottom - info.rcMonitor.top;
+    return width > 0 && height > 0;
+}
+
+bool GetDisplayName( int index, wchar_t *name, int count )
+{
+    if ( !name || count <= 0 )
+        return false;
+    name[0] = 0;
+    DXGI_OUTPUT_DESC desc{};
+    if ( !Display( index, desc ) || lstrlenW( desc.DeviceName ) >= count ) return false;
+    lstrcpyW( name, desc.DeviceName );
+    return true;
+}
+
+ID3D11Device *Device() { return renderer.device.Get(); }
+ID3D11DeviceContext *Context() { return renderer.context.Get(); }
+int Width() { return renderer.surface.width; }
+int Height() { return renderer.surface.height; }
+int CurrentAdapter() { return renderer.adapter; }
+TextureStore &Textures() { return textures; }
+ID3D11RenderTargetView *BackBuffer( bool srgb ) { return srgb ? renderer.surface.srgb.Get() : renderer.surface.color.Get(); }
+ID3D11DepthStencilView *DepthBuffer() { return renderer.surface.depth.Get(); }
+bool Ready() { return BackBuffer() && DepthBuffer(); }
+
+void Shutdown()
+{
+    if ( Context() )
+    {
+        ReleaseGpuTiming();
+        Context()->ClearState();
+    }
+    textures.Reset();
+    renderer.surface = {};
+    renderer.chain.Reset();
+    if ( Context() ) Context()->Flush();
+    renderer = {};
+}
+
+bool Resize( int width, int height )
+{
+    if ( !renderer.chain || width <= 0 || height <= 0 )
+        return Failure( "ResizeBuffers dimensions or device", E_INVALIDARG );
+    if ( Ready() && Width() == width && Height() == height ) return true;
+    Context()->OMSetRenderTargets( 0, nullptr, nullptr );
+    textures.ForgetTargets();
+    renderer.surface = {};
+    const HRESULT hr = renderer.chain->ResizeBuffers( 0, width, height, DXGI_FORMAT_UNKNOWN, renderer.chainFlags );
+    if ( SUCCEEDED( hr ) && CreateViews() ) return true;
+    if ( FAILED( hr ) ) Failure( "ResizeBuffers", hr );
+    Shutdown();
+    return false;
+}
+bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
+{
+    Shutdown();
+    const HWND window = static_cast<HWND>( hwnd );
+    if ( !IsWindow( window ) || width < 0 || height < 0 )
+        return Failure( "invalid window or dimensions", E_INVALIDARG );
+
+    Adapters adapters;
+    if ( !adapters.Enumerate( adapter, window ) )
+        return false;
+    if ( !adapters.selected )
+        return Failure( "hardware adapter selection", DXGI_ERROR_NOT_FOUND );
+    AdapterInfo info{};
+    if ( !Describe( adapters.selected.Get(), info ) )
+        return false;
+    Msg( "DX11: adapter %d %s (%04X:%04X), %llu MiB, driver %u.%u.%u.%u\n",
+         adapters.index, info.name, info.vendorId, info.deviceId, info.videoMemory >> 20,
+         unsigned( info.driverVersion >> 48 ), unsigned( info.driverVersion >> 32 ) & 65535,
+         unsigned( info.driverVersion >> 16 ) & 65535, unsigned( info.driverVersion ) & 65535 );
+
+    constexpr D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
+    D3D_FEATURE_LEVEL featureLevel{};
+    HRESULT hr = D3D11CreateDevice( adapters.selected.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                                    D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE( levels ),
+                                    D3D11_SDK_VERSION, &renderer.device, &featureLevel, &renderer.context );
+    if ( hr == E_INVALIDARG )
+        hr = D3D11CreateDevice( adapters.selected.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                                D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels + 1, 1, D3D11_SDK_VERSION,
+                                &renderer.device, &featureLevel, &renderer.context );
+    if ( FAILED( hr ) )
+    {
+        Failure( "D3D11CreateDevice (requires FL 11_0)", hr );
+        Shutdown();
+        return false;
+    }
+
+    if ( CommandLine()->FindParm( "-dx11stats" ) )
+    {
+        adapters.selected.As( &renderer.statsAdapter );
+        QueryPerformanceFrequency( &renderer.frequency );
+    }
+    renderer.window = window;
+    renderer.adapter = adapters.index;
+    renderer.vsync = vsync;
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    desc.Width = width;
+    desc.Height = height;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 2;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    ComPtr<IDXGIFactory5> factory5;
+    BOOL tearing = FALSE;
+    if ( !vsync && SUCCEEDED( adapters.factory.As( &factory5 ) ) &&
+         SUCCEEDED( factory5->CheckFeatureSupport( DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof( tearing ) ) ) && tearing )
+        desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+    renderer.chainFlags = desc.Flags;
+    hr = adapters.factory->CreateSwapChainForHwnd( renderer.device.Get(), window, &desc, nullptr, nullptr, &renderer.chain );
+    if ( FAILED( hr ) )
+    {
+        Failure( "CreateSwapChainForHwnd", hr );
+        Shutdown();
+        return false;
+    }
+    // Source owns window mode changes, including Alt+Enter.
+    hr = adapters.factory->MakeWindowAssociation( window, DXGI_MWA_NO_ALT_ENTER );
+    if ( FAILED( hr ) || !CreateViews() )
+    {
+        if ( FAILED( hr ) ) Failure( "MakeWindowAssociation", hr );
+        Shutdown();
+        return false;
+    }
+    Msg( "DX11: feature level 11_%d, swap chain %dx%d, vsync %d\n",
+         featureLevel == D3D_FEATURE_LEVEL_11_1 ? 1 : 0, Width(), Height(), int( vsync ) );
+    StartGpuTiming();
+    return true;
+}
+static void RecordInterval()
+{
+    LARGE_INTEGER now;
+    QueryPerformanceCounter( &now );
+    if ( renderer.previous.QuadPart )
+        renderer.intervals[renderer.samples++] = 1000.0 * ( now.QuadPart - renderer.previous.QuadPart ) / renderer.frequency.QuadPart;
+    renderer.previous = now;
+    if ( renderer.samples != ARRAYSIZE( renderer.intervals ) ) return;
+    auto *ms = renderer.intervals;
+    std::sort( ms, ms + renderer.samples );
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    const bool available = renderer.statsAdapter && SUCCEEDED( renderer.statsAdapter->QueryVideoMemoryInfo(
+        0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info ) );
+    Msg( "DX11: 300 Present intervals p50=%.2f p99=%.2f ms, local VRAM=%lld MiB (-1 unavailable)\n",
+         ( ms[149] + ms[150] ) * 0.5, ms[296], available ? static_cast<long long>( info.CurrentUsage >> 20 ) : -1LL );
+    renderer.samples = 0;
+}
+
+bool Present()
+{
+    if ( !Ready() ) return Failure( "Present without valid views", E_UNEXPECTED );
+    EndGpuTiming();
+    const UINT flags = renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ? DXGI_PRESENT_ALLOW_TEARING : 0;
+    const HRESULT hr = renderer.chain->Present( renderer.vsync ? 1 : 0, flags );
+    if ( FAILED( hr ) )
+    {
+        Failure( "Present", hr );
+        Shutdown();
+        return false;
+    }
+    if ( hr == S_OK )
+    {
+        if ( renderer.frequency.QuadPart ) RecordInterval();
+        if ( renderer.firstFrame ) Msg( "DX11: first Present succeeded (%dx%d)\n", Width(), Height() );
+        renderer.firstFrame = false;
+    }
+    BeginGpuTiming();
+    return true;
+}
+}

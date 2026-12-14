@@ -5,8 +5,6 @@
 //===========================================================================//
 
 #include "shadersystem.h"
-#include "dx11_decal.h"
-#include "shaderapi/ishaderpreview.h"
 #include <stdlib.h>
 #include "materialsystem_global.h"
 #include "filesystem.h"
@@ -1381,14 +1379,6 @@ bool CShaderSystem::InitRenderState( IShader *pShader, int numParams, IMaterialV
 		Warning("Material \"%s\":\n   Shader \"%s\" can't be used with models!\n", pMaterialName, pShader->GetName() );
 		CleanupRenderState( pRenderState );
 		return false;
-	}
-	// DX11's legacy snapshots have no vertex declaration. Publish the native
-	// unlit layout at material creation so all decal batchers see the same key.
-	if ( !pRenderState->m_VertexFormat && !pRenderState->m_VertexUsage )
-	{
-		const VertexFormat_t format = DX11::DecalVertexFormat( pShader->GetName() );
-		if ( format && MaterialSystem()->QueryInterface( SHADER_PREVIEW_VERSION ) )
-			pRenderState->m_VertexFormat = pRenderState->m_VertexUsage = format;
 	}
 	return true;
 }

@@ -1,13 +1,9 @@
-includes("shaderbuild.lua")
-
 target("shaderapidx11")
-    add_rules("dx11.sm5")
     set_kind("shared")
     add_defines("_USRDLL", "DLLNAME=shaderapidx11", "MEMOVERRIDE_MODULE=shaderapidx11",
                 "SHADER_DLL_EXPORT", "PROTECTED_THINGS_ENABLE")
     add_includedirs("..")
-    add_deps("tier0", "tier1", "tier2", "mathlib", "vstdlib", "bitmap", "vtf")
-    add_syslinks("d3d11", "dxgi", "user32")
-    add_files("dx11_post.cpp", "dx11_world.cpp", "dx11_model.cpp", "dx11_unlit.cpp", "dx11_texture.cpp",
-              "dx11_backend.cpp", "dx11_timing.cpp", "dx11_mesh.cpp", "dx11_shader.cpp", "shaderapidx11.cpp")
+    add_deps("tier0", "tier1", "tier2", "mathlib", "vstdlib", "bitmap", "videocfg")
+    add_syslinks("d3d11", "dxgi", "user32", "ole32", "oleaut32", "wbemuuid")
+    add_files("native_factory.cpp", "native_device.cpp", "native_textures.cpp", "dx11_timing.cpp", "../shaderapidx9/wmi.cpp")
 target_end()

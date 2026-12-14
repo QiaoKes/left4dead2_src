@@ -126,7 +126,7 @@
 
 三份标准输出各出现一次 `running out of space: block size 16`。在样板 `bin64/vphysics.dll` 及本机 IVP 依赖 `havana/havok/hk_base/memory/memory.cpp` 中定位到该字符串。`hk_Memory::allocate_real` 在小块池剩余空间不足时先打印，再申请 8192 字节的额外池。默认构造时可用长度为零，首次分配也会进入这里，单条日志无法证明分配失败。
 
-增强版与原版材质分别跳过 5097 和 5248 次 `Sprite_DX9` 绘制，首条均在街道的 `sprites/glow_test02_rendermode_5`。[原着色器](../src/materialsystem/stdshaders/sprite_dx9.cpp)将 Sprite 映射为 Sprite_DX9，该样板的 [DX11 提交路径](../src/materialsystem/shaderapidx11/ui_submit.inl)只将 Sprite 和 Spritecard 归入粒子分支。后续 c1preview04 接入 TransAdd，仍跳过 592 次。c1preview06 补上 Glow 与 WorldGlow，增强组实测街道和商场两类光晕均提交，四图未报告跳绘。仅验证本次经过的材质，实际亮度与遮挡仍需对照。
+增强版与原版材质分别跳过 5097 和 5248 次 `Sprite_DX9` 绘制，首条均在街道的 `sprites/glow_test02_rendermode_5`。[原着色器](../src/materialsystem/stdshaders/sprite_dx9.cpp)将 Sprite 映射为 Sprite_DX9，该样板的 DX11 提交路径（历史文件 `dd02170:src/materialsystem/shaderapidx11/ui_submit.inl`）只将 Sprite 和 Spritecard 归入粒子分支。后续 c1preview04 接入 TransAdd，仍跳过 592 次。c1preview06 补上 Glow 与 WorldGlow，增强组实测街道和商场两类光晕均提交，四图未报告跳绘。仅验证本次经过的材质，实际亮度与遮挡仍需对照。
 
 ## 独立目录双地图复测
 
