@@ -2,14 +2,19 @@
 
 ## 当前状态
 
-**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 正在实施 2.1。** 冻结 DX9 为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。旧预览适配器已拆除。[资源层](dx11-interfaces.md#21-实现映射)已有格式探测与选择、纹理上传和锁定、阴影占位、共享深度、MRT 切换、双向复制和局部清除。[新工厂](../src/materialsystem/shaderapidx11/native_factory.cpp)和共享硬件配置提供 `ShaderDeviceMgr001`、`MaterialSystemHardwareConfig013` 的源码入口。默认 DX11 仍不能启动，按材质系统查询顺序，下一处缺失为 `ShaderApi029`。未构建、未运行测试，尚无双端等价证据。共享 WMI 修复须单独对照。
+**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 正在实施 2.1。** 冻结 DX9 为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。旧预览适配器已拆除。设备层已加入双槽帧同步，呈现失败后保留纹理句柄供释放。[资源层](dx11-interfaces.md#21-实现映射)已有格式探测与选择、纹理上传和锁定、阴影占位、共享深度、MRT 切换、双向复制和局部清除。[新工厂](../src/materialsystem/shaderapidx11/native_factory.cpp)和共享硬件配置提供 `ShaderDeviceMgr001`、`MaterialSystemHardwareConfig013` 的源码入口。默认 DX11 仍不能启动，按材质系统查询顺序，下一处缺失为 `ShaderApi029`。未构建、未运行测试，尚无双端等价证据。共享 WMI 修复须单独对照。
 
 ## 下一步
 
-1. 继续 [2.1](dx11-interfaces.md#21-实现映射)。先对照设备生命周期、释放和恢复回调，再接入模式切换与线程事件。保留特殊纹理输入和打包颜色的 sRGB 差异清单。核对复制的边缘过滤、遮挡查询和多采样边界。正式接口须串起整组目标提交、纹理修改和锁定。补齐全屏、MSAA 和重复缩放，接入正式设备、ShaderAPI、Shadow 及调试纹理接口。缺项须明确报错。
+1. 继续 [2.1](dx11-interfaces.md#21-实现映射)。先接设备释放与恢复、线程事件和两种设模式入口。将帧同步接入正式 ShaderAPI，核对强制纹理同步的默认状态重置。保留特殊纹理输入和打包颜色的 sRGB 差异清单。核对复制的边缘过滤、遮挡查询和多采样边界。正式接口须串起整组目标提交、纹理修改和锁定。补齐全屏、MSAA 和重复缩放，接入正式设备、ShaderAPI、Shadow 及调试纹理接口。缺项须明确报错。
 2. 按用户要求暂停构建和端到端测试，必要单元用例沿用 GoogleTest。现有二进制不含本次实现。解除限制后按[构建说明](build.md)重建双端与安装目标，先检查能力字段、配置选择和资源用例，再验 Render Lab、街道、换图与隔离 ZIP。3.7 冻结前不接入增强功能。
 
 ## 开发记录
+
+### 2026-12-15 · 2.1 帧同步与设备失败时的资源所有权
+
+- 格式选择提交 `4deacb7`。对照冻结版 `shaderapidx8.cpp:4327–4481`、`shaderdevicedx8.cpp:2337–2456` 和材质系统的 BeginFrame，加入[双槽事件与纹理同步](../src/materialsystem/shaderapidx11/native_sync.cpp)及 [WARP 用例](../tests/render/native_texture_tests.cpp)。设备初始化与关闭负责分配和排空。Present、缩放失败时不再直接销毁句柄表。管理器按设备是否存在阻止绕过释放的重新初始化。
+- 子代理对照首轮等待次序、时间上限、材质释放顺序和跨线程事件。复核后改为可选同步纹理创建失败仅告警，设备移除仍报错。`git diff 491f7e1 -- src/materialsystem/shaderapidx9/shaderdevicedx8.cpp src/materialsystem/shaderapidx9/shaderapidx8.cpp src/materialsystem/cmaterialsystem.cpp` 仅见已记录的预览依赖移除。检查暂存差异、文档链接与锚点。未构建、未运行测试。正式同步调用、失效设备恢复与强制纹理路径的状态副作用仍待对照。
 
 ### 2026-12-15 · 2.1 按设备能力选择纹理格式
 

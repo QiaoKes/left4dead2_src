@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 #include "../../src/materialsystem/shaderapidx11/native_textures.h"
+#include "../../src/materialsystem/shaderapidx11/native_sync.h"
 #include "pixelwriter.h"
 #include "mathlib/mathlib.h"
 
@@ -131,6 +132,25 @@ protected:
         context->Unmap( staging.Get(), level );
     }
 };
+
+TEST_F( NativeTexture, FrameSyncCanDrainAndReallocateAcrossModeChanges )
+{
+    FrameSync sync;
+    EXPECT_EQ( E_UNEXPECTED, sync.Advance( false ) );
+    EXPECT_EQ( E_INVALIDARG, sync.Allocate( nullptr ) );
+    ComPtr<ID3D11DeviceContext> deferred;
+    ASSERT_EQ( S_OK, device->CreateDeferredContext( 0, &deferred ) );
+    EXPECT_EQ( E_INVALIDARG, sync.Allocate( deferred.Get() ) );
+    ASSERT_EQ( S_OK, sync.Allocate( context.Get() ) );
+    EXPECT_EQ( E_UNEXPECTED, sync.Allocate( context.Get() ) );
+    for ( bool texture : { false, false, true, true, false } )
+        EXPECT_EQ( S_OK, sync.Advance( texture ) );
+    EXPECT_EQ( S_OK, sync.Release() );
+    EXPECT_EQ( S_OK, sync.Release() );
+    EXPECT_EQ( E_UNEXPECTED, sync.Advance( true ) );
+    ASSERT_EQ( S_OK, sync.Allocate( context.Get() ) );
+    EXPECT_EQ( S_OK, sync.Release() );
+}
 
 TEST_F( NativeTexture, VolumePreservesSlicesAndPitchedSubregionsAcrossMips )
 {

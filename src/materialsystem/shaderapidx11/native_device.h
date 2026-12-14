@@ -33,6 +33,7 @@ TextureStore &Textures();
 int CurrentAdapter();
 int Width();
 int Height();
+bool ForceHardwareSync();
 bool Present();
 void Shutdown();
 // Borrowed views also expire on resize. Never cache them across a flip.

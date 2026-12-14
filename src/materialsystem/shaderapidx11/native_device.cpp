@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <utility>
 #include "native_device.h"
+#include "native_sync.h"
+#include "tier0/vcrmode.h"
+#include "tier1/convar.h"
 #include "native_formats.h"
 #include <vector>
 #include "native_textures.h"
@@ -36,12 +39,16 @@ struct DeviceState
     HWND window = nullptr;
     int adapter = -1;
     UINT chainFlags = 0;
+    bool failed = false;
     bool vsync = false, firstFrame = true;
     LARGE_INTEGER previous{}, frequency{};
     double intervals[300]{};
     unsigned samples = 0;
 } renderer;
 TextureStore textures;
+FrameSync syncObjects;
+ConVar syncEnabled( "mat_frame_sync_enable", "1", FCVAR_CHEAT );
+ConVar syncTexture( "mat_frame_sync_force_texture", "0", FCVAR_CHEAT, "Force frame syncing to lock a managed texture." );
 bool Failure( const char *operation, HRESULT hr )
 {
     Warning( "DX11: %s failed (HRESULT 0x%08lX)\n", operation, static_cast<unsigned long>( hr ) );
@@ -247,12 +254,29 @@ int CurrentAdapter() { return renderer.adapter; }
 TextureStore &Textures() { return textures; }
 ID3D11RenderTargetView *BackBuffer( bool srgb ) { return srgb ? renderer.surface.srgb.Get() : renderer.surface.color.Get(); }
 ID3D11DepthStencilView *DepthBuffer() { return renderer.surface.depth.Get(); }
-bool Ready() { return BackBuffer() && DepthBuffer(); }
+bool Ready() { return !renderer.failed && BackBuffer() && DepthBuffer(); }
+
+bool ForceHardwareSync()
+{
+    if ( !syncEnabled.GetInt() ) return true;
+    if ( !Ready() ) return false;
+    const bool texture = syncTexture.GetBool();
+    if ( !texture ) VCRSetEnabled( false );
+    const HRESULT hr = syncObjects.Advance( texture );
+    if ( !texture ) VCRSetEnabled( true );
+    if ( hr == S_FALSE ) Warning( "DX11: frame sync exceeded 200 ms per query.\n" );
+    if ( SUCCEEDED( hr ) ) return true;
+    renderer.failed = true;
+    return Failure( "frame sync", hr );
+}
 
 void Shutdown()
 {
     if ( Context() )
     {
+        const HRESULT hr = syncObjects.Release();
+        if ( FAILED( hr ) ) Failure( "release frame sync", hr );
+        if ( hr == S_FALSE ) Warning( "DX11: frame sync drain timed out.\n" );
         ReleaseGpuTiming();
         Context()->ClearState();
     }
@@ -265,7 +289,7 @@ void Shutdown()
 
 bool Resize( int width, int height )
 {
-    if ( !renderer.chain || width <= 0 || height <= 0 )
+    if ( renderer.failed || !renderer.chain || width <= 0 || height <= 0 )
         return Failure( "ResizeBuffers dimensions or device", E_INVALIDARG );
     if ( Ready() && Width() == width && Height() == height ) return true;
     const HRESULT unbind = textures.UnbindTargets( Context() );
@@ -274,12 +298,12 @@ bool Resize( int width, int height )
     const HRESULT hr = renderer.chain->ResizeBuffers( 0, width, height, DXGI_FORMAT_UNKNOWN, renderer.chainFlags );
     if ( SUCCEEDED( hr ) && CreateViews() ) return true;
     if ( FAILED( hr ) ) Failure( "ResizeBuffers", hr );
-    Shutdown();
+    // Keep the old handle table alive until the material release callbacks run.
     return false;
 }
 bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
 {
-    Shutdown();
+    if ( Device() ) return Failure( "Init requires prior device shutdown", E_UNEXPECTED );
     const HWND window = static_cast<HWND>( hwnd );
     if ( !IsWindow( window ) || width < 0 || height < 0 )
         return Failure( "invalid window or dimensions", E_INVALIDARG );
@@ -352,6 +376,13 @@ bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
     }
     Msg( "DX11: feature level 11_%d, swap chain %dx%d, vsync %d\n",
          featureLevel == D3D_FEATURE_LEVEL_11_1 ? 1 : 0, Width(), Height(), int( vsync ) );
+    hr = syncObjects.Allocate( Context() );
+    if ( FAILED( hr ) )
+    {
+        Failure( "allocate frame sync", hr );
+        Shutdown();
+        return false;
+    }
     StartGpuTiming();
     return true;
 }
@@ -381,8 +412,8 @@ bool Present()
     const HRESULT hr = renderer.chain->Present( renderer.vsync ? 1 : 0, flags );
     if ( FAILED( hr ) )
     {
+        renderer.failed = true;
         Failure( "Present", hr );
-        Shutdown();
         return false;
     }
     if ( hr == S_OK )

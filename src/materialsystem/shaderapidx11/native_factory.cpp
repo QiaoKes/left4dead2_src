@@ -132,7 +132,7 @@ public:
     }
     bool SetAdapter( int index, int flags ) override
     {
-        if ( !m_factory || DX11::Ready() || index < 0 || index >= GetAdapterCount() || ( flags & MATERIAL_INIT_REFERENCE_RASTERIZER ) )
+        if ( !m_factory || DX11::Device() || index < 0 || index >= GetAdapterCount() || ( flags & MATERIAL_INIT_REFERENCE_RASTERIZER ) )
         {
             Warning( "DX11: unsupported hardware adapter %d or flags 0x%x.\n", index, flags );
             return false;
@@ -193,7 +193,7 @@ public:
             Warning( "DX11: SetMode requires missing interface %s.\n", version );
             return nullptr;
         }
-        if ( DX11::Ready() )
+        if ( DX11::Device() )
         {
             Warning( "DX11: mode changes require the resource release and restore callbacks.\n" );
             return nullptr;
