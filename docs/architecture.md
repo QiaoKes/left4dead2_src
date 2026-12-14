@@ -12,9 +12,15 @@ Windows x64、MSVC、C++23 和 Xmake。游戏逻辑、AI Director、VPhysics / I
 
 ### 通用材质与光照
 
-文件系统按有效挂载顺序解析 VMT、Patch 与 VTF。MaterialSystem 使用原有参数和材质代理，DX11 通过 `scene_submit.inl` 和 `ui_submit.inl` 选择绘制路径。基础版保留 CPU SpriteCard 展开、原有 Lightmap、环境贴图、模型光和后处理。实际输出仍需按[迁移清单](foundation.md)核对。禁止运行时转换资源。
+文件系统按有效挂载顺序解析 VMT、Patch 与 VTF。MaterialSystem 使用原有参数和材质代理，待替换的预览后端通过 `scene_submit.inl` 和 `ui_submit.inl` 选择绘制路径。该版本保留 CPU SpriteCard 展开、原有 Lightmap、环境贴图、模型光和后处理。已知风险见[旧底座迁移清单](foundation.md)。禁止运行时转换资源。
 
 不编译独立 DDS 包、PBR / IBL、GTAO、SSGI、SSR、SMAA 及增强画质菜单。保留已有的普通 cubemap 及其换图释放逻辑。后续增强资源目录只作路径预留。
+
+### 原生后端与可选 PBR
+
+[目标架构](dx11-rebuild.md#共用一条材质调用链)由两个后端共用 MaterialSystem、ShaderSystem 和标准材质 C++ 决策。DX11 实现快照、命令、常量、网格及 SM5 变体，替换预览后端的手工材质分发。原版 DX9 保留作行为参照。
+
+3.7 基础画面冻结后，按[接入位置](dx11-rebuild.md#接入位置)扩展。MaterialSystem 解析可选成品，标准材质助手选择完整的 Pass 组合，后端执行绑定。基础版 ZIP 继续只含程序。未来的独立包不参与 GAME 覆盖，未命中或禁用时保留当前 Mod 的原版着色路径。
 
 ## 目录与写入边界
 

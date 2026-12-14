@@ -1,6 +1,6 @@
 # Source 1 x64 基础版文档
 
-先读[当前状态](progress.md#当前状态)、[下一步](progress.md#下一步)、[架构](architecture.md)与[路线](roadmap.md#开发顺序)。[渲染底座迁移清单](foundation.md)记录回退边界及需要重新审查的修复。只使用隔离开发目录。
+先读[当前状态](progress.md#当前状态)、[下一步](progress.md#下一步)、[架构](architecture.md)与[路线](roadmap.md#开发顺序)。[原生 DX11 重构与可选 PBR](dx11-rebuild.md)定义新后端与后续增强的实施方案。[旧底座迁移清单](foundation.md)记录回退边界和可参考的修复。只使用隔离开发目录。
 
 - [构建与测试](build.md) · [Render Lab](render-lab.md) · [街道双端对照](build.md#固定视角画面对照)
 - [运行路径和 ZIP 升级](runtime-paths.md) · [原版兼容](official-compatibility.md) · [Mod 稳定性](mod-stability.md) · [性能工具](performance.md)
