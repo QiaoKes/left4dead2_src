@@ -5,6 +5,61 @@
 
 namespace DX11
 {
+// A failed replacement must not turn the next CMaterialSystem::SetMode into
+// a first start. The outer layer performs its own texture downloads on first start.
+class ModeTransition
+{
+public:
+    bool UsingGraphics() const { return m_started; }
+    bool PendingRestore() const { return m_restore; }
+    bool Busy() const { return m_busy; }
+
+    template<class Host, class Open> bool Apply( Host &host, bool releaseExisting, Open open )
+    {
+        if ( m_busy ) return false;
+        m_busy = true;
+        const bool ok = Replace( host, releaseExisting, open );
+        m_busy = false;
+        return ok;
+    }
+private:
+    template<class Host, class Open> bool Replace( Host &host, bool releaseExisting, Open &open )
+    {
+        if ( !m_restore && releaseExisting )
+        {
+            if ( !host.ReleaseForReplacement() ) return false;
+            m_restore = true;
+        }
+        if ( m_restore && !host.CanReplaceDevice() ) return false;
+        host.CloseDevice();
+        if ( !open() ) return false;
+        if ( !host.StartDevice() || ( m_restore && !host.RestoreAfterReplacement() ) )
+        {
+            host.CloseDevice();
+            return false;
+        }
+        m_started = true;
+        m_restore = false;
+        return true;
+    }
+    bool m_started = false, m_restore = false, m_busy = false;
+};
+
+inline ImageFormat WindowFormat( ImageFormat format )
+{
+    // 491f7e1 colorformatdx8.cpp:570. The native flip chain supports BGRA8.
+    switch ( format )
+    {
+    case IMAGE_FORMAT_RGBA8888: case IMAGE_FORMAT_ABGR8888: case IMAGE_FORMAT_ARGB8888:
+    case IMAGE_FORMAT_BGRA8888: case IMAGE_FORMAT_BGRA4444: case IMAGE_FORMAT_BGRA5551:
+        return IMAGE_FORMAT_BGRA8888;
+    case IMAGE_FORMAT_RGB888: case IMAGE_FORMAT_BGR888: case IMAGE_FORMAT_RGB888_BLUESCREEN:
+    case IMAGE_FORMAT_BGRX8888: case IMAGE_FORMAT_RGB565: case IMAGE_FORMAT_BGR565: case IMAGE_FORMAT_BGRX5551:
+        return IMAGE_FORMAT_BGRX8888;
+    default: return IMAGE_FORMAT_UNKNOWN;
+    }
+}
+
 struct DisplayConditions
 {
     bool wide, highDefinition;
@@ -19,6 +74,13 @@ struct DisplayConditions
 class ResourceLifecycle
 {
 public:
+    void Shutdown()
+    {
+        m_depth = 0;
+        m_queued = 0;
+        m_released = false;
+        m_managed = false;
+    }
     bool Deactivated() const { return m_depth != 0; }
     bool Released() const { return m_released.load(); }
     bool FullyReleased() const { return Released() && m_managed; }

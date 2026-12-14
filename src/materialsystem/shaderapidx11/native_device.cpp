@@ -9,6 +9,7 @@
 #include <utility>
 #include "native_device.h"
 #include "native_sync.h"
+#include "native_device_base.h"
 #include "tier0/vcrmode.h"
 #include "tier1/convar.h"
 #include "native_formats.h"
@@ -256,11 +257,12 @@ ID3D11RenderTargetView *BackBuffer( bool srgb ) { return srgb ? renderer.surface
 ID3D11DepthStencilView *DepthBuffer() { return renderer.surface.depth.Get(); }
 bool Ready() { return !renderer.failed && BackBuffer() && DepthBuffer(); }
 
-bool ForceHardwareSync()
+bool ForceHardwareSync( NativeDeviceBase &api )
 {
     if ( !syncEnabled.GetInt() ) return true;
     if ( !Ready() ) return false;
     const bool texture = syncTexture.GetBool();
+    if ( texture && syncObjects.HasTexture() ) api.SetDefaultState();
     if ( !texture ) VCRSetEnabled( false );
     const HRESULT hr = syncObjects.Advance( texture );
     if ( !texture ) VCRSetEnabled( true );

@@ -11,6 +11,7 @@ public:
     FrameSync() = default;
     FrameSync( const FrameSync & ) = delete;
     FrameSync &operator=( const FrameSync & ) = delete;
+    bool HasTexture() const { return m_staging.Get() != nullptr; }
     bool Allocated() const { return m_context.Get() != nullptr; }
     HRESULT Allocate( ID3D11DeviceContext *context );
     HRESULT Advance( bool texture );

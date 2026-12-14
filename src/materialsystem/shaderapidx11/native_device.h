@@ -36,7 +36,8 @@ int Height();
 void DrainFrameSync();
 bool RestoreDefaultTargetsAndSync();
 void ReleaseInternalTargets( bool managed );
-bool ForceHardwareSync();
+class NativeDeviceBase;
+bool ForceHardwareSync( NativeDeviceBase &api );
 bool Present();
 void Shutdown();
 // Borrowed views also expire on resize. Never cache them across a flip.

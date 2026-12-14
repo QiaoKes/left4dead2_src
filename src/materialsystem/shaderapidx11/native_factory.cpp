@@ -126,8 +126,9 @@ public:
     }
     void Shutdown() override
     {
+        if ( auto *native = DX11::NativeDeviceBase::Instance() ) native->ShutdownMode();
+        else DX11::Shutdown();
         g_pShaderDevice = nullptr;
-        DX11::Shutdown();
         DX11::ReleaseAdapters();
         *g_pHardwareConfig = CHardwareConfig{};
         m_profiles.Purge();
@@ -158,6 +159,7 @@ public:
         g_pHardwareConfig->ActualCapsForEdit() = actual;
         g_pHardwareConfig->SetupHardwareCaps( DX11::ModeLevel( actual, 0 ), g_pHardwareConfig->ActualCaps() );
         g_pShaderDevice = static_cast<IShaderDevice *>( Sys_GetFactoryThis()( SHADER_DEVICE_INTERFACE_VERSION, nullptr ) );
+        if ( auto *native = DX11::NativeDeviceBase::Instance() ) native->SelectAdapter( index );
         m_adapter = index;
         return true;
     }
@@ -185,9 +187,15 @@ public:
     bool GetRecommendedConfigurationInfo( int adapter, int, KeyValues *keys ) override { return Recommend( adapter, keys, false ); }
     CreateInterfaceFn SetMode( void *window, int adapter, const ShaderDeviceInfo_t &mode ) override
     {
+        return ChangeMode( window, adapter, mode, true );
+    }
+    CreateInterfaceFn ChangeMode( void *window, int adapter, const ShaderDeviceInfo_t &mode, bool managerEntry )
+    {
         const auto &display = mode.m_DisplayMode;
         if ( !m_factory || adapter != m_adapter || adapter < 0 || mode.m_nVersion != SHADER_DEVICE_INFO_VERSION ||
              display.m_nVersion != SHADER_DISPLAY_MODE_VERSION || !mode.m_bWindowed || mode.m_nAASamples > 1 ||
+             !IsWindow( static_cast<HWND>( window ) ) || display.m_nWidth < 0 || display.m_nHeight < 0 ||
+             DX11::WindowFormat( display.m_Format ) == IMAGE_FORMAT_UNKNOWN ||
              mode.m_bResizing || mode.m_bUsingMultipleWindows || mode.m_bLimitWindowedSize || mode.m_nAAQuality != 0 )
         {
             Warning( "DX11: invalid or unsupported display mode on adapter %d.\n", adapter );
@@ -203,24 +211,33 @@ public:
             Warning( "DX11: SetMode requires missing interface %s.\n", version );
             return nullptr;
         }
-        if ( DX11::Device() )
+        auto *device = static_cast<IShaderDevice *>( Sys_GetFactoryThis()( SHADER_DEVICE_INTERFACE_VERSION, nullptr ) );
+        auto *native = DX11::NativeDeviceBase::Instance();
+        if ( !native || static_cast<IShaderDevice *>( native ) != device ||
+             static_cast<IShaderAPI *>( native ) != Sys_GetFactoryThis()( SHADERAPI_INTERFACE_VERSION, nullptr ) )
         {
-            Warning( "DX11: mode changes require the resource release and restore callbacks.\n" );
+            Warning( "DX11: shader API and device must belong to the same native instance.\n" );
             return nullptr;
+        }
+        if ( !managerEntry )
+        {
+            ShaderDisplayMode_t desktop;
+            GetCurrentModeInfo( &desktop, adapter );
+            if ( !desktop.m_nWidth || !desktop.m_nHeight || display.m_nWidth > desktop.m_nWidth ||
+                 display.m_nHeight > desktop.m_nHeight ) return nullptr;
         }
         const auto *profile = AdapterProfile( adapter );
         if ( !profile ) return nullptr;
         ShaderDeviceInfo_t actual = mode;
         actual.m_nDXLevel = DX11::ModeLevel( *profile, mode.m_nDXLevel );
-        g_pShaderDevice = nullptr;
-        PublishDisplayConditions( display );
-        if ( !DX11::Init( window, adapter, display.m_nWidth, display.m_nHeight, mode.m_bWaitForVSync ) )
-            return nullptr;
-        g_pShaderDevice = static_cast<IShaderDevice *>( Sys_GetFactoryThis()( SHADER_DEVICE_INTERFACE_VERSION, nullptr ) );
-        g_pHardwareConfig->SetupHardwareCaps( actual, *profile );
+        if ( !native->ApplyMode( window, adapter, actual, managerEntry ) ) return nullptr;
+        return ModeFactory;
+    }
+    void PublishCaps( int adapter, const ShaderDeviceInfo_t &actual )
+    {
+        g_pHardwareConfig->SetupHardwareCaps( actual, *AdapterProfile( adapter ) );
         g_pHardwareConfig->CapsForEdit().m_SupportsCompressedTextures = COMPRESSED_TEXTURES_ON;
         g_pHardwareConfig->CapsForEdit().m_TextureMemorySize = GetVidMemBytes();
-        return ModeFactory;
     }
     void InvokeModeChangeCallbacks()
     {
@@ -383,7 +400,72 @@ void NativeDeviceBase::ReleaseTargets( bool managed )
 }
 bool NativeDeviceBase::RestoreTargetsAndSync() { return RestoreDefaultTargetsAndSync(); }
 void NativeDeviceBase::RestoreMaterials() { g_pShaderUtil->RestoreShaderObjects( ModeFactory ); }
-bool NativeDeviceBase::IsUsingGraphics() const { return Device() != nullptr; }
+bool NativeDeviceBase::IsUsingGraphics() const { return Device() != nullptr || m_transition.UsingGraphics(); }
+void NativeDeviceBase::ForceHardwareSync()
+{
+    if ( !IsDeactivated() ) DX11::ForceHardwareSync( *this );
+}
+
+bool NativeDeviceBase::SetMode( void *window, int adapter, const ShaderDeviceInfo_t &mode )
+{
+    return s_manager.ChangeMode( window, adapter, mode, false ) != nullptr;
+}
+
+bool NativeDeviceBase::ReleaseForReplacement()
+{
+    if ( m_resizeRetry && m_resources.CanResize() )
+    {
+        m_resizeRetry = false;
+        return true;
+    }
+    if ( m_resources.Deactivated() || m_resources.PendingRelease() ) return false;
+    ReleaseResources( true );
+    return m_resources.FullyReleased();
+}
+
+void NativeDeviceBase::CloseDevice()
+{
+    if ( m_apiStarted ) OnDeviceShutdown();
+    m_apiStarted = false;
+    DX11::Shutdown();
+    m_format = IMAGE_FORMAT_UNKNOWN;
+}
+
+void NativeDeviceBase::ShutdownMode()
+{
+    CloseDevice();
+    m_resources.Shutdown();
+    m_transition = {};
+    m_mode = {};
+    m_resizing = m_resizeRetry = false;
+    m_window = nullptr;
+    m_adapter = -1;
+}
+
+bool NativeDeviceBase::StartDevice()
+{
+    m_apiStarted = true; // OnDeviceShutdown must unwind partial initialization as well.
+    return OnDeviceInit();
+}
+
+bool NativeDeviceBase::ApplyMode( void *window, int adapter, const ShaderDeviceInfo_t &mode, bool managerEntry )
+{
+    if ( !OnOwnerThread() || m_resizing || m_resources.PendingRelease() ||
+         ( m_resources.Deactivated() && !m_transition.PendingRestore() && !m_resizeRetry ) ) return false;
+    const bool release = managerEntry ? g_pShaderDevice != nullptr : Device() != nullptr;
+    return m_transition.Apply( *this, release, [&] {
+        const auto &display = mode.m_DisplayMode;
+        PublishDisplayConditions( display );
+        if ( !DX11::Init( window, adapter, display.m_nWidth, display.m_nHeight, mode.m_bWaitForVSync ) ) return false;
+        g_pShaderDevice = this;
+        m_window = window;
+        m_adapter = adapter;
+        m_mode = mode;
+        m_format = WindowFormat( display.m_Format );
+        s_manager.PublishCaps( adapter, mode );
+        return true;
+    } );
+}
 bool NativeDeviceBase::IsDeactivated() const { return m_resources.Deactivated() || !Ready(); }
 void NativeDeviceBase::GetBackBufferDimensions( int &width, int &height ) const
 {
@@ -394,10 +476,11 @@ void NativeDeviceBase::GetBackBufferDimensions( int &width, int &height ) const
 bool NativeDeviceBase::ResizeWindow( const ShaderDeviceInfo_t &mode )
 {
     const auto &display = mode.m_DisplayMode;
-    if ( !OnOwnerThread() || !Device() || mode.m_bResizing || !mode.m_bWindowed ||
+    if ( !OnOwnerThread() || m_transition.Busy() || !Device() || mode.m_bResizing || !mode.m_bWindowed ||
          mode.m_nVersion != SHADER_DEVICE_INFO_VERSION || display.m_nVersion != SHADER_DISPLAY_MODE_VERSION ||
          m_resources.PendingRelease() || ( m_resources.Deactivated() && !( m_resizeRetry && m_resources.CanResize() ) ) ||
          mode.m_nAASamples > 1 || mode.m_nAAQuality || mode.m_bUsingMultipleWindows || mode.m_bLimitWindowedSize ||
+         WindowFormat( display.m_Format ) == IMAGE_FORMAT_UNKNOWN ||
          display.m_nWidth <= 0 || display.m_nHeight <= 0 || m_resizing ) return false;
     m_resizing = true;
     // SetPresentParameters(..., true) changes KeyValues symbols only. The old
@@ -414,9 +497,16 @@ bool NativeDeviceBase::ResizeWindow( const ShaderDeviceInfo_t &mode )
     {
         PublishDisplayConditions( display );
         if ( Resize( display.m_nWidth, display.m_nHeight, mode.m_bWaitForVSync ) )
+        {
+            m_format = WindowFormat( display.m_Format );
             restored = m_resources.Acquire( *this, true, true );
+        }
     }
-    if ( restored ) m_resizeRetry = false;
+    if ( restored )
+    {
+        m_mode = mode;
+        m_resizeRetry = false;
+    }
     m_resizing = false;
     return restored;
 }

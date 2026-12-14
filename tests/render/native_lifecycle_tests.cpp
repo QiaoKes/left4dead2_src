@@ -5,6 +5,82 @@
 
 namespace
 {
+struct ModeProbe
+{
+    DX11::ModeTransition transition;
+    std::string calls;
+    bool ready = true, start = true, restore = true;
+    bool ReleaseForReplacement() { calls += "release "; return true; }
+    bool CanReplaceDevice() const { return ready; }
+    void CloseDevice() { calls += "close "; }
+    bool StartDevice() { calls += "start "; return start; }
+    bool RestoreAfterReplacement() { calls += "restore "; return restore; }
+    bool Apply( bool existing, bool open = true )
+    {
+        return transition.Apply( *this, existing, [&] {
+            EXPECT_TRUE( transition.Busy() );
+            EXPECT_FALSE( transition.Apply( *this, false, [] { return true; } ) );
+            calls += "open ";
+            return open;
+        } );
+    }
+};
+
+TEST( NativeMode, FirstStartAndFailedFirstStartDoNotRestoreMaterials )
+{
+    ModeProbe p;
+    p.start = false;
+    EXPECT_FALSE( p.Apply( false ) );
+    EXPECT_FALSE( p.transition.UsingGraphics() );
+    EXPECT_FALSE( p.transition.PendingRestore() );
+    EXPECT_EQ( "close open start close ", p.calls );
+    p.calls.clear();
+    p.start = true;
+    EXPECT_TRUE( p.Apply( false ) );
+    EXPECT_TRUE( p.transition.UsingGraphics() );
+    EXPECT_EQ( "close open start ", p.calls );
+}
+
+TEST( NativeMode, ReplacementRetainsOneRestoreAcrossFailedOpenAndInit )
+{
+    ModeProbe p;
+    ASSERT_TRUE( p.Apply( false ) );
+    p.calls.clear();
+    EXPECT_FALSE( p.Apply( true, false ) );
+    EXPECT_TRUE( p.transition.UsingGraphics() );
+    EXPECT_TRUE( p.transition.PendingRestore() );
+    p.start = false;
+    EXPECT_FALSE( p.Apply( false ) );
+    p.start = true;
+    EXPECT_TRUE( p.Apply( false ) );
+    EXPECT_FALSE( p.transition.PendingRestore() );
+    EXPECT_EQ( "release close open close open start close close open start restore ", p.calls );
+}
+
+TEST( NativeMode, ManagerReleaseWaitsForOutstandingUsersBeforeClosing )
+{
+    ModeProbe p;
+    p.ready = false;
+    EXPECT_FALSE( p.Apply( true ) );
+    EXPECT_EQ( "release ", p.calls );
+    p.ready = true;
+    p.restore = false;
+    EXPECT_FALSE( p.Apply( true ) );
+    EXPECT_TRUE( p.transition.PendingRestore() );
+    p.restore = true;
+    EXPECT_TRUE( p.Apply( true ) );
+    EXPECT_EQ( "release close open start restore close close open start restore ", p.calls );
+}
+
+TEST( NativeMode, WindowFormatKeepsDestinationAlphaPolicy )
+{
+    EXPECT_EQ( IMAGE_FORMAT_BGRA8888, DX11::WindowFormat( IMAGE_FORMAT_RGBA8888 ) );
+    EXPECT_EQ( IMAGE_FORMAT_BGRA8888, DX11::WindowFormat( IMAGE_FORMAT_BGRA4444 ) );
+    EXPECT_EQ( IMAGE_FORMAT_BGRX8888, DX11::WindowFormat( IMAGE_FORMAT_BGRX8888 ) );
+    EXPECT_EQ( IMAGE_FORMAT_BGRX8888, DX11::WindowFormat( IMAGE_FORMAT_RGB888_BLUESCREEN ) );
+    EXPECT_EQ( IMAGE_FORMAT_UNKNOWN, DX11::WindowFormat( IMAGE_FORMAT_DXT5 ) );
+}
+
 struct LifecycleProbe
 {
     DX11::ResourceLifecycle resources;

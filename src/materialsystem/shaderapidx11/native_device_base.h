@@ -7,30 +7,52 @@ namespace DX11
 {
 // Retain the Source device ABI. Mesh, shader and state implementations must
 // supply the remaining methods before ShaderDevice001 can be registered.
-class NativeDeviceBase : public IShaderDevice
+class NativeDeviceBase : public IShaderDevice, public IShaderAPI
 {
 public:
+    static NativeDeviceBase *Instance() { return s_instance; }
     void ReleaseResources( bool managed = true ) override { m_resources.Release( *this, managed ); }
     void ReacquireResources() override { m_resources.Acquire( *this ); }
     void HandleThreadEvent( uint32 event ) override;
     bool IsUsingGraphics() const override;
+    bool CanDownloadTextures() const override { return !IsDeactivated(); }
+    bool SetMode( void *window, int adapter, const ShaderDeviceInfo_t &mode ) override;
+    void ForceHardwareSync() override;
+    ImageFormat GetBackBufferFormat() const override { return m_format; }
+    int GetCurrentAdapter() const override { return m_adapter; }
+    int StencilBufferBits() const override { return m_format == IMAGE_FORMAT_UNKNOWN ? 0 : 8; }
+    bool IsAAEnabled() const override { return m_mode.m_nAASamples > 1; }
+    void SelectAdapter( int adapter ) { m_adapter = adapter; }
+    void ShutdownMode();
+    bool ApplyMode( void *window, int adapter, const ShaderDeviceInfo_t &mode, bool managerEntry );
     void GetBackBufferDimensions( int &width, int &height ) const override;
     // Both non-interactive front buffer operations are Xbox-only at 491f7e1.
     void EnableNonInteractiveMode( MaterialNonInteractiveMode_t, ShaderNonInteractiveInfo_t * ) override {}
     void RefreshFrontBufferNonInteractive() override {}
-    void AcquireThreadOwnership() { m_owner = ThreadGetCurrentId(); }
-    void ReleaseThreadOwnership() { m_owner = 0xffffffffu; }
+    void AcquireThreadOwnership() override { m_owner = ThreadGetCurrentId(); }
+    void ReleaseThreadOwnership() override { m_owner = 0xffffffffu; }
     bool OnOwnerThread() const { return m_owner == ThreadGetCurrentId() && ThreadInMainThread(); }
     bool IsDeactivated() const;
     bool ResizeWindow( const ShaderDeviceInfo_t &mode );
 protected:
+    NativeDeviceBase() { Assert( !s_instance ); s_instance = this; }
+    ~NativeDeviceBase() { if ( s_instance == this ) s_instance = nullptr; }
     virtual void ReleaseBuffers() = 0;
     virtual void RestoreBuffers() = 0;
-    virtual void ResetState() = 0;
+    virtual bool OnDeviceInit() = 0;
+    virtual void OnDeviceShutdown() = 0;
+    void ResetState() { ResetRenderState( true ); }
     virtual void OtherAppInitializing( bool active ) = 0;
     virtual void EvictManagedResourcesInternal() = 0;
 private:
+    inline static NativeDeviceBase *s_instance = nullptr;
     friend class ResourceLifecycle;
+    friend class ModeTransition;
+    bool ReleaseForReplacement();
+    bool CanReplaceDevice() const { return m_resources.CanResize(); }
+    void CloseDevice();
+    bool StartDevice();
+    bool RestoreAfterReplacement() { return m_resources.Acquire( *this ); }
     void Post( uint32 event );
     void DrainSync();
     void ReleaseMaterials( int flags );
@@ -39,6 +61,12 @@ private:
     void RestoreMaterials();
     std::atomic<ThreadId_t> m_owner{ ThreadGetCurrentId() };
     ResourceLifecycle m_resources;
+    ModeTransition m_transition;
+    ShaderDeviceInfo_t m_mode;
+    void *m_window = nullptr;
+    int m_adapter = -1;
+    ImageFormat m_format = IMAGE_FORMAT_UNKNOWN;
+    bool m_apiStarted = false;
     bool m_resizing = false, m_resizeRetry = false;
 };
 }
