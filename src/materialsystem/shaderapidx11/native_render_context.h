@@ -14,6 +14,8 @@ namespace DX11
 struct SourcePassState
 {
     StateSnapshot_t snapshot = -1;
+    int passIndex = 0;
+    int passCount = 0;
     ShaderAPITextureHandle_t color = SHADER_RENDERTARGET_BACKBUFFER;
     ShaderAPITextureHandle_t depth = SHADER_RENDERTARGET_DEPTHBUFFER;
     ShaderViewport_t viewport;
@@ -34,7 +36,7 @@ struct SourceSnapshot
     uint32_t rasterizerState = 0;
     uint32_t staticFlags = 0;
     uint32_t vertexUsage = 0;
-    uint32_t vertexFormat = 0;
+    uint64_t vertexFormat = 0;
     bool translucent = false;
     bool alphaTested = false;
     bool depthWrite = true;
@@ -44,8 +46,8 @@ struct SourceSnapshot
 struct SourceMeshDraw
 {
     uint32_t primitiveType = 0;
-    int firstVertex = 0;
-    int firstIndex = 0;
+    int vertexBase = 0;
+    int primitiveFirstIndex = 0;
     int vertexCount = 0;
     int indexCount = 0;
     int instanceCount = 1;
@@ -77,9 +79,13 @@ public:
     void SetScissorRect( int left, int top, int right, int bottom, bool enable );
     void BindTexture( Sampler_t sampler, ShaderAPITextureHandle_t texture );
     ShaderAPITextureHandle_t BoundTexture( Sampler_t sampler ) const;
+    void BindVertexTexture( VertexTextureSampler_t sampler, ShaderAPITextureHandle_t texture );
+    ShaderAPITextureHandle_t BoundVertexTexture( VertexTextureSampler_t sampler ) const;
     const std::array<ShaderAPITextureHandle_t, SHADER_SAMPLER_COUNT> &TextureBindings() const { return m_textures; }
+    const std::array<ShaderAPITextureHandle_t, 4> &VertexTextureBindings() const { return m_vertexTextures; }
     void SetMeshDraw( const SourceMeshDraw &draw ) { m_mesh = draw; }
     const SourceMeshDraw &MeshDraw() const { return m_mesh; }
+    void SetPassIndex( int index, int count );
 
     bool SetVertexConstants( int first, const float *values, int count );
     bool SetPixelConstants( int first, const float *values, int count );
@@ -97,6 +103,7 @@ private:
     SourceMeshDraw m_mesh;
     std::vector<SourceSnapshot> m_snapshots;
     std::array<ShaderAPITextureHandle_t, SHADER_SAMPLER_COUNT> m_textures{};
+    std::array<ShaderAPITextureHandle_t, 4> m_vertexTextures{};
     std::array<std::array<float, 4>, MaxConstantRegisters> m_vertexConstants{};
     std::array<std::array<float, 4>, MaxConstantRegisters> m_pixelConstants{};
     bool m_vertexConstantsDirty = false;

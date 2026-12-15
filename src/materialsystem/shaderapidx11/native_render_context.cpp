@@ -11,8 +11,10 @@ void SourceRenderContext::Reset()
     m_invalidated = true;
     m_inPass = false;
     m_pass = {};
+    m_mesh = {};
     m_snapshots.clear();
     m_textures.fill( INVALID_SHADERAPI_TEXTURE_HANDLE );
+    m_vertexTextures.fill( INVALID_SHADERAPI_TEXTURE_HANDLE );
     for ( auto &value : m_vertexConstants ) value.fill( 0.0f );
     for ( auto &value : m_pixelConstants ) value.fill( 0.0f );
     m_vertexConstantsDirty = m_pixelConstantsDirty = true;
@@ -24,6 +26,9 @@ void SourceRenderContext::InvalidateAll()
     m_invalidated = true;
     m_inPass = false;
     m_pass.snapshot = -1;
+    m_pass.passIndex = 0;
+    m_pass.passCount = 0;
+    m_mesh = {};
     m_vertexConstantsDirty = m_pixelConstantsDirty = true;
 }
 
@@ -67,6 +72,9 @@ void SourceRenderContext::EndPass()
 {
     m_inPass = false;
     m_pass.snapshot = -1;
+    m_pass.passIndex = 0;
+    m_pass.passCount = 0;
+    m_mesh = {};
 }
 
 void SourceRenderContext::SetRenderTarget( ShaderAPITextureHandle_t color, ShaderAPITextureHandle_t depth )
@@ -101,6 +109,32 @@ ShaderAPITextureHandle_t SourceRenderContext::BoundTexture( Sampler_t sampler ) 
     if ( sampler < 0 || sampler >= SHADER_SAMPLER_COUNT )
         return INVALID_SHADERAPI_TEXTURE_HANDLE;
     return m_textures[sampler];
+}
+
+void SourceRenderContext::BindVertexTexture( VertexTextureSampler_t sampler, ShaderAPITextureHandle_t texture )
+{
+    if ( sampler < 0 || sampler >= static_cast<VertexTextureSampler_t>( m_vertexTextures.size() ) )
+        return;
+    m_vertexTextures[sampler] = texture;
+}
+
+ShaderAPITextureHandle_t SourceRenderContext::BoundVertexTexture( VertexTextureSampler_t sampler ) const
+{
+    if ( sampler < 0 || sampler >= static_cast<VertexTextureSampler_t>( m_vertexTextures.size() ) )
+        return INVALID_SHADERAPI_TEXTURE_HANDLE;
+    return m_vertexTextures[sampler];
+}
+
+void SourceRenderContext::SetPassIndex( int index, int count )
+{
+    if ( index < 0 || count <= 0 || index >= count )
+    {
+        m_pass.passIndex = 0;
+        m_pass.passCount = 0;
+        return;
+    }
+    m_pass.passIndex = index;
+    m_pass.passCount = count;
 }
 
 bool SourceRenderContext::SetVertexConstants( int first, const float *values, int count )

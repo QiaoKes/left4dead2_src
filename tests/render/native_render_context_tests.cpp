@@ -28,17 +28,20 @@ TEST( NativeRenderContext, PassRetainsRenderTargetViewportAndMeshOffsets )
     ShaderViewport_t viewport;
     viewport.Init( 4, 5, 640, 480, 0.0f, 1.0f );
     context.SetViewport( viewport );
-    context.SetMeshDraw( {.primitiveType = 4, .firstVertex = 12, .firstIndex = 7,
+    context.SetMeshDraw( {.primitiveType = 4, .vertexBase = 12, .primitiveFirstIndex = 7,
                           .vertexCount = 36, .indexCount = 54, .instanceCount = 2} );
     context.BeginPass( id );
+    context.SetPassIndex( 1, 2 );
 
     EXPECT_TRUE( context.InPass() );
     EXPECT_EQ( context.PassState().color, 17 );
     EXPECT_EQ( context.PassState().depth, 23 );
+    EXPECT_EQ( context.PassState().passIndex, 1 );
+    EXPECT_EQ( context.PassState().passCount, 2 );
     EXPECT_EQ( context.PassState().viewport.m_nTopLeftX, 4 );
     EXPECT_EQ( context.PassState().viewport.m_nTopLeftY, 5 );
-    EXPECT_EQ( context.MeshDraw().firstVertex, 12 );
-    EXPECT_EQ( context.MeshDraw().firstIndex, 7 );
+    EXPECT_EQ( context.MeshDraw().vertexBase, 12 );
+    EXPECT_EQ( context.MeshDraw().primitiveFirstIndex, 7 );
     EXPECT_EQ( context.MeshDraw().instanceCount, 2 );
 }
 
