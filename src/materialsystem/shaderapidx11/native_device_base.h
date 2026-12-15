@@ -38,6 +38,18 @@ public:
                         ImageFormat srcFormat, int srcStride, bool srcIsTiled, void *imageData ) override;
     bool TexLock( int level, int face, int x, int y, int width, int height, CPixelWriter &writer ) override;
     void TexUnlock() override;
+    void BindTexture( Sampler_t sampler, ShaderAPITextureHandle_t textureHandle ) override;
+    void BindVertexTexture( VertexTextureSampler_t sampler, ShaderAPITextureHandle_t textureHandle ) override;
+    void SetRenderTarget( ShaderAPITextureHandle_t colorTextureHandle = SHADER_RENDERTARGET_BACKBUFFER,
+                          ShaderAPITextureHandle_t depthTextureHandle = SHADER_RENDERTARGET_DEPTHBUFFER ) override;
+    void SetRenderTargetEx( int nRenderTargetID,
+                            ShaderAPITextureHandle_t colorTextureHandle = SHADER_RENDERTARGET_BACKBUFFER,
+                            ShaderAPITextureHandle_t depthTextureHandle = SHADER_RENDERTARGET_DEPTHBUFFER ) override;
+    void SetViewports( int nCount, const ShaderViewport_t *pViewports ) override;
+    int GetViewports( ShaderViewport_t *pViewports, int nMax ) const override;
+    void BeginPass( StateSnapshot_t snapshot ) override;
+    void RenderPass( const unsigned char *pInstanceCommandBuffer, int nPass, int nPassCount ) override;
+    void ClearSnapshots() override;
     void SetFullScreenTextureHandle( int handle ) override { m_fullScreen = handle; }
     void Present() override;
     void HandleDeviceLost() override;
