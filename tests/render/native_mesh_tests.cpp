@@ -9,6 +9,17 @@ namespace
 {
 using DX11::DynamicMeshBuffers;
 
+TEST( NativeMesh, BatchLimitsRespectStrideAndIndependentWrap )
+{
+    EXPECT_EQ( DX11::VertexCapacity( 1536 * 1024, 16 ), 65535 );
+    EXPECT_EQ( DX11::VertexCapacity( 1536 * 1024, 32 ), 49152 );
+    EXPECT_EQ( DX11::VertexCapacity( 384 * 1024, 32 ), 12288 );
+    EXPECT_EQ( DX11::VertexCapacity( 384 * 1024, 0 ), 0 );
+    EXPECT_EQ( DX11::UntilFlush( 65535, 65534 ), 1 );
+    EXPECT_EQ( DX11::UntilFlush( 32768, 32768 ), 32768 );
+    EXPECT_EQ( DX11::UntilFlush( 0, 0 ), 0 );
+}
+
 TEST( NativeMesh, BindsSeparateConstantBanksAndRestoresAfterRelease )
 {
     using Microsoft::WRL::ComPtr;

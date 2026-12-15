@@ -10,6 +10,18 @@
 
 namespace DX11
 {
+// Public batching limits are independent of the size of an upload.
+constexpr int VertexCapacity( int bytes, int stride )
+{
+    if ( stride <= 0 || bytes <= 0 ) return 0;
+    return bytes / stride > 65535 ? 65535 : bytes / stride;
+}
+
+constexpr int UntilFlush( int capacity, int written )
+{
+    return written >= capacity ? capacity : capacity - written;
+}
+
 // Full initialized ranges, not allocation capacities. Keep original offsets
 // into these spans. minVertex is DX9 MinVertexIndex, not BaseVertexIndex.
 struct MeshUpload

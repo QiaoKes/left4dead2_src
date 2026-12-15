@@ -50,6 +50,15 @@ public:
     void SetViewports( int nCount, const ShaderViewport_t *pViewports ) override;
     int GetViewports( ShaderViewport_t *pViewports, int nMax ) const override;
     void Bind( IMaterial *material ) override;
+    IMesh *GetDynamicMesh( IMaterial *, int, bool, IMesh *, IMesh * ) override;
+    IMesh *GetDynamicMeshEx( IMaterial *, VertexFormat_t, int, bool, IMesh *, IMesh * ) override;
+    void ComputeVertexDescription( unsigned char *, VertexFormat_t, MeshDesc_t & ) const override;
+    int GetCurrentDynamicVBSize() override;
+    int GetMaxVerticesToRender( IMaterial *material ) override;
+    int GetMaxIndicesToRender() override;
+    void GetMaxToRender( IMesh *, bool, int *, int * ) override;
+    void DestroyVertexBuffers( bool exitingLevel = false ) override;
+    void DrawDynamicMesh( const SourceMeshDraw &, const MeshUpload &, VertexFormat_t, const Vector4D * );
     void DrawMesh( const SourceMeshDraw &draw, const MeshUpload &upload, VertexFormat_t format,
                    const MeshInstanceData_t &instance );
     StateSnapshot_t TakeSnapshot() override;
@@ -89,6 +98,7 @@ public:
 protected:
     NativeDeviceBase() { Assert( !s_instance ); s_instance = this; }
     ~NativeDeviceBase() { if ( s_instance == this ) s_instance = nullptr; }
+    virtual bool IsInSelectionMode() const = 0;
     // Must resolve both SM5 variants, input layout, instance commands and
     // fixed-function state. A missing implementation blocks API registration.
     virtual bool PreparePass( const SourceSnapshot &snapshot, VertexFormat_t format,
@@ -102,6 +112,7 @@ protected:
     void OtherAppInitializing( bool active );
     virtual void EvictManagedResourcesInternal() = 0;
 private:
+    bool m_exitingLevel = false;
     IMaterial *m_material = nullptr;
     const MeshUpload *m_upload = nullptr;
     const MeshInstanceData_t *m_instance = nullptr;
