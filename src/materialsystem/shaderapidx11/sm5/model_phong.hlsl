@@ -1,0 +1,127 @@
+// 491f7e1 phong_vs20.fxc and phong_ps20b.fxc, PC non-flashlight passes.
+// The PS includes common_fog_ps_fxc.h which forces pixel fog for PS20b/30.
+#define MODEL_PHONG 1
+#define MODEL_BUMP 1
+#define SOURCE_FLEX 1
+#ifndef VERTEX_STAGE
+#define DOPIXELFOG 1
+#endif
+#include "source.hlsli"
+#include "model_light.hlsli"
+
+#ifdef VERTEX_STAGE
+Varyings main(VertexInput input)
+{
+    Varyings result = (Varyings)0;
+    BoneRows rows = ModelRows(input);
+    float3 world = SkinnedPosition(input, rows);
+    SetPosition(result, Project(float4(world, 1), 8), world);
+    result.uv = float4(TransformUV(input.uv, 48), TransformUV(input.uv, 52));
+    result.worldNormal = WorldNormal(input, rows);
+#if COMPRESSED_VERTS
+    float3 tangent = DecodeDirection(float2(input.normal.zw));
+    float signT = input.normal.w < 128u ? -1.0f : 1.0f;
+#else
+    float3 tangent = input.tangent.xyz;
+    float signT = input.tangent.w;
+#endif
+    tangent = TransformDirection(tangent + input.flexNormal * c[13].x, rows);
+    result.worldTangent = float4(tangent, signT);
+    result.binormalWrinkle.xyz = normalize(cross(result.worldNormal, tangent) * signT);
+    result.binormalWrinkle.w = input.flexPosition.w * c[13].y;
+    result.attenuation = ModelAttenuation(world);
+    return result;
+}
+#else
+#include "detail.hlsli"
+Texture2D<float4> normalMap : register(t3);
+SamplerState normalSampler : register(s3);
+Texture2D<float4> exponentMap : register(t7);
+SamplerState exponentSampler : register(s7);
+TextureCube<float4> environment : register(t8);
+SamplerState environmentSampler : register(s8);
+Texture2D<float4> wrinkles : register(t9);
+SamplerState wrinkleSampler : register(s9);
+Texture2D<float4> damageMap : register(t10);
+SamplerState damageSampler : register(s10);
+Texture2D<float4> detailTexture : register(t13);
+SamplerState detailSampler : register(s13);
+Texture2D<float4> illumination : register(t14);
+SamplerState illuminationSampler : register(s14);
+Texture2D<float4> occlusion : register(t15);
+SamplerState occlusionSampler : register(s15);
+
+float4 main(Varyings input) : SV_Target0
+{
+    float2 uv = input.uv.xy;
+#if WOUNDED
+    float2 damage = 1.0f - damageMap.Sample(damageSampler, uv).ga - c[44].x;
+    clip(damage.x);
+#endif
+    float4 base = baseTexture.Sample(baseSampler, uv);
+    float4 normalTexel = normalMap.Sample(normalSampler, uv);
+#if WRINKLEMAP
+    base.rgb = lerp(base.rgb, wrinkles.Sample(wrinkleSampler, uv).rgb, saturate(-input.binormalWrinkle.w));
+#endif
+#if DETAILTEXTURE
+    base = CombineDetail(base, detailTexture.Sample(detailSampler, input.uv.zw), c[0].w);
+#endif
+#if WOUNDED
+    base.rgb *= lerp(1.0f, c[45].rgb, smoothstep(0.2f, 0.1f, damage.y));
+#endif
+    float3 local = normalTexel.rgb * 2.0f - 1.0f;
+    float3 n = normalize(input.worldTangent.xyz * local.x + input.binormalWrinkle.xyz * local.y +
+                         input.worldNormal * local.z);
+    float3 eye = normalize(c[11].xyz - input.worldAndFog.xyz);
+    float lum = dot(base.rgb, float3(0.3f, 0.59f, 0.11f));
+    float exponent = c[10].z;
+#if SHINYBLOOD
+    float mask = saturate(base.r - base.g * 1.1f);
+    float fresnel = ModelFresnel(n, eye, mask);
+    exponent *= pow(0.5f + saturate(1.0f - lum), c[27].x);
+#else
+    float mask = lerp(lerp(normalTexel.a, base.a, c[27].x), lum, c[10].y);
+    float fresnel = ModelFresnel(n, eye, 1.0f);
+#endif
+    float2 controls = exponentMap.Sample(exponentSampler, uv).rg;
+    if (exponent == 0.0f) exponent = 1.0f - controls.x + 150.0f * controls.x;
+    float3 tint = c[26].r < 0.0f ? lerp(1.0f, base.rgb, controls.y) : c[26].rgb;
+    float3 diffuse, specular;
+    ModelLights(input, n, eye, exponent, diffuse, specular);
+    specular *= c[19].w * tint * fresnel;
+#if !SHINYBLOOD
+    specular *= mask;
+#endif
+#if BLENDTINTBYBASEALPHA
+    diffuse *= lerp(1.0f, c[1].rgb, base.a);
+#else
+    diffuse *= c[1].rgb;
+#endif
+    diffuse *= base.rgb;
+#if SELFILLUM
+    float3 glow = lerp(base.aaa, illumination.Sample(illuminationSampler, uv).rgb, c[10].w);
+    diffuse = max(0.0f, lerp(diffuse, c[0].rgb * base.rgb, glow));
+#endif
+#if CUBEMAP
+    float3 reflection = 2.0f * dot(n, eye) * n - dot(n, n) * eye;
+    float3 env = c[30].z * environment.Sample(environmentSampler, reflection).rgb * c[2].rgb;
+    float envMask = lerp(base.a, mask, c[2].w);
+    specular += lerp(env, env * fresnel, c[10].x) * lerp(envMask, 1.0f - envMask, c[27].w);
+#endif
+    float3 result = specular + diffuse;
+#if SOURCE_PS30
+    result *= lerp(1.0f, occlusion.Sample(occlusionSampler, ModelScreenUV(input.position.xy)).r, c[11].w);
+#endif
+    float alpha = c[1].a;
+#if WRITEWATERFOGTODESTALPHA
+    alpha = WaterAlpha(c[12].y, input.worldAndFog.z, c[27].y);
+#elif !SHINYBLOOD
+    float weight = 1.0f - c[27].x;
+#if SELFILLUM
+    weight *= c[10].w;
+#endif
+    alpha *= lerp(1.0f, base.a, weight);
+#endif
+    return FinalOutput(result, alpha, FogFactor(input, c[11].xy, c[12]));
+}
+#endif

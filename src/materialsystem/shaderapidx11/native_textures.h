@@ -4,6 +4,7 @@
 #include <wrl/client.h>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <memory>
@@ -174,8 +175,11 @@ private:
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> colors[2];
         Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;
     };
+    friend class NativeDebug;
     struct Entry : Storage
     {
+        uint64_t lastBound = UINT64_MAX;
+        int binds = 0, peak = 0;
         TextureDesc desc;
         TextureIdentity identity;
         ImageFormat requested = IMAGE_FORMAT_UNKNOWN;

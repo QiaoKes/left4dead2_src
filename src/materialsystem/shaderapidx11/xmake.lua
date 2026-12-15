@@ -1,5 +1,7 @@
 -- Both the DLL and the WARP tests embed the same copy shaders in their own
 -- autogen directory. FXC runs only at build time, independently of DX9 VCS.
+includes("native_sm5.lua")
+
 rule("dx11.blit")
     on_load(function (target)
         target:add("includedirs", target:autogendir())
@@ -29,7 +31,11 @@ rule("dx11.blit")
 rule_end()
 
 target("shaderapidx11")
-    add_rules("dx11.blit")
+    add_rules("dx11.blit", "dx11.sm5")
+    add_files("native_matrix.cpp", "native_matrix_api.cpp", "native_sm5.cpp")
+    add_files("native_commands.cpp", "native_commands_lighting.cpp", "native_commands_fog.cpp")
+    add_files("native_api.cpp", "native_output.cpp", "native_pipeline.cpp", "native_input.cpp", "native_queries.cpp", "native_debug.cpp")
+    add_syslinks("d3dcompiler")
     set_kind("shared")
     add_defines("_USRDLL", "DLLNAME=shaderapidx11", "MEMOVERRIDE_MODULE=shaderapidx11",
                 "SHADERAPIDX11", "SHADER_DLL_EXPORT", "PROTECTED_THINGS_ENABLE")
@@ -38,5 +44,5 @@ target("shaderapidx11")
     add_syslinks("d3d11", "dxgi", "user32", "ole32", "oleaut32", "wbemuuid")
     add_files("native_profile.cpp", "native_support.cpp", "../shaderapidx9/hardwareconfig.cpp")
     add_files("native_factory.cpp", "native_device.cpp", "native_backend.cpp", "native_textures.cpp", "native_render_context.cpp", "dx11_timing.cpp", "../shaderapidx9/wmi.cpp")
-    add_files("native_blit.cpp", "native_sync.cpp", "native_texture_api.cpp", "native_state_api.cpp", "native_shadow.cpp", "native_mesh.cpp", "native_draw.cpp", "native_dynamic_mesh.cpp")
+    add_files("native_blit.cpp", "native_sync.cpp", "native_texture_api.cpp", "native_state_api.cpp", "native_shadow.cpp", "native_mesh.cpp", "native_draw.cpp", "native_dynamic_mesh.cpp", "native_static_mesh.cpp", "native_stream.cpp")
 target_end()

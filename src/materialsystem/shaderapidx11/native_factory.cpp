@@ -38,6 +38,20 @@ ConVar mat_slopescaledepthbias_shadowmap( "mat_slopescaledepthbias_shadowmap", "
 
 namespace
 {
+bool SupportedMode( const ShaderDeviceInfo_t &mode, bool allowClientSize )
+{
+    const auto &display = mode.m_DisplayMode;
+    const int minimum = mode.m_bWindowed && allowClientSize ? 0 : 1;
+    return mode.m_nVersion == SHADER_DEVICE_INFO_VERSION && display.m_nVersion == SHADER_DISPLAY_MODE_VERSION &&
+        display.m_nWidth >= minimum && display.m_nHeight >= minimum &&
+        ( mode.m_bWindowed || ( display.m_nRefreshRateNumerator == 0 && display.m_nRefreshRateDenominator == 0 ) ||
+          ( display.m_nRefreshRateNumerator > 0 && display.m_nRefreshRateDenominator > 0 ) ) &&
+        DX11::WindowFormat( display.m_Format ) != IMAGE_FORMAT_UNKNOWN &&
+        !mode.m_bResizing && !mode.m_bUsingMultipleWindows && !mode.m_bLimitWindowedSize &&
+        mode.m_nBackBufferCount >= 0 && mode.m_nBackBufferCount <= 2 &&
+        mode.m_nAASamples >= 0 && mode.m_nAASamples <= 1 && mode.m_nAAQuality == 0;
+}
+
 ConVar mat_hdr_level( "mat_hdr_level", "2" );
 ConVar mat_forcedynamic( "mat_forcedynamic", "0", FCVAR_CHEAT );
 
@@ -153,9 +167,8 @@ public:
         ShaderDisplayMode_t desktop;
         GetCurrentModeInfo( &desktop, index );
         if ( desktop.m_nWidth <= 0 || desktop.m_nHeight <= 0 ) return false;
-        HardwareCaps_t actual{};
-        if ( !BuildProfile( index, actual ) ) return false;
-        if ( !m_profiles[index].m_bDeviceOk ) m_profiles[index] = actual;
+        auto &actual = m_profiles[index];
+        if ( !actual.m_bDeviceOk && !BuildProfile( index, actual ) ) return false;
         // OnAdapterSet publishes the actual caps before ShaderSystem initializes.
         // Win32 SetupHardwareCaps keeps the preferred level even on a lower request.
         g_pHardwareConfig->ActualCapsForEdit() = actual;
@@ -194,11 +207,8 @@ public:
     CreateInterfaceFn ChangeMode( void *window, int adapter, const ShaderDeviceInfo_t &mode, bool managerEntry )
     {
         const auto &display = mode.m_DisplayMode;
-        if ( !m_factory || adapter != m_adapter || adapter < 0 || mode.m_nVersion != SHADER_DEVICE_INFO_VERSION ||
-             display.m_nVersion != SHADER_DISPLAY_MODE_VERSION || !mode.m_bWindowed || mode.m_nAASamples > 1 ||
-             !IsWindow( static_cast<HWND>( window ) ) || display.m_nWidth < 0 || display.m_nHeight < 0 ||
-             DX11::WindowFormat( display.m_Format ) == IMAGE_FORMAT_UNKNOWN ||
-             mode.m_bResizing || mode.m_bUsingMultipleWindows || mode.m_bLimitWindowedSize || mode.m_nAAQuality != 0 )
+        if ( !m_factory || adapter != m_adapter || adapter < 0 || !SupportedMode( mode, true ) ||
+             !IsWindow( static_cast<HWND>( window ) ) )
         {
             Warning( "DX11: invalid or unsupported display mode on adapter %d.\n", adapter );
             return nullptr;
@@ -221,7 +231,7 @@ public:
             Warning( "DX11: shader API and device must belong to the same native instance.\n" );
             return nullptr;
         }
-        if ( !managerEntry )
+        if ( !managerEntry && mode.m_bWindowed )
         {
             ShaderDisplayMode_t desktop;
             GetCurrentModeInfo( &desktop, adapter );
@@ -432,6 +442,7 @@ bool NativeDeviceBase::ReleaseForReplacement()
 
 void NativeDeviceBase::CloseDevice()
 {
+    ResetCommands();
     m_material = nullptr;
     DestroyVertexBuffers();
     if ( m_apiStarted ) OnDeviceShutdown();
@@ -469,7 +480,7 @@ bool NativeDeviceBase::ApplyMode( void *window, int adapter, const ShaderDeviceI
     return m_transition.Apply( *this, release, [&] {
         const auto &display = mode.m_DisplayMode;
         PublishDisplayConditions( display );
-        if ( !DX11::Init( window, adapter, display.m_nWidth, display.m_nHeight, mode.m_bWaitForVSync ) ) return false;
+        if ( !DX11::Init( window, adapter, mode ) ) return false;
         g_pShaderDevice = &DeviceInterface();
         m_window = window;
         GetWindowSize( m_windowWidth, m_windowHeight );
@@ -499,10 +510,7 @@ void NativeDeviceBase::GetWindowSize( int &width, int &height ) const
 
 void NativeDeviceBase::ChangeVideoMode( const ShaderDeviceInfo_t &mode )
 {
-    if ( !mode.m_bWindowed || mode.m_bResizing || mode.m_bUsingMultipleWindows || mode.m_bLimitWindowedSize ||
-         mode.m_nAASamples > 1 || mode.m_nAAQuality || mode.m_nVersion != SHADER_DEVICE_INFO_VERSION ||
-         mode.m_DisplayMode.m_nVersion != SHADER_DISPLAY_MODE_VERSION || mode.m_DisplayMode.m_nWidth <= 0 ||
-         mode.m_DisplayMode.m_nHeight <= 0 || WindowFormat( mode.m_DisplayMode.m_Format ) == IMAGE_FORMAT_UNKNOWN )
+    if ( !SupportedMode( mode, false ) )
     {
         Warning( "DX11: unsupported deferred video mode.\n" );
         return;
@@ -556,7 +564,9 @@ void NativeDeviceBase::CheckDeviceLost()
 {
     if ( !m_window || m_transition.Busy() || m_resizing || ( !Device() && !m_suspension.Active() ) ) return;
     m_minimized = IsIconic( static_cast<HWND>( m_window ) ) != FALSE;
-    m_suspension.Check( *this, m_minimized, m_otherApp, DeviceFailed(),
+    const bool failed = DeviceFailed();
+    const bool waitForFocus = !m_mode.m_bWindowed && ( failed || !Device() ) && GetForegroundWindow() != m_window;
+    m_suspension.Check( *this, m_minimized || waitForFocus, m_otherApp, failed,
                         g_pShaderUtil->GetThreadMode() == MATERIAL_QUEUED_THREADED );
     if ( m_modePending && OnOwnerThread() && !m_resources.PendingRelease() &&
          ( !IsDeactivated() || ( m_resizeRetry && !m_suspension.Active() && m_resources.CanResize() ) ) )
@@ -603,12 +613,9 @@ void NativeDeviceBase::GetBackBufferDimensions( int &width, int &height ) const
 bool NativeDeviceBase::ResizeWindow( const ShaderDeviceInfo_t &mode )
 {
     const auto &display = mode.m_DisplayMode;
-    if ( !OnOwnerThread() || m_suspension.Active() || m_transition.Busy() || !Device() || mode.m_bResizing || !mode.m_bWindowed ||
-         mode.m_nVersion != SHADER_DEVICE_INFO_VERSION || display.m_nVersion != SHADER_DISPLAY_MODE_VERSION ||
+    if ( !OnOwnerThread() || m_suspension.Active() || m_transition.Busy() || !Device() || !SupportedMode( mode, false ) ||
          m_resources.PendingRelease() || ( m_resources.Deactivated() && !( m_resizeRetry && m_resources.CanResize() ) ) ||
-         mode.m_nAASamples > 1 || mode.m_nAAQuality || mode.m_bUsingMultipleWindows || mode.m_bLimitWindowedSize ||
-         WindowFormat( display.m_Format ) == IMAGE_FORMAT_UNKNOWN ||
-         display.m_nWidth <= 0 || display.m_nHeight <= 0 || m_resizing ) return false;
+         m_resizing ) return false;
     m_resizing = true;
     // SetPresentParameters(..., true) changes KeyValues symbols only. The old
     // dimensions are still visible to callbacks until ResizeBuffers succeeds.
@@ -623,7 +630,7 @@ bool NativeDeviceBase::ResizeWindow( const ShaderDeviceInfo_t &mode )
     if ( m_resizeRetry && m_resources.CanResize() )
     {
         PublishDisplayConditions( display );
-        if ( Resize( display.m_nWidth, display.m_nHeight, mode.m_bWaitForVSync ) )
+        if ( DX11::Resize( mode ) )
         {
             m_format = WindowFormat( display.m_Format );
             restored = m_resources.Acquire( *this, true, true );

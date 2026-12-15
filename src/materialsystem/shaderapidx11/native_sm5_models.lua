@@ -1,0 +1,61 @@
+-- 491f7e1 infected.cpp and phong_dx9_helper.cpp. Names and combo keys
+-- are the original PC programs. Unlisted dimensions stay zero.
+function main(emit)
+    local infected = "model_infected"
+    local phong = "model_phong"
+
+    -- Infected PC vertices are never compressed. VS20 with static flow
+    -- uses i0 for DoLighting, VS30 uses c3. Both read b0..b3 for attenuation.
+    emit(infected, true, {"infected_vs20"},
+         {{"USE_STATIC_CONTROL_FLOW", 1, 1}, {"SKINNING"}, {"STATICLIGHT"}, {"HALFLAMBERT"}, {"WOUNDED"}})
+    emit(infected, true, {"infected_vs30"},
+         {{"SKINNING"}, {"STATICLIGHT"}, {"HALFLAMBERT"}, {"WOUNDED"}}, nil, "SOURCE_VS30")
+
+    -- Depth only returns after the two wound tests, before any lighting,
+    -- gradient lookup or detail blend. Keep skinning and cutout UV generation.
+    emit(infected, true, {"infected_vs20"},
+         {{"DEPTHONLY", 1, 1}, {"SKINNING"}, {"WOUNDED"}, {"USE_STATIC_CONTROL_FLOW", alias=true},
+          {"STATICLIGHT", alias=true}, {"HALFLAMBERT", alias=true}})
+    emit(infected, true, {"infected_vs30"},
+         {{"DEPTHONLY", 1, 1}, {"SKINNING"}, {"WOUNDED"},
+          {"STATICLIGHT", alias=true}, {"HALFLAMBERT", alias=true}})
+    emit(infected, false, {"infected_ps20b", "infected_ps30"},
+         {{"DEPTHONLY", 1, 1}, {"WOUNDED"}, {"DETAILTEXTURE", alias=true},
+          {"BURNDETAILTEXTURE", alias=true}, {"EYEGLOW", alias=true}, {"TRANSLUCENT", alias=true}})
+
+    -- Both Phong VS paths request the four b0..b3-controlled attenuations.
+    -- DECAL is read only inside the MORPHING branch (SFM only).
+    emit(phong, true, {"phong_vs20"},
+         {{"DOPIXELFOG"}, {"COMPRESSED_VERTS"}, {"SKINNING"},
+          {"USE_STATIC_CONTROL_FLOW", 1, 1, alias=true}}, nil, "USE_STATIC_CONTROL_FLOW")
+    emit(phong, true, {"phong_vs30"},
+         {{"DOPIXELFOG"}, {"COMPRESSED_VERTS"}, {"SKINNING"}, {"DECAL", alias=true}}, nil, "USE_STATIC_CONTROL_FLOW")
+
+    -- SM3 adds a screen space AO lookup. Do not share that PS with PS20b.
+    for _, sm3 in ipairs({false, true}) do
+        local kind = sm3 and "SOURCE_PS30" or nil
+        local suffix = sm3 and "_ps30" or "_ps20b"
+        emit(infected, false, {"infected" .. suffix},
+             {{"NUM_LIGHTS", 4}, {"DETAILTEXTURE"}, {"WOUNDED"}, {"EYEGLOW"},
+              {"BURNDETAILTEXTURE"}, {"TRANSLUCENT"}},
+             function(c)
+                 return c.BURNDETAILTEXTURE + c.TRANSLUCENT <= 1
+             end, kind)
+
+        -- These two terms only change the per-light diffuse loop.
+        local function noLights(c) return c.NUM_LIGHTS == 0 end
+        local features = {{"NUM_LIGHTS", 4}, {"WRITEWATERFOGTODESTALPHA"}, {"HALFLAMBERT", alias=noLights},
+                          {"WRINKLEMAP"}, {"LIGHTWARPTEXTURE", alias=noLights}, {"SHINYBLOOD"}, {"CUBEMAP"},
+                          {"BLENDTINTBYBASEALPHA"}, {"SELFILLUM"}, {"DETAILTEXTURE"}}
+        if sm3 then table.insert(features, {"WOUNDED"}) end
+        emit(phong, false, {"phong" .. suffix}, features,
+             function(c)
+                 local skin = c.WRINKLEMAP + c.LIGHTWARPTEXTURE
+                 local extra = c.SHINYBLOOD + c.CUBEMAP + c.BLENDTINTBYBASEALPHA +
+                               c.SELFILLUM + c.DETAILTEXTURE + (c.WOUNDED or 0)
+                 -- Initial allow-list covers skin + diffuse warp, or one
+                 -- independent feature. In particular WOUNDED excludes WRINKLEMAP.
+                 return extra == 0 or (skin == 0 and extra == 1)
+             end, kind)
+    end
+end

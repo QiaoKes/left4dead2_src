@@ -160,7 +160,7 @@ TEST(ShaderFactory, ExposesMaterialSystemConnectInterfacesWithoutPreview)
         auto factory = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(library.get(), CREATEINTERFACE_PROCNAME));
         ASSERT_NE(factory, nullptr);
         for (const auto* version : {"ShaderDeviceMgr001", "MaterialSystemHardwareConfig013",
-                                    "ShaderApi029", "ShaderDevice001", "ShaderShadow010"})
+                                    "ShaderApi029", "ShaderDevice001", "ShaderShadow010", "DebugTextureInfo001"})
         {
             SCOPED_TRACE(version);
             int status = IFACE_FAILED;

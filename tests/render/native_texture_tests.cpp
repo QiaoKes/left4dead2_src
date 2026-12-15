@@ -1224,6 +1224,54 @@ TEST_F( NativeTexture, ExpandedMrtPreservesOtherSlotOnDestroyAndWritesBackAfterC
     ExpectBytes( second, 0, 0, 2, std::as_bytes( std::span{ expected } ) );
 }
 
+TEST_F( NativeTexture, SrgbRequestsKeepHdrLinearThroughClearStretchAndReadback )
+{
+    MathLib_Init();
+    int hdr = 0, depth = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 2, 1, 1, IMAGE_FORMAT_RGBA16161616F, false, true }, hdr ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_NV_INTZ, false, false, true }, depth ) );
+    ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 1, depth, true ) );
+    auto sample = Input( PS, 1 );
+    ASSERT_NE( nullptr, sample.Get() );
+    D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+    sample->GetDesc( &srv );
+    EXPECT_EQ( DXGI_FORMAT_R24_UNORM_X8_TYPELESS, srv.Format );
+
+    // A larger shared depth surface also exercises the expanded color view.
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { hdr, true }, depth, nullptr, nullptr, nullptr ) );
+    EXPECT_EQ( nullptr, Input( PS, 1 ).Get() );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.Bind( context.Get(), PS, 1, depth, true ) );
+    ComPtr<ID3D11RenderTargetView> output;
+    context->OMGetRenderTargets( 1, &output, nullptr );
+    ASSERT_NE( nullptr, output.Get() );
+    D3D11_RENDER_TARGET_VIEW_DESC rtv{};
+    output->GetDesc( &rtv );
+    EXPECT_EQ( DXGI_FORMAT_R16G16B16A16_FLOAT, rtv.Format );
+    const float bright[]{ 4.f, 0.f, 0.f, 1.f };
+    context->ClearRenderTargetView( output.Get(), bright );
+    BufferClear clear{ { 1, 0, 1, 1 } };
+    clear.color = clear.linearFramebuffer = true;
+    clear.rgba = { 0, 255, 64, 0 };
+    ASSERT_EQ( S_OK, store.ClearBuffers( context.Get(), clear ) );
+    std::array<float, 4> pixel{};
+    ASSERT_EQ( S_OK, store.ReadPixels( context.Get(), { 0, 0, 2, 1 }, 1, 1,
+                                      reinterpret_cast<unsigned char *>( pixel.data() ), IMAGE_FORMAT_RGBA32323232F, 0 ) );
+    EXPECT_FLOAT_EQ( 2.f, pixel[0] );
+    EXPECT_FLOAT_EQ( .5f, pixel[1] );
+    const auto blue = int( GammaToLinear( 64 * ( 1.f / 255.f ) ) * 255.f );
+    EXPECT_NEAR( blue * (.5f / 255.f), pixel[2], .0002f );
+    EXPECT_FLOAT_EQ( .5f, pixel[3] );
+    EXPECT_TRUE( store.CurrentTargets( context.Get() ).colors[0].srgb );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { hdr, false }, depth, nullptr, nullptr, nullptr ) );
+    EXPECT_FALSE( store.CurrentTargets( context.Get() ).colors[0].srgb );
+    ASSERT_EQ( S_OK, store.UnbindTargets( context.Get() ) );
+    ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 0, hdr, true ) );
+    sample = Input( PS, 0 );
+    ASSERT_NE( nullptr, sample.Get() );
+    sample->GetDesc( &srv );
+    EXPECT_EQ( DXGI_FORMAT_R16G16B16A16_FLOAT, srv.Format );
+}
+
 TEST_F( NativeTexture, FlashlightDummyDiscardsColorAndKeepsIndependentDepth )
 {
     int dummy = 0, depth = 0, color = 0;
@@ -1255,6 +1303,15 @@ TEST_F( NativeTexture, FlashlightDummyDiscardsColorAndKeepsIndependentDepth )
     EXPECT_EQ( nullptr, rtv.Get() );
     ASSERT_NE( nullptr, dsv.Get() );
     EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.Bind( context.Get(), PS, 1, depth, false ) );
+    EXPECT_TRUE( store.CurrentTargets( context.Get() ).colors[0].srgb );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { dummy, false }, depth, nullptr, nullptr, nullptr ) );
+    const auto logical = store.CurrentTargets( context.Get() );
+    EXPECT_EQ( dummy, logical.colors[0].handle );
+    EXPECT_FALSE( logical.colors[0].srgb );
+    EXPECT_EQ( depth, logical.depth );
+    BufferClear clear{ { 0, 0, 8, 8 } };
+    clear.color = clear.depth = true;
+    ASSERT_EQ( S_OK, store.ClearBuffers( context.Get(), clear ) );
     context->ClearDepthStencilView( dsv.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0 );
 
     ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 1, { color }, NoTarget, nullptr, nullptr, nullptr ) );

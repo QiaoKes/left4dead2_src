@@ -18,19 +18,19 @@
 
 ## 2.1 实现映射
 
-- [设备管理](../src/materialsystem/shaderapidx11/native_factory.cpp)承接适配器、显示模式、首个匹配显卡的级别覆盖和原版视频推荐。复用冻结版 Windows x64 的 `shaderapidx9/wmi.cpp` 与 `videocfg`。两端编译同一份 [CHardwareConfig](../src/materialsystem/shaderapidx9/hardwareconfig.cpp)，原生端独立提供设备和 ShaderUtil。[设备基类](../src/materialsystem/shaderapidx11/native_device_base.h)以 [ResourceLifecycle](../src/materialsystem/shaderapidx11/native_lifecycle.h)管理嵌套计数、排队中的释放和已完成标记。只让持有设备的主线程执行回调。外线程沿用 ShaderUtil 的事件队列。网格和状态等方法仍为纯虚函数，正式设备未导出。
+- [设备管理](../src/materialsystem/shaderapidx11/native_factory.cpp)承接适配器、显示模式、首个匹配显卡的级别覆盖和原版视频推荐。复用冻结版 Windows x64 的 `shaderapidx9/wmi.cpp` 与 `videocfg`。两端编译同一份 [CHardwareConfig](../src/materialsystem/shaderapidx9/hardwareconfig.cpp)，原生端独立提供设备和 ShaderUtil。[设备基类](../src/materialsystem/shaderapidx11/native_device_base.h)以 [ResourceLifecycle](../src/materialsystem/shaderapidx11/native_lifecycle.h)管理嵌套计数、排队中的释放和已完成标记。只让持有设备的主线程执行回调。外线程沿用 ShaderUtil 的事件队列。以独立虚表发布 [ShaderApi029 与 ShaderDevice001](../src/materialsystem/shaderapidx11/native_api.cpp)，另由 [ShaderShadow010](../src/materialsystem/shaderapidx11/native_shadow.cpp) 记录静态状态。
 - [硬件分级](../src/materialsystem/shaderapidx11/native_profile.cpp)按冻结 `shaderdevicedx8.cpp:601–1185` 映射厂商、格式、HDR、雾、裁剪、GL 模拟和命令行。[配置覆盖](../src/materialsystem/shaderapidx11/native_support.cpp)先按首个匹配设备定级，按等级、显卡、全范围厂商例外依次应用，再由 `-shader` 覆盖。首次计数缓存所有卡，选卡时重算。Windows 的 `SetupHardwareCaps` 保留首选等级，模式请求单独限幅和取档。[分级用例](../tests/render/native_profile_tests.cpp)尚未运行。
 - 探测与创建设备共用同一组 DXGI 适配器，管理器关闭时清除。FL11 的纹理尺寸、图元数、SM3 指令槽、Gamma 校准、NVIDIA ATOC、NV_NULL 和 ATI Fetch4 目前含推定值。须按同卡同驱动对照冻结版输出，尤其检查 `ctexture.cpp` 的 mip 选择、阴影和雾，不能据此认定 1:1。
-- [设备资源](../src/materialsystem/shaderapidx11/native_device.cpp)负责 FL 11_0 以上硬件、即时上下文、交换链、线性和 sRGB 后备视图、深度、缩放与 Present。设备入口由 `D3D11Backend` 所有，ABI 外观只转发已经确定的 Source 语义。设备入口在正式接口缺失时不可达。全屏、MSAA、自动选屏与反复切模式尚待对照。
-- [帧同步](../src/materialsystem/shaderapidx11/native_sync.cpp)对照冻结版 `shaderapidx8.cpp:4388–4481`。双槽均以 End 初始化，首轮等 0、1 再提交 1，随后交替。普通等待每槽 200 ms，排空每槽 2 秒。保留原开关，抽象基类的 ForceHardwareSync 承接材质系统显式同步点，Present 不推进查询。强制纹理路径通过 CPU 映射与 GPU 复制同一像素建立依赖，映射前调用 SetDefaultState，具体状态实现仍待补齐。与性能时间戳互不共用查询。
+- [设备资源](../src/materialsystem/shaderapidx11/native_device.cpp)负责 FL 11_0 以上硬件、即时上下文、交换链、线性和 sRGB 后备视图、深度、缩放与 Present。设备入口由 `D3D11Backend` 所有，ABI 外观只转发已经确定的 Source 语义。独占全屏通过 DXGI 选择输出、设模式和刷新率。Gamma 以能保存并恢复原始曲线为前提。多重采样交换链尚未接入，请求大于 1 时明确拒绝。自动选屏与反复切模式尚待对照。
+- [帧同步](../src/materialsystem/shaderapidx11/native_sync.cpp)对照冻结版 `shaderapidx8.cpp:4388–4481`。双槽均以 End 初始化，首轮等 0、1 再提交 1，随后交替。普通等待每槽 200 ms，排空每槽 2 秒。保留原开关，API 外观的 ForceHardwareSync 承接材质系统显式同步点，Present 不推进查询。强制纹理路径通过 CPU 映射与 GPU 复制同一像素建立依赖，映射前调用 SetDefaultState。与性能时间戳互不共用查询。
 - [设模式](../src/materialsystem/shaderapidx11/native_factory.cpp)的两个入口共用 ModeTransition。首次启动失败仍按首次处理，已完成完整释放则跨失败保留待恢复状态。成功后只恢复一次。游戏从冻结版 `cmaterialsystem.cpp:1419` 调用 `shaderapidx8.cpp:2662`，以活动 D3D 设备决定是否释放恢复。管理器 `shaderdevicedx8.cpp:1375` 看全局设备接口，SetAdapter 已可设置该指针。释放回调完成前保留原句柄表，恢复前先发布可下载的新设备与默认目标。缩放前按新尺寸更新 WIN32WIDE、WIN32HIDEF 和 WIN32LODEF，模式回调仍查询旧后备缓冲尺寸。完整释放后才调整交换链，成功后恢复默认目标、同步对象、网格和材质。部分释放只让材质系统清 RT 等资源，不清空托管纹理。
 - [挂起和重建](../src/materialsystem/shaderapidx11/native_lifecycle.h)合并最小化、其他程序初始化与设备移除。主线程在呈现后检查，队列线程在呈现前检查。普通恢复保留托管策略，实际移除必须完整释放。[私有补释放入口](../src/materialsystem/cmaterialsystem.cpp)仅在已部分释放后又丢设备时经 ShaderFactory 查询，补清其余纹理与光照页，沿用原恢复标志。未修改 IShaderUtil 虚表或 CMaterialSystem 数据布局。窗口消息接收、失活时删除纹理、实机最小化与重建仍待验。
 - [纹理层](../src/materialsystem/shaderapidx11/native_textures.cpp)的 Create、Upload、Bind、SetTarget、Destroy 对应下表创建、修改、采样、增量切目标和删除。该层只管理 D3D11 资源、视图和实际绑定，Source 侧的句柄选择、Pass 顺序和状态失效由 `SourceRenderContext` 负责。仅槽零改深度，其他槽的后备缓冲标记解除该槽。读取真实 VS/PS/OM 绑定。`TargetBindings` 收集连续换槽，在 `CommitTargets` 一次性检验并提交。`_rt_ShadowDummy` 的 NV_NULL 仅保留逻辑尺寸和颜色位置，可搭配较大独立深度。备用 ARGB8888、RGB565 按冻结版选择 BGRA8888、BGR565。较小的自建单采样颜色目标可共享较大 DSV，各槽在左上逻辑区域读写，临时颜色面按尺寸和视图格式复用，切出时写回 mip 0。绑定、上传与双向复制均检查逻辑目标。`CurrentTargets` 核对实际 OM，`UnbindTargets` 在缩放前回写。共享深度清除受逻辑目标范围限制。[WARP 用例](../tests/render/native_texture_tests.cpp)尚未运行。
 - `TextureFormats::Nearest` 对应冻结版普通与 RT 查询，`CreateFromSource` 保留创建标志 `TEXTURE_CREATE_UNFILTERABLE_OK` 直接作过滤参数的规则，另查实际视图和资源维度。`RequestedFormat` 保留原请求，`Describe` 记录锁区与上传使用的格式。无原生三字节 BGR 时按候选顺序选 BGRX。I8 和 IA88 以复制亮度的 RGBA 存储，A8 保留单通道，BGRX5551 采样强制不透明。UVLX、RAWZ、打包颜色的 sRGB 采样、向亮度与 BGRX5551 的 RT 回拷仍需对照。
 - `TexImage2D`、`TexSubImage2D` 的上传数据以源格式和字节行距解释，写入实际资源格式。常用字节、打包颜色和 UV 格式复用冻结版 bitmap 的逐行转换，含蓝幕透明色和 4444 展开。体纹理 BGRX 的物理 Alpha 固定为 1。同格式 BC 和浮点沿用原始上传，两个 DXT1 名称按相同 8 字节块处理。RGBA16 整数转半浮点除以 65536，反向乘 4096 并限幅，沿用冻结版非对称换算。半浮点转 RGBA32F 按行处理。RGB32F 源及跨压缩格式待核对。
-- `ClearBuffers` 在正式 API 通过抑制检查、提交状态并按模板启用位筛选掩码后，传入 `BufferClear`。颜色逐槽写线性视图，深度按反向开关取 0 或 1，模板独立清零。`ClearStencilBufferRectangle` 使用已生效视口和裁剪，不额外提交。`ClearBuffersObeyStencilEx` 保留独立材质绘制，尚未实现。
+- `ClearBuffers` 在正式 API 通过抑制检查、提交状态并按模板启用位筛选掩码后，传入 `BufferClear`。颜色逐槽写线性视图，深度按反向开关取 0 或 1，模板独立清零。`ClearStencilBufferRectangle` 使用已生效视口和裁剪，不额外提交。[`ClearBuffersObeyStencilEx`](../src/materialsystem/shaderapidx11/native_output.cpp) 保留材质系统绘制，临时关闭用户裁剪面。读取主颜色表面时按矩形和行距转换，常规多采样先解析。
 - `CopyRenderTargetToTextureEx` 和 `CopyTextureToRenderTargetEx` 由 [双向复制](../src/materialsystem/shaderapidx11/native_blit.cpp)承接。读取实际 OM 颜色槽 0–3 和纹理 mip 0，两端空矩形分别取整面。调用者保留原有 Flush 顺序。`_rt_FullFrameDepth` 从颜色 Alpha 取得深度，PC 不将槽 -1 解释为深度复制。暂不处理多采样写入、数组、非零目标 mip 和同资源复制。
-- 除 Connect 的五个版本，`engine/gl_shader.cpp::Shader_ConnectOtherMatSysInterfaces` 还要求 `DebugTextureInfo001`。DX9 在 `shaderapidx8.cpp:1983` 导出，原生端仍需按帧记录纹理绑定、内存和调试渲染排除项。
+- 除 Connect 的五个版本，`engine/gl_shader.cpp::Shader_ConnectOtherMatSysInterfaces` 还要求 `DebugTextureInfo001`。DX9 在 `shaderapidx8.cpp:1983` 导出，[原生导出](../src/materialsystem/shaderapidx11/native_debug.cpp)按实际像素槽变化记录绑定及逻辑纹理字节数。沿用 `shaderapidx8.cpp:4712,4721` 的两次 picmip 1 累加。统计不等同于驱动分配量。
 
 ## 工厂、材质与静态状态
 
@@ -44,6 +44,9 @@
 | `shadersystem.cpp:1287` `ComputeVertexFormatFromSnapshot` → `shaderapidx8.cpp:5430,5510` `ComputeVertexUsage/ComputeVertexFormat` | 合并基础和适用的手电、编辑器快照。在 PC 分别生成使用标志与实际格式，其余调制用法应为子集。材质还从快照推导渲染标志 | 2.2 在材质创建时发布，核对颜色流、UV 维数、骨骼、压缩与贴花。不能等到锁网格时补声明 |
 
 ## 绘制与命令
+
+- [矩阵与裁剪](../src/materialsystem/shaderapidx11/native_matrix_api.cpp)和[动态命令](../src/materialsystem/shaderapidx11/native_commands.cpp)在提交前填入原寄存器。[批次绘制](../src/materialsystem/shaderapidx11/native_draw.cpp)先调用一次原材质，再在每个 Pass 内依次处理所有实例。原布局数据由[静态网格](../src/materialsystem/shaderapidx11/native_static_mesh.cpp)、[动态网格](../src/materialsystem/shaderapidx11/native_dynamic_mesh.cpp)与[独立 VB/IB](../src/materialsystem/shaderapidx11/native_stream.cpp)提供。
+- [管线](../src/materialsystem/shaderapidx11/native_pipeline.cpp)按快照和当前覆盖状态生成深度模板、混合、光栅和采样器描述。模板参考值按实例传递。深度偏移分别按 D16 和 D24 换算。[遮挡查询](../src/materialsystem/shaderapidx11/native_queries.cpp)区分尚未返回、结果和设备错误，释放设备时清理未结束查询。
 
 | 文件与入口 | 调用方、输入及读写结果 | DX11 对应职责与缺口 |
 | --- | --- | --- |

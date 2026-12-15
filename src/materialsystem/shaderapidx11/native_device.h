@@ -1,6 +1,7 @@
 #pragma once
 
 // Keep Windows SDK types out of the Source shader interfaces.
+struct ShaderDeviceInfo_t;
 struct ID3D11RenderTargetView;
 struct ID3D11DepthStencilView;
 struct ID3D11Device;
@@ -22,8 +23,9 @@ void ReleaseAdapters();
 bool GetDisplayName( int index, wchar_t *name, int count );
 
 // A negative adapter selects the GPU driving the window's nearest monitor.
-bool Init( void *hwnd, int adapter, int width, int height, bool vsync );
-bool Resize( int width, int height, bool vsync );
+bool Init( void *hwnd, int adapter, const ShaderDeviceInfo_t &mode );
+bool Resize( const ShaderDeviceInfo_t &mode );
+void SetGamma( float gamma, float minimum, float maximum, float exponent, bool tv );
 bool Ready();
 bool DeviceFailed();
 // Borrowed on the render thread only. Invalidated by Shutdown / Init.

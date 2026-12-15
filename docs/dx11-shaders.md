@@ -38,13 +38,15 @@
 
 DX11 侧不直接把 `UnlitGeneric` 按名称派发到专用绘制函数。材质仍从 `DrawVertexLitGeneric_DX9` 进入快照和动态命令，后端只消费快照、命令和网格数据。首条闭环通过后，再按相同映射增加细节、环境、Alpha 测试、雾和手电组合。
 
-[单流提交](../src/materialsystem/shaderapidx11/native_draw.cpp)约定 VS 和 PS 各自的 `b0` 保存独立的 256 个 float4，旧 `cN` 对应第 N 行，不在上传时转置。可写范围仍按硬件配置限制。离线变体需反射核对该布局。[动态缓冲](../src/materialsystem/shaderapidx11/native_mesh.cpp)在首次使用或重建后整段上传，后续按阶段脏标志上传，每个 Pass 重新绑定。程序、布局、采样器、固定状态和实例命令尚待 `PreparePass` 解析，未实现时禁止实例化外观。
+[按 Pass 提交](../src/materialsystem/shaderapidx11/native_draw.cpp)约定 VS 和 PS 各自的 `b0` 保存独立的 256 个 float4，旧 `cN` 对应第 N 行，不在上传时转置。可写范围仍按硬件配置限制。离线变体需反射核对该布局。[动态缓冲](../src/materialsystem/shaderapidx11/native_mesh.cpp)在首次使用或重建后整段上传，后续按阶段脏标志上传，每个 Pass 重新绑定。[`PreparePass`](../src/materialsystem/shaderapidx11/native_pipeline.cpp) 先提交矩阵和每实例命令，再查离线组合、输入布局及管线状态。VS/PS 的 b1 分别容纳 16 个 int4 和 16 个标量布尔寄存器。VS b2 仅做一次像素中心调整，PS b2 保存 Alpha 比较和写入颜色空间，VS b3 以原始裁剪空间计算六个平面。
+
+[离线编译规则](../src/materialsystem/shaderapidx11/native_sm5.lua)解析 `stdshaders/fxctmp9` 的两个 GetIndex 权重，按阶段、程序名、静态组合和动态组合排序。枚举未覆盖的值不会匹配相近程序。通过 [SM5 查询](../src/materialsystem/shaderapidx11/native_sm5.cpp)拿到 DXBC 后，[输入布局](../src/materialsystem/shaderapidx11/native_input.cpp)反射 VS 签名并按冻结 PC 顶点描述查找偏移，主流、颜色流与 Flex 分槽。额外传入 `-dx11tracepasses` 可记录首次成功提交的变体、格式、首索引和槽 0。失败日志区分 VS/PS 缺项、绑定失败与其他提交错误，设备关闭时汇总。
 
 ### 网格提交的冻结约束
 
 `CShaderAPIDx8::DrawMesh` 首先保存当前材质、压缩类型、编译光照和初始模板状态，再进入 `CMaterial::DrawMesh`。`CMeshDX8::RenderPass` 中，`m_FirstIndex` 是顶点基址，图元段的 `m_FirstIndex` 才是首索引。DX11 的 `MeshDraw` 必须保留这两个偏移的不同含义。
 
-首条闭环只允许一个普通索引段和一个实例。动态网格仍通过统一的 `MeshDraw` 描述提交，不能因为首条闭环而另建 `DrawIndexed` 旁路。批次、临时网格、压缩顶点、骨骼和实例命令在后续阶段逐项加入，缺失项必须报告并阻断对应组合。
+首条验收用一个普通索引段和一个实例。动态网格仍通过统一的 `MeshDraw` 描述提交，不能因为首条闭环而另建 `DrawIndexed` 旁路。批次、压缩顶点、骨骼和实例命令与单实例共用提交入口，缺失项必须报告并阻断对应组合。
 
 1. 固定无凸凹、无扭曲、无手电的单基础纹理 VMT，记录实际代理更新、材质标志、硬件分级、雾和顶点格式。以 [共享助手](../src/materialsystem/stdshaders/vertexlitgeneric_dx9_helper.cpp) 的静态选择为准。无快速顶点纹理时选 VS20，PS 还要判断 `SupportsPixelShaders_2_b()` 或 `ShouldAlwaysUseShaderModel2bShaders()`；有快速顶点纹理时核对 VS30 与 PS30。不能预设所有索引为零。
 2. 分别记录 VS/PS 的静态值和动态值，保留 `_CMD` 延迟选择。比如 PS20b 的动态编号为 `FLASHLIGHTSHADOWS + 2 × WRITEWATERFOGTODESTALPHA + 4 × PIXELFOGTYPE`。静态编号已带动态跨度，`DETAILTEXTURE` 权重为 4。以索引类的默认值、范围、平台条件和跳过规则为准，重复权重可能对应固定维度。

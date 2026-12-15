@@ -1,8 +1,11 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <algorithm>
 #include "native_mesh.h"
 #include "native_device_base.h"
 #include "native_device.h"
+#include "native_debug.h"
+#include "native_sm5.h"
 #include "native_textures.h"
 #include "materialsystem/imesh.h"
 #include "materialsystem/materialsystem_config.h"
@@ -25,30 +28,48 @@ void NativeDeviceBase::Bind( IMaterial *material )
 void NativeDeviceBase::DrawMesh( const SourceMeshDraw &draw, const MeshUpload &upload, VertexFormat_t format,
                                  const MeshInstanceData_t &instance )
 {
+    MeshSubmission entry{ draw, upload, format, &instance };
+    DrawMeshBatch( &entry, 1, false );
+}
+
+void NativeDeviceBase::DrawMeshBatch( const MeshSubmission *batch, int count, bool instanced )
+{
     if ( IsDeactivated() || g_pShaderUtil->GetConfig().m_bSuppressRendering ) return;
-    if ( !m_material || m_upload )
+    if ( !m_material || m_batch || !batch || count <= 0 )
     {
         Warning( "DX11: DrawMesh requires one bound material and no active mesh.\n" );
         return;
     }
-    const HRESULT hr = DynamicMeshBuffers::Validate( draw, upload );
-    if ( FAILED( hr ) )
+    for ( int i = 0; i < count; ++i )
     {
-        Warning( "DX11: unsupported mesh or invalid range for %s (0x%08lX).\n", m_material->GetName(), hr );
-        return;
+        const HRESULT hr = DynamicMeshBuffers::Validate( batch[i].draw, batch[i].upload );
+        if ( FAILED( hr ) || !batch[i].instance || CompressionType( batch[i].format ) != CompressionType( batch->format ) )
+        {
+            Warning( "DX11: unsupported mesh or invalid range for %s instance %d (0x%08lX).\n",
+                     m_material->GetName(), i, hr );
+            return;
+        }
     }
+    if ( !CommitMatrices() ) return;
 
-    // ShaderSystem synchronously calls BeginPass/RenderPass zero or more
-    // times. Draw(false) advances its own cursor without calling RenderPass.
+    // Source calls the material once for a batch. Each pass visits every
+    // instance before the next pass begins. Draw(false) advances in ShaderSystem.
     auto &state = RenderContext();
-    m_upload = &upload;
-    m_instance = &instance;
-    m_vertexFormat = format;
-    state.SetMeshDraw( draw );
+    m_batch = batch;
+    m_instanceCount = count;
+    m_instanced = instanced;
+    m_localCubemapMask = 0;
+    m_upload = &batch->upload;
+    m_instance = batch->instance;
+    m_vertexFormat = batch->format;
+    state.SetMeshDraw( batch->draw );
     static_cast<IMaterialInternal *>( m_material )->DrawMesh(
-        CompressionType( format ), instance.m_DiffuseModulation[3] != 1.0f, false );
+        CompressionType( batch->format ), m_instance->m_DiffuseModulation[3] != 1.0f, false );
     state.EndPass();
     state.SetMeshDraw( {} );
+    m_batch = nullptr;
+    m_instanceCount = 0;
+    m_instanced = false;
     m_upload = nullptr;
     m_instance = nullptr;
     m_vertexFormat = 0;
@@ -63,8 +84,8 @@ HRESULT BindViews( const SourceRenderContext &state, const SourceSnapshot &snaps
     bool changed = false;
     for ( auto &color : targets.colors )
     {
-        if ( color.handle == SHADER_RENDERTARGET_NONE || color.srgb == snapshot.srgbWrite ) continue;
-        color.srgb = snapshot.srgbWrite;
+        if ( color.handle == SHADER_RENDERTARGET_NONE || color.srgb == ( snapshot.srgbWrite && !state.Pipeline().linear ) ) continue;
+        color.srgb = snapshot.srgbWrite && !state.Pipeline().linear;
         changed = true;
     }
     if ( changed )
@@ -80,6 +101,12 @@ HRESULT BindViews( const SourceRenderContext &state, const SourceSnapshot &snaps
         const int handle = ( snapshot.samplerMask & bit ) ? state.TextureBindings()[i] : INVALID_SHADERAPI_TEXTURE_HANDLE;
         const HRESULT hr = Textures().Bind( context, TextureStage::Pixel, i, handle, ( snapshot.srgbReadMask & bit ) != 0 );
         if ( FAILED( hr ) ) return hr;
+        RecordTextureBinding( i, handle );
+    }
+    for ( UINT i = 0; i < state.VertexTextureBindings().size(); ++i )
+    {
+        const HRESULT hr = Textures().Bind( context, TextureStage::Vertex, i, state.VertexTextureBindings()[i], false );
+        if ( FAILED( hr ) ) return hr;
     }
     return S_OK;
 }
@@ -90,26 +117,74 @@ void NativeDeviceBase::RenderPass( const unsigned char *commands, int pass, int 
     auto &state = RenderContext();
     state.SetPassIndex( pass, passCount );
     const auto *snapshot = state.FindSnapshot( state.CurrentSnapshot() );
-    if ( !IsDeactivated() )
+    if ( !IsDeactivated() && ( !snapshot || !state.InPass() || !state.PassState().passCount || !m_batch ) )
+        Warning( "DX11: RenderPass requires a valid snapshot, pass range and active mesh.\n" );
+    else if ( !IsDeactivated() )
     {
-        if ( !snapshot || !state.InPass() || !state.PassState().passCount || !m_upload || !m_instance )
-            Warning( "DX11: RenderPass requires a valid snapshot, pass range and active mesh.\n" );
-        else if ( state.PassState().bindingFailed ||
-                  !PreparePass( *snapshot, m_vertexFormat, *m_instance, commands ) || state.PassState().bindingFailed )
-            Warning( "DX11: cannot prepare pass %d/%d, VS %s[%d,%d] PS %s[%d,%d].\n",
-                     pass, passCount, snapshot->vertexProgram.name.c_str(), snapshot->vertexProgram.staticIndex,
-                     state.VertexIndex(), snapshot->pixelProgram.name.c_str(), snapshot->pixelProgram.staticIndex,
-                     state.PixelIndex() );
-        else
+        for ( int i = 0; i < m_instanceCount; ++i )
         {
+            const auto &entry = m_batch[i];
+            m_instance = entry.instance;
+            m_upload = &entry.upload;
+            m_vertexFormat = entry.format;
+            state.SetMeshDraw( entry.draw );
+            if ( state.PassState().bindingFailed || !PreparePass( *snapshot, m_vertexFormat, *m_instance, commands ) ||
+                 state.PassState().bindingFailed )
+            {
+                ReportFailedPass( *snapshot, E_FAIL );
+                break;
+            }
             HRESULT hr = BindViews( state, *snapshot );
-            if ( SUCCEEDED( hr ) ) hr = MeshBuffers().BindConstants( Context(), state );
+            const MatrixClipPlanes disabled{};
+            const auto *planes = Pipeline().clearingQuad ? &disabled : &MatrixPlanes();
+            if ( SUCCEEDED( hr ) ) hr = MeshBuffers().BindConstants( Context(), state, planes );
+            if ( SUCCEEDED( hr ) && !BindExtraConstants() ) hr = E_FAIL;
             if ( SUCCEEDED( hr ) ) hr = MeshBuffers().Submit( Context(), state.MeshDraw(), *m_upload );
             if ( FAILED( hr ) )
-                Warning( "DX11: submission failed at snapshot %d pass %d/%d (0x%08lX).\n",
-                         int( state.CurrentSnapshot() ), pass, passCount, hr );
+            {
+                ReportFailedPass( *snapshot, hr );
+                break;
+            }
+            ++m_draws;
+            if ( m_tracePasses && m_tracedPasses.emplace( state.CurrentSnapshot(), state.VertexIndex(),
+                                                          state.PixelIndex(), m_vertexFormat ).second )
+            {
+                const auto *base = Textures().Identity( state.TextureBindings()[0] );
+                const auto &out = state.PassState();
+                Msg( "DX11: submitted %s pass %d/%d, VS %s[%d,%d] PS %s[%d,%d], format 0x%llx, "
+                     "RT %d depth %d, viewport %dx%d, s0 %s, indices %d+%d, base %d.\n",
+                     m_material->GetName(), pass, passCount, snapshot->vertexProgram.name.c_str(),
+                     snapshot->vertexProgram.staticIndex, state.VertexIndex(), snapshot->pixelProgram.name.c_str(),
+                     snapshot->pixelProgram.staticIndex, state.PixelIndex(), static_cast<unsigned long long>( m_vertexFormat ),
+                     out.color, out.depth, out.viewport.m_nWidth, out.viewport.m_nHeight,
+                     base ? base->name.c_str() : "-", entry.draw.primitiveFirstIndex, entry.draw.indexCount,
+                     entry.draw.vertexBase );
+            }
         }
+        m_instance = m_batch->instance;
+        m_upload = &m_batch->upload;
+        m_vertexFormat = m_batch->format;
+        state.SetMeshDraw( m_batch->draw );
     }
     state.EndPass();
+}
+
+void NativeDeviceBase::ReportFailedPass( const SourceSnapshot &snapshot, long result )
+{
+    ++m_failedDraws;
+    auto &state = RenderContext();
+    const int id = state.CurrentSnapshot();
+    if ( !m_failedPasses.emplace( id, state.VertexIndex(), state.PixelIndex(), result ).second ) return;
+    const auto &vs = snapshot.vertexProgram, &ps = snapshot.pixelProgram;
+    const bool missingVS = !FindSM5( true, vs.name.c_str(), vs.staticIndex, (std::max)( 0, state.VertexIndex() ) ).data;
+    const bool missingPS = !ps.name.empty() && !FindSM5( false, ps.name.c_str(), ps.staticIndex, state.PixelIndex() ).data;
+    const char *reason = state.PassState().bindingFailed ? "binding" :
+                         missingVS && missingPS ? "missing VS+PS" : missingVS ? "missing VS" :
+                         missingPS ? "missing PS" : "pipeline or mesh";
+    Warning( "DX11: failed %s pass %d/%d, VS %s[%d,%d] PS %s[%d,%d], format 0x%llx, %s (0x%08lX).\n",
+             m_material->GetName(), state.PassState().passIndex, state.PassState().passCount,
+             snapshot.vertexProgram.name.c_str(), snapshot.vertexProgram.staticIndex, state.VertexIndex(),
+             snapshot.pixelProgram.name.c_str(), snapshot.pixelProgram.staticIndex, state.PixelIndex(),
+             static_cast<unsigned long long>( m_vertexFormat ), reason, result );
 }
 }

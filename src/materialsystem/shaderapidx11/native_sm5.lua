@@ -1,0 +1,328 @@
+-- Only FXC at build time produces DXBC. The DLL and render_tests each get
+-- their own header and use the same original PC shader combo definitions.
+rule("dx11.sm5")
+    on_load(function (target)
+        target:add("includedirs", target:autogendir())
+    end)
+    before_build(function (target)
+        import("core.project.depend")
+        import("core.base.option")
+        import("async.runjobs")
+        import("lib.detect.find_tool")
+        local fxc = find_tool("fxc.exe", {envs = target:toolchain("msvc"):runenvs(), norun = true})
+        if not fxc then raise("DX11 requires Windows SDK fxc.exe to compile SM5 variants.") end
+        local root = path.join(os.projectdir(), "src/materialsystem")
+        local dir = path.join(root, "shaderapidx11")
+        local outdir = target:autogendir()
+        local output = path.join(outdir, "native_sm5_table.h")
+        os.mkdir(outdir)
+        local jobs, symbols = {}, {}
+        local includes, rows, known, compiled, byKey = {}, {}, {}, {}, {}
+
+        -- Read the generated GetIndex arithmetic, not the ordinal in a
+        -- reduced permutation set. Static offsets include the dynamic stride.
+        local function weights(program)
+            local inc = path.join(root, "stdshaders/fxctmp9", program .. ".inc")
+            local text = io.readfile(inc)
+            local result = {}
+            for expression in text:gmatch("return%s+([^;]+);") do
+                local terms, found = {}, false
+                for weight, key in expression:gmatch("(%d+)%s*%*%s*m_n([%w_]+)") do
+                    terms[key] = tonumber(weight)
+                    found = true
+                end
+                if not found and expression ~= "0" then raise("Unknown GetIndex in " .. inc) end
+                table.insert(result, terms)
+            end
+            if #result ~= 2 then raise("Unexpected GetIndex format in " .. inc) end
+            return result
+        end
+
+        local function emit(family, vertex, programs, dimensions, accept, kind)
+            local source = path.join(dir, "sm5", family .. ".hlsl")
+            local profile = vertex and "vs_5_0" or "ps_5_0"
+            local dependencies, visited = {fxc.program}, {}
+            local function includeFile(file)
+                if visited[file] then return end
+                visited[file] = true
+                table.insert(dependencies, file)
+                for name in io.readfile(file):gmatch('#include%s+"([^"]+)"') do
+                    includeFile(path.join(path.directory(file), name))
+                end
+            end
+            includeFile(source)
+            local combos = {}
+            local function variant()
+                if accept and not accept(combos) then return end
+                local definitions = vertex and {"VERTEX_STAGE=1"} or {}
+                if kind then table.insert(definitions, kind .. "=1") end
+                for _, dim in ipairs(dimensions) do
+                    local key = dim[1]
+                    -- Only collapse dimensions proven dead for this subset.
+                    local alias = dim.alias
+                    if type(alias) == "function" then alias = alias(combos) end
+                    if not alias then table.insert(definitions, key .. "=" .. combos[key]) end
+                end
+                table.sort(definitions)
+                local identity = family .. profile .. table.concat(definitions, ",")
+                local symbol = compiled[identity]
+                if not symbol then
+                    -- Stable symbols avoid rebuilding unrelated shaders on insertion.
+                    symbol = "sm5_" .. hash.strhash64(identity)
+                    if symbols[symbol] then raise("SM5 symbol collision for " .. identity) end
+                    symbols[symbol] = true
+                    local header = path.join(outdir, symbol .. ".h")
+                    local args = {"/nologo", "/WX", "/O3", "/Ges", "/T", profile, "/E", "main",
+                                  "/Vn", symbol, "/Fh", header}
+                    for _, define in ipairs(definitions) do
+                        table.insert(args, "/D")
+                        table.insert(args, define)
+                    end
+                    table.insert(args, source)
+                    -- Do not queue a scheduler task for every up-to-date
+                    -- variant. Only a successful FXC invocation updates its cache.
+                    local cache = target:dependfile(header)
+                    if target:is_rebuilt() or not os.isfile(header) or
+                       depend.is_changed(depend.load(cache) or {}, {
+                           files = dependencies, values = args, lastmtime = os.mtime(cache), timecache = true
+                       }) then
+                        table.insert(jobs, function ()
+                            os.vrunv(fxc.program, args)
+                            depend.save({files = dependencies, values = args}, cache)
+                        end)
+                    end
+                    table.insert(includes, '#include "' .. symbol .. '.h"')
+                    compiled[identity] = symbol
+                end
+                for _, program in ipairs(programs) do
+                    local formula = known[program]
+                    if not formula then
+                        formula = weights(program)
+                        known[program] = formula
+                    end
+                    local static, dynamic = 0, 0
+                    for key, value in pairs(combos) do
+                        if formula[1][key] then
+                            static = static + formula[1][key] * value
+                        elseif formula[2][key] then
+                            dynamic = dynamic + formula[2][key] * value
+                        else
+                            raise("Unknown combo " .. program .. "." .. key)
+                        end
+                    end
+                    local color = vertex and (combos.VERTEXCOLOR == 1 or combos.VERTEXALPHATEXBLENDFACTOR == 1
+                                              or combos.USESCOLOR == 1 or family == "spritecard")
+                    local key = string.format("%d:%s:%010d:%010d", vertex and 1 or 0, program:lower() .. "!", static, dynamic)
+                    if byKey[key] then raise("Duplicate SM5 key " .. key) end
+                    table.insert(rows, key)
+                    byKey[key] = string.format('    {%s, "%s", %d, %d, {%s, sizeof(%s), %s}},',
+                        tostring(vertex), program, static, dynamic, symbol, symbol, tostring(color))
+                end
+            end
+            local function enumerate(i)
+                if i > #dimensions then return variant() end
+                local dim = dimensions[i]
+                for v = dim[3] or 0, dim[2] or 1 do
+                    combos[dim[1]] = v
+                    enumerate(i + 1)
+                end
+            end
+            enumerate(1)
+        end
+
+        -- Explicit PC allow-list. Unlisted terms are zero. In particular no
+        -- flashlight, preview or hardware fog.
+        local generic = "vertexlit_and_unlit_generic"
+        local function rigid(c) return c.SKINNING == 0 end
+        local function staticOnly(c) return c.DYNAMIC_LIGHT == 0 end
+        local function noLights(c) return c.NUM_LIGHTS == 0 end
+        local vs = {{"VERTEXCOLOR"}, {"DOPIXELFOG"}, {"SEPARATE_DETAIL_UVS"}, {"HALFLAMBERT", alias=true},
+                    {"SKINNING"}, {"COMPRESSED_VERTS", alias=rigid}, {"DECAL", alias=true}}
+        emit(generic, true, {generic .. "_vs30"}, vs)
+        vs[#vs] = {"USE_STATIC_CONTROL_FLOW", alias=true}
+        emit(generic, true, {generic .. "_vs20"}, vs)
+        local ps = {{"VERTEXCOLOR"}, {"DOPIXELFOG"}, {"WRITEWATERFOGTODESTALPHA"}, {"HEIGHT_FOG"},
+                    {"BLENDTINTBYBASEALPHA"}}
+        emit(generic, false, {generic .. "_ps30", generic .. "_ps20b"}, ps)
+        table.insert(ps, {"SRGB_INPUT_ADAPTER", 1, 1})
+        emit(generic, false, {generic .. "_ps20b"}, ps)
+        -- DETAIL_BLEND_MODE != 0 requires DETAILTEXTURE. No BLENDTINTBYBASEALPHA
+        -- with detail. The ps20-only mode 6 exclusion does not apply to ps20b.
+        emit(generic, false, {generic .. "_ps30", generic .. "_ps20b"},
+             {{"VERTEXCOLOR"}, {"DOPIXELFOG"}, {"DETAILTEXTURE", 1, 1}, {"DETAIL_BLEND_MODE", 9}})
+
+        -- VertexLitGeneric uses the same non-bump pair. VERTEXCOLOR is
+        -- excluded, and each lit VS has at least one source of light.
+        local lit = {{"DOPIXELFOG"}, {"STATICLIGHT"}, {"DYNAMIC_LIGHT"}, {"HALFLAMBERT", alias=staticOnly},
+                     {"COMPRESSED_VERTS"}, {"SKINNING"}, {"DECAL", alias=true}}
+        local function validLighting(c)
+            if c.STATICLIGHT == 0 and c.DYNAMIC_LIGHT == 0 then return false end
+            if c.NUM_LIGHTS and c.NUM_LIGHTS > 0 and
+               (c.USE_STATIC_CONTROL_FLOW == 1 or c.DYNAMIC_LIGHT == 0) then return false end
+            return true
+        end
+        emit(generic, true, {generic .. "_vs30"}, lit, validLighting, "SOURCE_VS30")
+        lit[#lit] = {"USE_STATIC_CONTROL_FLOW", alias=staticOnly}
+        table.insert(lit, {"NUM_LIGHTS", 2})
+        emit(generic, true, {generic .. "_vs20"}, lit, validLighting)
+        emit(generic, false, {generic .. "_ps20b", generic .. "_ps30"},
+             {{"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"WRITEWATERFOGTODESTALPHA"},
+              {"HEIGHT_FOG"}, {"BLENDTINTBYBASEALPHA"}})
+        emit(generic, false, {generic .. "_ps20b", generic .. "_ps30"},
+             {{"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"DETAILTEXTURE", 1, 1}, {"DETAIL_BLEND_MODE", 9}})
+        emit(generic, false, {generic .. "_ps20b", generic .. "_ps30"},
+             {{"SELFILLUM", 1, 1}, {"DIFFUSELIGHTING"}, {"VERTEXCOLOR"}, {"DOPIXELFOG"},
+              {"WRITEWATERFOGTODESTALPHA"}},
+             function (c) return c.VERTEXCOLOR == 0 or c.DIFFUSELIGHTING == 0 end)
+
+        -- Bump VS passes attenuation, PS computes direction and the diffuse
+        -- term. No warp, environment, self illumination or static light streams.
+        local bump = generic .. "_bump"
+        local bvs = {{"DOPIXELFOG"}, {"SKINNING"}, {"COMPRESSED_VERTS"}, {"USE_WITH_2B", 1, 1},
+                     {"HALFLAMBERT", alias=true}, {"DECAL", alias=true}}
+        emit(bump, true, {bump .. "_vs30"}, bvs, nil, "SOURCE_VS30")
+        bvs[#bvs] = {"USE_STATIC_CONTROL_FLOW"}
+        table.insert(bvs, {"NUM_LIGHTS", 2})
+        emit(bump, true, {bump .. "_vs20"}, bvs,
+             function (c) return c.USE_STATIC_CONTROL_FLOW == 0 or c.NUM_LIGHTS == 0 end)
+        emit(bump, false, {bump .. "_ps20b", bump .. "_ps30"},
+             {{"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"HALFLAMBERT", alias=noLights}, {"WRITEWATERFOGTODESTALPHA"},
+              {"NUM_LIGHTS", 4}, {"AMBIENT_LIGHT"}})
+        local registerModels = import("native_sm5_models", {rootdir = dir})
+        registerModels(emit)
+        local world = "lightmappedgeneric"
+        emit(world, true, {world .. "_vs20"},
+             {{"VERTEXCOLOR"}, {"DOPIXELFOG"}, {"VERTEXALPHATEXBLENDFACTOR"}, {"FASTPATH"},
+              {"BUMPMAP"}, {"DIFFUSEBUMPMAP"}, {"FANCY_BLENDING"}, {"DETAILTEXTURE"},
+              {"SELFILLUM", alias=true}},
+             function (c)
+                 return c.BUMPMAP == c.DIFFUSEBUMPMAP and
+                        (c.SELFILLUM == 0 or (c.DETAILTEXTURE == 0 and c.VERTEXALPHATEXBLENDFACTOR == 0)) and
+                        (c.FANCY_BLENDING == 0 or c.DETAILTEXTURE == 0 or c.BUMPMAP == 0) and
+                        (c.FANCY_BLENDING == 0 or c.VERTEXALPHATEXBLENDFACTOR == 1)
+             end)
+        -- Without an environment map the PS fast-path controls have no effect.
+        -- Preserve the skip !$FASTPATH && $FASTPATHENVMAPCONTRAST.
+        emit(world, false, {world .. "_ps20b"},
+             {{"DOPIXELFOG"}, {"DETAIL_BLEND_MODE", 12, 12}, {"BASETEXTURE2"}, {"BLENDTINTBYBASEALPHA"},
+              {"WRITEWATERFOGTODESTALPHA"}, {"FASTPATH", alias=true}, {"FASTPATHENVMAPCONTRAST", alias=true},
+              {"BUMPMAP", 2}, {"DIFFUSEBUMPMAP"}, {"BUMPMAP2"}, {"FANCY_BLENDING"}, {"MASKEDBLENDING"}},
+             function (c)
+                 if c.FASTPATH == 0 and c.FASTPATHENVMAPCONTRAST ~= 0 then return false end
+                 if (c.BUMPMAP ~= 0) ~= (c.DIFFUSEBUMPMAP ~= 0) then return false end
+                 if c.BUMPMAP2 ~= 0 and c.BUMPMAP == 0 then return false end
+                 if c.FANCY_BLENDING ~= 0 and c.BASETEXTURE2 == 0 and c.BUMPMAP2 == 0 then return false end
+                 if c.MASKEDBLENDING ~= 0 and c.FANCY_BLENDING == 0 then return false end
+                 if c.BLENDTINTBYBASEALPHA ~= 0 and c.FANCY_BLENDING ~= 0 then return false end
+                 return true
+             end)
+        -- The fast path selects a white self-illumination tint, otherwise c7.
+        emit(world, false, {world .. "_ps20b"},
+             {{"SELFILLUM", 1, 1}, {"DOPIXELFOG"}, {"DETAIL_BLEND_MODE", 12, 12}, {"FASTPATH"},
+              {"FASTPATHENVMAPCONTRAST", alias=true}, {"BUMPMAP", 2}, {"DIFFUSEBUMPMAP"},
+              {"WRITEWATERFOGTODESTALPHA"}},
+             function (c)
+                 return (c.FASTPATH == 1 or c.FASTPATHENVMAPCONTRAST == 0) and
+                        (c.BUMPMAP ~= 0) == (c.DIFFUSEBUMPMAP ~= 0)
+             end)
+        -- PC detail with plain, directional or SSBump lightmaps. No tint
+        -- by alpha, water-to-alpha or masked blending in this subset.
+        emit(world, false, {world .. "_ps20b"},
+             {{"DOPIXELFOG"}, {"DETAIL_BLEND_MODE", 11}, {"BASETEXTURE2"}, {"FASTPATH", alias=true},
+              {"FASTPATHENVMAPCONTRAST", alias=true}, {"BUMPMAP", 2}, {"DIFFUSEBUMPMAP"}, {"BUMPMAP2"},
+              {"FANCY_BLENDING"}},
+             function (c)
+                 if c.FASTPATH == 0 and c.FASTPATHENVMAPCONTRAST ~= 0 then return false end
+                 if (c.BUMPMAP ~= 0) ~= (c.DIFFUSEBUMPMAP ~= 0) then return false end
+                 if c.BUMPMAP2 ~= 0 and c.BUMPMAP == 0 then return false end
+                 if c.FANCY_BLENDING ~= 0 and (c.BASETEXTURE2 == 0 or c.BUMPMAP ~= 0) then return false end
+                 local mode = c.DETAIL_BLEND_MODE
+                 if mode == 6 or mode == 9 then return false end
+                 if mode == 7 and (c.FANCY_BLENDING ~= 0 or c.BUMPMAP2 ~= 0) then return false end
+                 if mode == 10 then return c.BUMPMAP ~= 0 end
+                 if mode == 11 then return c.BUMPMAP == 0 end
+                 return true
+             end)
+        -- Common fog VS programs require DOPIXELFOG xor HARDWAREFOGBLEND.
+        -- COMPRESSED_VERTS only controls unused normals in these rigid passes.
+        emit("unlittwotexture", true, {"unlittwotexture_vs20"},
+             {{"DOPIXELFOG", 1, 1}, {"COMPRESSED_VERTS", alias=true}})
+        emit("unlittwotexture", false, {"unlittwotexture_ps20b"}, {{"TRANSLUCENT"}})
+        emit("unlittwotexture", true, {"unlittwotexture_vs20"},
+             {{"DOPIXELFOG", 1, 1}, {"SKINNING", 1, 1}, {"COMPRESSED_VERTS"}})
+        emit("decalmodulate", true, {"decalmodulate_vs30"},
+             {{"VERTEXCOLOR"}, {"DOPIXELFOG", 1, 1}, {"SKINNING", 1, 1}, {"COMPRESSED_VERTS"}})
+        emit("decalmodulate", true, {"decalmodulate_vs20", "decalmodulate_vs30"},
+             {{"VERTEXCOLOR"}, {"DOPIXELFOG", 1, 1}, {"COMPRESSED_VERTS", alias=true}})
+        emit("decalmodulate", false, {"decalmodulate_ps20b", "decalmodulate_ps30"}, {{"VERTEXALPHA"}})
+        emit("depthwrite", true, {"depthwrite_vs20", "depthwrite_vs30"}, {{"COMPRESSED_VERTS", alias=true}})
+        emit("depthwrite", true, {"depthwrite_vs20", "depthwrite_vs30"},
+             {{"SKINNING", 1, 1}, {"COMPRESSED_VERTS"}})
+        emit("depthwrite", true, {"writez_vs20"},
+             {{"DOPIXELFOG", 1, 1}, {"COMPRESSED_VERTS", alias=true}}, nil, "WRITEZ")
+        emit("depthwrite", false, {"depthwrite_ps20b", "depthwrite_ps30"}, {{"ALPHACLIP", 2}})
+        emit("depthwrite", false, {"white_ps20"}, {}, nil, "WHITE")
+
+        emit("screen", true, {"screenspaceeffect_vs20"}, {{"VERTEXCOLOR"}, {"TRANSFORMVERTS"}})
+        emit("screen", true, {"downsample_vs20"}, {}, nil, "DOWNSAMPLE")
+        emit("screen", false, {"downsample_ps20b"}, {}, nil, "DOWNSAMPLE")
+        emit("screen", false, {"bloom_ps20b"}, {}, nil, "BLOOM")
+        emit("screen", false, {"copy_fp_rt_ps20b"}, {}, nil, "COPY_FP_RT")
+        -- All four PC FXC entry points return the unmodified framebuffer.
+        emit("screen", false, {"floattoscreen_ps20b", "floattoscreen_vanilla_ps20b",
+                               "floattoscreen_notonemap_ps20b", "floatcombine_ps20b"}, {}, nil, "FLOAT_TO_SCREEN")
+        emit("screen", false, {"floatcombine_autoexpose_ps20b"}, {}, nil, "AUTOEXPOSE")
+        emit("sky", true, {"sky_vs20"}, {})
+        emit("sky", false, {"sky_ps20b"}, {})
+        emit("sky", false, {"sky_hdr_compressed_rgbs_ps20b"}, {}, nil, "RGBS")
+        emit("shadow", true, {"shadow_vs20"}, {{"DOPIXELFOG", 1, 1}})
+        emit("shadow", false, {"shadow_ps20b"}, {{"BLOBBY_SHADOWS"}})
+        emit("sprite", true, {"sprite_vs20"}, {{"VERTEXCOLOR"}, {"SRGB"}, {"DOPIXELFOG", 1, 1}})
+        emit("sprite", false, {"sprite_ps20b"},
+             {{"VERTEXCOLOR"}, {"SRGB"}, {"CONSTANTCOLOR"}, {"HDRTYPE", 2}, {"HDRENABLED"}})
+        -- Single sequence PC particles. The unified interface always sends
+        -- both frames and tint, so packing and anim flags only affect the PS.
+        emit("spritecard", true, {"spritecard_vs20"},
+             {{"ORIENTATION", 3}, {"CROP"}, {"SPRITECARDVERTEXFOG"}, {"PACKED_INTERPOLATOR", alias=true},
+              {"ANIMBLEND_OR_MAXLUMFRAMEBLEND1", alias=true}},
+             function (c) return c.PACKED_INTERPOLATOR == 0 or c.ANIMBLEND_OR_MAXLUMFRAMEBLEND1 == 0 end)
+        emit("spritecard", false, {"spritecard_ps20b"},
+             {{"ANIMBLEND", alias=function(c) return c.MAXLUMFRAMEBLEND1 == 1 end},
+              {"MAXLUMFRAMEBLEND1"}, {"COLOR_LERP_PS"}, {"PACKED_INTERPOLATOR", alias=true},
+              {"MOD2X"}, {"ADDSELF"}, {"COLORRAMP"}},
+             function (c)
+                 local packed = c.COLOR_LERP_PS == 1 and c.ANIMBLEND == 0 and c.MAXLUMFRAMEBLEND1 == 0
+                 return (c.PACKED_INTERPOLATOR == 1) == packed
+             end)
+        emit("screen", true, {"motion_blur_vs20"}, {})
+        emit("motion_blur", false, {"motion_blur_ps20b"}, {{"D_NUM_BLUR_SAMPLES", 14}})
+        emit("downsample_nohdr", false, {"downsample_nohdr_ps20b"},
+             {{"BLOOMTYPE"}, {"SRGB_ADAPTER"}, {"FLOAT_BACK_BUFFER"}})
+        -- AA is X360-only. Tool, output-adapter and Mac-only paths are absent.
+        emit("engine_post", false, {"engine_post_ps20b"},
+             {{"CONVERT_FROM_LINEAR"}, {"COL_CORRECT_NUM_LOOKUPS", 3}, {"NOISE_ENABLE"}, {"VIGNETTE_ENABLE"},
+              {"LOCAL_CONTRAST_ENABLE"}, {"BLURRED_VIGNETTE_ENABLE"}, {"VOMIT_ENABLE"}},
+             function (c) return c.LOCAL_CONTRAST_ENABLE == 1 or c.BLURRED_VIGNETTE_ENABLE == 0 end)
+        emit("blurfilter", true, {"blurfilter_vs20"}, {{"KERNEL"}})
+        emit("blurfilter", false, {"blurfilter_ps20b"}, {{"KERNEL", 4}, {"CLEAR_COLOR"}, {"APPROX_SRGB_ADAPTER"}},
+             function (c) return c.APPROX_SRGB_ADAPTER == 0 or (c.KERNEL > 0 and c.CLEAR_COLOR == 0) end)
+        emit("unlitgeneric", true, {"unlitgeneric_vs20", "unlitgeneric_vs30"},
+             {{"DOPIXELFOG", 1, 1}, {"VERTEXCOLOR"}, {"SKINNING"}, {"COMPRESSED_VERTS", alias=rigid}})
+        emit("unlitgeneric", false, {"unlitgeneric_ps20b", "unlitgeneric_ps30"}, {})
+        emit("unlitgeneric", false, {"unlitgeneric_notexture_ps20b"}, {}, nil, "NO_TEXTURE")
+        emit("unlitgeneric", false, {"shadowbuildtexture_ps20b", "shadowbuildtexture_ps30"}, {}, nil, "BUILD_SHADOW")
+        emit("unlitgeneric", false, {"modulate_ps20b", "modulate_ps30"}, {}, nil, "MODULATE")
+        emit("clear_stencil", true, {"bufferclearobeystencil_vs20"}, {{"USESCOLOR"}})
+        emit("clear_stencil", false, {"bufferclearobeystencil_ps20b"}, {})
+        -- Complete validation of the manifest before launching any FXC process.
+        if #jobs > 0 then
+            runjobs(target:fullname() .. "_sm5", function (i) jobs[i]() end,
+                    {total = #jobs, comax = option.get("jobs") or os.default_njob()})
+        end
+        table.sort(rows)
+        for i, key in ipairs(rows) do rows[i] = byKey[key] end
+        local content = table.concat(includes, "\n") .. "\nstatic const Variant kVariants[] = {\n" ..
+                        table.concat(rows, "\n") .. "\n};\n"
+        if not os.isfile(output) or io.readfile(output) ~= content then io.writefile(output, content) end
+    end)
+rule_end()

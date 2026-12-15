@@ -689,6 +689,16 @@ HRESULT TextureStore::Allocate( ID3D11Device *device, const TextureDesc &desc, S
             if ( FAILED( hr ) ) return hr;
         }
     }
+    // PC D3DRS_SRGBWRITEENABLE / D3DSAMP_SRGBTEXTURE can remain set
+    // across format changes. These formats carry linear values only. Keep
+    // the requested bit in TargetBindings but use the same physical view.
+    if ( desc.depthStencil || desc.format == IMAGE_FORMAT_A8 || desc.format == IMAGE_FORMAT_R32F ||
+         desc.format == IMAGE_FORMAT_RGBA16161616 || desc.format == IMAGE_FORMAT_RGBA16161616F ||
+         desc.format == IMAGE_FORMAT_RGBA32323232F )
+    {
+        storage.samples[1] = storage.samples[0];
+        storage.colors[1] = storage.colors[0];
+    }
     if ( desc.depthStencil )
     {
         D3D11_DEPTH_STENCIL_VIEW_DESC view{};
@@ -953,8 +963,7 @@ HRESULT TextureStore::Bind( ID3D11DeviceContext *context, TextureStage stage, UI
     {
         const auto *entry = Find( handle );
         if ( !entry ) return E_INVALIDARG;
-        // A8 has no color channel to decode. DX9 still binds it with SRGBTexture enabled.
-        view = entry->samples[srgb && entry->desc.format != IMAGE_FORMAT_A8].Get();
+        view = entry->samples[srgb].Get();
         if ( !view ) return DXGI_ERROR_UNSUPPORTED;
         if ( ( entry->desc.renderTarget || entry->desc.depthStencil ) && IsOutput( context, handle, entry->texture.Get() ) )
             return DXGI_ERROR_INVALID_CALL;

@@ -1,0 +1,180 @@
+// 491f7e1 lightmappedgeneric_vs20.fxc and lightmappedgeneric_ps2_3_x.h.
+// One or two base textures, non-directional or three directional pages.
+#define LIGHTMAPPED 1
+#include "source.hlsli"
+
+#ifdef VERTEX_STAGE
+Varyings main(VertexInput input)
+{
+    Varyings result = (Varyings)0;
+    float4 position = float4(input.position, 1);
+    SetPosition(result, Project(position, 4), ModelToWorld(position));
+#if FASTPATH
+    result.uv.xy = input.uv;
+#else
+    result.uv.xy = TransformUV(input.uv, 48);
+#endif
+    result.uv.zw = input.uv1;
+#if DETAILTEXTURE
+#if FASTPATH
+    result.detailUV = input.uv;
+#else
+    result.detailUV = TransformUV(input.uv, 50);
+#endif
+#endif
+#if DIFFUSEBUMPMAP
+    // DX9 packs lightmap2.yx then swaps back in ComputeBumpedLightmapCoordinates.
+    result.uv.zw += input.pageOffset;
+    result.lightmap23.xy = result.uv.zw + input.pageOffset;
+    result.lightmap23.zw = result.lightmap23.xy + input.pageOffset;
+#if FASTPATH
+    result.blendAndBump.yz = input.uv;
+#elif DETAILTEXTURE
+    result.blendAndBump.yz = TransformUV(input.uv, 14);
+#else
+    result.blendAndBump.yz = TransformUV(input.uv, 50);
+#endif
+#endif
+#if FANCY_BLENDING
+    // FANCYBLENDMASKCOORDS writes .wz, the PS samples .zw.
+#if FASTPATH
+    result.maskUV = input.uv.yx;
+#else
+    result.maskUV = TransformUV(input.uv, 14).yx;
+#endif
+#endif
+    result.color = float4(1, 1, 1, c[47].a);
+#if VERTEXCOLOR
+    result.color.rgb = input.color.rgb;
+#if !VERTEXALPHATEXBLENDFACTOR
+    result.color.a *= input.color.a;
+#endif
+#endif
+#if VERTEXALPHATEXBLENDFACTOR
+    result.blendAndBump.x = input.color.a;
+#endif
+    return result;
+}
+#else
+Texture2D<float4> lightmap : register(t1);
+SamplerState lightmapSampler : register(s1);
+#if DETAIL_BLEND_MODE != 12
+#include "detail.hlsli"
+Texture2D<float4> detailTexture : register(t12);
+SamplerState detailSampler : register(s12);
+#endif
+#if BASETEXTURE2
+Texture2D<float4> secondBase : register(t7);
+SamplerState secondSampler : register(s7);
+#endif
+
+#if FANCY_BLENDING
+Texture2D<float4> maskTexture : register(t3);
+SamplerState maskSampler : register(s3);
+#endif
+#if DIFFUSEBUMPMAP
+Texture2D<float4> bumpMap : register(t4);
+SamplerState bumpSampler : register(s4);
+#if BUMPMAP2
+Texture2D<float4> secondBump : register(t5);
+SamplerState secondBumpSampler : register(s5);
+#endif
+
+float3 BumpWeights(float3 normal)
+{
+#if BUMPMAP == 2
+    return normal;
+#else
+    const float z = 0.57735025882720947f;
+    float3 dp;
+    dp.x = dot(normal, float3(0.81649661064147949f, 0, z));
+    dp.y = dot(normal, float3(-0.40824833512306213f, 0.70710676908493042f, z));
+    dp.z = dot(normal, float3(-0.40824821591377258f, -0.7071068286895752f, z));
+    dp = saturate(dp);
+    return dp * dp;
+#endif
+}
+#endif
+
+float4 main(Varyings input) : SV_Target0
+{
+    float4 base = baseTexture.Sample(baseSampler, input.uv.xy);
+#if MASKEDBLENDING
+    float factor = 0.5f;
+#else
+    float factor = input.blendAndBump.x;
+#endif
+#if FANCY_BLENDING
+    float2 mask = maskTexture.Sample(maskSampler, input.maskUV).rg;
+#if MASKEDBLENDING
+    factor = smoothstep(mask.g - mask.r, mask.g + mask.r, factor);
+#else
+    factor = smoothstep(max(0.0f, mask.g - mask.r), min(1.0f, mask.g + mask.r), factor);
+#endif
+#endif
+#if BASETEXTURE2
+    // The original uses blendedAlpha for environment masking only.
+    base.rgb = lerp(base.rgb, secondBase.Sample(secondSampler, input.uv.xy).rgb, factor);
+#endif
+#if DETAIL_BLEND_MODE != 12
+    float4 detail = detailTexture.Sample(detailSampler, input.detailUV);
+    detail.rgb *= c[8].rgb;
+    float3 albedo = CombineDetail(base, detail, c[8].w).rgb * input.color.rgb;
+#else
+    float3 albedo = base.rgb * input.color.rgb;
+#endif
+    float3 tint = c[12].rgb;
+#if BLENDTINTBYBASEALPHA
+    tint = lerp(c[12].aaa, tint, base.a);
+#endif
+    float3 page1 = lightmap.Sample(lightmapSampler, input.uv.zw).rgb;
+#if DIFFUSEBUMPMAP
+    float2 bumpUV = input.blendAndBump.yz;
+    float3 normal = bumpMap.Sample(bumpSampler, bumpUV).rgb;
+#if BUMPMAP == 1
+    normal = normal * 2.0f - 1.0f;
+#endif
+#if BUMPMAP2
+    float3 normal2 = secondBump.Sample(secondBumpSampler, bumpUV).rgb;
+#if BUMPMAP == 1
+    normal2 = normal2 * 2.0f - 1.0f;
+#endif
+    normal = lerp(normal, normal2, factor);
+#endif
+    float3 weights = BumpWeights(normal);
+#if DETAIL_BLEND_MODE == 10
+    weights *= 2.0f * detail.rgb;
+#endif
+    float3 page2 = lightmap.Sample(lightmapSampler, input.lightmap23.xy).rgb;
+    float3 page3 = lightmap.Sample(lightmapSampler, input.lightmap23.zw).rgb;
+    float3 lighting = weights.x * page1 + weights.y * page2 + weights.z * page3;
+#if BUMPMAP == 2
+    lighting *= c[1].x;
+    lighting *= tint;
+#else
+    lighting *= tint / dot(weights, float3(1, 1, 1));
+#endif
+#else
+    float3 lighting = page1 * tint;
+#endif
+    float alpha = input.color.a;
+#if !SELFILLUM
+    alpha *= base.a;
+#endif
+#if WRITEWATERFOGTODESTALPHA
+    alpha = WaterAlpha(c[11].y, input.worldAndFog.z, c[22].x);
+#endif
+    float3 diffuse = albedo * lighting;
+#if SELFILLUM
+#if FASTPATH
+    diffuse = lerp(diffuse, albedo, base.a);
+#else
+    diffuse = lerp(diffuse, c[7].rgb * albedo, base.a);
+#endif
+#endif
+#if DETAIL_BLEND_MODE == 5
+    diffuse += c[8].w * detail.rgb;
+#endif
+    return FinalOutput(diffuse, alpha, FogFactor(input, c[10].xy, c[11]));
+}
+#endif

@@ -7,9 +7,12 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <memory>
 #include <utility>
 #include "native_device.h"
 #include "native_backend.h"
+#include "native_commands.h"
 #include "native_mesh.h"
 #include "native_sync.h"
 #include "native_device_base.h"
@@ -39,6 +42,9 @@ struct DeviceState
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<IDXGISwapChain1> chain;
     ComPtr<IDXGIAdapter3> statsAdapter;
+    ComPtr<IDXGIOutput> output;
+    DXGI_GAMMA_CONTROL originalGamma{};
+    bool gammaChanged = false;
     Surface surface;
     HWND window = nullptr;
     int adapter = -1;
@@ -48,6 +54,11 @@ struct DeviceState
     double intervals[300]{};
     unsigned samples = 0;
 } renderer;
+struct GammaSettings
+{
+    float gamma, minimum, maximum, exponent;
+    bool tv, requested;
+} ramp{};
 std::atomic<bool> deviceFailed{ false };
 TextureStore textures;
 DynamicMeshBuffers meshBuffers;
@@ -186,7 +197,7 @@ int AdapterCount()
     return adapters.Ensure() ? int( adapters.entries.size() ) : 0;
 }
 
-void ReleaseAdapters() { adapters = {}; }
+void ReleaseAdapters() { adapters = {}; ramp = {}; }
 
 bool ProbeAdapter( int index, AdapterInfo &out, FormatSupport &formats )
 {
@@ -217,7 +228,7 @@ bool ProbeAdapter( int index, AdapterInfo &out, FormatSupport &formats )
     return SUCCEEDED( reason ) || Failure( "device removed during format probe", reason );
 }
 
-static bool Display( int index, DXGI_OUTPUT_DESC &desc )
+static bool Display( int index, DXGI_OUTPUT_DESC &desc, ComPtr<IDXGIOutput> *selected = nullptr )
 {
     auto *adapter = adapters.Get( index );
     if ( !adapter ) return false;
@@ -225,7 +236,11 @@ static bool Display( int index, DXGI_OUTPUT_DESC &desc )
     {
         ComPtr<IDXGIOutput> output;
         if ( FAILED( adapter->EnumOutputs( i, &output ) ) ) return false;
-        if ( SUCCEEDED( output->GetDesc( &desc ) ) && desc.AttachedToDesktop ) return true;
+        if ( SUCCEEDED( output->GetDesc( &desc ) ) && desc.AttachedToDesktop )
+        {
+            if ( selected ) *selected = output;
+            return true;
+        }
     }
 }
 
@@ -259,15 +274,140 @@ int CurrentAdapter() { return renderer.adapter; }
 TextureStore &Textures() { return textures; }
 ID3D11RenderTargetView *BackBuffer( bool srgb ) { return srgb ? renderer.surface.srgb.Get() : renderer.surface.color.Get(); }
 ID3D11DepthStencilView *DepthBuffer() { return renderer.surface.depth.Get(); }
+static void RestoreGamma()
+{
+    if ( !renderer.gammaChanged ) return;
+    BOOL exclusive = FALSE;
+    if ( renderer.chain->GetFullscreenState( &exclusive, nullptr ) == S_OK && exclusive )
+    {
+        const HRESULT hr = renderer.output->SetGammaControl( &renderer.originalGamma );
+        if ( FAILED( hr ) ) Failure( "restore output gamma", hr );
+    }
+    // DXGI itself restores desktop calibration when exclusive ownership ends.
+    renderer.gammaChanged = false;
+}
+
+static void ApplyGamma()
+{
+    if ( deviceFailed || !renderer.output || !ramp.requested || CommandLine()->FindParm( "-nogammaramp" ) ) return;
+    BOOL exclusive = FALSE;
+    if ( renderer.chain->GetFullscreenState( &exclusive, nullptr ) != S_OK || !exclusive ) return;
+    DXGI_GAMMA_CONTROL_CAPABILITIES caps{};
+    HRESULT hr = renderer.output->GetGammaControlCapabilities( &caps );
+    if ( FAILED( hr ) || !caps.NumGammaControlPoints || caps.NumGammaControlPoints > ARRAYSIZE( caps.ControlPointPositions ) )
+    {
+        Failure( "output gamma capabilities", FAILED( hr ) ? hr : DXGI_ERROR_UNSUPPORTED );
+        return;
+    }
+    if ( !renderer.gammaChanged )
+    {
+        hr = renderer.output->GetGammaControl( &renderer.originalGamma );
+        if ( FAILED( hr ) )
+        {
+            Failure( "save output gamma", hr );
+            return;
+        }
+    }
+    DXGI_GAMMA_CONTROL control{};
+    control.Scale = { 1.f, 1.f, 1.f };
+    // 491f7e1 CShaderDeviceDx8::SetHardwareGammaRamp, sampled at DXGI's
+    // (potentially nonuniform) control points instead of 256 uniform steps.
+    for ( UINT i = 0; i < caps.NumGammaControlPoints; ++i )
+    {
+        const float x = (std::clamp)( caps.ControlPointPositions[i], 0.f, 1.f );
+        float y = std::pow( x, ramp.gamma / 2.2f );
+        if ( ramp.tv )
+            y = ( std::pow( y, 2.2f / ramp.exponent ) * ( ramp.maximum - ramp.minimum ) + ramp.minimum ) / 255.f;
+        y = (std::clamp)( y, 0.f, 1.f );
+        control.GammaCurve[i] = { y, y, y };
+    }
+    hr = renderer.output->SetGammaControl( &control );
+    renderer.gammaChanged = true;
+    if ( FAILED( hr ) )
+    {
+        Failure( "apply output gamma", hr );
+        RestoreGamma();
+    }
+}
+
+void SetGamma( float gamma, float minimum, float maximum, float exponent, bool tv )
+{
+    if ( !( gamma > 0 ) || !std::isfinite( gamma ) || ( tv && ( !( exponent > 0 ) || !std::isfinite( exponent ) ||
+         !std::isfinite( minimum ) || !std::isfinite( maximum ) || minimum > maximum ) ) ) return;
+    ramp = { gamma, minimum, maximum, exponent, tv, true };
+    ApplyGamma();
+}
+
+static bool LeaveFullscreen()
+{
+    if ( !renderer.output ) return true;
+    RestoreGamma();
+    const HRESULT hr = renderer.chain->SetFullscreenState( FALSE, nullptr );
+    if ( hr != S_OK ) return Failure( "leave fullscreen", hr );
+    renderer.output.Reset();
+    return true;
+}
+
+static UINT BufferCount( const ShaderDeviceInfo_t &mode )
+{
+    return mode.m_nBackBufferCount == 2 ? 3u : 2u;
+}
+
+static bool ConfigureDisplay( const ShaderDeviceInfo_t &mode )
+{
+    const auto &display = mode.m_DisplayMode;
+    RestoreGamma();
+    if ( mode.m_bWindowed )
+    {
+        if ( !LeaveFullscreen() ) return false;
+    }
+    else
+    {
+        DXGI_OUTPUT_DESC desc{};
+        if ( !renderer.output && !Display( renderer.adapter, desc, std::addressof( renderer.output ) ) )
+            return Failure( "fullscreen output", DXGI_ERROR_NOT_FOUND );
+        HRESULT hr = renderer.chain->SetFullscreenState( TRUE, renderer.output.Get() );
+        if ( hr != S_OK ) return Failure( "enter fullscreen", hr );
+        DXGI_MODE_DESC target{};
+        target.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        target.Width = display.m_nWidth;
+        target.Height = display.m_nHeight;
+        target.RefreshRate.Numerator = display.m_nRefreshRateNumerator;
+        target.RefreshRate.Denominator = display.m_nRefreshRateDenominator;
+        hr = renderer.chain->ResizeTarget( &target );
+        if ( hr != S_OK ) return Failure( "fullscreen ResizeTarget", hr );
+    }
+    // Flip presentation requires fresh buffers after a fullscreen transition,
+    // even when both modes have identical dimensions.
+    const HRESULT hr = renderer.chain->ResizeBuffers( BufferCount( mode ), display.m_nWidth, display.m_nHeight,
+                                                       DXGI_FORMAT_UNKNOWN, renderer.chainFlags );
+    return hr == S_OK || Failure( "ResizeBuffers", hr );
+}
+
+static void DeviceLost()
+{
+    deviceFailed = true;
+    Backend().PublishFailure();
+    RestoreGamma();
+}
+
 bool DeviceFailed()
 {
+    if ( !deviceFailed && renderer.output )
+    {
+        BOOL exclusive = FALSE;
+        if ( renderer.chain->GetFullscreenState( &exclusive, nullptr ) != S_OK || !exclusive )
+        {
+            DeviceLost();
+            Warning( "DX11: exclusive output lost, device replacement required.\n" );
+        }
+    }
     if ( !deviceFailed && Device() )
     {
         const HRESULT reason = Device()->GetDeviceRemovedReason();
         if ( FAILED( reason ) )
         {
-            deviceFailed = true;
-            Backend().PublishFailure();
+            DeviceLost();
             Failure( "device removal", reason );
         }
     }
@@ -286,7 +426,7 @@ bool ForceHardwareSync( NativeDeviceBase &api )
     if ( !texture ) VCRSetEnabled( true );
     if ( hr == S_FALSE ) Warning( "DX11: frame sync exceeded 200 ms per query.\n" );
     if ( SUCCEEDED( hr ) ) return true;
-    deviceFailed = true;
+    DeviceLost();
     return Failure( "frame sync", hr );
 }
 
@@ -301,6 +441,8 @@ DynamicMeshBuffers &MeshBuffers() { return meshBuffers; }
 
 void ReleaseInternalTargets( bool managed )
 {
+    RestoreGamma();
+    ReleaseExtraConstants( Context() );
     meshBuffers.ReleaseBindings( Context() );
     if ( !Context() ) return;
     const HRESULT hr = textures.UnbindTargets( Context() );
@@ -311,16 +453,32 @@ void ReleaseInternalTargets( bool managed )
 
 bool RestoreDefaultTargetsAndSync()
 {
-    if ( !Ready() ) return false;
+    if ( !Ready() )
+    {
+        RestoreGamma();
+        return false;
+    }
     TargetBindings defaults;
     defaults.Set( 0, { -1, false }, -1 );
     HRESULT hr = textures.CommitTargets( Context(), defaults, BackBuffer(), BackBuffer( true ), DepthBuffer() );
-    if ( FAILED( hr ) ) return Failure( "restore default targets", hr );
+    if ( FAILED( hr ) )
+    {
+        RestoreGamma();
+        return Failure( "restore default targets", hr );
+    }
     Backend().RenderContext().SetRenderTarget( SHADER_RENDERTARGET_BACKBUFFER, SHADER_RENDERTARGET_DEPTHBUFFER );
     Backend().RenderContext().SetViewportLimits( false, Width(), Height() );
-    if ( syncObjects.Allocated() ) return true;
-    hr = syncObjects.Allocate( Context() );
-    return SUCCEEDED( hr ) || Failure( "allocate frame sync", hr );
+    if ( !syncObjects.Allocated() )
+    {
+        hr = syncObjects.Allocate( Context() );
+        if ( FAILED( hr ) )
+        {
+            RestoreGamma();
+            return Failure( "allocate frame sync", hr );
+        }
+    }
+    if ( !renderer.gammaChanged ) ApplyGamma();
+    return true;
 }
 
 void Shutdown()
@@ -331,9 +489,11 @@ void Shutdown()
         ReleaseGpuTiming();
         Context()->ClearState();
     }
+    ReleaseExtraConstants( Context() );
     meshBuffers.Reset();
     textures.Reset();
     renderer.surface = {};
+    LeaveFullscreen();
     renderer.chain.Reset();
     if ( Context() ) Context()->Flush();
     renderer = {};
@@ -341,31 +501,33 @@ void Shutdown()
     Backend().ClearDevice();
 }
 
-bool Resize( int width, int height, bool vsync )
+bool Resize( const ShaderDeviceInfo_t &mode )
 {
+    const int width = mode.m_DisplayMode.m_nWidth, height = mode.m_DisplayMode.m_nHeight;
+    const bool vsync = mode.m_bWaitForVSync;
     if ( deviceFailed || !renderer.chain || width <= 0 || height <= 0 )
         return Failure( "ResizeBuffers dimensions or device", E_INVALIDARG );
-    if ( Ready() && Width() == width && Height() == height )
-    {
-        renderer.vsync = vsync;
-        return true;
-    }
     const HRESULT unbind = textures.UnbindTargets( Context() );
-    if ( FAILED( unbind ) ) return Failure( "ResizeBuffers unbind", unbind );
+    if ( FAILED( unbind ) )
+    {
+        RestoreGamma();
+        return Failure( "ResizeBuffers unbind", unbind );
+    }
     renderer.surface = {};
-    const HRESULT hr = renderer.chain->ResizeBuffers( 0, width, height, DXGI_FORMAT_UNKNOWN, renderer.chainFlags );
-    if ( SUCCEEDED( hr ) && CreateViews() )
+    if ( ConfigureDisplay( mode ) && CreateViews() )
     {
         renderer.vsync = vsync;
         Backend().PublishResize( Width(), Height(), IMAGE_FORMAT_BGRA8888 );
         return true;
     }
-    if ( FAILED( hr ) ) Failure( "ResizeBuffers", hr );
+    if ( !LeaveFullscreen() ) DeviceLost();
     // Keep the old handle table alive until the material release callbacks run.
     return false;
 }
-bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
+bool Init( void *hwnd, int adapter, const ShaderDeviceInfo_t &mode )
 {
+    const int width = mode.m_DisplayMode.m_nWidth, height = mode.m_DisplayMode.m_nHeight;
+    const bool vsync = mode.m_bWaitForVSync;
     if ( Device() ) return Failure( "Init requires prior device shutdown", E_UNEXPECTED );
     const HWND window = static_cast<HWND>( hwnd );
     if ( !IsWindow( window ) || width < 0 || height < 0 )
@@ -414,13 +576,14 @@ bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    desc.BufferCount = 2;
+    desc.BufferCount = BufferCount( mode );
+    desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     ComPtr<IDXGIFactory5> factory5;
     BOOL tearing = FALSE;
     if ( SUCCEEDED( adapters.factory.As( &factory5 ) ) &&
          SUCCEEDED( factory5->CheckFeatureSupport( DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof( tearing ) ) ) && tearing )
-        desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+        desc.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
     renderer.chainFlags = desc.Flags;
     hr = adapters.factory->CreateSwapChainForHwnd( renderer.device.Get(), window, &desc, nullptr, nullptr, &renderer.chain );
     if ( FAILED( hr ) )
@@ -431,7 +594,7 @@ bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
     }
     // Source owns window mode changes, including Alt+Enter.
     hr = adapters.factory->MakeWindowAssociation( window, DXGI_MWA_NO_ALT_ENTER );
-    if ( FAILED( hr ) || !CreateViews() )
+    if ( FAILED( hr ) || ( !mode.m_bWindowed && !ConfigureDisplay( mode ) ) || !CreateViews() )
     {
         if ( FAILED( hr ) ) Failure( "MakeWindowAssociation", hr );
         Shutdown();
@@ -471,12 +634,11 @@ bool Present()
     if ( !Ready() ) return Failure( "Present without valid views", E_UNEXPECTED );
     const auto targets = textures.CurrentTargets( Context() );
     EndGpuTiming();
-    const UINT flags = !renderer.vsync && ( renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+    const UINT flags = !renderer.output && !renderer.vsync && ( renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
     const HRESULT hr = renderer.chain->Present( renderer.vsync ? 1 : 0, flags );
     if ( FAILED( hr ) )
     {
-        deviceFailed = true;
-        Backend().PublishFailure();
+        DeviceLost();
         Failure( "Present", hr );
         return false;
     }
@@ -489,8 +651,7 @@ bool Present()
             const HRESULT bind = textures.CommitTargets( Context(), targets, BackBuffer(), BackBuffer( true ), DepthBuffer() );
             if ( FAILED( bind ) )
             {
-                deviceFailed = true;
-                Backend().PublishFailure();
+                DeviceLost();
                 return Failure( "rebind after Present", bind );
             }
         }
