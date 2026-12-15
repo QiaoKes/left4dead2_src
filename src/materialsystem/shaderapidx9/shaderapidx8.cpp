@@ -119,6 +119,8 @@ mat_fullbright 1 doesn't work properly on alpha materials in testroom_standards
 // memdbgon must be the last include file in a .cpp file!!!
 #ifdef L4D2_RENDER_CAPTURE
 #include "../render_capture.h"
+#include "capture_geometry.h"
+#include "capture_inputs.h"
 ConVar RenderCapture::ready( "mat_lab_capture_ready", "0", FCVAR_RELEASE | FCVAR_DONTRECORD );
 #endif
 #include "tier0/memdbgon.h"
@@ -630,7 +632,7 @@ public:
 	CShaderAPIDx8( );
 	virtual ~CShaderAPIDx8();
 #ifdef L4D2_RENDER_CAPTURE
-	friend void RenderCapture::RecordMesh( int, int, int, int, int, unsigned long long );
+	friend void RenderCapture::RecordMesh( int, int, int, int, int, unsigned long long, const RenderCapture::Geometry * );
 #endif
 
 	// Methods of IShaderAPI
@@ -10743,7 +10745,8 @@ void CShaderAPIDx8::BeginPass( StateSnapshot_t snapshot )
 // Render da polygon!
 //-----------------------------------------------------------------------------
 #ifdef L4D2_RENDER_CAPTURE
-void RenderCapture::RecordMesh( int primitive, int vertices, int indices, int base, int first, unsigned long long format )
+void RenderCapture::RecordMesh( int primitive, int vertices, int indices, int base, int first, unsigned long long format,
+                                const Geometry *geometry )
 {
 	auto &api = g_ShaderAPIDX8;
 	if ( !api.m_pMaterial || api.m_nCurrentSnapshot == -1 ) return;
@@ -10826,7 +10829,20 @@ void RenderCapture::RecordMesh( int primitive, int vertices, int indices, int ba
 	d.pc = state.m_pVectorPixelShaderConstant;
 	d.vcCount = g_pHardwareConfig->Caps().m_NumVertexShaderConstants;
 	d.pcCount = g_pHardwareConfig->Caps().m_NumPixelShaderConstants;
-	Write( ticket, d );
+	Write( ticket, d, [&]( FILE *file )
+	{
+		if ( !CaptureInputs() ) return;
+		auto textureAt = [&]( unsigned slot )
+		{
+			const int handle = state.m_SamplerState[slot].m_BoundTexture;
+			return handle > 0 && api.TextureIsAllocated( handle ) ? api.GetD3DTexture( handle ) : nullptr;
+		};
+		const unsigned cull = state.m_RenderState[D3DRS_CULLMODE];
+		const char *error = d.vs.name && !std::strcmp( d.vs.name, "infected_vs30" )
+			? WriteModelInputs( ticket, d, geometry, textureAt, cull, state.m_pBooleanVertexShaderConstant )
+			: WriteInputs( ticket, d, geometry, textureAt(0), cull );
+		if ( error ) std::fprintf( file, ",\"inputs\":{\"error\":\"%s\"}", error );
+	} );
 }
 #endif
 

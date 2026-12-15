@@ -50,6 +50,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #ifdef L4D2_RENDER_CAPTURE
 #include "../render_capture.h"
+#include "capture_geometry.h"
 #endif
 #include "tier0/memdbgon.h"
 
@@ -590,6 +591,9 @@ protected:
 	static int s_nPrims;
 	static unsigned int s_FirstVertex; // Gets reset during CMeshDX8::DrawInternal
 	static unsigned int s_NumVertices;
+#ifdef L4D2_RENDER_CAPTURE
+	RenderCapture::Geometry m_InputGeometry;
+#endif
 	int	m_FirstIndex;
 
 #ifdef RECORDING
@@ -3066,6 +3070,42 @@ void CMeshDX8::UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc )
 
 	Assert( CBaseMeshDX8::m_bMeshLocked );
 
+#ifdef L4D2_RENDER_CAPTURE
+	// Static studio meshes are uploaded before -capturewait is armed. Bound
+	// their CPU copies separately from the per-draw trace payload.
+	if ( RenderCapture::InputsEnabled() && !IsDynamic() &&
+	     (m_VertexFormat & ~VertexFormat_t(0x300)) == 0xa0003 )
+	{
+		auto &g = m_InputGeometry;
+		g.Clear();
+		g.firstVertex = desc.m_nFirstVertex;
+		g.firstIndex = desc.m_nFirstIndex;
+	}
+	if ( RenderCapture::InputsEnabled() && (m_VertexFormat & ~VertexFormat_t(0x300)) == 0xa0003 &&
+	     m_IsVBLocked && m_IsIBLocked && nVertexCount > 0 && nVertexCount <= 65535 &&
+	     nIndexCount > 0 && nIndexCount <= 65535 && desc.m_nIndexSize == 1 &&
+	     desc.m_VertexSize_Position > 0 && desc.m_VertexSize_Normal > 0 && desc.m_VertexSize_TexCoord[0] > 0 )
+	{
+		static size_t staticBudget = 96u << 20;
+		const size_t bytes = nVertexCount * sizeof(RenderCapture::ModelVertex) + nIndexCount * sizeof(unsigned short);
+		auto &g = m_InputGeometry;
+		if ( (IsDynamic() || bytes <= staticBudget) && g.firstVertex + int(g.model.size()) == desc.m_nFirstVertex &&
+		     g.firstIndex + g.indices.size() == desc.m_nFirstIndex )
+		{
+			if ( !IsDynamic() ) staticBudget -= bytes;
+			g.model.reserve( g.model.size() + nVertexCount );
+			for ( int i = 0; i < nVertexCount; ++i )
+			{
+				RenderCapture::ModelVertex v;
+				std::memcpy( v.xyz, reinterpret_cast<const unsigned char *>(desc.m_pPosition) + i * desc.m_VertexSize_Position, sizeof(v.xyz) );
+				std::memcpy( v.normal, reinterpret_cast<const unsigned char *>(desc.m_pNormal) + i * desc.m_VertexSize_Normal, sizeof(v.normal) );
+				std::memcpy( v.uv, reinterpret_cast<const unsigned char *>(desc.m_pTexCoord[0]) + i * desc.m_VertexSize_TexCoord[0], sizeof(v.uv) );
+				g.model.push_back( v );
+			}
+			g.indices.insert( g.indices.end(), desc.m_pIndices, desc.m_pIndices + nIndexCount );
+		}
+	}
+#endif
 	Unlock( nVertexCount, *static_cast<VertexDesc_t*>( &desc ) );
 	if ( m_Type != MATERIAL_POINTS )
 	{
@@ -3947,7 +3987,8 @@ void CMeshDX8::RenderPass( const unsigned char *pInstanceCommandBuffer )
 				VPROF_INCREMENT_GROUP_COUNTER( "render/numPrimitives", COUNTER_GROUP_TELEMETRY, 1 );
 
 #ifdef L4D2_RENDER_CAPTURE
-				RenderCapture::RecordMesh( m_Type, s_NumVertices, pPrim->m_NumIndices, m_FirstIndex, pPrim->m_FirstIndex, m_VertexFormat );
+				RenderCapture::RecordMesh( m_Type, s_NumVertices, pPrim->m_NumIndices, m_FirstIndex, pPrim->m_FirstIndex, m_VertexFormat,
+					m_InputGeometry.firstVertex == int( s_FirstVertex ) ? &m_InputGeometry : nullptr );
 #endif
 				Dx9Device()->DrawIndexedPrimitive( 
 					m_Mode,			// Member of the D3DPRIMITIVETYPE enumerated type, describing the type of primitive to render. D3DPT_POINTLIST is not supported with this method.
@@ -4203,6 +4244,39 @@ void CDynamicMeshDX8::LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& d
 //-----------------------------------------------------------------------------
 void CDynamicMeshDX8::UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t& desc )
 {
+#ifdef L4D2_RENDER_CAPTURE
+	// The dynamic buffers are WRITEONLY and reused between draws. Copy the
+	// live range while the CPU mapping is still valid, including batched locks.
+	auto &g = m_InputGeometry;
+	if ( !m_TotalVertices && !m_TotalIndices )
+	{
+		g.Clear();
+		g.firstVertex = m_nFirstVertex;
+		g.firstIndex = m_FirstIndex;
+	}
+	if ( RenderCapture::CaptureInputs() && !m_VertexOverride && !m_IndexOverride &&
+	     !HasFlexMesh() && !m_pColorMesh && m_Type == MATERIAL_TRIANGLES &&
+	     (m_VertexFormat & ~VertexFormat_t(0x202)) == 0x80005 &&
+	     m_IsVBLocked && m_IsIBLocked && nVertexCount > 0 && nIndexCount > 0 &&
+	     nVertexCount <= 65535 - m_TotalVertices && nIndexCount <= 65535 - m_TotalIndices &&
+	     desc.m_nIndexSize == 1 && desc.m_VertexSize_Position > 0 &&
+	     desc.m_VertexSize_Color > 0 && desc.m_VertexSize_TexCoord[0] > 0 &&
+	     int(g.vertices.size()) == m_TotalVertices && int(g.indices.size()) == m_TotalIndices &&
+	     desc.m_nFirstVertex == g.firstVertex + m_TotalVertices &&
+	     desc.m_nFirstIndex == g.firstIndex + m_TotalIndices )
+	{
+		for ( int i = 0; i < nVertexCount; ++i )
+		{
+			RenderCapture::InputVertex v;
+			std::memcpy( v.xyz, reinterpret_cast<const unsigned char *>(desc.m_pPosition) + i * desc.m_VertexSize_Position, sizeof(v.xyz) );
+			std::memcpy( v.bgra, desc.m_pColor + i * desc.m_VertexSize_Color, sizeof(v.bgra) );
+			std::memcpy( v.uv, reinterpret_cast<const unsigned char *>(desc.m_pTexCoord[0]) + i * desc.m_VertexSize_TexCoord[0], sizeof(v.uv) );
+			g.vertices.push_back( v );
+		}
+		g.indices.insert( g.indices.end(), desc.m_pIndices, desc.m_pIndices + nIndexCount );
+	}
+	else if ( (m_VertexFormat & ~VertexFormat_t(0x300)) != 0xa0003 ) g.Clear();
+#endif
 	m_TotalVertices += nVertexCount;
 	m_TotalIndices += nIndexCount;
 
@@ -6533,7 +6607,8 @@ void CMeshMgr::RenderPassForInstances( const unsigned char *pInstanceCommandBuff
 		VPROF_INCREMENT_GROUP_COUNTER( "render/numPrimitives", COUNTER_GROUP_TELEMETRY, 1 );
 
 #ifdef L4D2_RENDER_CAPTURE
-		RenderCapture::RecordMesh( instance.m_nPrimType, pVertexMesh->VertexCount(), instance.m_nIndexCount, 0, instance.m_nIndexOffset, nMeshFormat );
+		RenderCapture::RecordMesh( instance.m_nPrimType, pVertexMesh->VertexCount(), instance.m_nIndexCount, 0, instance.m_nIndexOffset, nMeshFormat,
+			!instance.m_nVertexOffsetInBytes && pIndexBuffer->GetMesh() == pVertexMesh ? &pVertexMesh->m_InputGeometry : nullptr );
 #endif
 		Dx9Device()->DrawIndexedPrimitive( 
 			nMode,			// Member of the D3DPRIMITIVETYPE enumerated type, describing the type

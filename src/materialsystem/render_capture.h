@@ -64,7 +64,9 @@ inline constexpr const char *Backend = "dx9";
 inline Program currentVS, currentPS;
 inline int currentPass, currentPasses;
 inline int target = -1, depth = -1;
-void RecordMesh( int primitive, int vertices, int indices, int base, int first, unsigned long long format );
+struct Geometry;
+void RecordMesh( int primitive, int vertices, int indices, int base, int first, unsigned long long format,
+                 const Geometry *geometry = nullptr );
 #else
 inline constexpr const char *Backend = "dx11";
 #endif
@@ -161,7 +163,8 @@ inline void Constants( FILE *f, const void *data, int count )
     std::fwrite(encoded, 32, count, f);
 }
 
-inline void Write( Ticket t, const Draw &d )
+template<typename Extra>
+inline void Write( Ticket t, const Draw &d, Extra extra )
 {
     FILE *f = t.file;
     std::fprintf(f, "{\"version\":1,\"api\":\"%s\",\"frame\":%llu,\"draw\":%u,\"material\":", Backend, t.frame, t.draw);
@@ -207,7 +210,14 @@ inline void Write( Ticket t, const Draw &d )
     Constants(f,d.vc,d.vcCount);
     std::fputs("\",\"pc\":\"",f);
     Constants(f,d.pc,d.pcCount);
-    std::fputs("\"}\n",f);
+    std::fputc('"',f);
+    extra(f);
+    std::fputs("}\n",f);
     if ( std::fflush(f) || std::ferror(f) ) Warning("Render capture: write failed.\n");
+}
+
+inline void Write( Ticket t, const Draw &d )
+{
+    Write( t, d, []( FILE * ) {} );
 }
 }

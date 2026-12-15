@@ -64,6 +64,8 @@ static_assert( sizeof( Vertex ) == 24 );
 
 struct Pass
 {
+    bool clear = false, readback = true;
+    UINT cull = D3DCULL_NONE;
     Program vs, ps;
     UINT width, height, reference, alpha, blend, linear;
     UINT first, depthFunc, depthWrite, writeMask, srgbRead, srgbWrite, bgra, addressU, addressV;
@@ -117,12 +119,14 @@ void Write( const fs::path &path, const void *base, UINT pitch, UINT w, UINT h )
         out.write( static_cast<const char *>( base ) + pitch*y, w*4 );
 }
 
-void Warp( UINT w, UINT h, const std::vector<Pass> &passes, const fs::path &out )
+void Native( UINT w, UINT h, const std::vector<Pass> &passes, const fs::path &out )
 {
     ComPtr<ID3D11Device> dev;
     ComPtr<ID3D11DeviceContext> ctx;
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
-    ASSERT_EQ( S_OK, D3D11CreateDevice( nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1,
+    const auto driver = GetEnvironmentVariableW( L"L4D2_INPUT_HARDWARE", nullptr, 0 ) ?
+                        D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_WARP;
+    ASSERT_EQ( S_OK, D3D11CreateDevice( nullptr, driver, nullptr, 0, &level, 1,
                                       D3D11_SDK_VERSION, &dev, nullptr, &ctx ) );
     DX11::TextureStore store;
     int rt, depth;
@@ -173,6 +177,19 @@ void Warp( UINT w, UINT h, const std::vector<Pass> &passes, const fs::path &out 
     {
         SCOPED_TRACE( i );
         const auto &p = passes[i];
+        if ( p.clear )
+        {
+            ctx->ClearRenderTargetView( rtv.Get(), black );
+            ctx->ClearDepthStencilView( dsv.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0 );
+        }
+        const auto mode = p.cull == D3DCULL_NONE ? D3D11_CULL_NONE :
+                          p.cull == D3DCULL_CW ? D3D11_CULL_FRONT : D3D11_CULL_BACK;
+        if ( raster.CullMode != mode )
+        {
+            raster.CullMode = mode;
+            ASSERT_EQ( S_OK, dev->CreateRasterizerState( &raster, rs.ReleaseAndGetAddressOf() ) );
+            ctx->RSSetState( rs.Get() );
+        }
         const auto v = DX11::FindSM5( true, p.vs.name.c_str(), p.vs.fixed, p.vs.dynamic );
         const auto f = DX11::FindSM5( false, p.ps.name.c_str(), p.ps.fixed, p.ps.dynamic );
         ASSERT_TRUE( v.data && f.data );
@@ -230,6 +247,7 @@ void Warp( UINT w, UINT h, const std::vector<Pass> &passes, const fs::path &out 
         const DX11::SourceMeshDraw draw{ MATERIAL_TRIANGLES, 0, 0, int(p.vertices.size()), int(p.indices.size()), 1 };
         ASSERT_EQ( S_OK, buffers.BindConstants( ctx.Get(), state, &planes ) );
         ASSERT_EQ( S_OK, buffers.Submit( ctx.Get(), draw, upload ) );
+        if ( !p.readback ) continue;
         std::vector<unsigned char> color( w*h*4 );
         ASSERT_EQ( S_OK, store.ReadPixels( ctx.Get(), { 0, 0, int(w), int(h) }, w, h, color.data(), IMAGE_FORMAT_RGBA8888, 0 ) );
         Write( out/(std::to_string(i)+"-color.raw"), color.data(), w*4, w, h );
@@ -276,6 +294,9 @@ void Original( UINT w, UINT h, const std::vector<Pass> &passes, const fs::path &
     {
         SCOPED_TRACE( i );
         const auto &p = passes[i];
+        if ( p.clear )
+            ASSERT_EQ( S_OK, dev->Clear( 0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1, 0 ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_CULLMODE, p.cull ) );
         ComPtr<IDirect3DVertexShader9> vs;
         ComPtr<IDirect3DPixelShader9> ps;
         ASSERT_EQ( S_OK, dev->CreateVertexShader( p.vs.code.data(), &vs ) );
@@ -343,6 +364,7 @@ void Original( UINT w, UINT h, const std::vector<Pass> &passes, const fs::path &
                                                       p.first, UINT(p.indices.size()/3) );
         ASSERT_EQ( S_OK, dev->EndScene() );
         ASSERT_EQ( S_OK, hr );
+        if ( !p.readback ) continue;
         ASSERT_EQ( S_OK, dev->GetRenderTargetData( color.Get(), cpu.Get() ) );
         ASSERT_EQ( S_OK, cpu->LockRect( &locked, nullptr, D3DLOCK_READONLY ) );
         Write( out/(std::to_string(i)+"-color.raw"), locked.pBits, locked.Pitch, w, h );
@@ -359,13 +381,27 @@ TEST( NativeInputReplay, DISABLED_ExternalFixture )
     ASSERT_LT( n, std::size(path) );
     fs::path root( path );
     Input input( root/"packet.bin" );
-    ASSERT_EQ( input.number( UINT_MAX ), 0x3252494cu );
-    UINT w = input.number( 4096 ), h = input.number( 4096 ), count = input.number( 64 );
+    const auto magic = input.number( UINT_MAX );
+    const bool sequence = magic == 0x3352494cu;
+    ASSERT_TRUE( sequence || magic == 0x3252494cu );
+    UINT w = input.number( 4096 ), h = input.number( 4096 ), count = input.number( sequence ? 512 : 64 );
     ASSERT_TRUE( w && h && count );
     std::vector<Pass> passes;
-    for ( UINT i = 0; i < count; ++i ) passes.emplace_back( input );
+    for ( UINT i = 0; i < count; ++i )
+    {
+        auto &p = passes.emplace_back( input );
+        if ( sequence )
+        {
+            p.clear = input.number( 1 ) != 0;
+            p.readback = input.number( 1 ) != 0;
+            p.cull = input.number( 3 );
+            ASSERT_NE( p.cull, 0u );
+            ASSERT_EQ( p.clear, i == 0 || passes[i-1].readback );
+        }
+    }
+    ASSERT_TRUE( passes.back().readback );
     ASSERT_EQ( input.stream.peek(), EOF );
     ASSERT_NO_FATAL_FAILURE( Original( w, h, passes, root/"dx9" ) );
-    ASSERT_NO_FATAL_FAILURE( Warp( w, h, passes, root/"dx11" ) );
+    ASSERT_NO_FATAL_FAILURE( Native( w, h, passes, root/"dx11" ) );
 }
 }

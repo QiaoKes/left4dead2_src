@@ -117,6 +117,8 @@ SamplerState rampSampler : register(s1);
 
 float4 main(Varyings input
 #if OUTLINE
+    // The VS exports clip planes before the extra outline interpolator.
+    , float4 clip0 : SV_ClipDistance0, float2 clip1 : SV_ClipDistance1
     , float4 outlineTint : TEXCOORD4
 #endif
     ) : SV_Target0

@@ -38,6 +38,9 @@ def program(vcs, stage, name, fixed, dynamic):
 
 
 def constants(values, count):
+    if isinstance(values, bytes):
+        require(len(values) == count*16, 'incomplete raw register block')
+        return values
     block = bytearray(count*16)
     used = set()
     for start, data in values.items():
@@ -62,6 +65,13 @@ def from_trace(trace, frame, draw, sidecar):
     digest = hashlib.sha256(trace.read_bytes()).hexdigest()
     require(src['traceSHA256'] == digest and src['frame'] == frame and src['draw'] == draw,
             'sidecar belongs to a different trace or draw')
+    result = draw_fixture(row, src)
+    result['provenance'] = dict(traceSHA256=digest, frame=frame, draw=draw,
+                                sidecarSHA256=hashlib.sha256(sidecar.read_bytes()).hexdigest())
+    return result
+
+
+def draw_fixture(row, src, raw_registers=False):
     require(src['clearRGBA'] == [0]*4 and src['clearDepth'] == 1 and src['clearStencil'] == 0,
             'only isolated draws on cleared attachments are supported')
     require(row['viewport'][:2] == [0, 0] and row['viewport'][2:] == src['size'], 'unsupported viewport')
@@ -91,12 +101,11 @@ def from_trace(trace, frame, draw, sidecar):
         params['alphaRef'] = row['alphaRef']
     result = dict(version=1, size=src['size'], vs=row['vs'], ps=row['ps'], passes=[params],
                   vertices=src['vertices'], indices=src['indices'], textures={name: [width, height, src['rgba']]},
-                  provenance=dict(traceSHA256=digest, frame=frame, draw=draw,
-                                  sidecarSHA256=hashlib.sha256(sidecar.read_bytes()).hexdigest()))
+                  provenance=dict(frame=row['frame'], draw=row['draw']))
     for key, count in [('vc', 256), ('pc', 224)]:
         raw = bytes.fromhex(row[key])
         require(len(raw) == count*16, 'incomplete register file '+key)
-        result[key] = {'0': list(struct.unpack('<'+'f'*4*count, raw))}
+        result[key] = raw if raw_registers else {'0': list(struct.unpack('<'+'f'*4*count, raw))}
     return result
 
 
@@ -266,14 +275,21 @@ def main():
     (out/'packet.bin').write_bytes(payload)
     if args.prepare_only:
         return 0
+    run_packet(out, args.exe)
+    return verify(out, fixture, args.tolerance)
+
+
+def run_packet(out, exe, hardware=False):
     for api in ('dx9', 'dx11'):
         (out/api).mkdir()
     env = dict(os.environ, L4D2_INPUT_REPLAY=str(out))
+    env.pop('L4D2_INPUT_HARDWARE', None)
+    if hardware:
+        env['L4D2_INPUT_HARDWARE'] = '1'
     env['PATH'] = str(ROOT/'src/lib/win64/bin')+os.pathsep+env.get('PATH', '')
-    subprocess.run([str(args.exe.resolve()), '--gtest_also_run_disabled_tests',
+    subprocess.run([str(exe.resolve()), '--gtest_also_run_disabled_tests',
                     '--gtest_filter=NativeInputReplay.DISABLED_ExternalFixture'], check=True,
                    cwd=ROOT, env=env, timeout=90)
-    return verify(out, fixture, args.tolerance)
 
 
 if __name__ == '__main__':

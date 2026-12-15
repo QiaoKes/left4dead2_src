@@ -54,8 +54,12 @@ python -B tests/renderlab/test_material_exec.py
 
 - LightmappedGeneric、WorldVertexTransition、VertexLitGeneric、UnlitGeneric、Infected 和 WindowImposter。带 Phong 的通用材质只测关闭 Phong 时的分支。
 - Sky 按 HDR 压缩纹理参数区分 RGBS 与普通路径。ShatteredGlass 枚举三种 HDR 模式，并检查环境贴图遮罩。DecalModulate 要求顶点色和顶点透明度同时启用才选顶点透明分支。
-- Black、SplineRope、UnlitTwoTexture 和非延迟 Shadow。双纹理材质允许纹理或调制改变透明度。延迟阴影单列为 `shadow/deferred`，不套用普通阴影键。
+- Black、SplineRope、UnlitTwoTexture 和 Shadow。双纹理材质允许纹理或调制改变透明度。PC 版 shadow_ps20b 只允许非延迟路径，延迟参数进入索引拒绝报告。
+- [水面、折射与粒子](../scripts/material_effects.py)按原版分支生成多个 Pass。[其他材质](../scripts/material_passes.py)覆盖 Sprite、眼睛、深度、光柱及后处理等分支。SubRect 优先查找地图内的 `$material` 图集，再查全局材质，单列循环和缺失引用。Wireframe 复用未点亮的通用材质路径。
+- 屏幕材质按原版 `$pixshader` 规则选择 PS20b。编辑器 addlight 材质缺少投影光源的顶点输入，默认 screenspaceeffect_vs20 不能提供 lpreview1_ps20b 要求的 TEXCOORD2 至 5。此类输入保留在来源诊断中，不生成虚构的配对。
 
 输出中的 `pairs` 保留同一次执行产生的顶点与像素程序键，以及首个材料样本。[签名检查](../scripts/check-shader-pairs.py)逐对核验生产表和 FXC 输入输出签名。程序选择、运行时所有材质状态及画面质量仍需独立验证。
 
-输出 `build/material-exec.json`。历史请求缺少生产登记时返回失败。relevant 和 reproduced 仅比较已建模程序的历史请求。candidates 按 VCS 存在、缺失、不可比分类，记录第一个输入样本。可选的 --candidates 只导出原版 VCS 支持且当前没有登记的键，格式供离线迁移工具读取。候选出现本身不能证明实机故障。--strict 还要求没有未复现请求、未登记候选、排除族、索引拒绝或未知 VTF。
+输出 `build/material-exec.json`。历史请求缺少生产登记时返回失败。relevant 和 reproduced 仅比较已建模程序的历史请求。candidates 按 VCS 存在、缺失、不可比分类，记录第一个输入样本。可选的 --candidates 只导出原版 VCS 支持且当前没有登记的键，格式供离线迁移工具读取。候选出现本身不能证明实机故障。
+
+materials 统计已分类的输入记录，包含按 [CMaterial](../src/materialsystem/cmaterial.cpp) 退至 Wireframe_DX9 的旧名称和索引被拒绝的输入。excluded 为零只说明清单已分类。source_issues 分别列出线框回退、索引拒绝、缺失 VTF、接口不匹配及清单内的地图引用。未发现地图引用时仍可能由运行时创建。--strict 还要求没有未复现请求、未登记候选、排除族和来源问题。

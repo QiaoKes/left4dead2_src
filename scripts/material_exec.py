@@ -12,6 +12,8 @@ import tempfile
 from shader_audit import ROOT, STD, TABLE
 from shader_pack import ROW
 from shader_scan import GAME, ORDER, canonical, archive, unpack
+import material_effects
+import material_passes
 
 BUILD = ROOT / 'build'
 PROGRAMS = {
@@ -39,7 +41,7 @@ FAMILIES = dict(lightmappedgeneric='world', worldvertextransition='world',
 FIELDS = {
     'black': ['numBones'],
     'splinerope': ['bShadowDepth'],
-    'shadow': ['bBlobbyShadows'],
+    'shadow': ['bBlobbyShadows', 'bDeferredShadows'],
     'unlittwotexture': ['bTranslucent', 'vertexCompression', 'numBones'],
     'sky': [],
     'sky_rgbs': [],
@@ -61,7 +63,7 @@ ADAPTER = {
     auto s_pShaderAPI = &api;
     """,
     'splinerope': 'bool bShaderSrgbRead = false;',
-    'shadow': 'bool bDeferredShadows = false;',
+    'shadow': '',
     'unlittwotexture': 'int nLightingPreviewMode = 0; bool bWorldNormal = false;',
     'sky': '',
     'sky_rgbs': '',
@@ -116,12 +118,21 @@ ADAPTER['generic'] = ADAPTER['bump'] = """
 """
 
 
+for module in (material_passes, material_effects):
+    PROGRAMS.update(module.PROGRAMS)
+    FIELDS.update(module.FIELDS)
+    ADAPTER.update(module.ADAPTER)
+FAMILIES.update({family: family for family in material_passes.PROGRAMS})
+FAMILIES.update(material_effects.FAMILIES)
+FAMILIES['wireframe'] = 'generic'
+
+
 def selector(source, program, stage, kind):
     tag = f'{kind}_{stage}_SHADER'
     pattern = (rf'DECLARE_{tag}\(\s*{program}\s*\);.*?'
                rf'(?=SET_{tag}(?:_CMD)?\(\s*(?:\w+\s*,\s*)?{program}\s*\);)')
     matches = re.findall(pattern, source, re.S)
-    if len(matches) != 1:
+    if len({' '.join(m.split()) for m in matches}) != 1:
         raise ValueError(f'ambiguous or missing selector {program} {tag}')
     return matches[0]
 
@@ -142,7 +153,20 @@ def compile_executor(work):
                 classes[program] = inc[inc.index(f'class {program}_Static_Index'):
                                        inc.index(f'#define shaderDynamicTest_{program}')]
             for kind in ('STATIC', 'DYNAMIC'):
-                cases.append(selector(source, program, stage, kind))
+                # These PC passes have no dynamic dimension. The blur helpers
+                # even declare a PS20 index as VS, also a constant zero.
+                if program in ('downsample_vs20', 'hdrselectrange_vs20'):
+                    # Direct SetVertexShader(name, 0) followed by SetVertexShaderIndex(0).
+                    if classes[program].count('return 0;') != 2:
+                        raise ValueError('nonconstant index: ' + program)
+                    cases.append(f'DECLARE_{kind}_VERTEX_SHADER({program});')
+                elif kind == 'DYNAMIC' and program in (
+                        'blurfilter_vs20', 'hsv_ps20b', 'filmdust_ps20', 'filmgrain_ps20'):
+                    if 'return 0;' not in classes[program].split('class ' + program + '_Dynamic_Index')[1]:
+                        raise ValueError('nonconstant index: ' + program)
+                    cases.append(f'DECLARE_DYNAMIC_{stage}_SHADER({program});')
+                else:
+                    cases.append(selector(source, program, stage, kind))
         cases.append("""int keys[] = {vs.GetIndex(), vd.GetIndex(), ps.GetIndex(), pd.GetIndex()};
         for (int key : keys) std::cout << key << ' ';
         std::cout << '\\n';
@@ -211,7 +235,9 @@ def fixtures(family, params, shader='', flags=None):
     base_alpha = flag('basealphaenvmapmask') and bool(
         flags.get(texture_name(params.get('$basetexture', '')), 0x3000) & 0x3000)
     fog_modes = (fog,) if '$vertexfog' in params else (False, True)
-    if family in ('generic', 'bump'):
+    if family in material_passes.PROGRAMS:
+        yield from material_passes.fixtures(family, fog, number, flag, texture)
+    elif family in ('generic', 'bump'):
         lit = shader == 'vertexlitgeneric'
         detail = texture('detail')
         opaque = not any(flag(k) for k in ('translucent', 'alphatest', 'additive'))
@@ -242,7 +268,7 @@ def fixtures(family, params, shader='', flags=None):
     elif family == 'splinerope':
         yield (fog, flag('shadowdepth'))
     elif family == 'shadow':
-        yield (fog, flag('blobbyshadows'))
+        yield (fog, flag('blobbyshadows'), flag('deferredshadows'))
     elif family == 'unlittwotexture':
         # Render-target alpha and modulation can vary independently of the VMT.
         modes = (1,) if flag('translucent') or number('alpha', 1) < 1 else (0, 1)
@@ -292,13 +318,44 @@ def fixtures(family, params, shader='', flags=None):
                    fast, contrast == 1, water)
 
 
-def profiles(inventory, flags):
+def profiles(inventory, flags, *, direct=None, fallback=None, origins=None, incompatible=None):
     inputs, counts, excluded = {}, Counter(), Counter()
     sources = [('', inventory['materials'])]
     sources.extend((name + ':', m['overrides']) for name, m in inventory['maps'].items())
     for prefix, materials in sources:
         for path, material in materials.items():
-            shader = material['shader']
+            label = shader = material['shader']
+            visited = {path}
+            while shader == 'subrect':
+                target = canonical(material['params'].get('$material', '')).removeprefix('materials/').removesuffix('.vmt')
+                if target in visited:
+                    shader = 'subrect/cycle'
+                    break
+                visited.add(target)
+                material = materials.get(target, inventory['materials'].get(target))
+                if not material:
+                    shader = 'subrect/missing'
+                    break
+                shader = material['shader']
+            if shader in material_passes.DIRECT:
+                keys = material_passes.direct_keys(shader, material['params'])
+                if (keys and keys[0][0] == 'screenspaceeffect_vs20' and keys[1][0] == 'lpreview1_ps20b'
+                        and incompatible is not None):
+                    # No custom VS supplied. The default VS cannot supply the
+                    # projector attributes consumed by lpreview1_ps2x.fxc.
+                    incompatible[prefix + path] = dict(keys=keys, reason='missing TEXCOORD2..5')
+                    counts[label + '/invalid-interface'] += 1
+                elif direct is None or keys is None:
+                    excluded[shader + '/direct'] += 1
+                else:
+                    direct.setdefault(keys, dict(material=prefix + path, family=shader, inputs=material['params']))
+                    counts[label] += 1
+                continue
+            if shader in material_passes.UNREGISTERED and fallback is not None:
+                fallback[prefix + path] = shader
+                label += '/wireframe'
+                shader = 'wireframe'
+                material = dict(params={})
             if shader not in FAMILIES:
                 excluded[shader] += 1
                 continue
@@ -306,23 +363,32 @@ def profiles(inventory, flags):
             params = material['params']
             if family == 'sky' and params.get('$hdrcompressedtexture'):
                 family = 'sky_rgbs'
-            if family == 'shadow' and params.get('$deferredshadows', '0') != '0':
-                excluded['shadow/deferred'] += 1
-                continue
             if family == 'generic':
                 if params.get('$bumpmap') or params.get('$lightwarptexture'):
                     family = 'bump'
                 if params.get('$phong', '0') not in ('0', '0.0'):
-                    shader += '/mat_phong=0'
-            counts[shader] += 1
-            for profile in fixtures(family, params, material['shader'], flags):
+                    label += '/mat_phong=0'
+            if shader in material_effects.FAMILIES:
+                rows = material_effects.routes(shader, params, flags)
+            else:
+                rows = ((family, profile) for profile in fixtures(family, params, shader, flags))
+            routed = False
+            for family, profile in rows:
+                routed = True
                 if len(profile) != len(FIELDS[family]) + 1:
                     raise ValueError('wrong input count for ' + family)
-                inputs.setdefault((family, tuple(map(int, profile))), prefix + path)
+                key = (family, tuple(map(int, profile)))
+                inputs.setdefault(key, prefix + path)
+                if origins is not None:
+                    origins.setdefault(key, set()).add(prefix + path)
+            if routed:
+                counts[label] += 1
+            else:
+                excluded[label + '/no-pass'] += 1
     return inputs, counts, excluded
 
 
-def execute(exe, inputs):
+def execute(exe, inputs, origins=None):
     lines = [' '.join(map(str, [list(PROGRAMS).index(family), *values])) for family, values in inputs]
     output = subprocess.check_output([exe], input='\n'.join(lines) + '\n', text=True).splitlines()
     examples, rejected, pairs = {}, [], {}
@@ -330,7 +396,8 @@ def execute(exe, inputs):
         example = dict(material=path, family=family,
                        inputs=dict(zip(['vertexfog', *FIELDS[family]], values, strict=True)))
         if line.startswith('rejected '):
-            rejected.append(dict(example, reason=line))
+            sources = sorted(origins[family, values]) if origins is not None else [path]
+            rejected.append(dict(example, reason=line, sources=sources))
             continue
         vs, vd, ps, pd = map(int, line.split())
         _, vertex, pixel = PROGRAMS[family]
@@ -351,14 +418,21 @@ def classify(key, vcs):
 
 def analyze(inventory, audit, vcs, table, exe, game):
     flags, unknown = texture_flags(game, inventory)
-    inputs, counts, excluded = profiles(inventory, flags)
-    examples, rejected, pairs = execute(exe, inputs)
+    direct, fallback, origins, incompatible = {}, {}, {}, {}
+    inputs, counts, excluded = profiles(inventory, flags, direct=direct, fallback=fallback,
+                                        origins=origins, incompatible=incompatible)
+    examples, rejected, pairs = execute(exe, inputs, origins)
+    for keys, example in direct.items():
+        for key in keys:
+            examples.setdefault(key, example)
+        pairs.setdefault(keys, example['material'])
     registered = {(name, int(fixed), int(dynamic)) for _, name, fixed, dynamic, *_ in
                   ROW.findall(table.read_text('ascii'))}
     observed = set(map(tuple, audit['observed']))
     if not registered or not observed or not examples:
         raise ValueError('empty registration, history or fixture set')
     programs = {p for _, vs, ps in PROGRAMS.values() for p in (vs, ps)}
+    programs.update(key[0] for keys in direct for key in keys)
     relevant = {k for k in observed if k[0] in programs}
     candidates = [{'key': key, 'vcs': classify(key, vcs), **examples[key]}
                   for key in sorted(examples.keys() - registered)]
@@ -367,8 +441,21 @@ def analyze(inventory, audit, vcs, table, exe, game):
                    candidates=Counter(row['vcs'] for row in candidates), observed=len(observed),
                    missing_observed=len(observed - registered), relevant=len(relevant),
                    reproduced=len(relevant & examples.keys()))
-    summary['pairs'] = len(pairs)
+    affected = {path for r in rejected for path in r['sources']}
+    issues = {}
+    for prefix, group in [('', inventory['materials']), *[(m + ':', v['overrides']) for m, v in inventory['maps'].items()]]:
+        for path, material in group.items():
+            key = prefix + path
+            missing = sorted({texture_name(material['params'].get(k, '')) for k in ('$basetexture', '$detail')} & set(unknown))
+            if missing or key in fallback or key in affected or key in incompatible:
+                issues[key] = dict(shader=material['shader'], fallback=key in fallback, rejected=key in affected,
+                                   invalid_interface=incompatible.get(key),
+                                   unknown_vtf=missing, referenced_by=[name for name, scene in inventory['maps'].items()
+                                    if (not prefix or prefix == name + ':') and path in scene.get('materials', [])])
+    summary.update(pairs=len(pairs), fallback=len(fallback), direct_pairs=len(direct), invalid_interfaces=len(incompatible),
+                   source_issues=len(issues), rejected_materials=len(affected))
     return dict(summary=summary, materials=counts, excluded=excluded, rejected=rejected, unknown_vtf=unknown,
+                fallback=fallback, source_issues=issues,
                 pairs=[dict(keys=k, material=v) for k, v in sorted(pairs.items())],
                 candidates=candidates, modeled=sorted(examples), missing_observed=sorted(observed - registered),
                 not_reproduced=sorted(relevant - examples.keys()))
@@ -396,7 +483,7 @@ def main():
                                            for row in result['candidates'] if row['vcs'] == 'present'), 'ascii')
     print(json.dumps(result['summary']))
     if result['missing_observed'] or (args.strict and any(result[k] for k in (
-            'not_reproduced', 'candidates', 'excluded', 'rejected', 'unknown_vtf'))):
+            'not_reproduced', 'candidates', 'excluded', 'source_issues', 'rejected', 'unknown_vtf', 'fallback'))):
         raise SystemExit(1)
 
 

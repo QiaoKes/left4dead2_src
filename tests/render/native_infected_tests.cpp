@@ -279,6 +279,36 @@ TEST( NativeInfected, DISABLED_CompareRetail )
         {"wound",4,240,0,false}, {"depth-cutout",12,720,0,false}, {"shadow",0,30,5,false}
     };
     Image base{};
+    // Translate the projected depth edge in half-pixel steps, then return.
+    // The scene stays fixed. Both drivers receive identical source constants.
+    constexpr Scenario projected{"moving-shadow",0,30,5,false};
+    Image previous9{}, previous11{};
+    int transitions = 0;
+    for ( int frame = 0; frame < 60; ++frame )
+    {
+        SCOPED_TRACE( frame );
+        Fixture f( projected );
+        const int step = ( frame < 30 ? frame : 59-frame ) - 15;
+        f.pc[15][3] += step * (0.5f/W);
+        const Image a = retail.Draw( folder, projected, f );
+        const Image b = warp.Draw( projected, f );
+        int peak = 0, temporal = 0;
+        for ( size_t i = 0; i < a.size(); ++i )
+            for ( int shift : {0,8,16,24} )
+            {
+                auto channel = [shift]( DWORD px ) { return int( (px >> shift) & 255 ); };
+                int delta = channel(a[i]) - channel(b[i]);
+                peak = std::max( peak, std::abs(delta) );
+                if ( frame )
+                    temporal = std::max( temporal, std::abs(delta-channel(previous9[i])+channel(previous11[i])) );
+            }
+        EXPECT_LE( peak, 1 );
+        EXPECT_LE( temporal, 2 );
+        if ( frame && a != previous9 ) ++transitions;
+        previous9 = a;
+        previous11 = b;
+    }
+    EXPECT_GE( transitions, 24 );
     for ( const auto &s : tests )
     {
         SCOPED_TRACE( s.name );

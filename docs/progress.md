@@ -2,14 +2,21 @@
 
 ## 当前状态
 
-**2026-12-16 · 原生 DX11 2.4 和 2.5 分项验收通过，尚未冻结。** Release x64 硬件 DX11 在隔离目录通过 14 战役 57 图高画质快速验收。随后独立包只新增碎玻璃 4 键，最终包复测酒店通过。已接入[离线材质执行器](shader-scan.md#离线执行高频材质选择代码)、[输入和感染者离屏对照](render-lab.md#输入级回放与校验)。自动检查覆盖进图、截图、移动、转向和有限双端输入，不能证明全流程画质无退步。暂缓抗锯齿、Workshop 和 PBR。
+**2026-12-16 · 原生 DX11 2.4 和 2.5 继续验收。** [离线执行器](shader-scan.md#离线执行高频材质选择代码)已分类 20,074 条记录，1,776 个建模键和 3,137 对接口全部通过。23 条来源问题使严格检查仍失败。[连续帧回放](render-lab.md#连续帧输入回放)已验证真实菜单和指定感染者提交，移动投影阴影使用合成输入。已恢复普通 Release x64，街道及灯塔高画质快速验收通过。此前 57 图结果属于旧包。暂缓抗锯齿、Workshop 和 PBR。
 
 ## 下一步
 
-1. 对剩余 651 条未建模记录按实机风险扩展选择逻辑，优先水面、粒子及折射。核查灯塔砖墙模式 7 超出原版索引范围的原因及 detail/dt_stone2 来源。要求可复现的原版组合有效、双端接口匹配。
-2. 补采真实几何与纹理，优先验证碎玻璃、三向投影及高画质手电连续帧。按差异定位受影响场景，冻结时再统一验收同一构建。
+1. 优先核对 c14m2_lighthouse 砖墙真实绘制及原版组合越界。其余来源问题按实际引用检查，避免根据越界数值推测等价键。
+2. 扩展真实水面反射、折射、粒子与手电阴影的前序附件和跨帧回放。修复差异后只复测影响路径，冻结前再做同版全战役验收。
 
 ## 开发记录
+
+### 2026-12-16 · 扩展材质执行器和真实连续帧回放
+
+- `python -B scripts/shader_audit.py` 对照隔离 hl2 VCS。独立包共 15,227 个键、5,561 份 DXBC。补齐折射、粒子、光柱、调试和后处理等路径，修复水花阶段接口和无阴影光柱的资源读取。
+- `python -B scripts/material_exec.py --vcs build/seq-vcs.json --output build/seq-mat.json` 和 `python -B scripts/check-shader-pairs.py --modeled build/seq-mat.json --out build/seq-pairs.json` 无登记或接口缺口。历史 170 键均已登记，相关 162 键全部复现。加 `--strict` 返回 1，见 build/seq-strict.json。15 条原版线框回退、3 条索引越界、2 条纹理缺失、3 条编辑器接口不匹配。地图清单直接引用其中的灯塔砖墙，其模式 7 超出 bump 的 0 到 6 范围。未更改原版资源。
+- 按[连续帧回放](render-lab.md#连续帧输入回放)采集 pair-seq03 和 pair-iseq03。菜单 60 帧变化 19 次，硬件双端零容差失败，峰值 4/255。关闭混合或 sRGB 写入后选中帧差异消失。独立字体参考 build/font-final.json 逐帧通过，DX11 峰值 1/255，DX9 峰值 4/255。感染者 bpf_tanktop_jeans04 在 60 帧内变化 29 次，零容差有两个像素采样相差 1/255，按感染者已有通道容差 1 通过，见 build/test-results/iseqfinal/report.json。`python -B scripts/infected_replay.py --out build/seq-inf` 的 6 项合成样本及 60 帧移动投影对照通过。
+- 关闭 render_capture，`xmake build -j 12`、`xmake test -v` 9 组、`./scripts/check-renderlab.ps1 -Run seqrelease`、`python -B -m unittest discover -s tests/renderlab` 71 项通过。`./scripts/check-campaign-visual.ps1 -Run seqhq -High -Quick -Maps c1m2_streets,c14m2_lighthouse` 通过，未重复全战役。
 
 ### 2026-12-16 · 材质选择执行、双端对照和全战役快速验收
 

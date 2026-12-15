@@ -9,7 +9,7 @@ import subprocess
 from shader_infected import ROOT, STD, dimensions, signature, decode_vcs, MODELS
 
 BUILD = ROOT/'build/windows/x64/release'
-VERTICES = [(0, 0), (4, 0), (12, 0)]
+VERTICES = [(0, 0), (4, 0), (12, 0), (16, 0)]
 PIXELS = [(0, 0), (60, 0), (240, 0), (720, 0), (30, 5)]
 
 

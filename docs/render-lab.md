@@ -52,6 +52,25 @@ xmake build launcher_install
 
 输出在 `build/test-results/pair-<Run>`。核对模块摘要、启动参数、截图和日志。DX9 与 DX11 的 JSONL 都记录 Source 侧状态。[对照器](../scripts/compare-render-captures.py)按相对帧配对，按材质、Pass、几何参数和纹理名对齐，输出 `diff.json`。未配对绘制保留在报告中。首个常量差异附寄存器、原始位和 float4。仅比较公共寄存器区间，另列各端长度。索引起点可能因缓冲区分配而不同，结合内容再判断。相同机位仍需复核角色位置、时刻、曝光和贴图。文件不同会触发脚本报错并保留证据。
 
+## 连续帧输入回放
+
+使用上面的采集构建和隔离目录。增加 `-Inputs` 只启动手动 DX9，将几何、纹理和状态写到同一行，支持 2 到 120 帧。每次换新目录。普通双端捕获仍限 8 帧。离线回放先构建 render_tests，默认 WARP，加 `--hardware` 使用原生硬件 DX11。
+
+```powershell
+./scripts/capture-render-pair.ps1 -Run fonts -Inputs -Start 1 -Frames 60 -Material __fontpage
+$trace='build/test-results/pair-fonts/dx9/render-dx9.jsonl'
+python -B scripts/sequence_replay.py $trace --frames 60 --require-motion --hardware --out build/test-results/font-run
+python -B scripts/font_reference.py $trace build/test-results/font-run --out build/font-reference.json
+./scripts/capture-render-pair.ps1 -Run bodies -Inputs -Start 1 -Frames 60 -Scene installed_world -Shot installed_world_light -Material models/infected/common/l4d2/bpf_
+python -B scripts/infected_sequence.py build/test-results/pair-bodies/dx9/render-dx9.jsonl --material models/infected/common/l4d2/bpf_tanktop_jeans04 --frames 60 --hardware --out build/test-results/body-run
+```
+
+[Unlit 回放](../scripts/sequence_replay.py)按原始提交顺序执行同帧的选中绘制，保留 RGBA8 单层纹理、重基址索引及原始常量位。菜单触发一次切换。几何和纹理按内容存储，重复图像指向先前帧和绘制。默认逐通道零容差，空间或帧间差超过阈值时返回 2，保留 report.json、误差边界、原始读回和包摘要。即使零容差失败，仍可对符合条件的字体四边形使用[独立线性混合计算](../scripts/font_reference.py)复核。两个结果分别记录。
+
+[感染者回放](../scripts/infected_sequence.py)只验证选中材质每帧的同序号提交，支持指定无蒙皮 VS30 和 PS30 细节分支，保留四槽纹理及 mip 链。地图采集会转动镜头。实际材质和可见性随场景变化，使用实录中的完整材质名，重复材质可指定从零开始的 `--occurrence`。相同序号不保证同一个实体。缺帧、所选绘制不支持、任一帧全黑或整个序列无变化都不能通过。`--tolerance 1` 表示空间及帧间差分各通道最多允许 1 个整数码。
+
+两个回放器每帧从清空的附件开始，未复原完整场景、跨帧历史、实景手电阴影贴图或其他未捕获的 Pass。包内原版纹理和字节码仅供本机测试。结束后按下文恢复普通构建。
+
 ## 离线回放与图像对照
 
 [构建脚本](../scripts/build-render-replay.ps1)首次使用加 `-FetchHeaders`，下载并校验 [RenderDoc v1.47 回放头文件](https://github.com/baldurk/renderdoc/tree/v1.47/renderdoc/api/replay)。独立工具按该版本头文件用 MSVC C++17 编译，游戏继续用 C++23。只打开本地生成的 RDC。回放不启动游戏。

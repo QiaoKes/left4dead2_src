@@ -8,6 +8,7 @@ Varyings main(VertexInput input)
     SetPosition(result, Project(float4(world, 1), 8), world);
     result.uv.xy = TransformUV(input.uv, 48);
     result.uv.zw = TransformUV(input.uv, 50);
+    result.color = c[47]; // monitorscreen_ps2x consumes cModulationColor
     return result;
 }
 #else

@@ -25,6 +25,47 @@ class MaterialExecTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             me.selector('DECLARE_STATIC_VERTEX_SHADER( foo );', 'foo', 'VERTEX', 'STATIC')
 
+    def test_repeat_selector_must_agree(self):
+        block = 'DECLARE_STATIC_VERTEX_SHADER( foo ); f(0); SET_STATIC_VERTEX_SHADER( foo );'
+        self.assertIn('f(0)', me.selector(block + block, 'foo', 'VERTEX', 'STATIC'))
+        with self.assertRaises(ValueError):
+            me.selector(block + block.replace('f(0)', 'f(1)'), 'foo', 'VERTEX', 'STATIC')
+
+    def test_subrect_uses_map_page_and_rejects_cycles(self):
+        child = dict(shader='subrect', params={'$material': r'Materials\Decals\page.vmt'})
+        inventory = dict(materials={'decals/page': dict(shader='sky', params={}), 'sub': child,
+                                    'bad': dict(shader='subrect', params={'$material': 'bad'}),
+                                    'missing': dict(shader='subrect', params={})},
+                         maps={'m': {'overrides': {'decals/page': dict(shader='sprite', params={}), 'sub': child}}})
+        origins = {}
+        _, counts, excluded = me.profiles(inventory, {}, origins=origins)
+        self.assertEqual(counts['subrect'], 2)
+        self.assertEqual(excluded, {'subrect/cycle': 1, 'subrect/missing': 1})
+        self.assertEqual(origins['sky', (0,)], {'decals/page', 'sub'})
+        self.assertTrue(all('m:sub' in v for (f, _), v in origins.items() if f == 'sprite'))
+
+    def test_explicit_and_fallback_paths_are_separate(self):
+        inventory = dict(materials={
+            'fx': dict(shader='screenspace_general', params={'$pixshader': 'haloadd_ps20', '$vertexcolor': '1'}),
+            'unsupported': dict(shader='sample4x4', params={'$pixshader': '../missing'}),
+            'old': dict(shader='debugfbtexture', params={}),
+        }, maps={})
+        direct, fallback = {}, {}
+        _, _, excluded = me.profiles(inventory, {}, direct=direct, fallback=fallback)
+        self.assertIn((('screenspaceeffect_vs20', 1, 0), ('haloadd_ps20b', 0, 0)), direct)
+        self.assertEqual(fallback, {'old': 'debugfbtexture'})
+        self.assertEqual(excluded, {'sample4x4/direct': 1})
+
+    def test_editor_preview_requires_projector_varyings(self):
+        inventory = dict(materials={
+            'addlight': dict(shader='screenspace_general', params={'$pixshader': 'lpreview1_ps20'}),
+            'sample': dict(shader='screenspace_general', params={'$pixshader': 'lpreview_output_ps20'}),
+        }, maps={})
+        direct, incompatible = {}, {}
+        me.profiles(inventory, {}, direct=direct, incompatible=incompatible)
+        self.assertEqual(set(incompatible), {'addlight'})
+        self.assertEqual({ps[0] for vs, ps in direct}, {'lpreview_output_ps20b'})
+
     def test_decal_vertex_alpha_requires_vertex_color(self):
         for color in ('0', '1'):
             profiles = list(me.fixtures('decalmodulate', {'$vertexalpha': '1', '$vertexcolor': color}))
@@ -50,7 +91,7 @@ class MaterialExecTests(unittest.TestCase):
                 '$bumpmap': 'normal', '$detail': 'stone', '$detailblendmode': '7'}),
         }, maps={'a': {'overrides': {'wall': dict(shader='lightmappedgeneric', params={})}}})
         inputs, _, excluded = me.profiles(inventory, {})
-        self.assertEqual(excluded, {'unknown': 1, 'shadow/deferred': 1})
+        self.assertEqual(excluded, {'unknown': 1})
         with tempfile.TemporaryDirectory() as temp:
             examples, rejected, pairs = me.execute(me.compile_executor(Path(temp)), inputs)
         self.assertTrue(any(v[0] == 'infected_vs30' and p[0] == 'infected_ps30' for v, p in pairs))
@@ -61,7 +102,7 @@ class MaterialExecTests(unittest.TestCase):
         self.assertTrue({'shadow', 'rope', 'black', 'screen'} <= set(pairs.values()))
         self.assertNotIn('bad', pairs.values())
         self.assertTrue(rejected)
-        self.assertEqual({r['material'] for r in rejected}, {'bad'})
+        self.assertEqual({r['material'] for r in rejected}, {'bad', 'deferred'})
         self.assertIn(('windowimposter_vs20', 1, 0), examples)
         self.assertIn(('infected_ps30', 60, 2), examples)
         self.assertIn(('infected_vs30', 16, 1), examples)

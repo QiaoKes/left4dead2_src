@@ -121,7 +121,8 @@ rule("dx11.sm5")
                     local color = vertex and (combos.VERTEXCOLOR == 1 or combos.VERTEXALPHATEXBLENDFACTOR == 1
                                               or combos.USESCOLOR == 1 or combos.COLORMODULATE == 1
                                               or combos.WORLDVERTEXTRANSITION == 1
-                                              or family == "spritecard" or family == "spline" or family == "cable")
+                                              or family == "spritecard" or family == "spline" or family == "cable"
+                                              or family == "particlesphere")
                     local key = string.format("%d:%s:%010d:%010d", vertex and 1 or 0, program:lower() .. "!", static, dynamic)
                     if byKey[key] then raise("Duplicate SM5 key " .. key) end
                     table.insert(rows, key)

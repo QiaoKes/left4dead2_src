@@ -1,7 +1,8 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param([ValidatePattern('^[a-z0-9_-]{1,36}$')][string]$Run=(Get-Date -Format yyyyMMdd-HHmmss),
-      [ValidateRange(1,1000000)][int]$Start=30, [ValidateRange(1,8)][int]$Frames=2,
+      [ValidateRange(1,1000000)][int]$Start=30, [ValidateRange(1,120)][int]$Frames=2,
+      [switch]$Inputs,
       [ValidatePattern('^[a-zA-Z0-9_./-]+$')][string]$Material,
       [ValidateSet('menu','installed_world','street_lighting')][string]$Scene='menu',
       [ValidatePattern('^[a-z0-9_]+$')][string]$Shot,
@@ -9,6 +10,8 @@ param([ValidatePattern('^[a-z0-9_-]{1,36}$')][string]$Run=(Get-Date -Format yyyy
       [switch]$Dx11Only,
       [switch]$Gpu)
 $ErrorActionPreference='Stop'
+if ($Inputs -and ($Dx11Only -or $Gpu)) {throw 'Input recording requires DX9 alone'}
+if (!$Inputs -and $Frames -gt 8) {throw 'Ordinary capture supports up to 8 frames'}
 $root=Split-Path $PSScriptRoot
 $stage=(Resolve-Path "$root/build/windows/x64/release/game").Path
 $mod="$stage/left4dead2"
@@ -19,11 +22,15 @@ Write-Output $out
 $id='pair_'+[guid]::NewGuid().ToString('N').Substring(0,12)
 $scenario=if ($Scene -eq 'menu') {"Test_Wait 4`nTest_SendKey \r`nTest_Wait 2`njpeg main 100`nTest_WaitForCheckPoint screenshot`nTest_Wait 0.2`nquit`n"}
           else {Get-Content -Raw "$root/tests/runtime/$Scene.txt"}
+if ($Scene -eq 'menu' -and $Inputs) {
+    $scenario=$scenario.Replace('Test_SendKey', "mat_lab_capture_ready 1`nTest_RunFrame`nTest_RunFrame`nTest_SendKey")
+}
 if ($Scene -ne 'menu' -or $Shot) {
     if (!$Shot) { $Shot=if ($Scene -eq 'installed_world') {'installed_world_light'} else {'sign_west'} }
     $target="jpeg $Shot 100"
     if ([regex]::Matches($scenario,"(?m)^$target\r?$").Count -ne 1) {throw "Unknown shot $Shot"}
-    $scenario=$scenario.Substring(0,$scenario.IndexOf($target)) + "mat_lab_capture_ready 1" + [char]10 + "Test_RunFrame" + [char]10 + $target + [char]10 +
+    $motion=if ($Inputs) { "+left`nTest_Wait 0.15`n-left`n" + ("Test_RunFrame`n" * $Frames) } else { '' }
+    $scenario=$scenario.Substring(0,$scenario.IndexOf($target)) + "mat_lab_capture_ready 1" + [char]10 + "Test_RunFrame" + [char]10 + $motion + $target + [char]10 +
               "Test_WaitForCheckPoint screenshot" + [char]10 + "Test_Wait 0.5" + [char]10 + "quit" + [char]10
 }
 $files='cfg/config.cfg','cfg/video.txt','console.log'
@@ -41,13 +48,14 @@ if ($High) {
 }
 Get-FileHash "$stage/bin/shaderapidx*.dll","$stage/bin/engine.dll","$stage/bin/stdshader_dx9.dll","$stage/bin/shaders/dx11_sm5.bin" | Export-Csv "$out/modules.csv"
 $scenario | Set-Content "$out/scenario.txt" -Encoding ascii
-$apis=if ($Dx11Only) { 'dx11' } else { 'dx9','dx11' }
+$apis=if ($Inputs) { 'dx9' } elseif ($Dx11Only) { 'dx11' } else { 'dx9','dx11' }
 foreach($api in $apis) {
     $dst=(New-Item -ItemType Directory "$out/$api").FullName
     $cmd="-game left4dead2 -localbaseline -insecure -windowed -w 960 -h 540 -novid -nojoy -nomouse -nobreakpad -testscript $id.txt -condebug -rendercapture -capturestart $Start -captureframes $Frames -capturedraws 4096 +sv_lan 1"
     # CL_GetCampaignStartupIndex otherwise chooses independently from the clock.
     if ($Scene -eq 'menu') { $cmd+=' -background 1' }
-    if ($Shot) { $cmd+=' -capturewait' }
+    if ($Inputs) { $cmd+=' -captureinputs' }
+    if ($Shot -or $Inputs) { $cmd+=' -capturewait' }
     if ($Material) { $cmd+=" -capturematerial $Material" }
     if ($api -eq 'dx9') {$cmd+=' -shaderapi shaderapidx9.dll'} elseif($Gpu) {$cmd+=' -capturegpu'}
     $cmd | Set-Content "$dst/args.txt"
@@ -83,7 +91,7 @@ foreach($api in $apis) {
     if (!(Get-Item "$dst/render-$api.jsonl").Length) {throw 'No draw trace'}
 }
 if ($Gpu -and @(Get-ChildItem "$out/dx11/*.rdc").Count -ne $Frames) {throw 'Incomplete GPU capture'}
-if ($Dx11Only) {return}
+if ($Dx11Only -or $Inputs) {return}
 & python -B "$PSScriptRoot/compare-render-captures.py" "$out/dx9/render-dx9.jsonl" "$out/dx11/render-dx11.jsonl" --output "$out/diff.json"
 if ($LASTEXITCODE -eq 2) {throw "Trace differences in $out/diff.json"}
 if ($LASTEXITCODE) {throw 'Invalid traces'}

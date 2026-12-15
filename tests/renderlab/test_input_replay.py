@@ -8,9 +8,46 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'scripts'))
 import input_replay as replay
+import sequence_replay as sequence
+import infected_sequence
 
 
 class InputReplay(unittest.TestCase):
+    def test_sequence_rejects_missing_or_reordered_draws(self):
+        for frame in (14, 16):
+            with self.subTest(frame=frame):
+                rows = [dict(self.row, frame=f, inputs={'rgba': '00000000'}) for f in [14, frame]]
+                self.trace.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+                with self.assertRaises(ValueError):
+                    sequence.read_frames(self.trace, 2)
+                with self.assertRaises(ValueError):
+                    infected_sequence.select(self.trace, 'test_quad', 0, 2)
+
+    def test_sequence_texture_reference(self):
+        for owner in ([14, 2], [14, 3]):
+            rows = [dict(self.row, inputs={'rgba': '00000000'}),
+                    dict(self.row, frame=15, inputs={'rgba': owner})]
+            self.trace.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+            if owner == [14, 2]:
+                self.assertEqual(sequence.read_frames(self.trace, 2)[15][0]['inputs']['rgba'], '00000000')
+            else:
+                with self.assertRaises(ValueError):
+                    sequence.read_frames(self.trace, 2)
+
+    def test_temporal_error_spans_batches(self):
+        outputs = []
+        for i, value in enumerate((99, 101)):
+            folder = self.trace.parent/str(i)
+            for api in ('dx9', 'dx11'):
+                (folder/api).mkdir(parents=True)
+                (folder/api/'0-color.raw').write_bytes(bytes([100 if api == 'dx9' else value])*4)
+            (folder/'dx11/0-depth.raw').write_bytes(bytes(4))
+            outputs.append((i, folder, 0))
+        frames = list(sequence.compare(outputs, [1, 1], 1))
+        self.assertEqual(frames[1]['spatial']['pixels'], 0)
+        self.assertEqual(frames[1]['temporal']['peak'], 2)
+        self.assertEqual(frames[1]['temporal']['bounds'], [0, 0, 0, 0])
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
