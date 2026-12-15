@@ -9,6 +9,7 @@
 #include <vector>
 #include "../../src/materialsystem/shaderapidx11/native_textures.h"
 #include "../../src/materialsystem/shaderapidx11/native_sync.h"
+#include "shaderapi/ishaderapi.h"
 #include "pixelwriter.h"
 #include "mathlib/mathlib.h"
 
@@ -1372,5 +1373,125 @@ TEST_F( NativeTexture, SupportedShadowFallbackUsesBgr565Storage )
     D3D11_RENDER_TARGET_VIEW_DESC desc{};
     view->GetDesc( &desc );
     EXPECT_EQ( DXGI_FORMAT_B5G6R5_UNORM, desc.Format );
+}
+
+TEST( NativeUploadLayout, CompressedTailAndPaddedRowsUseBytesPerBlock )
+{
+    std::array<std::byte, 128> bytes{};
+    TextureUpload upload;
+    for ( auto fmt : { IMAGE_FORMAT_DXT1, IMAGE_FORMAT_DXT1_ONEBITALPHA, IMAGE_FORMAT_DXT3,
+                       IMAGE_FORMAT_DXT5, IMAGE_FORMAT_ATI1N, IMAGE_FORMAT_ATI2N } )
+    {
+        const UINT block = fmt == IMAGE_FORMAT_DXT1 || fmt == IMAGE_FORMAT_DXT1_ONEBITALPHA ||
+                           fmt == IMAGE_FORMAT_ATI1N ? 8u : 16u;
+        ASSERT_TRUE( MakeTextureUpload( upload, 3, 0, 0, 0, 0, 1, 1, fmt, 0, bytes.data() ) );
+        EXPECT_EQ( block, upload.bytes.size() );
+        ASSERT_TRUE( MakeTextureUpload( upload, 0, 0, 0, 0, 0, 8, 8, fmt, 40, bytes.data() ) );
+        EXPECT_EQ( 40 + 2 * block, upload.bytes.size() );
+        EXPECT_FALSE( MakeTextureUpload( upload, 0, 0, 0, 0, 0, 8, 8, fmt, 15, bytes.data() ) );
+    }
+    EXPECT_FALSE( MakeTextureUpload( upload, 0, 0, 0, 0, 0, INT_MAX, 1, IMAGE_FORMAT_RGBA8888, 0, bytes.data() ) );
+}
+
+TEST_F( NativeTexture, SystemMemoryLocksAndCopiesSubDRectangleToOrigin )
+{
+    int src[1]{}, dst[1]{};
+    ASSERT_EQ( S_OK, store.CreateFrames( device.Get(), src, 4, 3, 0, IMAGE_FORMAT_RGBA32323232F,
+                                        1, 1, TEXTURE_CREATE_SYSMEM, "SubD", nullptr ) );
+    ASSERT_EQ( S_OK, store.CreateFrames( device.Get(), dst, 2, 2, 0, IMAGE_FORMAT_RGBA32323232F,
+                                        1, 1, TEXTURE_CREATE_DEFAULT_POOL | TEXTURE_CREATE_VERTEXTEXTURE, "GPU", nullptr ) );
+    EXPECT_FALSE( store.Describe( src[0] )->sampleable );
+    EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.Bind( context.Get(), VS, 0, src[0], false ) );
+    void *pixels = nullptr;
+    ASSERT_EQ( S_OK, store.LockSystem( src[0], pixels ) );
+    ASSERT_NE( nullptr, pixels );
+    std::array<float, 48> values{};
+    for ( size_t i = 0; i < values.size(); ++i ) values[i] = float( i );
+    std::memcpy( pixels, values.data(), sizeof values );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.LockSystem( src[0], pixels ) );
+    EXPECT_EQ( nullptr, pixels );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.Destroy( context.Get(), src[0] ) );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.UpdateSurface( context.Get(), dst[0], src[0], 1, 1, 3, 3 ) );
+    ASSERT_EQ( S_OK, store.UnlockSystem( src[0] ) );
+    EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.UnlockSystem( src[0] ) );
+    EXPECT_EQ( E_INVALIDARG, store.UpdateSurface( context.Get(), dst[0], src[0], 1, 1, 3, 4 ) );
+    ASSERT_EQ( S_OK, store.UpdateSurface( context.Get(), dst[0], src[0], 1, 1, 3, 3 ) );
+    const std::array<float, 16> expected{ 20,21,22,23,24,25,26,27,36,37,38,39,40,41,42,43 };
+    ExpectBytes( dst[0], 0, 0, 2, std::as_bytes( std::span{ expected } ) );
+    EXPECT_EQ( S_OK, store.Destroy( context.Get(), src[0] ) );
+    EXPECT_EQ( E_INVALIDARG, store.LockSystem( src[0], pixels ) );
+}
+
+TEST_F( NativeTexture, InvalidFrameRequestsClearAllOutputHandles )
+{
+    int handles[]{ 1, 2 };
+    EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.CreateFrames( device.Get(), handles, 4, 4, 0, IMAGE_FORMAT_BGRA8888,
+                                                         1, 1, TEXTURE_CREATE_CUBEMAP | TEXTURE_CREATE_SYSMEM,
+                                                         "invalid", nullptr ) );
+    EXPECT_EQ( 0, handles[0] );
+    EXPECT_EQ( 0, handles[1] );
+    EXPECT_TRUE( store.Empty() );
+}
+
+TEST_F( NativeTexture, ReadPixelsUsesStoredSrgbBytesAndCallerPitch )
+{
+    int handle = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 2, 1, IMAGE_FORMAT_RGBA8888, false, true }, handle ) );
+    const std::array<uint32_t, 8> pixels{ 0, 0xff123456, 0xffabcdef, 0, 0, 0xff204080, 0xff010203, 0 };
+    TextureUpload upload{ 0, 0, 0, 0, 4, 2, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{ pixels } ) };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle, upload ) );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { handle, true }, NoTarget, nullptr, nullptr, nullptr ) );
+    std::array<unsigned char, 16> dst;
+    dst.fill( 0xcc );
+    const CopyRect crop{ 1, 0, 2, 2 };
+    EXPECT_EQ( E_INVALIDARG, store.ReadPixels( context.Get(), crop, 2, 2, dst.data(), IMAGE_FORMAT_BGR888, 5 ) );
+    ASSERT_EQ( S_OK, store.ReadPixels( context.Get(), crop, 2, 2, dst.data(), IMAGE_FORMAT_BGR888, 8 ) );
+    const std::array<unsigned char, 16> expected{ 0x12,0x34,0x56, 0xab,0xcd,0xef, 0xcc,0xcc,
+                                                 0x20,0x40,0x80, 1,2,3, 0xcc,0xcc };
+    EXPECT_EQ( expected, dst );
+    ASSERT_EQ( S_OK, store.ReadPixels( context.Get(), { 1, 0, 1, 1 }, 2, 1, dst.data(), IMAGE_FORMAT_RGBA8888, 0 ) );
+    EXPECT_TRUE( store.CurrentTargets( context.Get() ).colors[0].srgb );
+}
+
+TEST_F( NativeTexture, ReadPixelsResolvesMultisampleTargetWithoutDetachingIt )
+{
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = 4;
+    desc.ArraySize = desc.MipLevels = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 4;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    UINT quality = 0;
+    ASSERT_EQ( S_OK, device->CheckMultisampleQualityLevels( desc.Format, desc.SampleDesc.Count, &quality ) );
+    if ( !quality ) GTEST_SKIP() << "4x MSAA unavailable";
+    ComPtr<ID3D11Texture2D> surface;
+    ASSERT_EQ( S_OK, device->CreateTexture2D( &desc, nullptr, &surface ) );
+    ComPtr<ID3D11RenderTargetView> view;
+    ASSERT_EQ( S_OK, device->CreateRenderTargetView( surface.Get(), nullptr, &view ) );
+    const float green[]{ 0,1,0,1 };
+    context->ClearRenderTargetView( view.Get(), green );
+    context->OMSetRenderTargets( 1, view.GetAddressOf(), nullptr );
+    std::array<unsigned char, 3> pixel{};
+    ASSERT_EQ( S_OK, store.ReadPixels( context.Get(), { 0,0,4,4 }, 1, 1, pixel.data(), IMAGE_FORMAT_RGB888, 0 ) );
+    const std::array<unsigned char, 3> expected{ 0,255,0 };
+    EXPECT_EQ( expected, pixel );
+    ComPtr<ID3D11RenderTargetView> bound;
+    context->OMGetRenderTargets( 1, &bound, nullptr );
+    EXPECT_EQ( view.Get(), bound.Get() );
+}
+
+TEST_F( NativeTexture, PaddedBc1CanBeDecodedIntoUncompressedMip )
+{
+    int handle = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 8, 1, IMAGE_FORMAT_BGRA8888 }, handle ) );
+    // Index zero selects an opaque white endpoint, then an opaque black endpoint.
+    const std::array<unsigned char, 20> bytes{ 255,255,0,0,0,0,0,0, 1,2,3,4, 0,0,0,0,0,0,0,0 };
+    TextureUpload upload;
+    ASSERT_TRUE( MakeTextureUpload( upload, 0, 0, 0, 0, 0, 4, 8, IMAGE_FORMAT_DXT1, 12, bytes.data() ) );
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handle, upload ) );
+    std::array<uint32_t, 32> expected;
+    expected.fill( 0xff000000 );
+    std::fill_n( expected.begin(), 16, 0xffffffff );
+    ExpectBytes( handle, 0, 0, 8, std::as_bytes( std::span{ expected } ) );
 }
 }

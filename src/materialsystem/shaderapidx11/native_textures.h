@@ -67,6 +67,9 @@ struct TextureUpload
     UINT z = 0, depth = 1, slicePitch = 0;
 };
 
+bool MakeTextureUpload( TextureUpload &upload, int level, int face, int x, int y, int z,
+                        int width, int height, ImageFormat format, int stride, const void *data );
+
 struct BufferClear
 {
     CopyRect viewport{};
@@ -117,6 +120,9 @@ public:
     const TextureDesc *Describe( int handle ) const;
     HRESULT Modify( int handle );
     int ModifiedHandle() const { return m_modified; }
+    HRESULT LockSystem( int handle, void *&pixels );
+    HRESULT UnlockSystem( int handle );
+    HRESULT UpdateSurface( ID3D11DeviceContext *context, int dst, int src, int left, int top, int right, int bottom );
     HRESULT UploadModified( ID3D11DeviceContext *context, TextureUpload data );
     HRESULT LockModified( ID3D11DeviceContext *context, UINT level, UINT face,
                           UINT x, UINT y, UINT width, UINT height, CPixelWriter &writer );
@@ -146,6 +152,8 @@ public:
     // Rect is the committed viewport or its intersection with the stencil rectangle.
     HRESULT ClearDepthStencil( ID3D11DeviceContext *context, const CopyRect &rect, UINT flags,
                                bool reverseDepth, UINT8 stencil = 0 );
+    HRESULT ReadPixels( ID3D11DeviceContext *context, const CopyRect &source, int width, int height,
+                        unsigned char *data, ImageFormat format, int stride );
     HRESULT CopyTargetToTexture( ID3D11DeviceContext *context, UINT slot, int handle,
                                  const CopyRect *src = nullptr, const CopyRect *dst = nullptr );
     HRESULT CopyTextureToTarget( ID3D11DeviceContext *context, UINT slot, int handle,
@@ -172,6 +180,8 @@ private:
         TextureIdentity identity;
         ImageFormat requested = IMAGE_FORMAT_UNKNOWN;
         std::unique_ptr<Storage[]> spare;
+        std::unique_ptr<std::byte[]> systemPixels;
+        bool systemLocked = false;
         UINT nextSpare = 0;
         bool switchNeeded = false;
         void BeginWrite( ID3D11DeviceContext *context );

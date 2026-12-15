@@ -327,23 +327,70 @@ HRESULT TextureStore::CreateFromSource( ID3D11Device *device, const TextureDesc 
     return result;
 }
 
+bool MakeTextureUpload( TextureUpload &upload, int level, int face, int x, int y, int z,
+                        int width, int height, ImageFormat format, int stride, const void *data )
+{
+    if ( level < 0 || face < 0 || x < 0 || y < 0 || z < 0 || width <= 0 || height <= 0 ||
+         width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+         format < 0 || format >= NUM_IMAGE_FORMATS || stride < 0 || !data ) return false;
+    // ImageFormatInfo reports zero bytes/pixel for BC. The true unit is a
+    // 4x4 block, including a full block for each 1x1 or 2x2 mip tail.
+    const auto layout = Layout( format );
+    const UINT unit = layout.block == 4 ? layout.bytes : UINT( ImageLoader::SizeInBytes( format ) );
+    const UINT rows = ( UINT( height ) + layout.block - 1 ) / layout.block;
+    const UINT rowBytes = ( ( UINT( width ) + layout.block - 1 ) / layout.block ) * unit;
+    const UINT pitch = stride ? UINT( stride ) : rowBytes;
+    if ( !unit || pitch < rowBytes ) return false;
+    const size_t bytes = size_t( rows - 1 ) * pitch + rowBytes;
+    upload = { UINT( level ), UINT( face ), UINT( x ), UINT( y ), UINT( width ), UINT( height ), format,
+               { static_cast<const std::byte *>( data ), bytes }, UINT( stride ), UINT( z ) };
+    return true;
+}
+
 HRESULT TextureStore::CreateFrames( ID3D11Device *device, std::span<int> handles, int width, int height, int depth,
                                     ImageFormat format, int levels, int copies, int flags, const char *name, const char *group )
 {
     std::fill( handles.begin(), handles.end(), INVALID_SHADERAPI_TEXTURE_HANDLE );
     if ( handles.empty() || handles.size() > INT_MAX || width <= 0 || height <= 0 || depth < 0 || levels < 0 )
         return E_INVALIDARG;
-    if ( flags & ( TEXTURE_CREATE_DEPTHBUFFER | TEXTURE_CREATE_AUTOMIPMAP | TEXTURE_CREATE_SYSMEM ) )
+    if ( flags & ( TEXTURE_CREATE_DEPTHBUFFER | TEXTURE_CREATE_AUTOMIPMAP ) )
         return DXGI_ERROR_UNSUPPORTED;
     TextureDesc request{ UINT( width ), UINT( height ), UINT( levels ), format };
     request.cube = ( flags & TEXTURE_CREATE_CUBEMAP ) != 0;
     request.renderTarget = ( flags & TEXTURE_CREATE_RENDERTARGET ) != 0;
     request.depth = UINT( std::max( 1, depth ) );
     request.copies = UINT( std::max( 1, copies ) );
+    const bool system = ( flags & TEXTURE_CREATE_SYSMEM ) != 0;
+    if ( system )
+    {
+        // PC CSubDMgr locks a tightly packed, level-zero 2D surface. There
+        // must be no driver-specific row padding and no GPU view.
+        if ( request.cube || request.renderTarget || request.depth != 1 || request.copies != 1 || levels != 1 ||
+             width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION )
+            return DXGI_ERROR_UNSUPPORTED;
+        const HRESULT hr = InitializeFormats( device );
+        if ( FAILED( hr ) ) return hr;
+        request.sampleable = false;
+        request.format = m_formats.Nearest( format, { false, false, false } );
+        const auto layout = Layout( request.format );
+        if ( !layout.bytes || layout.depth != DXGI_FORMAT_UNKNOWN || layout.block != 1 )
+            return DXGI_ERROR_UNSUPPORTED;
+    }
     if ( request.renderTarget ) request.levels = 1;
     for ( size_t frame = 0; frame < handles.size(); ++frame )
     {
-        const HRESULT hr = CreateFromSource( device, request, handles[frame],
+        HRESULT hr;
+        if ( system )
+        {
+            Entry entry;
+            entry.desc = request;
+            entry.requested = format;
+            const size_t bytes = size_t( width ) * height * ImageLoader::SizeInBytes( request.format );
+            entry.systemPixels.reset( new ( std::nothrow ) std::byte[bytes] );
+            hr = entry.systemPixels && m_next <= INT_MAX
+                ? Publish( device, std::move( entry ), handles[frame] ) : E_OUTOFMEMORY;
+        }
+        else hr = CreateFromSource( device, request, handles[frame],
             ( flags & TEXTURE_CREATE_VERTEXTEXTURE ) != 0, ( flags & TEXTURE_CREATE_UNFILTERABLE_OK ) != 0 );
         if ( FAILED( hr ) )
         {
@@ -416,6 +463,45 @@ HRESULT TextureStore::Modify( int handle )
     m_modified = handle;
     entry->switchNeeded = entry->desc.copies > 1;
     return S_OK;
+}
+
+HRESULT TextureStore::LockSystem( int handle, void *&pixels )
+{
+    pixels = nullptr;
+    auto *entry = Find( handle );
+    if ( !entry || !entry->systemPixels ) return E_INVALIDARG;
+    if ( entry->systemLocked ) return DXGI_ERROR_INVALID_CALL;
+    entry->systemLocked = true;
+    pixels = entry->systemPixels.get();
+    return S_OK;
+}
+
+HRESULT TextureStore::UnlockSystem( int handle )
+{
+    auto *entry = Find( handle );
+    if ( !entry || !entry->systemPixels ) return E_INVALIDARG;
+    if ( !entry->systemLocked ) return DXGI_ERROR_INVALID_CALL;
+    entry->systemLocked = false;
+    return S_OK;
+}
+
+HRESULT TextureStore::UpdateSurface( ID3D11DeviceContext *context, int dst, int src,
+                                     int left, int top, int right, int bottom )
+{
+    const auto *from = Find( src );
+    const auto *to = Find( dst );
+    if ( !from || !to || !from->systemPixels || !to->texture || to->desc.depth != 1 || to->desc.cube ||
+         from->desc.format != to->desc.format || left < 0 || top < 0 || right <= left || bottom <= top ||
+         UINT( right ) > from->desc.width || UINT( bottom ) > from->desc.height ) return E_INVALIDARG;
+    if ( from->systemLocked ) return DXGI_ERROR_INVALID_CALL;
+    // 491f7e1 shaderapidx8.cpp:9600 uses RECT{x,y,w,h} and POINT{0,0}.
+    const UINT unit = ImageLoader::SizeInBytes( from->desc.format );
+    const UINT pitch = from->desc.width * unit;
+    const auto *start = from->systemPixels.get() + size_t( top ) * pitch + size_t( left ) * unit;
+    TextureUpload data;
+    if ( !MakeTextureUpload( data, 0, 0, 0, 0, 0, right - left, bottom - top, from->desc.format, pitch, start ) )
+        return E_INVALIDARG;
+    return Upload( context, dst, data );
 }
 
 HRESULT TextureStore::UploadModified( ID3D11DeviceContext *context, TextureUpload data )
@@ -614,11 +700,73 @@ HRESULT TextureStore::Allocate( ID3D11Device *device, const TextureDesc &desc, S
     return S_OK;
 }
 
+namespace
+{
+// Bitmap's PC block codecs require tightly packed rows and a whole image.
+// Only invoke them for a caller-requested format change. Identical BC formats
+// stay compressed all the way through UpdateSubresource.
+HRESULT ConvertBlockImage( const TextureUpload &src, ImageFormat dstFormat,
+                            TextureUpload &out, std::unique_ptr<std::byte[]> &pixels )
+{
+    const auto source = CanonicalBlock( src.format );
+    const auto target = CanonicalBlock( dstFormat );
+    const auto in = Layout( source );
+    const auto dst = Layout( target );
+    if ( src.depth != 1 || ( src.width > 4 && src.width % 4 ) || ( src.height > 4 && src.height % 4 ) ||
+         ( in.block == 4 ) == ( dst.block == 4 ) ) return DXGI_ERROR_UNSUPPORTED;
+    if ( in.block == 4 )
+    {
+        if ( source == IMAGE_FORMAT_DXT3 ) return DXGI_ERROR_UNSUPPORTED;
+        if ( ( source == IMAGE_FORMAT_ATI1N || source == IMAGE_FORMAT_ATI2N ) && target != IMAGE_FORMAT_BGRA8888 )
+            return DXGI_ERROR_UNSUPPORTED;
+        if ( target != IMAGE_FORMAT_BGRA8888 && target != IMAGE_FORMAT_BGRX8888 && target != IMAGE_FORMAT_RGBA8888 &&
+             target != IMAGE_FORMAT_BGRA4444 && target != IMAGE_FORMAT_BGRA5551 && target != IMAGE_FORMAT_BGR565 &&
+             target != IMAGE_FORMAT_BGRX5551 ) return DXGI_ERROR_UNSUPPORTED;
+    }
+    else if ( target == IMAGE_FORMAT_ATI1N || target == IMAGE_FORMAT_ATI2N )
+    {
+        if ( source != IMAGE_FORMAT_ARGB8888 ) return DXGI_ERROR_UNSUPPORTED;
+    }
+    else if ( source != IMAGE_FORMAT_RGBA8888 && source != IMAGE_FORMAT_BGRA8888 &&
+              source != IMAGE_FORMAT_RGB888 && source != IMAGE_FORMAT_BGRX8888 ) return DXGI_ERROR_UNSUPPORTED;
+
+    const UINT unit = in.block == 4 ? in.bytes : UINT( ImageLoader::SizeInBytes( source ) );
+    const UINT row = ( ( src.width + in.block - 1 ) / in.block ) * unit;
+    const UINT rows = ( src.height + in.block - 1 ) / in.block;
+    const UINT stride = src.pitch ? src.pitch : row;
+    const size_t bytes = size_t( rows - 1 ) * stride + row;
+    if ( stride < row || bytes > src.bytes.size() || ( src.slicePitch && src.slicePitch < bytes ) )
+        return E_INVALIDARG;
+    const auto *input = reinterpret_cast<const unsigned char *>( src.bytes.data() );
+    std::unique_ptr<unsigned char[]> packed;
+    if ( row != stride || ( reinterpret_cast<uintptr_t>( input ) & 3 ) )
+    {
+        packed.reset( new ( std::nothrow ) unsigned char[size_t( rows ) * row] );
+        if ( !packed ) return E_OUTOFMEMORY;
+        for ( UINT y = 0; y < rows; ++y )
+            std::memcpy( packed.get() + size_t( y ) * row, input + size_t( y ) * stride, row );
+        input = packed.get();
+    }
+    const UINT outputRow = ( ( src.width + dst.block - 1 ) / dst.block ) * dst.bytes;
+    const size_t size = size_t( outputRow ) * ( ( src.height + dst.block - 1 ) / dst.block );
+    pixels.reset( new ( std::nothrow ) std::byte[size] );
+    if ( !pixels ) return E_OUTOFMEMORY;
+    if ( !ImageLoader::ConvertImageFormat( input, source, reinterpret_cast<unsigned char *>( pixels.get() ),
+                                          target, src.width, src.height ) ) return DXGI_ERROR_UNSUPPORTED;
+    out = src;
+    out.format = dstFormat;
+    out.pitch = outputRow;
+    out.slicePitch = 0;
+    out.bytes = { pixels.get(), size };
+    return S_OK;
+}
+}
+
 HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const TextureUpload &data )
 {
     auto *entry = Find( handle );
     if ( !entry || !Owns( context ) ) return E_INVALIDARG;
-    if ( m_lock.handle == handle ) return DXGI_ERROR_INVALID_CALL;
+    if ( m_lock.handle == handle || entry->systemLocked ) return DXGI_ERROR_INVALID_CALL;
     const auto &desc = entry->desc;
     if ( !entry->texture || desc.depthStencil ) return DXGI_ERROR_UNSUPPORTED;
     if ( data.level >= desc.levels || data.face >= ( desc.cube ? 6u : 1u ) || !data.width || !data.height )
@@ -635,6 +783,15 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
     const bool whole = data.width == width && data.height == height && data.depth == depth;
     if ( !whole && ( data.x % block || data.y % block || data.width % block || data.height % block ) )
         return E_INVALIDARG;
+    if ( CanonicalBlock( data.format ) != CanonicalBlock( desc.format ) &&
+         ( block == 4 || Layout( data.format ).block == 4 ) )
+    {
+        TextureUpload converted;
+        std::unique_ptr<std::byte[]> pixels;
+        const HRESULT hr = ConvertBlockImage( data, desc.format, converted, pixels );
+        if ( FAILED( hr ) ) return hr;
+        return Upload( context, handle, converted );
+    }
     const bool luminance = Luminance( desc.format );
     const bool opaqueBit = desc.format == IMAGE_FORMAT_BGRX5551;
     const bool convert = CanonicalBlock( data.format ) != CanonicalBlock( desc.format ) || VolumeSwizzle( desc ) ||
@@ -1207,6 +1364,105 @@ HRESULT TextureStore::ClearDepthStencil( ID3D11DeviceContext *context, const Cop
     return m_blitter.ClearDepthStencil( context, view.Get(), rect, flags, reverseDepth, stencil );
 }
 
+HRESULT TextureStore::ReadPixels( ID3D11DeviceContext *context, const CopyRect &source, int width, int height,
+                                  unsigned char *data, ImageFormat format, int stride )
+{
+    if ( !Owns( context ) || !data || width <= 0 || height <= 0 ||
+         width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+         format < 0 || format >= NUM_IMAGE_FORMATS || stride < 0 ) return E_INVALIDARG;
+    const int rowBytes = width * ImageLoader::SizeInBytes( format );
+    if ( !rowBytes ) return DXGI_ERROR_UNSUPPORTED;
+    if ( !stride ) stride = rowBytes;
+    if ( stride < rowBytes ) return E_INVALIDARG;
+
+    ComPtr<ID3D11RenderTargetView> target;
+    context->OMGetRenderTargets( 1, &target, nullptr );
+    if ( !target ) return DXGI_ERROR_INVALID_CALL;
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    target->GetDesc( &view );
+    if ( view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2DMS &&
+         ( view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || view.Texture2D.MipSlice != 0 ) )
+        return DXGI_ERROR_UNSUPPORTED;
+    if ( FAILED( LinearColorFormat( view.Format ) ) ) return DXGI_ERROR_UNSUPPORTED;
+    ComPtr<ID3D11Texture2D> surface;
+    if ( FAILED( ResourceOf( target.Get() ).As( &surface ) ) ) return DXGI_ERROR_UNSUPPORTED;
+    if ( m_expanded[0].view.Get() == target.Get() )
+    {
+        const auto &logical = Find( m_expanded[0].handle )->desc;
+        if ( source.width <= 0 || source.height <= 0 ||
+             source.x > int( logical.width ) - source.width || source.y > int( logical.height ) - source.height )
+            return E_INVALIDARG;
+    }
+
+    ImageFormat storage = IMAGE_FORMAT_UNKNOWN;
+    for ( auto candidate : { IMAGE_FORMAT_RGBA8888, IMAGE_FORMAT_BGRA8888, IMAGE_FORMAT_BGRX8888, IMAGE_FORMAT_A8,
+                            IMAGE_FORMAT_BGRA5551, IMAGE_FORMAT_BGRA4444, IMAGE_FORMAT_BGR565, IMAGE_FORMAT_UV88,
+                            IMAGE_FORMAT_UVWQ8888, IMAGE_FORMAT_R32F, IMAGE_FORMAT_RGBA16161616,
+                            IMAGE_FORMAT_RGBA16161616F, IMAGE_FORMAT_RGBA32323232F } )
+        if ( Layout( candidate ).linear == view.Format ) { storage = candidate; break; }
+    if ( storage == IMAGE_FORMAT_UNKNOWN ) return DXGI_ERROR_UNSUPPORTED;
+    const bool byteOutput = ByteSource( format );
+    const bool rgbFloat = format == IMAGE_FORMAT_RGB323232F;
+    // Preserve HDR precision until the requested conversion. The bitmap
+    // library has no FP32 RGBA -> byte path, so use a UNORM blit for it.
+    if ( !ByteSource( storage ) && storage != IMAGE_FORMAT_RGBA16161616 && byteOutput )
+        storage = IMAGE_FORMAT_RGBA8888;
+    if ( storage == IMAGE_FORMAT_RGBA32323232F && format == IMAGE_FORMAT_RGBA16161616F )
+        storage = IMAGE_FORMAT_RGBA16161616F;
+    if ( storage != format && !( ByteSource( storage ) && byteOutput ) &&
+         !( storage == IMAGE_FORMAT_RGBA16161616 && ( byteOutput || rgbFloat || format == IMAGE_FORMAT_RGBA16161616F ) ) &&
+         !( storage == IMAGE_FORMAT_RGBA16161616F && ( rgbFloat || CanConvertRow( storage, format ) ) ) &&
+         !( storage == IMAGE_FORMAT_RGBA32323232F && rgbFloat ) ) return DXGI_ERROR_UNSUPPORTED;
+
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = Layout( storage ).linear;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Device> device;
+    context->GetDevice( &device );
+    ComPtr<ID3D11Texture2D> staging;
+    HRESULT hr = device->CreateTexture2D( &desc, nullptr, &staging );
+    if ( FAILED( hr ) ) return hr;
+    // The same deferred blit handles resolve, crop, bilinear stretch and a
+    // raw copy from a typed sRGB back buffer without changing OM state.
+    hr = m_blitter.Copy( context, surface.Get(), view.Format, staging.Get(), desc.Format, &source, nullptr );
+    if ( FAILED( hr ) ) return hr;
+    std::unique_ptr<unsigned char[]> row;
+    if ( storage != format )
+    {
+        row.reset( new ( std::nothrow ) unsigned char[rowBytes] );
+        if ( !row ) return E_OUTOFMEMORY;
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    hr = context->Map( staging.Get(), 0, D3D11_MAP_READ, 0, &mapped );
+    if ( FAILED( hr ) ) return hr;
+    for ( int y = 0; y < height; ++y )
+    {
+        const auto *src = static_cast<const unsigned char *>( mapped.pData ) + size_t( y ) * mapped.RowPitch;
+        auto *dst = data + size_t( y ) * stride;
+        if ( storage == format ) std::memcpy( dst, src, rowBytes );
+        else if ( storage == IMAGE_FORMAT_RGBA32323232F && rgbFloat )
+        {
+            for ( int x = 0; x < width; ++x ) std::memcpy( dst + x * 12, src + x * 16, 12 );
+        }
+        else
+        {
+            if ( format == IMAGE_FORMAT_BGRX8888 ) std::memset( row.get(), 255, rowBytes );
+            if ( !ImageLoader::ConvertImageFormat( src, storage, row.get(), format, width, 1 ) )
+            {
+                hr = DXGI_ERROR_UNSUPPORTED;
+                break;
+            }
+            std::memcpy( dst, row.get(), rowBytes );
+        }
+    }
+    context->Unmap( staging.Get(), 0 );
+    return hr;
+}
+
 HRESULT TextureStore::CopyTargetToTexture( ID3D11DeviceContext *context, UINT slot, int handle,
                                            const CopyRect *src, const CopyRect *dst )
 {
@@ -1275,7 +1531,7 @@ HRESULT TextureStore::Destroy( ID3D11DeviceContext *context, int handle )
     if ( !Owns( context ) || handle <= 0 ) return E_INVALIDARG;
     const auto *entry = Find( handle );
     if ( !entry ) return S_FALSE;
-    if ( m_lock.handle == handle ) return DXGI_ERROR_INVALID_CALL;
+    if ( m_lock.handle == handle || entry->systemLocked ) return DXGI_ERROR_INVALID_CALL;
     if ( entry->texture )
     {
         UnbindInputs( context, entry->texture.Get() );
