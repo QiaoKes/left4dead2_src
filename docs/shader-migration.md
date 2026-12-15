@@ -42,6 +42,19 @@ python -B scripts/shader_infected.py --log build/test-results/map_5f93d75577cb-s
 
 以上总量含动态编号。额外高位不可直接取模，`higher_offsets` 保留各倍数偏移的样本。布局不同、绑定或指令不一致时 `--strict` 返回 1，本次符合预期。该工具不会放宽主审计的 `--approved` 条件。
 
+## 复用实机日志
+
+每次修复先核对受影响的键和阶段接口。直接复用已有的失败日志和提交日志，避免因补充组合反复启动所有地图。以下命令按当前生产表重新检查历史路径。
+
+```powershell
+$logs=(Get-ChildItem build/perf/campaign-visual-nativehq02-c*/console.log).FullName
+$flags=foreach ($log in $logs) { '--log'; $log }
+python -B scripts/shader_audit.py @flags --out build/observed.json
+python -B scripts/check-shader-pairs.py --out build/pairs.json @logs
+```
+
+[配对检查](../scripts/check-shader-pairs.py)以唯一程序和组合为单位，读取 FXC 生成头文件中的签名，逐项比较 PS 使用的分量与 VS 输出的语义、索引、寄存器和类型。输出文件须为新路径。仅覆盖日志中成对出现的绘制，空 PS 的深度路径另验。对缺少的程序、不同输入和输出均保留首行位置。无法证明纹理实际绑定、网格和像素等价。再按每类风险选择代表地图。只有正式冻结或明确要求时才重复全路线。
+
 ## 离线迁移
 
 Windows SDK x64 FXC 从 PATH 或 Windows Kits 定位。使用[迁移工具](../scripts/shader_migrate.py)仅生成隔离候选，默认样例包含清屏、屏幕复制、无光照、胶片颗粒等 VS 和 PS。可指定多个 `程序名:静态偏移:动态编号`，无后缀时为零。建议传入上一步原版键表。
