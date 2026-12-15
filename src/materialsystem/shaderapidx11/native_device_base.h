@@ -1,4 +1,5 @@
 #pragma once
+#include "native_backend.h"
 #include "native_lifecycle.h"
 #include "shaderapi/ishaderdevice.h"
 #include "tier0/threadtools.h"
@@ -18,6 +19,22 @@ public:
     bool CanDownloadTextures() const override { return !IsDeactivated(); }
     bool SetMode( void *window, int adapter, const ShaderDeviceInfo_t &mode ) override;
     void ForceHardwareSync() override;
+    ImageFormat GetNearestSupportedFormat( ImageFormat format, bool filter = true ) const override;
+    ImageFormat GetNearestRenderTargetFormat( ImageFormat format ) const override;
+    bool DoRenderTargetsNeedSeparateDepthBuffer() const override { return IsAAEnabled(); }
+    int CreateTexture( int width, int height, int depth, ImageFormat format, int levels, int copies,
+                       int flags, const char *name, const char *group ) override;
+    void CreateTextures( int *handles, int count, int width, int height, int depth, ImageFormat format,
+                         int levels, int copies, int flags, const char *name, const char *group ) override;
+    int CreateDepthTexture( ImageFormat color, int width, int height, const char *name, bool sampleable ) override;
+    void DeleteTexture( int handle ) override;
+    bool IsTexture( int handle ) override;
+    // The frozen PC residency query is unconditional (shaderapidx8.cpp:9652).
+    bool IsTextureResident( int ) override { return true; }
+    void ModifyTexture( int handle ) override;
+    bool TexLock( int level, int face, int x, int y, int width, int height, CPixelWriter &writer ) override;
+    void TexUnlock() override;
+    void SetFullScreenTextureHandle( int handle ) override { m_fullScreen = handle; }
     void Present() override;
     void HandleDeviceLost() override;
     void ChangeVideoMode( const ShaderDeviceInfo_t &mode ) override;
@@ -38,6 +55,8 @@ public:
     bool OnOwnerThread() const { return m_owner == ThreadGetCurrentId() && ThreadInMainThread(); }
     bool IsDeactivated() const;
     bool ResizeWindow( const ShaderDeviceInfo_t &mode );
+    SourceRenderContext &RenderContext() { return Backend().RenderContext(); }
+    const SourceRenderContext &RenderContext() const { return Backend().RenderContext(); }
 protected:
     NativeDeviceBase() { Assert( !s_instance ); s_instance = this; }
     ~NativeDeviceBase() { if ( s_instance == this ) s_instance = nullptr; }
@@ -78,6 +97,7 @@ private:
     bool m_resuming = false, m_reportedPartialLoss = false;
     int m_windowWidth = 0, m_windowHeight = 0;
     void *m_window = nullptr;
+    int m_fullScreen = INVALID_SHADERAPI_TEXTURE_HANDLE;
     int m_adapter = -1;
     ImageFormat m_format = IMAGE_FORMAT_UNKNOWN;
     bool m_apiStarted = false;

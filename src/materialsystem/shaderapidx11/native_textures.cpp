@@ -1,6 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "native_textures.h"
+#include "shaderapi/ishaderapi.h"
+#include "texture_group_names.h"
 #include <algorithm>
 #include <bit>
 #include <climits>
@@ -325,6 +327,62 @@ HRESULT TextureStore::CreateFromSource( ID3D11Device *device, const TextureDesc 
     return result;
 }
 
+HRESULT TextureStore::CreateFrames( ID3D11Device *device, std::span<int> handles, int width, int height, int depth,
+                                    ImageFormat format, int levels, int copies, int flags, const char *name, const char *group )
+{
+    std::fill( handles.begin(), handles.end(), INVALID_SHADERAPI_TEXTURE_HANDLE );
+    if ( handles.empty() || handles.size() > INT_MAX || width <= 0 || height <= 0 || depth < 0 || levels < 0 )
+        return E_INVALIDARG;
+    if ( flags & ( TEXTURE_CREATE_DEPTHBUFFER | TEXTURE_CREATE_AUTOMIPMAP | TEXTURE_CREATE_SYSMEM ) )
+        return DXGI_ERROR_UNSUPPORTED;
+    TextureDesc request{ UINT( width ), UINT( height ), UINT( levels ), format };
+    request.cube = ( flags & TEXTURE_CREATE_CUBEMAP ) != 0;
+    request.renderTarget = ( flags & TEXTURE_CREATE_RENDERTARGET ) != 0;
+    request.depth = UINT( std::max( 1, depth ) );
+    request.copies = UINT( std::max( 1, copies ) );
+    if ( request.renderTarget ) request.levels = 1;
+    for ( size_t frame = 0; frame < handles.size(); ++frame )
+    {
+        const HRESULT hr = CreateFromSource( device, request, handles[frame],
+            ( flags & TEXTURE_CREATE_VERTEXTEXTURE ) != 0, ( flags & TEXTURE_CREATE_UNFILTERABLE_OK ) != 0 );
+        if ( FAILED( hr ) )
+        {
+            // No new frame is visible to a caller until this batch returns.
+            for ( size_t i = 0; i < frame; ++i )
+            {
+                m_entries.erase( handles[i] );
+                handles[i] = INVALID_SHADERAPI_TEXTURE_HANDLE;
+            }
+            return hr;
+        }
+        auto &identity = Find( handles[frame] )->identity;
+        identity = { name ? name : "", group && *group ? group : TEXTURE_GROUP_UNACCOUNTED,
+                     flags, int( handles.size() ), int( frame ) };
+    }
+    return S_OK;
+}
+
+HRESULT TextureStore::CreatePairedDepth( ID3D11Device *device, int &handle, ImageFormat color, int width, int height,
+                                         const char *name, bool sampleable )
+{
+    handle = INVALID_SHADERAPI_TEXTURE_HANDLE;
+    if ( width <= 0 || height <= 0 ) return E_INVALIDARG;
+    HRESULT hr = InitializeFormats( device );
+    if ( FAILED( hr ) ) return hr;
+    if ( m_formats.Nearest( color, { false, true, false } ) == IMAGE_FORMAT_UNKNOWN ) return DXGI_ERROR_UNSUPPORTED;
+    // The input describes the paired color target. The native stencil mode is D24S8.
+    TextureDesc depth{ UINT( width ), UINT( height ), 1, IMAGE_FORMAT_NV_DST24, false, false, true, sampleable };
+    hr = CreateFromSource( device, depth, handle );
+    if ( SUCCEEDED( hr ) ) Find( handle )->identity.name = name ? name : "";
+    return hr;
+}
+
+const TextureIdentity *TextureStore::Identity( int handle ) const
+{
+    const auto *entry = Find( handle );
+    return entry ? &entry->identity : nullptr;
+}
+
 ImageFormat TextureStore::RequestedFormat( int handle ) const
 {
     const auto *entry = Find( handle );
@@ -344,9 +402,17 @@ TextureStore::Entry *TextureStore::Find( int handle )
 
 HRESULT TextureStore::Modify( int handle )
 {
-    if ( m_lock.handle ) return DXGI_ERROR_INVALID_CALL;
+    if ( m_lock.handle )
+    {
+        m_modified = INVALID_SHADERAPI_TEXTURE_HANDLE;
+        return DXGI_ERROR_INVALID_CALL;
+    }
     auto *entry = Find( handle );
-    if ( !entry ) return E_INVALIDARG;
+    if ( !entry )
+    {
+        m_modified = INVALID_SHADERAPI_TEXTURE_HANDLE;
+        return E_INVALIDARG;
+    }
     m_modified = handle;
     entry->switchNeeded = entry->desc.copies > 1;
     return S_OK;

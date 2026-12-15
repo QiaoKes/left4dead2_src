@@ -35,7 +35,7 @@ struct SourceSnapshot
     uint32_t depthStencilState = 0;
     uint32_t rasterizerState = 0;
     uint32_t staticFlags = 0;
-    uint32_t vertexUsage = 0;
+    uint64_t vertexUsage = 0;
     uint64_t vertexFormat = 0;
     bool translucent = false;
     bool alphaTested = false;

@@ -434,6 +434,7 @@ void NativeDeviceBase::CloseDevice()
 {
     if ( m_apiStarted ) OnDeviceShutdown();
     m_apiStarted = false;
+    m_fullScreen = INVALID_SHADERAPI_TEXTURE_HANDLE;
     DX11::Shutdown();
     m_format = IMAGE_FORMAT_UNKNOWN;
 }

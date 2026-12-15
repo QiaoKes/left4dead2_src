@@ -15,6 +15,7 @@ target("render_tests")
     -- Use the production store with a private WARP device, without a test DLL export.
     add_files("native_texture_tests.cpp", "../../src/materialsystem/shaderapidx11/native_textures.cpp")
     add_files("../../src/materialsystem/shaderapidx11/native_blit.cpp", "../../src/materialsystem/shaderapidx11/native_sync.cpp")
+    add_files("native_render_context_tests.cpp", "../../src/materialsystem/shaderapidx11/native_render_context.cpp")
     add_includedirs("../../src/materialsystem")
     add_files("native_lifecycle_tests.cpp")
     add_files("native_profile_tests.cpp", "../../src/materialsystem/shaderapidx11/native_profile.cpp",

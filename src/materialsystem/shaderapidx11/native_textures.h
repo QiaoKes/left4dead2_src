@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <span>
+#include <string>
 #include <memory>
 #include <unordered_map>
 #include "bitmap/imageformat.h"
@@ -29,6 +30,12 @@ struct TextureDesc
 
 // The PC query and allocation paths use different filter flags. Preserve the
 // original lookup dimensions even though FL11 shares VS/PS sampling support.
+struct TextureIdentity
+{
+    std::string name, group;
+    int flags = 0, frames = 1, frame = 0;
+};
+
 struct TextureUsage
 {
     bool vertex = false;
@@ -99,6 +106,11 @@ public:
     const TextureFormats &Formats() const { return m_formats; }
     HRESULT CreateFromSource( ID3D11Device *device, const TextureDesc &requested, int &handle,
                               bool vertexTexture = false, bool unfilterableOK = false );
+    HRESULT CreateFrames( ID3D11Device *device, std::span<int> handles, int width, int height, int depth,
+                          ImageFormat format, int levels, int copies, int flags, const char *name, const char *group );
+    HRESULT CreatePairedDepth( ID3D11Device *device, int &handle, ImageFormat color, int width, int height,
+                               const char *name, bool sampleable );
+    const TextureIdentity *Identity( int handle ) const;
     ImageFormat RequestedFormat( int handle ) const;
     // Allocate an already resolved physical format. Tests also exercise native RGBA storage directly.
     HRESULT Create( ID3D11Device *device, const TextureDesc &desc, int &handle );
@@ -157,6 +169,7 @@ private:
     struct Entry : Storage
     {
         TextureDesc desc;
+        TextureIdentity identity;
         ImageFormat requested = IMAGE_FORMAT_UNKNOWN;
         std::unique_ptr<Storage[]> spare;
         UINT nextSpare = 0;
