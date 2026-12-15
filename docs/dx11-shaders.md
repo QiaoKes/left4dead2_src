@@ -23,6 +23,27 @@
 
 ## 2.3 首个组合的核对方法
 
+### 首条 DX11 垂直闭环
+
+首条闭环固定为无凸凹、无扭曲、无手电、单基础纹理的 `UnlitGeneric`。它只验证原有材质调用链能抵达原生后端，不提前扩展完整材质族。
+
+| DX9 语义 | DX11 语义层 | D3D11 后端对象 |
+| --- | --- | --- |
+| `CShaderSystem::TakeSnapshot` 生成的快照 | `SourceRenderContext::ShaderSnapshot`，保存 VS、PS、静态组合、输入声明、纹理槽和固定状态 | `ID3D11VertexShader`、`ID3D11PixelShader`、输入布局和状态对象 |
+| `IShaderDynamicAPI` 的矩阵、颜色、雾和纹理命令 | `SourceRenderContext::DynamicState`，按 VS/PS 寄存器区记录脏区 | VS/PS 常量缓冲和 SRV、Sampler 绑定 |
+| `CShaderAPIDx8::DrawMesh` 与 `CMeshDX8::RenderPass` | `SourceRenderContext::MeshDraw`，保留顶点基址、首索引、索引数量、图元类型和实例顺序 | D3D11 顶点缓冲、索引缓冲、输入布局和 `Draw`/`DrawIndexed` |
+| `CShaderAPIDx8::RenderPass` | `SourceRenderContext::PassState`，按 Pass 应用快照、动态命令和目标状态 | `IA`、`VS`、`PS`、`OM` 状态提交 |
+
+这条路径的最小输入声明是位置、颜色和二维 UV。没有颜色流时，颜色默认为白色，不能把顶点颜色条件强行打开。基础纹理固定绑定到像素采样槽 0。`SetVertexShaderTexture`、`SetPixelShaderTexture` 与 `SetRenderTargetEx` 的句柄失效规则由语义层处理，资源层只接受已经解析的绑定。
+
+DX11 侧不直接把 `UnlitGeneric` 按名称派发到专用绘制函数。材质仍从 `DrawVertexLitGeneric_DX9` 进入快照和动态命令，后端只消费快照、命令和网格数据。首条闭环通过后，再按相同映射增加细节、环境、Alpha 测试、雾和手电组合。
+
+### 网格提交的冻结约束
+
+`CShaderAPIDx8::DrawMesh` 首先保存当前材质、压缩类型、编译光照和初始模板状态，再进入 `CMaterial::DrawMesh`。`CMeshDX8::RenderPass` 中，`m_FirstIndex` 是顶点基址，图元段的 `m_FirstIndex` 才是首索引。DX11 的 `MeshDraw` 必须保留这两个偏移的不同含义。
+
+首条闭环只允许一个普通索引段和一个实例。动态网格仍通过统一的 `MeshDraw` 描述提交，不能因为首条闭环而另建 `DrawIndexed` 旁路。批次、临时网格、压缩顶点、骨骼和实例命令在后续阶段逐项加入，缺失项必须报告并阻断对应组合。
+
 1. 固定无凸凹、无扭曲、无手电的单基础纹理 VMT，记录实际代理更新、材质标志、硬件分级、雾和顶点格式。以 [共享助手](../src/materialsystem/stdshaders/vertexlitgeneric_dx9_helper.cpp) 的静态选择为准。无快速顶点纹理时选 VS20，PS 还要判断 `SupportsPixelShaders_2_b()` 或 `ShouldAlwaysUseShaderModel2bShaders()`；有快速顶点纹理时核对 VS30 与 PS30。不能预设所有索引为零。
 2. 分别记录 VS/PS 的静态值和动态值，保留 `_CMD` 延迟选择。比如 PS20b 的动态编号为 `FLASHLIGHTSHADOWS + 2 × WRITEWATERFOGTODESTALPHA + 4 × PIXELFOGTYPE`。静态编号已带动态跨度，`DETAILTEXTURE` 权重为 4。以索引类的默认值、范围、平台条件和跳过规则为准，重复权重可能对应固定维度。
 3. [VS 公共布局](../src/materialsystem/stdshaders/common_vs_fxc.h) 的 VS20 及以上路径用 c4～7、c8～11 保存矩阵，c47 调制，专用常量 0～9 映射到 c48～57，10～12 分别为 c14、c15、c12，骨骼矩阵从 c58 开始。该非凸凹 VS 的基础 UV 变换占 c48～49，细节占 c52～53。核对矩阵转置、裁剪和像素中心。
