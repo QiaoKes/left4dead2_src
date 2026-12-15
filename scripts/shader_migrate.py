@@ -1,5 +1,9 @@
 """Translate the conservative PC SM2/3 subset and compile isolated SM5 candidates."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from itertools import islice
+from threading import Lock
 from hashlib import sha256
 import json
 import os
@@ -120,24 +124,36 @@ def find_fxc():
     return candidates[-1]
 
 
-def build(spec, output, fxc, compiler_id, keys=None):
+def metadata(name, sources):
+    path = sources.get(name)
+    if not path or not path.is_file():
+        raise ValueError('no source mapping')
+    deps, skips, issues = inputs(path, name.split('_')[-1])
+    if issues:
+        raise ValueError(str(issues))
+    deps['source.hlsli'] = sha256((NATIVE/'source.hlsli').read_bytes()).hexdigest()
+    return path.read_text('latin1'), dimensions(STD/'fxctmp9'/(name+'.inc')), deps, skips
+
+
+# Different keys can lower to exactly the same source and/or binary.
+# Serialize access to those cache entries only.
+SOURCE_LOCKS = [Lock() for _ in range(64)]
+BLOB_LOCK = Lock()
+
+
+def build(spec, output, fxc, compiler_id, keys=None, lookup=None):
     parts = spec.lower().split(':')
     if len(parts) not in (1, 3):
         raise ValueError('use program[:static:dynamic]')
     name = parts[0]
-    path = source_map().get(name)
-    if not path or not path.is_file():
-        raise ValueError('no source mapping')
     fixed, dynamic = map(int, parts[1:] or (0, 0))
     if keys is not None:
         index = keys.get(name, {})
         primary = index.get('aliases', {}).get(str(fixed), fixed)
         if dynamic not in index.get('groups', {}).get(str(primary), ()):
             raise ValueError('not a verified VCS key')
-    values = decode(dimensions(STD/'fxctmp9'/(name+'.inc')), fixed, dynamic)
-    deps, skips, issues = inputs(path, name.split('_')[-1])
-    if issues:
-        raise ValueError(str(issues))
+    text, dims, deps, skips = lookup(name) if lookup else metadata(name, source_map())
+    values = decode(dims, fixed, dynamic)
     unresolved = []
     for skip in skips:
         result = substitute(parse_skip(skip, values), values)
@@ -146,18 +162,27 @@ def build(spec, output, fxc, compiler_id, keys=None):
         elif result:
             raise ValueError('skipped combination: ' + skip)
     vertex = name.split('_')[-1].startswith('vs')
-    source, bindings = translate(path.read_text('latin1'), vertex, values)
+    source, bindings = translate(text, vertex, values)
     profile = 'vs_5_0' if vertex else 'ps_5_0'
     flags = ['/nologo', '/WX', '/Ges', '/O3', '/T', profile, '/E', 'main']
-    deps['source.hlsli'] = sha256((NATIVE/'source.hlsli').read_bytes()).hexdigest()
     fingerprint = sha256(json.dumps([source, compiler_id, flags, deps], sort_keys=True).encode()).hexdigest()
+    with SOURCE_LOCKS[int(fingerprint[:2], 16) % len(SOURCE_LOCKS)]:
+        blob, hit = compile_cached(output, fingerprint, source, fxc, flags)
+    return dict(name=name, profile=profile, fixed=fixed, dynamic=dynamic, values=values,
+                bindings=bindings, unresolved_skips=unresolved, dependencies=deps,
+                candidate=fingerprint+'.hlsl', bytecode=blob.name, cache_hit=hit)
+
+
+def compile_cached(output, fingerprint, source, fxc, flags):
     hlsl = output/(fingerprint+'.hlsl')
     cached = output/(fingerprint+'.sha256')
     digest = cached.read_text().strip() if cached.exists() else ''
     blob = output/(digest+'.cso') if re.fullmatch('[0-9a-f]{64}', digest) else None
     if not hlsl.exists() or hlsl.read_text(encoding='utf8') != source:
         hlsl.write_text(source, encoding='utf8')
-    if not blob or not blob.exists() or sha256(blob.read_bytes()).hexdigest() != digest:
+    with BLOB_LOCK:
+        hit = bool(blob and blob.is_file() and sha256(blob.read_bytes()).hexdigest() == digest)
+    if not hit:
         with tempfile.TemporaryDirectory(dir=output) as tmp:
             binary = Path(tmp)/'program.cso'
             result = subprocess.run([fxc, *flags, '/Fo', binary, hlsl],
@@ -169,33 +194,123 @@ def build(spec, output, fxc, compiler_id, keys=None):
                 raise ValueError('invalid bytecode')
             digest = sha256(data).hexdigest()
             blob = output/(digest+'.cso')
-            if not blob.exists() or blob.read_bytes() != data:
-                binary.replace(blob)
+            with BLOB_LOCK:
+                if not blob.exists() or blob.read_bytes() != data:
+                    binary.replace(blob)
             cached.write_text(digest)
-    return dict(name=name, profile=profile, fixed=fixed, dynamic=dynamic, values=values,
-                bindings=bindings, unresolved_skips=unresolved, dependencies=deps,
-                candidate=hlsl.name, bytecode=blob.name)
+    return blob, hit
+
+
+def family(name):
+    return re.sub(r'_(?:vs|ps)\d+[a-z]?$', '', name.partition(':')[0].lower())
+
+
+def select(programs, batches, filters):
+    wanted = {item.lower() for item in filters}
+    chosen = {}
+    seen = 0
+
+    def add(entry):
+        nonlocal seen
+        if isinstance(entry, list) and len(entry) == 3:
+            if not isinstance(entry[0], str) or any(type(i) is not int for i in entry[1:]):
+                raise ValueError('invalid shader key')
+            entry = ':'.join(map(str, entry))
+        if not isinstance(entry, str) or not re.fullmatch(r'[a-zA-Z0-9_]+(?::\d+:\d+)?', entry):
+            raise ValueError(f'invalid shader key {str(entry)[:96]}')
+        seen += 1
+        if wanted and family(entry) not in wanted:
+            return
+        pieces = entry.lower().split(':')
+        chosen.setdefault((pieces[0], *map(int, pieces[1:] or (0, 0))), entry.lower())
+
+    for spec in programs or (() if batches else DEMO):
+        add(spec)
+    for path in batches:
+        with path.open(encoding='utf-8-sig') as stream:
+            if path.suffix.lower() == '.txt':
+                for line in stream:
+                    if line.strip():
+                        add(line.strip())
+                continue
+            data = json.load(stream)
+            if isinstance(data, dict):
+                data = data.get('missing')
+            if not isinstance(data, list):
+                raise ValueError(f'{path}: expected JSON key list or audit missing array')
+            for item in data:
+                add(item)
+    if seen and not chosen:
+        raise ValueError('no matching shader family')
+    return list(chosen.values())
+
+
+def batch(programs, output, fxc, compiler, keys, jobs):
+    sources = source_map()
+
+    @lru_cache(None)
+    def lookup(name):
+        return metadata(name, sources)
+
+    def run(spec):
+        try:
+            return spec, build(spec, output, fxc, compiler, keys, lookup), None
+        except (ValueError, SyntaxError, OSError, ArithmeticError) as exc:
+            return spec, None, str(exc)
+
+    candidates, errors, families = {}, {}, {}
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        pending = iter(programs)
+        while chunk := list(islice(pending, jobs*4)):
+            for spec, result, error in pool.map(run, chunk):
+                stats = families.setdefault(family(spec), dict(cached=0, compiled=0, failed=0))
+                if error is not None:
+                    errors[spec] = error
+                    stats['failed'] += 1
+                else:
+                    candidates[spec] = result
+                    stats['cached' if result['cache_hit'] else 'compiled'] += 1
+    summary = dict(selected=len(programs), failed=len(errors),
+                   cached=sum(s['cached'] for s in families.values()),
+                   compiled=sum(s['compiled'] for s in families.values()),
+                   distinct_dxbc=len({r['bytecode'] for r in candidates.values()}))
+    return dict(compiler=compiler, candidates=candidates, errors=errors, families=families, summary=summary)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('programs', nargs='*')
+    parser.add_argument('--out', type=Path, default=ROOT/'build/shader-candidates')
+    parser.add_argument('--keys', type=Path, help='require keys generated by shader_audit.py --keys')
+    parser.add_argument('--batch', type=Path, action='append', default=[],
+                        help='audit JSON missing, JSON key array, or combo analyzer candidates.txt')
+    parser.add_argument('--family', action='append', default=[], help='exact program stem without stage')
+    parser.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 1))
+    args = parser.parse_args()
+    if not 1 <= args.jobs <= 64:
+        parser.error('jobs must be 1..64')
+    manifest = args.out/'manifest.json'
+    if any(p and p.resolve() == manifest.resolve() for p in [args.keys, *args.batch]):
+        parser.error('manifest and input must be distinct')
+    programs = select(args.programs, args.batch, args.family)
+    keys = json.loads(args.keys.read_text(encoding='utf-8-sig')) if args.keys else None
+    if args.keys and not isinstance(keys, dict):
+        raise ValueError('invalid VCS catalog')
+    args.out.mkdir(parents=True, exist_ok=True)
+    fxc = find_fxc() if programs else None
+    compiler = sha256(fxc.read_bytes()).hexdigest() if fxc else None
+    result = batch(programs, args.out, fxc, compiler, keys, args.jobs)
+    with tempfile.TemporaryDirectory(dir=args.out) as tmp:
+        draft = Path(tmp)/'manifest.json'
+        draft.write_text(json.dumps(result, indent=2)+'\n', encoding='utf8')
+        draft.replace(manifest)
+    print(result['summary'], manifest)
+    if result['errors']:
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('programs', nargs='*', default=DEMO)
-    parser.add_argument('--out', type=Path, default=ROOT/'build/shader-candidates')
-    parser.add_argument('--keys', type=Path, help='require keys generated by shader_audit.py --keys')
-    args = parser.parse_args()
-    keys = json.loads(args.keys.read_text(encoding='utf8')) if args.keys else None
-    args.out.mkdir(parents=True, exist_ok=True)
-    fxc = find_fxc()
-    compiler = sha256(fxc.read_bytes()).hexdigest()
-    candidates, errors = {}, {}
-    for key in args.programs:
-        try:
-            candidates[key] = build(key, args.out, fxc, compiler, keys)
-        except (ValueError, SyntaxError, FileNotFoundError) as exc:
-            errors[key] = str(exc)
-    manifest = dict(compiler=compiler, candidates=candidates, errors=errors)
-    (args.out/'manifest.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf8')
-    print(len(candidates), 'candidates,', len({r['bytecode'] for r in candidates.values()}), 'distinct DXBC')
-    if errors:
-        print(errors)
-        raise SystemExit(1)
+    try:
+        main()
+    except (OSError, TypeError, ValueError, AttributeError) as exc:
+        raise SystemExit(str(exc))

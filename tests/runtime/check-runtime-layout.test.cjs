@@ -23,14 +23,28 @@ function fixture() {
         data.set(file.replace('bin64/', 'bin/'), image);
         manifest.files.push({path: file, bytes: image.length, sha256: digest(image)});
     }
+    const pack = Buffer.alloc(104);
+    pack.write('L4D2SM5\0');
+    [1, 2, 1, 1, 1, 2].forEach((v,i) => pack.writeUInt32LE(v,8+i*4));
+    createHash('sha256').update(pack.subarray(0,32)).update(pack.subarray(64)).digest().copy(pack,32);
+    data.set('bin/shaders/dx11_sm5.bin', pack);
+    manifest.files.push({path:'bin64/shaders/dx11_sm5.bin', bytes:pack.length, sha256:digest(pack)});
     return {manifest, read: p => data.get(p), digest};
 }
 
 test('checks the isolated tree against the intended shipping destinations', () => {
     const {manifest, read} = fixture();
-    assert.deepEqual(checkLayout(manifest, read), {files: 11, bytes: 5632});
+    assert.deepEqual(checkLayout(manifest, read), {files: 12, bytes: 5736});
     manifest.files.pop();
     assert.throws(() => checkLayout(manifest, read), /Missing runtime modules/);
+});
+
+test('rejects corrupt SM5 even with a new manifest digest', () => {
+    const {manifest, read, digest} = fixture();
+    const pack = read('bin/shaders/dx11_sm5.bin');
+    pack[102] ^= 1;
+    manifest.files.at(-1).sha256 = digest(pack);
+    assert.throws(() => checkLayout(manifest, read), /Invalid SM5/);
 });
 
 test('rejects case collisions, misrouted modules and paths outside the binary directories', () => {

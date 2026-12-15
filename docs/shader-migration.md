@@ -62,7 +62,13 @@ Windows SDK x64 FXC 从 PATH 或 Windows Kits 定位。使用[迁移工具](../s
 ```powershell
 python -B scripts/shader_migrate.py --keys build/vcs-keys.json
 python -B scripts/shader_migrate.py --keys build/vcs-keys.json --out build/clear-check bufferclearobeystencil_vs20:1:0 bufferclearobeystencil_ps20b
+python -B scripts/shader_migrate.py --keys build/vcs-keys.json --batch build/shader-audit.json --jobs 4 --out build/missing-check
+python -B scripts/shader_migrate.py --keys build/vcs-keys.json --batch build/registered-vcs.json --family bufferclearobeystencil --jobs 4 --out build/clear-check
 ```
+
+`--batch` 可以重复指定，接受审计报告的 `missing` 数组、形如 `[["program",0,0]]` 的 JSON 键表或组合分析器输出的逐行 `program:static:dynamic` 文本（扩展名 `.txt`）。合并命令行和文件中的键后去重。指定空清单会输出零项，避免误跑示例。`--family` 可重复指定，精确匹配去掉 `_vs20`、`_ps20b` 等阶段后缀的程序名。`--jobs` 限定并行编译数，默认最多 8 个。大清单先按程序族筛选。
+
+`summary` 汇总选中数、编译数、缓存命中数、失败数和唯一字节码数量，`families` 分族统计。`candidates` 仅保留成功项。失败键留在 `errors`，同一批的其他程序继续执行。清单在批次结束后一次写入，生产包只读取 Xmake 的注册表和 FXC 头文件。候选目录与生产包独立。
 
 `build/shader-candidates/manifest.json` 记录依赖、原始键、寄存器、待核对 SKIP、候选源码和 DXBC。输入源码、依赖、编译参数及 FXC 摘要决定缓存键，复用前核对字节码摘要。内容相同的 DXBC 只保留一份。失败写入 `errors` 并返回非零。
 

@@ -1,0 +1,80 @@
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'scripts'))
+import input_replay as replay
+
+
+class InputReplay(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.trace, self.side = root/'dx9.jsonl', root/'inputs.json'
+        base = Path(__file__).parent/'fixtures'
+        self.quad = json.loads((base/'unlit_quad.json').read_text())
+        q = self.quad
+        self.row = dict(version=1, api='dx9', frame=14, draw=2, pass_=0, passes=1, material='test_quad',
+                        vs=q['vs'], ps=q['ps'], primitive=2, format='80205', vertices=4, indices=6,
+                        base=0, first=0, viewport=[0, 0, 48, 24], target='@default', depth='@default',
+                        depthFunc=2, depthWrite=1, bias=0, alphaFunc=0, alphaRef=0, writeMask=15,
+                        cull=0, srgbWrite=0, samplerMask=1, srgbRead=0, blend=[0]*6, scissor=[0]*5,
+                        stencil=[0]*8, textures={'0': ['checker', 2, 2]}, samplers={'0':[0, 3, 3, 3, 1, 1, 0, 1]},
+                        vc=replay.constants(q['vc'], 256).hex(), pc=replay.constants(q['pc'], 224).hex())
+        self.row['pass'] = self.row.pop('pass_')
+        self.inputs = dict(frame=14, draw=2, size=q['size'], vertices=q['vertices'], indices=q['indices'],
+                           texture=['checker', 2, 2], rgba=q['textures']['checker'][2], mips=1,
+                           clearRGBA=[0]*4, clearDepth=1, clearStencil=0)
+
+    def save(self):
+        self.trace.write_text(json.dumps(self.row)+'\n')
+        self.inputs['traceSHA256'] = hashlib.sha256(self.trace.read_bytes()).hexdigest()
+        self.side.write_text(json.dumps(self.inputs))
+
+    @patch.object(replay, 'program', return_value=b'placeholder')
+    def test_recreate_single_draw_inputs(self, _):
+        self.save()
+        fixture = replay.from_trace(self.trace, 14, 2, self.side)
+        expected = {**self.quad, 'passes': self.quad['passes'][:1]}
+        self.assertEqual(replay.packet(fixture, None), replay.packet(expected, None))
+
+    def test_require_matching_geometry_and_texture(self):
+        self.save()
+        with self.assertRaisesRegex(ValueError, 'geometry'):
+            replay.from_trace(self.trace, 14, 2, None)
+        self.trace.write_text(self.trace.read_text().replace('test_quad', 'other'))
+        with self.assertRaisesRegex(ValueError, 'different trace'):
+            replay.from_trace(self.trace, 14, 2, self.side)
+        self.inputs['vertices'].pop()
+        self.save()
+        with self.assertRaisesRegex(ValueError, 'geometry size'):
+            replay.from_trace(self.trace, 14, 2, self.side)
+
+    def test_refuse_unrepresentable_state(self):
+        self.row['srgbWrite'] = 1
+        self.save()
+        with self.assertRaisesRegex(ValueError, 'srgbWrite'):
+            replay.from_trace(self.trace, 14, 2, self.side)
+
+    def test_register_overflow_overlap_and_nonfinite(self):
+        for block in ({'1': [1]*4}, {'0': [1]*4, '00': [1]*4}, {'0': [float('nan')]*4}):
+            with self.assertRaises(ValueError):
+                replay.constants(block, 1)
+
+    @patch.object(replay, 'program', return_value=b'placeholder')
+    def test_reject_invalid_mesh_and_rgba(self, _):
+        self.quad['indices'][2] = 4
+        with self.assertRaisesRegex(ValueError, 'triangle'):
+            replay.packet(self.quad, None)
+        self.quad['textures']['checker'][2] = 'ff'
+        with self.assertRaisesRegex(ValueError, 'RGBA8'):
+            replay.packet(self.quad, None)
+
+
+if __name__ == '__main__':
+    unittest.main()

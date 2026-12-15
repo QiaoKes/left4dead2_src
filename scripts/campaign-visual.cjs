@@ -176,7 +176,10 @@ function verify(root, id, quality, size, route, smoke=false, fixture=null, quick
         assert(parsed,'Invalid module hash');
         return path.win32.basename(parsed[2]);
     });
-    assert.deepEqual(modules.sort(),['client.dll','engine.dll','materialsystem.dll','server.dll','shaderapidx11.dll','stdshader_dx9.dll']);
+    const required=['client.dll','engine.dll','materialsystem.dll','server.dll','shaderapidx11.dll','stdshader_dx9.dll'];
+    // Read historical captures from before the external shader archive.
+    if (modules.includes('dx11_sm5.bin')) required.push('dx11_sm5.bin');
+    assert.deepEqual(modules.sort(),required.sort());
     const game = read('game.log'), log = read('console.log');
     assertDevice(game);
     const devices=submissions(game);

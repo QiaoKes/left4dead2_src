@@ -14,6 +14,7 @@ function Get-RuntimeFixtureRoot([string]$OutputDirectory) {
 }
 
 function Assert-RuntimeDestination([string]$Relative) {
+    if ($Relative -ceq 'bin64/shaders/dx11_sm5.bin') { return }
     if ($Relative -cnotmatch '\A(left4dead2[.]exe|(?:left4dead2/)?bin64/[a-zA-Z0-9_]+[.]dll)\z') {
         throw "Unexpected runtime destination: $Relative"
     }

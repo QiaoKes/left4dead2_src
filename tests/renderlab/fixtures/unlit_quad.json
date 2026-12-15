@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "size": [48, 24],
+  "vs": ["vertexlit_and_unlit_generic_vs30", 16, 0],
+  "ps": ["vertexlit_and_unlit_generic_ps30", 256, 0],
+  "vertices": [
+    [-1,-1,0.5,255,255,255,255,0.01,1.01],
+    [-1, 1,0.5,255,255,255,255,0.01,0.01],
+    [ 1, 1,0.5,255,255,255,255,1.01,0.01],
+    [ 1,-1,0.5,255,255,255,255,1.01,1.01]
+  ],
+  "indices": [0,1,2,0,2,3],
+  "vc": {
+    "0": [0, 1, 2, 0.5],
+    "8": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],
+    "48": [1,0,0,0, 0,1,0,0],
+    "58": [1,0,0,0, 0,1,0,0, 0,0,1,0]
+  },
+  "pc": {
+    "1": [1,1,1,1],
+    "20": [0,0,0,1],
+    "30": [1,1,1,1]
+  },
+  "textures": {
+    "checker": [2, 2, "ff0000ff00ff00ff0000ffffffffffff"]
+  },
+  "passes": [
+    {"name":"quad", "texture":"checker", "expectDepth":0.5, "expectChange":true},
+    {"name":"equal-depth-reject", "texture":"checker", "expectDepth":0.5, "expectChange":false},
+    {"name":"half-red", "texture":"checker", "z":0.25, "expectDepth":0.25, "expectChange":true,
+     "pc":{"1":[0.5,1,1,1], "20":[0,0,0,1], "30":[1,1,1,1]}}
+  ]
+}

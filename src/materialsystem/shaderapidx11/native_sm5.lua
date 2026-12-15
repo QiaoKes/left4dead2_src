@@ -1,5 +1,5 @@
 -- Only FXC at build time produces DXBC. The DLL and render_tests share
--- one compiled set of original PC shader permutations through dx11_sm5.
+-- one archive of compiled PC shader permutations through dx11_sm5.
 rule("dx11.sm5")
     on_load(function (target)
         target:add("includedirs", target:autogendir())
@@ -15,6 +15,9 @@ rule("dx11.sm5")
         local dir = path.join(root, "shaderapidx11")
         local outdir = target:autogendir()
         local output = path.join(outdir, "native_sm5_table.h")
+        local packer = path.join(os.projectdir(), "scripts", "shader_pack.py")
+        local archive = path.join(target:targetdir(), "shaders", "dx11_sm5.bin")
+        local inputs = {packer, output}
         os.mkdir(outdir)
         local jobs, symbols = {}, {}
         local includes, rows, known, compiled, byKey = {}, {}, {}, {}, {}
@@ -76,6 +79,7 @@ rule("dx11.sm5")
                     if symbols[symbol] then raise("SM5 symbol collision for " .. identity) end
                     symbols[symbol] = true
                     local header = path.join(outdir, symbol .. ".h")
+                    table.insert(inputs, header)
                     local args = {"/nologo", "/WX", "/O3", "/Ges", "/T", profile, "/E", "main",
                                   "/Vn", symbol, "/Fh", header}
                     for _, define in ipairs(definitions) do
@@ -496,5 +500,13 @@ rule("dx11.sm5")
         local content = table.concat(includes, "\n") .. "\nstatic const Variant kVariants[] = {\n" ..
                         table.concat(rows, "\n") .. "\n};\n"
         if not os.isfile(output) or io.readfile(output) ~= content then io.writefile(output, content) end
+        -- The include list and table are retained as a build-only audit
+        -- manifest. No generated shader appears in C++ compiler inputs.
+        depend.on_changed(function ()
+            local python = find_tool("python", {norun = true})
+            if not python then raise("SM5 packaging requires Python 3 with bz2 on PATH.") end
+            os.vrunv(python.program, {"-B", packer, output, archive})
+        end, {files = inputs, dependfile = target:dependfile(archive),
+              changed = #jobs > 0 or not os.isfile(archive)})
     end)
 rule_end()

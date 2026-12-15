@@ -8,6 +8,12 @@
 
 [组合审计与离线迁移](shader-migration.md)将下表的离线程序、VCS 与生产 SM5 注册键相互核对。高画质动态阴影分别见[投影光滤波](../src/materialsystem/shaderapidx11/sm5/flash_shadow.hlsli)、[采样器与偏移](../src/materialsystem/shaderapidx11/native_shadow_sampling.h)和[离屏验证](../tests/render/native_shadow_pixel_tests.cpp)。[水面组合](../src/materialsystem/shaderapidx11/native_sm5_water.lua)按原版高低开销程序分别登记。
 
+## 独立着色器包
+
+Xmake 构建需 PATH 上有 Python 3.10+ 和标准库 bz2。FXC 生成头和 native_sm5_table.h 只用于构建与审计。[打包器](../scripts/shader_pack.py)按 DXBC 内容去重，以 128 KiB 为未压缩块上限，分别进行 bzip2 压缩。相同内容保留原时间戳。每个模块以所在目录解析 `shaders/dx11_sm5.bin`，开发客户端在 game/bin 下查找，发布版在 bin64 下查找，测试程序使用其旁边的 shaders 目录。仅替换 HLSL 时仍需重新构建并暂存独立包。
+
+[加载器](../src/materialsystem/shaderapidx11/native_sm5.cpp)校验 64 字节头、版本、SHA-256、索引顺序和范围，初始化失败时返回错误，不回退到 DX9。二分查找原始阶段、名称、静态和动态编号，首次访问解压对应块，保留稳定指针供程序缓存复用。版本 1 同时约束存储布局和寄存器约定。更改约定时同步提升打包器和加载器版本。完整性摘要不能区分同版本的旧包，部署时还须匹配构建清单。
+
 ## 从材质找到 Pass
 
 表内省略同一程序的模型后缀，实际名称、组合权重和源码见下方程序表。每个布局均须结合 `VertexShaderVertexFormat`、实时流声明、压缩方式和最终 VS 输入签名。纹理槽与常量分阶段解释，不能把同号寄存器当成跨程序的固定语义。
@@ -42,7 +48,7 @@ DX11 侧不直接把 `UnlitGeneric` 按名称派发到专用绘制函数。材�
 
 [按 Pass 提交](../src/materialsystem/shaderapidx11/native_draw.cpp)约定 VS 和 PS 各自的 `b0` 保存独立的 256 个 float4，旧 `cN` 对应第 N 行，不在上传时转置。可写范围仍按硬件配置限制。离线变体需反射核对该布局。[动态缓冲](../src/materialsystem/shaderapidx11/native_mesh.cpp)在首次使用或重建后整段上传，后续按阶段脏标志上传，每个 Pass 重新绑定。[`PreparePass`](../src/materialsystem/shaderapidx11/native_pipeline.cpp) 先提交矩阵和每实例命令，再查离线组合、输入布局及管线状态。VS/PS 的 b1 分别容纳 16 个 int4 和 16 个标量布尔寄存器。VS b2 仅做一次像素中心调整，PS b2 保存 Alpha 比较和写入颜色空间，VS b3 以原始裁剪空间计算六个平面。
 
-[离线编译规则](../src/materialsystem/shaderapidx11/native_sm5.lua)解析 `stdshaders/fxctmp9` 的两个 GetIndex 权重，按阶段、程序名、静态组合和动态组合排序。同一架构与配置下只生成一份 `dx11_sm5` 静态库，正式模块和渲染测试链接同一份查找代码及字节码。枚举未覆盖的值不会匹配相近程序。通过 [SM5 查询](../src/materialsystem/shaderapidx11/native_sm5.cpp)拿到 DXBC 后，[输入布局](../src/materialsystem/shaderapidx11/native_input.cpp)反射 VS 签名并按冻结 PC 顶点描述查找偏移，主流、颜色流与 Flex 分槽。额外传入 `-dx11tracepasses` 可记录首次成功提交的变体、格式、首索引和槽 0。失败日志区分 VS/PS 缺项、绑定失败与其他提交错误，设备关闭时汇总。
+[离线编译规则](../src/materialsystem/shaderapidx11/native_sm5.lua)解析 `stdshaders/fxctmp9` 的两个 GetIndex 权重，按阶段、程序名、静态组合和动态组合排序。正式模块和渲染测试链接同一份 `dx11_sm5` 查找代码，字节码由独立包提供。枚举未覆盖的值不会匹配相近程序。通过 [SM5 查询](../src/materialsystem/shaderapidx11/native_sm5.cpp)拿到 DXBC 后，[输入布局](../src/materialsystem/shaderapidx11/native_input.cpp)反射 VS 签名并按冻结 PC 顶点描述查找偏移，主流、颜色流与 Flex 分槽。额外传入 `-dx11tracepasses` 可记录首次成功提交的变体、格式、首索引和槽 0。失败日志区分 VS/PS 缺项、绑定失败与其他提交错误，设备关闭时汇总。
 
 ### 网格提交的冻结约束
 

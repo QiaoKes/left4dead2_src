@@ -15,6 +15,17 @@ function checkPE(image, name) {
         throw Error('Invalid x64 PE header or image type: ' + name);
 }
 
+function checkShaderPack(data) {
+    if (data.length < 64 || data.toString('latin1',0,8) !== 'L4D2SM5\0' || data.readUInt32LE(8) !== 1)
+        throw Error('Invalid SM5 header');
+    const sizes = [12,16,20,24,28].map(offset => data.readUInt32LE(offset));
+    const [names, keys, unique, blocks, payload] = sizes;
+    if (sizes.includes(0) || unique > keys || blocks > unique ||
+        64+names+keys*16+unique*12+blocks*8+payload !== data.length ||
+        !createHash('sha256').update(data.subarray(0,32)).update(data.subarray(64)).digest().equals(data.subarray(32,64)))
+        throw Error('Invalid SM5 index or digest');
+}
+
 function checkLayout(manifest, read) {
     const {version, directories, staging, files} = manifest;
     if (version !== 1 || !Array.isArray(files) || directories?.EngineBin !== 'bin64' ||
@@ -22,7 +33,7 @@ function checkLayout(manifest, read) {
         staging?.GameBin !== 'left4dead2/bin') throw Error('Unexpected runtime layout');
     const gameModules = new Set(['client.dll', 'server.dll', 'matchmaking.dll']);
     const required = new Set(['left4dead2.exe', 'launcher.dll', 'engine.dll', 'tier0.dll',
-        'vstdlib.dll', 'steam_api64.dll', 'filesystem_stdio.dll', 'shaderapidx11.dll', ...gameModules]);
+        'vstdlib.dll', 'steam_api64.dll', 'filesystem_stdio.dll', 'shaderapidx11.dll', 'dx11_sm5.bin', ...gameModules]);
     const seen = new Set();
     let bytes = 0;
     for (const row of files) {
@@ -30,15 +41,17 @@ function checkLayout(manifest, read) {
         const key = name.toLowerCase();
         const role = gameModules.has(key) ? 'GameBin' : 'EngineBin';
         const entry = row.path === 'left4dead2.exe';
-        if (!entry && (!/^[a-z0-9_]+\.dll$/i.test(name) || row.path !== directories[role] + '/' + name))
+        const pack = row.path === 'bin64/shaders/dx11_sm5.bin';
+        if (!pack && !entry && (!/^[a-z0-9_]+\.dll$/i.test(name) || row.path !== directories[role] + '/' + name))
             throw Error('Unexpected runtime destination: ' + row.path);
         if (seen.has(key)) throw Error('Duplicate runtime module: ' + name);
         seen.add(key);
         required.delete(key);
-        const data = read(entry ? name : staging[role] + '/' + name);
+        const data = read(pack ? 'bin/shaders/dx11_sm5.bin' : entry ? name : staging[role] + '/' + name);
         if (data.length !== row.bytes || createHash('sha256').update(data).digest('hex') !== row.sha256)
             throw Error('Staged bytes differ: ' + row.path);
-        checkPE(data, key);
+        if (pack) checkShaderPack(data);
+        else checkPE(data, key);
         bytes += data.length;
     }
     if (required.size) throw Error('Missing runtime modules: ' + [...required].join(', '));

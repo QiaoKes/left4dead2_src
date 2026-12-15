@@ -14,6 +14,21 @@
 
 [NativeShadowPixel](../tests/render/native_shadow_pixel_tests.cpp) 在 WARP 上使用生产纹理存储、采样器和深度偏移计算。验证 NV_NULL 与 D16、D24 配对，深度写入、解绑、清除、读写冲突、遮挡边界以及 PCF、普通采样、Fetch4。测试着色器按构建规则离线编译。实机另从 mat_configcurrent 核实设置，从固定机位核实手电投射和阴影。
 
+## 输入级回放与校验
+
+[输入级回放](../scripts/input_replay.py)向[离屏测试](../tests/render/native_input_replay_tests.cpp)送入几何、纹理、常量和绘制状态，DX9 HAL 使用隔离目录中的原版 VCS，DX11 WARP 使用当前构建的着色器包、输入布局、纹理存储、常量和网格提交。先构建 render_tests。无需启动游戏，需要本机 DX9 硬件设备。样本中包含原版字节码的 packet.bin 只在本地使用。
+
+```powershell
+xmake build render_tests
+python -B scripts/parity_validator.py --out build/test-results/unlit-check --replay tests/renderlab/fixtures/unlit.json tests/renderlab/fixtures/unlit_quad.json --program vertexlit_and_unlit_generic
+$p='build/test-results/pair-menu04'
+python -B scripts/parity_validator.py --out build/test-results/menu-check --traces "$p/dx9/render-dx9.jsonl" "$p/dx11/render-dx11.jsonl" --color "$p/dx9/main.jpg" "$p/dx11/main.jpg"
+```
+
+[统一校验器](../scripts/parity_validator.py)按程序名前缀筛选输入样本，选空报错。可多次追加 `--color 参考图 候选图` 和 `--depth 参考图 候选图`，各自按帧顺序比较。新目录中的 summary.json 记录状态差异、像素统计或输入包与构建摘要。退出码 0 表示选中检查一致，1 为执行错误，2 为检测到差异。默认无容差，画质提升由开发者单独复核。
+
+现有[三角形](../tests/renderlab/fixtures/unlit.json)和[四边形](../tests/renderlab/fixtures/unlit_quad.json)仅覆盖单纹理 Unlit 的两个变体。DX11 深度按期望 D24 数值允许 1 个整数码，模板应为零，未读取 DX9 深度。导入 DX9 绘制使用 `input_replay.py --trace 文件 --frame 帧号 --draw 绘制号 --sidecar 配套文件 --out 新目录`。配套 JSON 需要 traceSHA256、frame、draw、size、vertices（xyz、BGRA、UV）、indices、texture（名、宽、高）、rgba 十六进制、mips=1、clearRGBA=[0,0,0,0]、clearDepth=1、clearStencil=0。历史 JSONL 缺少几何和纹理内容，不能单独重建输入。sRGB、多纹理、模板和依赖前序绘制的场景仍需扩展。
+
 ## 双端采集
 
 只在隔离目录使用。诊断构建和普通构建共用本地输出，先结束当前采样再切换暂存目录。要记录 GPU 命令，先在 `build/tools/renderdoc/RenderDoc_1.47_64` 准备 x64 RenderDoc 1.47 的 renderdoc_app.h 和 renderdoc.dll。只采集文本可省略 SDK。用 PowerShell 7，Python 需 NumPy、Pillow。

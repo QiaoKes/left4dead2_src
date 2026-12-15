@@ -1,9 +1,12 @@
 """Offline regression tests for the PC shader toolchain."""
 import itertools
+import json
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 import shader_audit as audit
@@ -106,6 +109,42 @@ class InfectedTests(unittest.TestCase):
         dims = audit.dimensions(audit.STD/'fxctmp9/infected_ps30.inc')
         self.assertEqual({k: v for k, v in audit.decode(dims, 2940, 2).items() if v},
                          dict(EYEGLOW=1, BURNDETAILTEXTURE=1, DETAILTEXTURE=1, NUM_LIGHTS=2))
+
+
+class BatchTests(unittest.TestCase):
+    def test_select_mixed_inputs_and_exact_family(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit_log, keys, candidates = (Path(tmp)/name for name in ('audit.json', 'keys.json', 'gaps.txt'))
+            audit_log.write_text(json.dumps({'missing': [['flashlight_ps30', 12, 1]],
+                                             'observed': [['flashlight_ps20b', 0, 0]]}))
+            keys.write_text(json.dumps([['flashlight_ps30', 12, 1], ['flashlight_extra_vs20', 0, 0]]))
+            candidates.write_text('FLASHLIGHT_PS30:12:1\nflashlight_vs20:0:0\n')
+            self.assertEqual(migrate.select([], [audit_log, keys, candidates], ['flashlight']),
+                             ['flashlight_ps30:12:1', 'flashlight_vs20:0:0'])
+            audit_log.write_text('{"missing":[]}')
+            self.assertEqual(migrate.select([], [audit_log], []), [])
+            for bad in ('{}', '[["test",false,1]]', '["demo:-1:0"]'):
+                keys.write_text(bad)
+                with self.assertRaises(ValueError):
+                    migrate.select([], [keys], [])
+
+    def test_parallel_cache_dedup_and_errors(self):
+        def compile_shader(argv, **kwargs):
+            Path(argv[argv.index('/Fo')+1]).write_bytes(b'DXBCfixture')
+            return migrate.subprocess.CompletedProcess(argv, 0)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(migrate.subprocess, 'run', compile_shader):
+            programs = ['clearalpha_ps20b', 'debugluxel_ps20b', 'unmapped_vs20']
+            def run():
+                return migrate.batch(programs, Path(tmp), 'fxc', 'test', None, 3)
+            first = run()
+            self.assertEqual(first['summary'], dict(selected=3, failed=1, cached=0, compiled=2, distinct_dxbc=1))
+            self.assertIn('unmapped_vs20', first['errors'])
+            self.assertNotIn('unmapped_vs20', first['candidates'])
+            self.assertEqual(run()['summary']['cached'], 2)
+            next(Path(tmp).glob('*.cso')).write_bytes(b'corrupted')
+            self.assertGreaterEqual(run()['summary']['compiled'], 1)
+            self.assertEqual(next(Path(tmp).glob('*.cso')).read_bytes(), b'DXBCfixture')
 
 
 class TranslationTests(unittest.TestCase):

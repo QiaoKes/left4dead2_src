@@ -11,6 +11,7 @@ $sentinels = Get-Content -Raw -LiteralPath "$out/sentinels.json" | ConvertFrom-J
 Assert-RuntimeFiles $root $files $sentinels
 $expected = @{}
 foreach ($file in $files) {
+    if ($file.path -ceq 'bin64/shaders/dx11_sm5.bin') { continue }
     $path = [IO.Path]::GetFullPath("$root/$($file.path)")
     $expected.Add([IO.Path]::GetFileName($path), $path)
 }

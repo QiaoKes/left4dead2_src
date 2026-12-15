@@ -3,6 +3,9 @@
 #include <d3dcompiler.h>
 #include <d3d11shader.h>
 #include <wrl/client.h>
+#include <filesystem>
+#include <fstream>
+#include <vector>
 #include <gtest/gtest.h>
 #include "../../src/materialsystem/shaderapidx11/native_sm5.h"
 #include "../../src/materialsystem/shaderapidx11/native_shadow_sampling.h"
@@ -11,6 +14,41 @@ namespace
 {
 using DX11::FindSM5;
 using Microsoft::WRL::ComPtr;
+
+TEST( NativeSM5, ValidatesArchiveAndRejectsDamagedCopies )
+{
+    ASSERT_TRUE( DX11::EnsureSM5() );
+    wchar_t file[32768];
+    auto length = GetModuleFileNameW( nullptr, file, DWORD( std::size( file ) ) );
+    ASSERT_GT( length, 0u );
+    ASSERT_LT( length, std::size( file ) );
+    auto path = std::filesystem::path( file ).parent_path() / L"shaders" / L"dx11_sm5.bin";
+    std::ifstream input( path, std::ios::binary );
+    ASSERT_TRUE( input );
+    std::vector<unsigned char> bytes{ std::istreambuf_iterator<char>( input ), {} };
+    ASSERT_GT( bytes.size(), 64u );
+    ASSERT_TRUE( DX11::ValidateSM5( bytes ) );
+    EXPECT_FALSE( DX11::ValidateSM5( std::span( bytes ).first( 63 ) ) );
+    for ( size_t pos : { size_t( 0 ), size_t( 8 ), size_t( 64 ), bytes.size() - 1 } )
+    {
+        bytes[pos] ^= 1;
+        EXPECT_FALSE( DX11::ValidateSM5( bytes ) ) << pos;
+        bytes[pos] ^= 1;
+    }
+    bytes.pop_back();
+    EXPECT_FALSE( DX11::ValidateSM5( bytes ) );
+}
+
+TEST( NativeSM5, SharedBytecodeAddressSurvivesOtherBlockLoads )
+{
+    auto a = FindSM5( false, "decalmodulate_ps20b", 0, 0 );
+    ASSERT_NE( a.data, nullptr );
+    ASSERT_NE( FindSM5( true, "windowimposter_vs20", 1, 0 ).data, nullptr );
+    auto b = FindSM5( false, "DECALMODULATE_PS30", 0, 0 );
+    EXPECT_EQ( a.data, b.data );
+    EXPECT_EQ( a.size, b.size );
+    EXPECT_EQ( std::memcmp( a.data, "DXBC", 4 ), 0 );
+}
 
 void CheckBinding( ID3D11ShaderReflection *reflection, const char *name, D3D_SHADER_INPUT_TYPE kind, UINT slot )
 {

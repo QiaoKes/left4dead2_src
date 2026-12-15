@@ -36,7 +36,7 @@ if ($ConflictFixture) {
     Get-ChildItem $fixture -File -Recurse | Get-FileHash | Export-Csv "$out/source-before.csv"
 }
 $command | Set-Content "$out/args.txt"
-Get-FileHash -LiteralPath "$stage/bin/engine.dll","$stage/bin/shaderapidx11.dll","$stage/bin/shaderapidx9.dll","$stage/bin/materialsystem.dll","$mod/bin/client.dll","$mod/bin/server.dll","$stage/bin/stdshader_dx9.dll" | Export-Csv "$out/hashes.csv"
+Get-FileHash -LiteralPath "$stage/bin/engine.dll","$stage/bin/shaderapidx11.dll","$stage/bin/shaderapidx9.dll","$stage/bin/materialsystem.dll","$mod/bin/client.dll","$mod/bin/server.dll","$stage/bin/stdshader_dx9.dll","$stage/bin/shaders/dx11_sm5.bin" | Export-Csv "$out/hashes.csv"
 if (Test-Path $cfg) { Copy-Item $cfg "$out/before.cfg" }
 $p=$null
 Write-Host "Evidence: $out"

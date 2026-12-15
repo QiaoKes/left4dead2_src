@@ -6,6 +6,7 @@
 #include <cstdarg>
 #include <cstring>
 #include "native_device.h"
+#include "native_sm5.h"
 #include "native_gpu_capture.h"
 #ifdef L4D2_RENDER_CAPTURE
 #include "../render_capture.h"
@@ -59,6 +60,11 @@ EXPOSE_SINGLE_INTERFACE_GLOBALVAR( NativeDeviceFacade, IShaderDevice, SHADER_DEV
 bool NativeDeviceBase::OnDeviceInit()
 {
     if ( !Ready() || !g_pShaderUtil ) return false;
+    if ( !EnsureSM5() )
+    {
+        Warning( "DX11: failed to load shaders/dx11_sm5.bin. Check the installed shader package.\n" );
+        return false;
+    }
     ResetMatrices();
     ResetCommands();
     m_frame = m_draws = m_failedDraws = m_rejectedBatches = 0;

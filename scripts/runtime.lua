@@ -99,6 +99,10 @@ target("game_runtime")
         os.mkdir(modbin)
         os.cp(launcher:targetfile(), game)
         record(launcher:targetfile())
+        local shaders = path.join(launcher:targetdir(), "shaders", "dx11_sm5.bin")
+        os.mkdir(path.join(bin, "shaders"))
+        os.cp(shaders, path.join(bin, "shaders", "dx11_sm5.bin"), {copy_if_different = true})
+        record(shaders, runtime_dirs.EngineBin .. "/shaders")
         for _, dep in ipairs(target:orderdeps()) do
             if dep:kind() == "shared" then
                 local is_game = game_modules[dep:name()]

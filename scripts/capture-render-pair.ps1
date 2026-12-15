@@ -39,7 +39,7 @@ if ($High) {
     if ($LASTEXITCODE) {throw 'Cannot prepare high preset'}
     [IO.File]::WriteAllBytes("$out/requested-video.txt",[Convert]::FromBase64String($preset))
 }
-Get-FileHash "$stage/bin/shaderapidx*.dll","$stage/bin/engine.dll","$stage/bin/stdshader_dx9.dll" | Export-Csv "$out/modules.csv"
+Get-FileHash "$stage/bin/shaderapidx*.dll","$stage/bin/engine.dll","$stage/bin/stdshader_dx9.dll","$stage/bin/shaders/dx11_sm5.bin" | Export-Csv "$out/modules.csv"
 $scenario | Set-Content "$out/scenario.txt" -Encoding ascii
 $apis=if ($Dx11Only) { 'dx11' } else { 'dx9','dx11' }
 foreach($api in $apis) {

@@ -72,7 +72,7 @@ if ($Fixture) {
     $source='-readonlyaddons "'+$Fixture+'"'
 }
 $modules="$stage/bin/engine.dll","$stage/bin/shaderapidx11.dll","$stage/bin/materialsystem.dll",
-         "$mod/bin/client.dll","$mod/bin/server.dll","$stage/bin/stdshader_dx9.dll"
+         "$mod/bin/client.dll","$mod/bin/server.dll","$stage/bin/stdshader_dx9.dll","$stage/bin/shaders/dx11_sm5.bin"
 foreach ($path in $modules + @("$stage/left4dead2.exe","$mod/gameinfo.txt")) {
     Assert-IsolatedPath $path
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing staged file: $path" }

@@ -31,9 +31,11 @@ rule("dx11.blit")
 rule_end()
 
 -- Keep one offline table per architecture and configuration. The production
--- DLL and render_tests link the very same variant lookup and bytecode.
+-- DLL and render_tests link the very same module-local archive loader.
 target("dx11_sm5")
     set_kind("static")
+    add_deps("bzip2")
+    add_syslinks("bcrypt", {public = true})
     add_rules("dx11.sm5")
     add_files("native_sm5.cpp")
 target_end()

@@ -108,7 +108,7 @@ for (const mode of ['campaign','smoke','fixture']) test(mode+' readback checks p
         '.txt -condebug -perfbackground -dx11stats +sv_lan 1';
     write('args.txt',fixture ? args.replace('-localbaseline','-readonlyaddons "'+fixture+'"') : args);
     const modules=['engine','shaderapidx11','materialsystem','client','server','stdshader_dx9'];
-    const manifest=['"Algorithm","Hash","Path"',...modules.map(m=>'"SHA256","'+'A'.repeat(64)+'","bin/'+m+'.dll"')].join('\n');
+    const manifest=['"Algorithm","Hash","Path"','"SHA256","'+'B'.repeat(64)+'","bin/shaders/dx11_sm5.bin"',...modules.map(m=>'"SHA256","'+'A'.repeat(64)+'","bin/'+m+'.dll"')].join('\n');
     write('hashes.csv',manifest);
     write('after.csv',manifest);
     const game='Could not load chromehtml library.DX11: adapter 0 AMD GPU (1002:7550), 12000 MiB, driver 1\nDX11: feature level 11_1, swap chain 1280x720, vsync 1\nShaderAPI: connected shaderapidx11.dll\nDX11: first Present succeeded (1280x720)\nDX11: device stopped, frames 100, submitted 200, failed 0, distinct failures 0, rejected batches 0.';

@@ -60,7 +60,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-install-entry.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-installed-runtime.ps1 -Run sample01 -Persistence
 ~~~
 
-[打包脚本](../scripts/package-runtime.ps1)在 `build/perf/install-sample01/` 新建 `install.json`、`runtime.zip` 和摘要。ZIP 只包含安装版 `left4dead2.exe` 和两处 bin64 的 30 个 DLL。逐项回读 ZIP 并核对名称、大小和 SHA-256。省略 `-PrepareGame` 时只制作样包。使用该参数时，[隔离样板](../scripts/prepare-runtime.cjs)从本仓库开发树准备 `Game Root/`，仅 VPK、WAV、VCD 共享只读资源硬链接。配置和缓存单独复制。安装、模拟缺失及损坏 client.dll、覆盖升级均在这个新目录内完成。[启动前校验](../scripts/runtime-files.ps1)拒绝两种残缺样板，不启动坏包。检查覆盖后文件摘要及配置、存档、EMS、本地增强与旧 DLL 保留情况。实测旧 DLL 时在打包命令末尾加 `-LegacyRoot 'D:\SteamLibrary\steamapps\common\Left 4 Dead 2'`，按本机实际目录替换。另起一次打包时可加 `-ChineseRoot`，改用“游戏 Game Root”。验收脚本自动识别目录，若同时存在两套根目录则拒绝启动。
+[打包脚本](../scripts/package-runtime.ps1)在 `build/perf/install-sample01/` 新建 `install.json`、`runtime.zip` 和摘要。ZIP 包含安装版 `left4dead2.exe`、两处 bin64 的 30 个 DLL 和 `bin64/shaders/dx11_sm5.bin`，共 32 项。逐项回读 ZIP 并核对名称、大小和 SHA-256。省略 `-PrepareGame` 时只制作样包。使用该参数时，[隔离样板](../scripts/prepare-runtime.cjs)从本仓库开发树准备 `Game Root/`，仅 VPK、WAV、VCD 共享只读资源硬链接。配置和缓存单独复制。安装、模拟缺失及损坏 client.dll、覆盖升级均在这个新目录内完成。[启动前校验](../scripts/runtime-files.ps1)拒绝两种残缺样板，不启动坏包。检查覆盖后文件摘要及配置、存档、EMS、本地增强与旧 DLL 保留情况。实测旧 DLL 时在打包命令末尾加 `-LegacyRoot 'D:\SteamLibrary\steamapps\common\Left 4 Dead 2'`，按本机实际目录替换。另起一次打包时可加 `-ChineseRoot`，改用“游戏 Game Root”。验收脚本自动识别目录，若同时存在两套根目录则拒绝启动。
 
 [入口检查](../scripts/check-install-entry.ps1)在另一份仅含程序的“游戏 Root”目录逐次构造缺失 x64 engine、缺失 x64 client 和完整安装，保留旧目录同名文件。安装入口启动前只按指定路径检查通用必需 DLL，单独传入 `-checkinstall` 时在同一检查后立即退出，预期分别为 126、126、0。该项只验证宽字符路径与文件存在性，DLL 位数、内容及运行时依赖分别由装配检查和实机验证。
 

@@ -2,14 +2,22 @@
 
 ## 当前状态
 
-**2026-12-15 · 原生 DX11 2.4 和 2.5 进行中。** `codex/dx11-native` 在 `9e6f6fa` 的代码已恢复普通 Release x64 配置，默认硬件 DX11。212 项 GoogleTest、37 项 Python、18 项 Node 测试通过。高画质单进程复验 c6m2、c4m5、c14m2，通过进图、移动、转向、两次换图与退出。218,728 次提交，零失败、零批次拒绝。已接入[组合审计与签名核对](shader-migration.md)、投影光阴影、补充材质、[双端诊断和离线回放](render-lab.md#双端采集)。完整 57 图仅有修复前的采样，不能算作当前版本通过。3.7 未冻结，暂缓 Workshop 和 PBR。
+**2026-12-16 · 原生 DX11 2.4 和 2.5 进行中。** Release x64 已改用独立 SM5 包，默认硬件 DX11。已打通[原版资源扫描与组合分析](shader-scan.md)、[批量候选编译](shader-migration.md)、[独立打包](dx11-shaders.md#独立着色器包)、[输入级回放与校验](render-lab.md#输入级回放与校验)。两组单纹理样本共 8 次绘制颜色一致，高画质 c6m2 单图通过。组合分析保留未解分支，不能认定全量迁移或画面冻结。暂缓 Workshop 和 PBR。
 
 ## 下一步
 
-1. 复用 `build/campaign-audit.json`、`build/pairs01.json` 和已保存的 DX11 录制。按首个差异排查菜单索引起点与纹理存储格式。街道需要固定队友与感染者位置、动画时刻、HUD 和曝光，配对同一投影光镜头，验证遮挡边缘与透明顺序。
-2. 核实 infected 四项 VCS 静态布局和指令差异，补充剩余可达组合。日常只跑受影响的离屏和代表场景，保留正式冻结时同一版本全路线及后续旧 Mod 的独立验收。
+1. 优先补齐 DX9 几何和纹理配套采集，扩展多纹理、sRGB、手电阴影与跨 Pass 状态样本。当前只能直接回放两组 Unlit，DX9 深度尚未读回。复用 menu04 和街道现有材料排查索引偏移、纹理存储与角色时刻差异。
+2. 根据 build/combo-analysis.json 逐族收窄静态和动态条件，查明未关联分支、感染者 VCS 布局和资源引用异常。用原日志筛查漏键，日常只跑受影响的离屏与代表场景，冻结前同一构建全战役另验。
 
 ## 开发记录
+
+### 2026-12-16 · 原版资源扫描、独立包与离屏输入对照
+
+- `python -B scripts/shader_scan.py`、`python -B scripts/combo_analyzer.py --audit build/campaign-audit.json` 扫描 57 张地图、61 个外部更新块、5,550 个 MDL、8,158 个基础和 11,920 个地图内 VMT。1 个材质语法异常、58 处未解析引用、16 个未关联材质族，54 个程序缺选择宏。历史 170 个键均已注册，1,092,682 个布局相符的 VCS 键保守筛选后仍有 1,070,202 个，不能视为必需数量。
+- `python -B scripts/shader_migrate.py --batch build/registered-vcs.json --family bufferclearobeystencil --keys build/vcs-keys.json --out build/tool-migrate --jobs 3` 首轮编译 3 项，二次全部命中缓存。自动翻译仍限受支持的语法，未核验候选不进入生产表。
+- `xmake build -j 12`、`xmake test -v` 通过 9 个目标 214 项 GoogleTest。Render Lab Python 48 项和 Node 运行时布局、战役检查 19 项通过。`./scripts/package-runtime.ps1 -Run sm5tools01` ZIP 回读 32 项，未执行安装覆盖。13,881 键共用 4,724 份 DXBC，180 块共 1,529,513 字节。DLL 为 538,112 字节。
+- `./scripts/check-renderlab.ps1 -Run warp-sm5-01` 和 `python -B scripts/parity_validator.py --out build/test-results/sm5-parity01 --replay tests/renderlab/fixtures/unlit.json tests/renderlab/fixtures/unlit_quad.json --program vertexlit_and_unlit_generic` 通过。DX9 HAL 与 DX11 WARP 颜色逐像素一致，DX11 深度与模板符合期望。单像素变更和既有 menu04 的两端状态与截图差异均触发返回 2。
+- `./scripts/check-campaign-visual.ps1 -Run sm5single01 -High -Quick -Maps c6m2_bedlam` 使用隔离新包，2,867 帧，150,914 次提交，失败和拒绝均为零，进图、移动转向和退出通过。未重复全战役或联机。
 
 ### 2026-12-15 · 高画质组合、投影阴影与复用失败日志
 
