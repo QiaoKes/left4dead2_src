@@ -18,7 +18,7 @@ cbuffer SourceConstants : register(b0) { float4 c[32]; };
 float ShadowPS(float4 pixel : SV_Position) : SV_Target0
 {
     float4 texels = float4(1.5f, 3.75f, 4.25f, 6.5f);
-    float4 projected = float4(texels[(uint)pixel.x] / 8, 0.5f, 0.5f, 1);
-    return FilterShadow(projected, pixel.xy, 1);
+    float4 projected = float4((texels[(uint)pixel.x] + c[0].x) / 8, 0.5f, c[0].y, 1);
+    return FilterShadow(projected * c[0].w, pixel.xy, c[0].z);
 }
 #endif

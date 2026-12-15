@@ -14,6 +14,38 @@ namespace
 {
 using Microsoft::WRL::ComPtr;
 
+struct Receiver
+{
+    float offset = 0, depth = .5f, attenuation = 1, w = 1;
+    float fade = 0;
+};
+
+// Independent 1D reference for a vertical blocker. A comparison sampler
+// interpolates visibility; GatherRed averages four unweighted comparisons.
+std::array<float, 4> Visibility( int mode, int edge, Receiver r, float radius, bool rotate )
+{
+    constexpr float taps[2][8] = {
+        { .3475f, .8806f, -.0041f, .0472f, -.3730f, -.9217f, -.6289f, .5744f },
+        { .0042f, .3430f, -.6197f, .4964f, .0874f, -.3177f, .7388f, -.7741f }
+    };
+    constexpr float centers[]{ 1.5f, 3.75f, 4.25f, 6.5f };
+    std::array<float, 4> result{};
+    for ( int i = 0; i < 4; ++i )
+    {
+        float sum = 0;
+        for ( float tap : taps[rotate] )
+        {
+            float distance = centers[i] + r.offset + radius * tap - edge;
+            if ( mode == 0 ) sum += (std::clamp)( distance + .5f, 0.f, 1.f );
+            else if ( mode == 1 ) sum += distance >= 0;
+            else sum += distance < -.5f ? 0.f : distance < .5f ? .5f : 1.f;
+        }
+        float lit = sum / 8;
+        result[i] = lit + ( 1 - lit ) * r.fade * ( 1 - r.attenuation );
+    }
+    return result;
+}
+
 void CheckShadowMap( ImageFormat format )
 {
     ComPtr<ID3D11Device> device;
@@ -83,7 +115,7 @@ void CheckShadowMap( ImageFormat format )
         { g_ShadowPS2, sizeof( g_ShadowPS2 ) }
     };
     const D3D11_VIEWPORT receiver{ 0, 0, 4, 1, 0, 1 };
-    auto check = [&]( int mode, float radius, std::array<float, 4> expected ) {
+    auto check = [&]( int mode, float radius, std::array<float, 4> expected, Receiver r = {}, float tolerance = 1e-5f ) {
         SCOPED_TRACE( mode );
         SCOPED_TRACE( radius );
         const auto code = shaders[mode];
@@ -99,6 +131,11 @@ void CheckShadowMap( ImageFormat format )
         ASSERT_EQ( S_OK, device->CreatePixelShader( code.data, code.size, nullptr, &ps ) );
         ctx->PSSetShader( ps.Get(), nullptr, 0 );
         float c[32][4]{};
+        c[0][0] = r.offset;
+        c[0][1] = r.depth;
+        c[0][2] = r.attenuation;
+        c[0][3] = r.w;
+        c[2][1] = r.fade;
         c[2][0] = radius / 16.f; // shader doubles the radius, texture width is eight
         c[31][0] = c[31][1] = 1;
         ctx->UpdateSubresource( constants.Get(), 0, nullptr, c, 0, 0 );
@@ -115,11 +152,11 @@ void CheckShadowMap( ImageFormat format )
         D3D11_MAPPED_SUBRESOURCE pixels{};
         ASSERT_EQ( S_OK, ctx->Map( readback.Get(), 0, D3D11_MAP_READ, 0, &pixels ) );
         for ( unsigned i = 0; i < 4; ++i )
-            EXPECT_NEAR( expected[i], static_cast<const float *>( pixels.pData )[i], 1e-5f ) << i;
+            EXPECT_NEAR( expected[i], static_cast<const float *>( pixels.pData )[i], tolerance ) << i;
         ctx->Unmap( readback.Get(), 0 );
     };
 
-    auto shadowPass = [&]( bool draw, float bias = 0.f ) {
+    auto shadowPass = [&]( bool draw, float bias = 0.f, float width = 4.f ) {
         SCOPED_TRACE( bias );
         ASSERT_EQ( S_OK, store.SetTarget( ctx.Get(), 0, { dummy }, depth, nullptr, nullptr, nullptr ) );
         ComPtr<ID3D11ShaderResourceView> bound;
@@ -138,7 +175,7 @@ void CheckShadowMap( ImageFormat format )
         raster.DepthBias = DX11::DepthBiasUnits( bias, store.Describe( depth )->format );
         ComPtr<ID3D11RasterizerState> state;
         ASSERT_EQ( S_OK, device->CreateRasterizerState( &raster, &state ) );
-        const D3D11_VIEWPORT occluder{ 0, 0, 4, 8, 0, 1 };
+        const D3D11_VIEWPORT occluder{ 0, 0, width, 8, 0, 1 };
         ctx->RSSetViewports( 1, &occluder );
         ctx->RSSetState( state.Get() );
         ctx->PSSetShader( nullptr, nullptr, 0 );
@@ -161,6 +198,26 @@ void CheckShadowMap( ImageFormat format )
     check( 0, 0, { 0, .25f, .75f, 1 } );
     shadowPass( true, .375f );
     check( 0, 0, { 1, 1, 1, 1 } );
+    // Sweep both ways without resetting the device. Exercise the shader's
+    // perspective divide, clipping at the far plane and nonzero fading.
+    for ( bool rotated : { false, true } )
+    {
+        float noiseXY[]{ rotated ? .5f : 1.f, rotated ? 1.f : .5f };
+        ctx->UpdateSubresource( noise.Get(), 0, nullptr, noiseXY, sizeof( noiseXY ), 0 );
+        for ( int edge : { 2, 3, 4, 5, 6, 5, 4, 3, 2 } )
+        {
+            SCOPED_TRACE( edge );
+            shadowPass( true, 0, float( edge ) );
+            for ( int mode = 0; mode < 3; ++mode )
+            {
+                constexpr Receiver r{ .125f, 1.25f, .25f, 2.f, .5f };
+                // WARP samples at 8 fractional bits of texel precision.
+                check( mode, .75f, Visibility( mode, edge, r, .75f, rotated ), r,
+                       mode == 0 ? 1.f / 256 : 1e-5f );
+                check( mode, 0, { 1, 1, 1, 1 }, Receiver{ 0, .125f } );
+            }
+        }
+    }
     ctx->ClearState();
     store.Reset();
 }

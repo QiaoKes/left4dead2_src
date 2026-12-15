@@ -1,6 +1,10 @@
 -- Original PC variants from 491f7e1. Keep particle outlines separate
 -- from dual sequences: both require texture coordinate set 5.
 function main(emit)
+    -- Stock ShatteredGlass uses a separate reflection mask and a detail UV set.
+    emit("shatteredglass", true, {"shatteredglass_vs20"}, {{"DOPIXELFOG", 1, 1}, {"ENVMAP_MASK", 1, 1}})
+    emit("shatteredglass", false, {"shatteredglass_ps20b"},
+         {{"CUBEMAP", 1, 1}, {"ENVMAPMASK", 1, 1}, {"HDRTYPE", 2}})
     -- PC SM2b uses pixel fog. VS key 2 belongs to the SM2 hardware fog path.
     emit("cable", true, {"cable_vs20"}, {{"DOPIXELFOG", 1, 1}})
     emit("cable", false, {"cable_ps20b"}, {})

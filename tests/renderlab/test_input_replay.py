@@ -56,10 +56,46 @@ class InputReplay(unittest.TestCase):
             replay.from_trace(self.trace, 14, 2, self.side)
 
     def test_refuse_unrepresentable_state(self):
-        self.row['srgbWrite'] = 1
+        self.row['cull'] = 1
         self.save()
-        with self.assertRaisesRegex(ValueError, 'srgbWrite'):
+        with self.assertRaisesRegex(ValueError, 'cull'):
             replay.from_trace(self.trace, 14, 2, self.side)
+
+    def test_capture_fixed_state(self):
+        self.row.update(srgbWrite=1, srgbRead=1, first=318, depthWrite=0, depthFunc=0, writeMask=7,
+                        stencil=[1, 7, 1, 1, 3, 254, 255, 255])
+        self.save()
+        draw = replay.from_trace(self.trace, 14, 2, self.side)['passes'][0]
+        for key in ('srgbRead', 'srgbWrite', 'depthWrite', 'depthFunc', 'first', 'writeMask', 'stencil'):
+            self.assertEqual(draw[key], self.row[key])
+
+    def test_reject_invalid_fixed_state(self):
+        for fields in [dict(first=-1), dict(writeMask=1), dict(depthFunc=9), dict(address=[2, 3]),
+                       dict(stencil=[1, 8, 1, 1, 3, 256, 255, 255]), dict(srgbWrite=2)]:
+            with self.assertRaises(ValueError):
+                replay.fixed_state(fields)
+
+    def test_menu_probe_requires_contiguous_offsets_and_font_format_pair(self):
+        root = self.trace.parent
+        for api in ('dx9', 'dx11'):
+            (root/api).mkdir()
+        def write(api, first, fmt):
+            row = dict(self.row, api=api, material='__fontpage')
+            row['samplers'] = {'0': [fmt, 3, 3, 3, 1, 1, 0, 1]}
+            (root/api/f'render-{api}.jsonl').write_text(json.dumps(row)+'\n'+
+                json.dumps(dict(row, first=first, draw=3))+'\n')
+        write('dx9', 6, 0)
+        write('dx11', 0, 12)
+        fixture = replay.menu_probes(root)
+        self.assertEqual([0, 6], [p['first'] for p in fixture['passes']])
+        self.assertTrue(all(p['bgra'] for p in fixture['passes']))
+        write('dx9', 7, 0)
+        with self.assertRaisesRegex(ValueError, 'offset'):
+            replay.menu_probes(root)
+        write('dx9', 6, 0)
+        write('dx11', 0, 13)
+        with self.assertRaisesRegex(ValueError, 'sampler'):
+            replay.menu_probes(root)
 
     def test_register_overflow_overlap_and_nonfinite(self):
         for block in ({'1': [1]*4}, {'0': [1]*4, '00': [1]*4}, {'0': [float('nan')]*4}):

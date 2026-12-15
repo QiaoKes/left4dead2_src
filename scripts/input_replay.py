@@ -69,9 +69,8 @@ def from_trace(trace, frame, draw, sidecar):
                           ['vertexlit_and_unlit_generic_vs30', 98320, 0])
             and row['ps'] == ['vertexlit_and_unlit_generic_ps30', 256 if row['vs'][1] == 16 else 7864576, 0],
             'unsupported shader pair')
-    expected = dict(primitive=2, base=0, first=0, passes=1, target='@default', depth='@default',
-                    depthFunc=2, depthWrite=1, bias=0, writeMask=15, cull=0, srgbWrite=0,
-                    samplerMask=1, srgbRead=0, scissor=[0]*5, stencil=[0]*8)
+    expected = dict(primitive=2, base=0, passes=1, target='@default', depth='@default',
+                    bias=0, cull=0, samplerMask=1, scissor=[0]*5)
     unsupported = [k for k, v in expected.items() if row[k] != v]
     require(not unsupported, 'unsupported draw state: '+', '.join(unsupported))
     require(int(row['format'], 16) in (0x80005, 0x80205), 'unsupported vertex format')
@@ -80,11 +79,14 @@ def from_trace(trace, frame, draw, sidecar):
     name, width, height = row['textures']['0']
     require([name, width, height] == src['texture'] and src['mips'] == 1, 'sidecar texture mismatch')
     fmt, u, v, _, small, large, mip, aniso = row['samplers']['0']
-    require(fmt in (0, 12) and u == v == 3 and small == large and small in (1, 2)
+    require(fmt in (0, 12) and u in (1, 3, 4) and v in (1, 3, 4) and small == large and small in (1, 2)
             and mip == 0 and aniso == 1, 'unsupported texture or sampler')
     require(row['blend'] in ([0]*6, [5, 6, 1, 5, 6, 1]) and row['alphaFunc'] in (0, 7),
             'unsupported blend or alpha test')
-    params = dict(name=row['material'], texture=name, blend=bool(row['blend'][0]), linear=small == 2)
+    params = dict(name=row['material'], texture=name, blend=bool(row['blend'][0]), linear=small == 2,
+                  address=[u, v], bgra=fmt == 12)
+    for k in ('depthFunc', 'depthWrite', 'writeMask', 'srgbRead', 'srgbWrite', 'stencil', 'first'):
+        params[k] = row[k]
     if row['alphaFunc']:
         params['alphaRef'] = row['alphaRef']
     result = dict(version=1, size=src['size'], vs=row['vs'], ps=row['ps'], passes=[params],
@@ -98,12 +100,69 @@ def from_trace(trace, frame, draw, sidecar):
     return result
 
 
+def fixed_state(p):
+    first, depth, write, mask = (p.get('first', 0), p.get('depthFunc', 2),
+                                 p.get('depthWrite', True), p.get('writeMask', 15))
+    flags = (write, p.get('srgbRead', False), p.get('srgbWrite', False), p.get('bgra', False))
+    require(all(v in (0, 1) for v in flags), 'invalid depthWrite, srgbRead, srgbWrite or bgra')
+    require(0 <= first <= 65535 and 0 <= depth <= 8 and mask in (0, 7, 8, 15), 'invalid draw state')
+    u, v = p.get('address', [3, 3])
+    require(u in (1, 3, 4) and v in (1, 3, 4), 'unsupported addressing')
+    stencil = p.get('stencil', [0]*8)
+    if stencil == [0]*8:
+        stencil = [0, 8, 1, 1, 1, 0, 255, 255]
+    else:
+        require(len(stencil) == 8 and stencil[0] == 1 and all(1 <= op <= 8 for op in stencil[1:5])
+                and all(0 <= ref <= 255 for ref in stencil[5:]), 'invalid stencil state')
+    return struct.pack('<17I', first, depth, write, mask, *flags[1:], u, v, *stencil)
+
+
+def menu_probes(folder):
+    """Probe recorded offset/storage differences using synthetic geometry and texels.
+
+    The original surfaces and vertex buffers are not present in v1 JSONL traces.
+    Retain every full-trace difference and never classify these as captured frames.
+    """
+    tool = runpy.run_path(str(ROOT/'scripts/compare-render-captures.py'))
+    left = folder/'dx9'/'render-dx9.jsonl'
+    right = folder/'dx11'/'render-dx11.jsonl'
+    report = tool['compare'](left, right)
+    require(not set(report['differences']) - {'first', 'samplers'}, 'additional trace differences')
+    fixture = json.loads((ROOT/'tests/renderlab/fixtures/unlit_quad.json').read_text())
+    fixture['textures'] = {'even': [2, 1, 'cc1939ff127e42ff'], 'odd': [2, 1, 'a2fa15ff904325ff']}
+    fixture['passes'] = []
+    offset = 0
+    frame = None
+    for a, b in tool['paired_draws'](left, right):
+        require(a and b and a['primitive'] == 2 and a['indices'] > 0 and
+                a['vs'] == fixture['vs'] and a['ps'] == fixture['ps'], 'unexpected draw or shader')
+        if a['frame'] != frame:
+            frame = a['frame']
+            offset = 0
+        require(a['first'] == offset and b['first'] == 0 and a['base'] == b['base'] == 0,
+                'draw is not a shared-IB/sliced-IB offset pair')
+        offset += a['indices']
+        changed = a['samplers'] != b['samplers']
+        if changed:
+            require(a['material'] == '__fontpage' and a['samplers']['0'][0] == 0 and
+                    b['samplers']['0'][0] == 12 and
+                    {**a['samplers'], '0': [12]+a['samplers']['0'][1:]} == b['samplers'],
+                    'unsupported sampler difference')
+        fixture['passes'].append(dict(name=f"{frame}/{a['draw']} {a['material']}",
+                                      texture='odd' if len(fixture['passes']) % 2 else 'even',
+                                      first=a['first'], bgra=changed, depthFunc=0, depthWrite=0,
+                                      expectChange=True, expectDepth=1))
+    fixture['provenance'] = dict(kind='synthetic offset and storage probes', traceReport=report,
+                                 sha256=[hashlib.sha256(p.read_bytes()).hexdigest() for p in (left, right)])
+    return fixture
+
+
 def packet(fixture, vcs):
     w, h = fixture['size']
     require(fixture['version'] == 1 and 0 < w <= 4096 and 0 < h <= 4096, 'invalid fixture header')
     draws = fixture['passes']
     require(0 < len(draws) <= 64, 'invalid draw count')
-    data = bytearray(struct.pack('<4sIII', b'LIR1', w, h, len(draws)))
+    data = bytearray(struct.pack('<4sIII', b'LIR2', w, h, len(draws)))
     for draw in draws:
         p = {**fixture, **draw}
         for stage in ('vs', 'ps'):
@@ -111,8 +170,11 @@ def packet(fixture, vcs):
         width, height, pixels = p['textures'][p['texture']]
         texels = bytes.fromhex(pixels)
         require(0 < width <= 4096 and 0 < height <= 4096 and len(texels) == width*height*4, 'invalid RGBA8')
+        require(p.get('blend', 0) in (0, 1, 2) and p.get('linear', 0) in (0, 1), 'invalid blend or filter')
+        require(0 <= p.get('alphaRef', 0) <= 255, 'invalid alpha reference')
         data += struct.pack('<6I', width, height, p.get('alphaRef', 0), 'alphaRef' in p,
                             p.get('blend', False), p.get('linear', False))
+        data += fixed_state(p)
         data += constants(p['vc'], 256)
         data += constants(p['pc'], 224)
         vertices, indices = p['vertices'], p['indices']
@@ -161,7 +223,7 @@ def verify(root, fixture, tolerance):
         depths.append(dict(path=str(depth), sha256=hashlib.sha256(depth.read_bytes()).hexdigest()))
         if 'expectDepth' in draw:
             expected = int(round(draw['expectDepth']*0xffffff))
-            if abs(plane[:, :, 0].astype('int64')-expected).max() > 1 or plane[:, :, 1].any():
+            if abs(plane[:, :, 0].astype('int64')-expected).max() > 1 or (plane[:, :, 1] != draw.get('expectStencil', 0)).any():
                 errors.append(f'draw {i} unexpected depth or stencil')
     report = tools['compare'](left, right)
     for i, frame in enumerate(report['frames']):
@@ -180,6 +242,7 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument('--fixture', type=Path, default=ROOT/'tests/renderlab/fixtures/unlit.json')
     source.add_argument('--trace', type=Path)
+    source.add_argument('--menu-probes', type=Path, help='probe menu trace offsets and formats on synthetic quads')
     parser.add_argument('--sidecar', type=Path)
     parser.add_argument('--frame', type=int)
     parser.add_argument('--draw', type=int)
@@ -195,7 +258,7 @@ def main():
         fixture = from_trace(args.trace, args.frame, args.draw, args.sidecar)
     else:
         require(args.frame is None and args.draw is None and args.sidecar is None, 'expected --trace')
-        fixture = json.loads(args.fixture.read_text(encoding='utf8'))
+        fixture = menu_probes(args.menu_probes) if args.menu_probes else json.loads(args.fixture.read_text(encoding='utf8'))
     payload = packet(fixture, args.vcs)
     out = args.out.resolve()
     out.mkdir(parents=True)

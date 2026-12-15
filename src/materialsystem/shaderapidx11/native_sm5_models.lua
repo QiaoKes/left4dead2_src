@@ -3,6 +3,35 @@
 function main(emit)
     local infected = "model_infected"
     local phong = "model_phong"
+    local generic = "vertexlit_and_unlit_generic"
+    -- PC material helper selects local-space detail projection in both
+    -- the ordinary and projected-light passes. The latter disables lighting.
+    emit(generic, true, {generic .. "_vs30"},
+         {{"SEAMLESS_DETAIL", 1, 1}, {"DOPIXELFOG"}, {"COMPRESSED_VERTS", 1, 1},
+          {"FLASHLIGHT"}, {"DYNAMIC_LIGHT"}, {"STATICLIGHT"}, {"SKINNING"}},
+         function(c)
+             if c.FLASHLIGHT == 1 then return c.DYNAMIC_LIGHT + c.STATICLIGHT == 0 end
+             return c.STATICLIGHT + c.SKINNING <= 1
+         end, "SOURCE_VS30")
+    emit(generic, true, {generic .. "_vs30"},
+         {{"TREESWAY", 1, 1}, {"DOPIXELFOG"}, {"COMPRESSED_VERTS", 1, 1}, {"SKINNING", 1, 1},
+          {"FLASHLIGHT"}, {"DYNAMIC_LIGHT"}},
+         function(c) return c.FLASHLIGHT + c.DYNAMIC_LIGHT <= 1 end, "SOURCE_VS30")
+    emit(generic, false, {generic .. "_ps30"},
+         {{"SEAMLESS_DETAIL", 1, 1}, {"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"DETAILTEXTURE", 1, 1},
+          {"DETAIL_BLEND_MODE", 2, 2}, {"FLASHLIGHT"}, {"FLASHLIGHTSHADOWS"}, {"WRITEWATERFOGTODESTALPHA"}},
+         function(c)
+             if c.FLASHLIGHT == 1 then return c.WRITEWATERFOGTODESTALPHA == 0 end
+             return c.FLASHLIGHTSHADOWS == 0
+         end)
+    emit(generic, false, {generic .. "_ps30"},
+         {{"CUBEMAP", 1, 1}, {"DIFFUSELIGHTING", 1, 1}, {"DETAILTEXTURE", 1, 1},
+          {"BASEALPHAENVMAPMASK", 1, 1}, {"DOPIXELFOG"}, {"WRITEWATERFOGTODESTALPHA"}})
+    emit(generic, false, {generic .. "_ps30"},
+         {{"CUBEMAP", 1, 1}, {"SELFILLUM", 1, 1}, {"DOPIXELFOG"}, {"WRITEWATERFOGTODESTALPHA"}})
+    emit(generic, false, {generic .. "_ps30"},
+         {{"CUBEMAP", 1, 1}, {"DIFFUSELIGHTING", 1, 1}, {"ENVMAPMASK", 1, 1},
+          {"SELFILLUM_ENVMAPMASK_ALPHA", 1, 1}, {"DOPIXELFOG"}, {"WRITEWATERFOGTODESTALPHA"}})
 
     -- Infected PC vertices are never compressed. VS20 with static flow
     -- uses i0 for DoLighting, VS30 uses c3. Both read b0..b3 for attenuation.

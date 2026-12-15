@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "size": [48, 24],
+  "vs": ["vertexlit_and_unlit_generic_vs30", 16, 0],
+  "ps": ["vertexlit_and_unlit_generic_ps30", 256, 0],
+  "vertices": [
+    [-1,-1,0.5,255,255,255,255,-0.24,1.26],
+    [-1, 1,0.5,255,255,255,255,-0.24,-0.24],
+    [ 1, 1,0.5,255,255,255,255,1.26,-0.24],
+    [ 1,-1,0.5,255,255,255,255,1.26,1.26]
+  ],
+  "indices": [0,1,2,0,2,3],
+  "vc": {
+    "0": [0, 1, 2, 0.5],
+    "8": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],
+    "48": [1,0,0,0, 0,1,0,0],
+    "58": [1,0,0,0, 0,1,0,0, 0,0,1,0]
+  },
+  "pc": {
+    "1": [1,1,1,1],
+    "20": [0,0,0,1],
+    "30": [1,1,1,1]
+  },
+  "textures": {
+    "color": [2, 2, "d38732ff237dc1ff2a556cff827926ff"],
+    "flat": [1, 1, "662295ff"],
+    "tint": [1, 1, "020403ff"]
+  },
+  "passes": [
+    {"name":"indexed-bgra", "texture":"color", "z":0.75, "first":318, "bgra":true,
+     "stencil":[1,8,1,1,3,254,255,255], "expectStencil":254, "expectDepth":0.75, "expectChange":true},
+    {"name":"stencil-reject", "texture":"flat", "z":0.5,
+     "stencil":[1,3,4,1,1,1,255,255], "expectStencil":255, "expectDepth":0.75, "expectChange":false},
+    {"name":"saturated-stencil-pass", "texture":"flat", "z":0.5,
+     "stencil":[1,3,1,1,1,255,255,255], "expectStencil":255, "expectDepth":0.5, "expectChange":true},
+    {"name":"depth-fail-stencil", "texture":"color", "z":0.75,
+     "stencil":[1,8,1,2,1,0,255,15], "expectStencil":240, "expectDepth":0.5, "expectChange":false},
+    {"name":"masked-stencil-add", "texture":"tint", "z":0.5, "depthFunc":3, "blend":2,
+     "stencil":[1,3,1,1,2,0,15,255], "expectStencil":0, "expectDepth":0.5, "expectChange":true},
+    {"name":"disable-color", "texture":"color", "z":0.25, "writeMask":0, "expectDepth":0.25, "expectChange":false},
+    {"name":"equal-depth-witness", "texture":"color", "z":0.25, "depthFunc":3, "expectDepth":0.25, "expectChange":true},
+    {"name":"wrap-u", "texture":"color", "address":[1,3], "depthFunc":0, "depthWrite":false, "expectDepth":0.25, "expectChange":true},
+    {"name":"wrap-v", "texture":"color", "address":[3,1], "depthFunc":0, "depthWrite":false, "expectDepth":0.25, "expectChange":true},
+    {"name":"border", "texture":"color", "address":[4,4], "depthFunc":0, "depthWrite":false, "expectDepth":0.25, "expectChange":true},
+    {"name":"srgb-decode", "texture":"color", "depthFunc":0, "depthWrite":false,
+     "srgbRead":true, "expectDepth":0.25, "expectChange":true},
+    {"name":"srgb-encode", "texture":"color", "depthFunc":0, "depthWrite":false,
+     "srgbWrite":true, "expectDepth":0.25, "expectChange":true},
+    {"name":"srgb-roundtrip", "texture":"color", "depthFunc":0, "depthWrite":false,
+     "srgbWrite":true, "srgbRead":true, "expectDepth":0.25, "expectChange":true}
+  ]
+}

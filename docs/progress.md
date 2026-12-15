@@ -2,14 +2,22 @@
 
 ## 当前状态
 
-**2026-12-16 · 原生 DX11 2.4 和 2.5 进行中。** Release x64 已改用独立 SM5 包，默认硬件 DX11。已打通[原版资源扫描与组合分析](shader-scan.md)、[批量候选编译](shader-migration.md)、[独立打包](dx11-shaders.md#独立着色器包)、[输入级回放与校验](render-lab.md#输入级回放与校验)。两组单纹理样本共 8 次绘制颜色一致，高画质 c6m2 单图通过。组合分析保留未解分支，不能认定全量迁移或画面冻结。暂缓 Workshop 和 PBR。
+**2026-12-16 · 原生 DX11 2.4 和 2.5 分项验收通过，尚未冻结。** Release x64 硬件 DX11 在隔离目录通过 14 战役 57 图高画质快速验收。随后独立包只新增碎玻璃 4 键，最终包复测酒店通过。已接入[离线材质执行器](shader-scan.md#离线执行高频材质选择代码)、[输入和感染者离屏对照](render-lab.md#输入级回放与校验)。自动检查覆盖进图、截图、移动、转向和有限双端输入，不能证明全流程画质无退步。暂缓抗锯齿、Workshop 和 PBR。
 
 ## 下一步
 
-1. 优先补齐 DX9 几何和纹理配套采集，扩展多纹理、sRGB、手电阴影与跨 Pass 状态样本。当前只能直接回放两组 Unlit，DX9 深度尚未读回。复用 menu04 和街道现有材料排查索引偏移、纹理存储与角色时刻差异。
-2. 根据 build/combo-analysis.json 逐族收窄静态和动态条件，查明未关联分支、感染者 VCS 布局和资源引用异常。用原日志筛查漏键，日常只跑受影响的离屏与代表场景，冻结前同一构建全战役另验。
+1. 对剩余 651 条未建模记录按实机风险扩展选择逻辑，优先水面、粒子及折射。核查灯塔砖墙模式 7 超出原版索引范围的原因及 detail/dt_stone2 来源。要求可复现的原版组合有效、双端接口匹配。
+2. 补采真实几何与纹理，优先验证碎玻璃、三向投影及高画质手电连续帧。按差异定位受影响场景，冻结时再统一验收同一构建。
 
 ## 开发记录
+
+### 2026-12-16 · 材质选择执行、双端对照和全战役快速验收
+
+- `python -B scripts/shader_audit.py` 使用隔离 hl2 VCS、nativehq02 的 14 份控制台日志和 map_5f93d75577cb-shaderapidx11 双日志。170 个历史键均已登记，无已知越界或 SKIP 冲突。最终独立包 15,159 键、5,507 份 DXBC、1,705,793 字节。
+- `python -B scripts/material_exec.py --audit build/glass16-audit.json --vcs build/glass16-vcs.json --output build/glass16-exec.json` 覆盖 19,423 条记录，1,350 个建模键全部登记，复现相关历史键 126/126。68 个样本来自同一份越界材质，另有一张 VTF 未知，严格模式条件未满足。补齐三向投影、反射遮罩、自发光、细节和碎玻璃。用 `python -B scripts/check-shader-pairs.py --modeled build/glass16-exec.json --out build/glass16c-pairs.json` 追加上述历史日志，修正碎玻璃寄存器顺序后 2,719 对接口全部匹配。
+- `xmake build -j 12`、`./scripts/check-renderlab.ps1 -Run final16warp`、`xmake test -v` 通过 9 组。最终包另跑 render_tests.exe 138 项、`python -B -m unittest discover -s tests/renderlab` 56 项通过。Node 布局与战役脚本 19 项通过。NativeShadowPixel 覆盖移动遮挡、深度偏移和三种阴影过滤。
+- 按[回放说明](render-lab.md#输入级回放与校验)运行 parity_validator.py、input_replay.py、infected_replay.py。Unlit 和状态样本共 21 步，菜单合成探针 29 步，颜色零差异。感染者 6 组合成样本最大通道误差 1/255，基础、细节和裁剪逐像素一致。未直接读回 DX9 深度。
+- `./scripts/run-campaign-review.ps1 -Run final16hq -Full -High` 通过 57/57，见 build/test-results/campaign-final16hq/report.html。逐键解包比对原有 15,155 键的标志和 DXBC 摘要全部不变。新增碎玻璃 4 键通过绑定与签名检查，`xmake build -j 10` 后 `./scripts/check-campaign-visual.ps1 -Run glass16 -High -Quick -Maps c1m1_hotel` 通过。未确认该图触发碎玻璃，未用最终包重复全量验收。
 
 ### 2026-12-16 · 原版资源扫描、独立包与离屏输入对照
 

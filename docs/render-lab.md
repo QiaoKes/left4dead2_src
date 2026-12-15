@@ -20,14 +20,22 @@
 
 ```powershell
 xmake build render_tests
-python -B scripts/parity_validator.py --out build/test-results/unlit-check --replay tests/renderlab/fixtures/unlit.json tests/renderlab/fixtures/unlit_quad.json --program vertexlit_and_unlit_generic
+python -B scripts/parity_validator.py --out build/test-results/unlit-check --replay tests/renderlab/fixtures/unlit.json tests/renderlab/fixtures/unlit_quad.json tests/renderlab/fixtures/state.json --program vertexlit_and_unlit_generic
+python -B scripts/infected_replay.py --out build/test-results/infected-check
 $p='build/test-results/pair-menu04'
+python -B scripts/input_replay.py --menu-probes $p --out build/test-results/menu-input
 python -B scripts/parity_validator.py --out build/test-results/menu-check --traces "$p/dx9/render-dx9.jsonl" "$p/dx11/render-dx11.jsonl" --color "$p/dx9/main.jpg" "$p/dx11/main.jpg"
 ```
 
 [统一校验器](../scripts/parity_validator.py)按程序名前缀筛选输入样本，选空报错。可多次追加 `--color 参考图 候选图` 和 `--depth 参考图 候选图`，各自按帧顺序比较。新目录中的 summary.json 记录状态差异、像素统计或输入包与构建摘要。退出码 0 表示选中检查一致，1 为执行错误，2 为检测到差异。默认无容差，画质提升由开发者单独复核。
 
-现有[三角形](../tests/renderlab/fixtures/unlit.json)和[四边形](../tests/renderlab/fixtures/unlit_quad.json)仅覆盖单纹理 Unlit 的两个变体。DX11 深度按期望 D24 数值允许 1 个整数码，模板应为零，未读取 DX9 深度。导入 DX9 绘制使用 `input_replay.py --trace 文件 --frame 帧号 --draw 绘制号 --sidecar 配套文件 --out 新目录`。配套 JSON 需要 traceSHA256、frame、draw、size、vertices（xyz、BGRA、UV）、indices、texture（名、宽、高）、rgba 十六进制、mips=1、clearRGBA=[0,0,0,0]、clearDepth=1、clearStencil=0。历史 JSONL 缺少几何和纹理内容，不能单独重建输入。sRGB、多纹理、模板和依赖前序绘制的场景仍需扩展。
+现有[三角形](../tests/renderlab/fixtures/unlit.json)和[四边形](../tests/renderlab/fixtures/unlit_quad.json)覆盖单纹理 Unlit 的两个变体。[状态样本](../tests/renderlab/fixtures/state.json)还检查 sRGB、混合、寻址边界、索引偏移、深度和模板的跨绘制影响。DX11 读回 D24S8，深度允许 1 个整数码。DX9 通过后续绘制的颜色验证深度和模板。菜单探针根据旧日志生成合成几何和纹理，只验证索引偏移、存储格式和采样假设。
+
+导入 DX9 绘制使用 `input_replay.py --trace 文件 --frame 帧号 --draw 绘制号 --sidecar 配套文件 --out 新目录`。配套 JSON 需要 traceSHA256、frame、draw、size、vertices（xyz、BGRA、UV）、indices、texture（名、宽、高）、rgba 十六进制、mips=1、clearRGBA=[0,0,0,0]、clearDepth=1、clearStencil=0。历史 JSONL 缺少几何和纹理内容，不能单独重建输入。完整场景需要另采配套输入。
+
+[感染者对照](../scripts/infected_replay.py)调用[专用测试](../tests/render/native_infected_tests.cpp)，将本地原版 VS30、PS30 和独立 SM5 包用于相同的 32×32 合成场景。比较基础、血液、细节、伤口、深度裁剪和投影阴影，要求每个通道误差不超过 1/255。输出目录保留散列、双端 BGRA 和 results.tsv。原版字节码仅供本地验证。
+
+NativeShadowPixel 在 WARP 上往返移动遮挡边界，按独立八点采样公式检查 D16、D24、噪声旋转、投影除法、远平面、衰减和三种过滤模式。它验证采样和资源切换，实景中的阴影闪烁仍需连续帧对照。
 
 ## 双端采集
 

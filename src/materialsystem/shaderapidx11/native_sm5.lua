@@ -225,6 +225,24 @@ rule("dx11.sm5")
         emit(bump, false, {bump .. "_ps20b", bump .. "_ps30"},
              {{"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"HALFLAMBERT", alias=noLights},
               {"NUM_LIGHTS", 4}, {"AMBIENT_LIGHT"}, {"DETAILTEXTURE", 1, 1}, {"WRITEWATERFOGTODESTALPHA"}})
+        emit(bump, false, {bump .. "_ps30"}, {{"DOPIXELFOG"}, {"WRITEWATERFOGTODESTALPHA"}})
+        emit(bump, false, {bump .. "_ps30"},
+             {{"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"HALFLAMBERT", alias=noLights},
+              {"NUM_LIGHTS", 4}, {"AMBIENT_LIGHT"}, {"SELFILLUM", 1, 1}, {"CUBEMAP"},
+              {"NORMALMAPALPHAENVMAPMASK"}, {"WRITEWATERFOGTODESTALPHA"}},
+             function (c) return c.NORMALMAPALPHAENVMAPMASK <= c.CUBEMAP end)
+        emit(bump, false, {bump .. "_ps30"},
+             {{"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"HALFLAMBERT", alias=noLights},
+              {"NUM_LIGHTS", 4}, {"AMBIENT_LIGHT"}, {"DETAILTEXTURE", 1, 1}, {"DETAIL_BLEND_MODE", 5},
+              {"LIGHTWARPTEXTURE", alias=noLights}, {"CUBEMAP"}, {"NORMALMAPALPHAENVMAPMASK"},
+              {"WRITEWATERFOGTODESTALPHA"}},
+             function (c)
+                 if c.NORMALMAPALPHAENVMAPMASK > c.CUBEMAP or c.CUBEMAP + c.LIGHTWARPTEXTURE > 1 then return false end
+                 if c.DETAIL_BLEND_MODE == 0 then return c.CUBEMAP + c.LIGHTWARPTEXTURE == 1 end
+                 if c.NORMALMAPALPHAENVMAPMASK == 1 then return false end
+                 if c.DETAIL_BLEND_MODE == 2 then return true end
+                 return c.LIGHTWARPTEXTURE == 0 and (c.DETAIL_BLEND_MODE == 5 or c.CUBEMAP == 0)
+             end)
         local staticBump = {{"STATICLIGHT3", 1, 1}, {"DOPIXELFOG"}, {"COMPRESSED_VERTS"},
                             {"USE_WITH_2B", 1, 1}, {"HALFLAMBERT", alias=true}, {"DECAL", alias=true}}
         emit(bump, true, {bump .. "_vs30"}, staticBump)
@@ -287,6 +305,35 @@ rule("dx11.sm5")
         import("native_sm5_effects", {rootdir = dir})(emit)
         import("native_sm5_water", {rootdir = dir})(emit)
         local world = "lightmappedgeneric"
+        -- Triplanar foliage, subway glass and emissive signs from the stock selector sweep.
+        emit(world, true, {world .. "_vs20"},
+             {{"SEAMLESS", 1, 1}, {"DOPIXELFOG"}, {"FASTPATH", alias=true}})
+        emit(world, true, {world .. "_vs20"},
+             {{"TANGENTSPACE", 1, 1}, {"ENVMAP_MASK", 1, 1}, {"DETAILTEXTURE", 1, 1}, {"DOPIXELFOG"}, {"FASTPATH"}})
+        emit(world, true, {world .. "_vs20"},
+             {{"TANGENTSPACE", 1, 1}, {"ENVMAP_MASK"}, {"SELFILLUM", 1, 1, alias=true}, {"DOPIXELFOG"}, {"FASTPATH"}})
+        local function surface(extra, fast)
+            table.insert(extra, {"DOPIXELFOG"})
+            table.insert(extra, {"WRITEWATERFOGTODESTALPHA"})
+            table.insert(extra, {"FASTPATH", alias=not fast})
+            table.insert(extra, {"FASTPATHENVMAPCONTRAST", alias=fast ~= "reflection"})
+            emit(world, false, {world .. "_ps20b"}, extra,
+                 function (c) return c.FASTPATH == 1 or c.FASTPATHENVMAPCONTRAST == 0 end)
+        end
+        surface({{"SEAMLESS", 1, 1}, {"DETAIL_BLEND_MODE", 12, 12}})
+        surface({{"CUBEMAP", 1, 1}, {"ENVMAPMASK", 1, 1}, {"DETAIL_BLEND_MODE", 0}}, "reflection")
+        surface({{"CUBEMAP", 1, 1}, {"ENVMAPMASK"}, {"SELFILLUM", 1, 1}, {"DETAIL_BLEND_MODE", 12, 12}}, "reflection")
+        surface({{"BASEALPHAENVMAPMASK", 1, 1}, {"DETAIL_BLEND_MODE", 0}})
+        for _, mode in ipairs({0, 7, 10}) do
+            surface({{"NORMALMAPALPHAENVMAPMASK", 1, 1, alias=true}, {"BUMPMAP", 2, 1},
+                     {"DIFFUSEBUMPMAP", 1, 1}, {"BASETEXTURE2"}, {"DETAIL_BLEND_MODE", mode, mode}})
+        end
+        surface({{"NORMALMAPALPHAENVMAPMASK", 1, 1, alias=true}, {"BUMPMAP", 2, 2}, {"DIFFUSEBUMPMAP", 1, 1},
+                 {"DETAIL_BLEND_MODE", 12, 12}, {"SELFILLUM", 1, 1}}, "emissive")
+        surface({{"NORMALMAPALPHAENVMAPMASK", 1, 1, alias=true}, {"BUMPMAP", 2, 2}, {"DIFFUSEBUMPMAP", 1, 1},
+                 {"DETAIL_BLEND_MODE", 12, 12}, {"BLENDTINTBYBASEALPHA", 1, 1}})
+        surface({{"NORMALMAPALPHAENVMAPMASK", 1, 1, alias=true}, {"BUMPMAP", 2, 1}, {"DIFFUSEBUMPMAP", 1, 1},
+                 {"DETAIL_BLEND_MODE", 12, 12}, {"BASETEXTURE2", 1, 1}, {"BUMPMAP2", 1, 1}, {"FANCY_BLENDING", 1, 1}})
         emit(world, true, {world .. "_vs20"},
              {{"VERTEXCOLOR"}, {"DOPIXELFOG"}, {"VERTEXALPHATEXBLENDFACTOR"}, {"FASTPATH"},
               {"BUMPMAP"}, {"DIFFUSEBUMPMAP"}, {"FANCY_BLENDING"}, {"DETAILTEXTURE"},

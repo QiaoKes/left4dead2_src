@@ -1,7 +1,7 @@
 // 491f7e1 vertexlit_and_unlit_generic_vs20.fxc and
 // vertexlit_and_unlit_generic_ps2x.fxc. Non-bump PC combinations.
 #define SOURCE_FLEX 1
-#if CUBEMAP || FLASHLIGHT
+#if CUBEMAP || FLASHLIGHT || SEAMLESS_DETAIL
 #define MODEL_REFLECT 1
 #endif
 #if FLASHLIGHT
@@ -12,9 +12,13 @@
 
 #ifdef VERTEX_STAGE
 #include "vertex_lighting.hlsli"
-Varyings main(VertexInput input)
+void main(VertexInput input,
+#if SEAMLESS_DETAIL
+          out float3 detailProjection : TEXCOORD6, out float3 projectionWeights : TEXCOORD7,
+#endif
+          out Varyings result)
 {
-    Varyings result = (Varyings)0;
+    result = (Varyings)0;
     BoneRows rows = ModelRows(input);
 #if TREESWAY
     float3 world = SwayPosition(input, rows);
@@ -27,7 +31,17 @@ Varyings main(VertexInput input)
     result.eyeVector = c[2].xyz - world;
 #endif
     result.uv.xy = TransformUV(input.uv, 48);
-#if SEPARATE_DETAIL_UVS
+#if SEAMLESS_DETAIL
+    // 491f7e1 vertexlit_and_unlit_generic_vs20.fxc projects in object
+    // space, before flex offsets or skinning. The shader uses c51.x * c52.x.
+#if COMPRESSED_VERTS
+    float3 objectNormal = DecodeDirection(float2(input.normal.xy));
+#else
+    float3 objectNormal = normalize(input.normal);
+#endif
+    projectionWeights = objectNormal * objectNormal;
+    detailProjection = input.position * (c[51].x * c[52].x);
+#elif SEPARATE_DETAIL_UVS
     result.uv.zw = input.uv1;
 #else
     result.uv.zw = TransformUV(input.uv, 52);
@@ -41,7 +55,6 @@ Varyings main(VertexInput input)
     result.flashPosition = Project(float4(world, 1), 54);
     result.color.rgb *= c[12].x;
 #endif
-    return result;
 }
 #else
 #if FLASHLIGHT
@@ -70,14 +83,24 @@ Texture2D<float4> selfIllumMask : register(t11);
 SamplerState selfIllumSampler : register(s11);
 #endif
 
-float4 main(Varyings input) : SV_Target0
+float4 main(
+#if SEAMLESS_DETAIL
+            float3 detailProjection : TEXCOORD6, float3 projectionWeights : TEXCOORD7,
+#endif
+            Varyings input) : SV_Target0
 {
     float4 base = baseTexture.Sample(baseSampler, input.uv.xy);
 #if SRGB_INPUT_ADAPTER
     base.rgb = pow(abs(base.rgb), 2.2f);
 #endif
 #if DETAILTEXTURE
+#if SEAMLESS_DETAIL
+    float4 detail = projectionWeights.x * detailTexture.Sample(detailSampler, detailProjection.yz)
+                  + projectionWeights.y * detailTexture.Sample(detailSampler, detailProjection.zx)
+                  + projectionWeights.z * detailTexture.Sample(detailSampler, detailProjection.xy);
+#else
     float4 detail = detailTexture.Sample(detailSampler, input.uv.zw);
+#endif
     detail.rgb *= c[10].rgb;
     float factor = c[4].w;
     base = CombineDetail(base, detail, factor);
@@ -120,7 +143,12 @@ float4 main(Varyings input) : SV_Target0
 #if CUBEMAP
     float3 reflectMask = 1;
 #if ENVMAPMASK
-    reflectMask = envMask.Sample(envMaskSampler, input.uv.xy).rgb;
+    float4 envTexel = envMask.Sample(envMaskSampler, input.uv.xy);
+    reflectMask = envTexel.rgb;
+#if SELFILLUM_ENVMAPMASK_ALPHA
+    float brightness = 8.0f * envTexel.a;
+    rgb = max(0.0f, 1.0f - brightness) * rgb + brightness * c[4].rgb * base.rgb;
+#endif
 #elif BASEALPHAENVMAPMASK
     reflectMask = saturate(c[7].w * pow(abs(base.a), c[13].w) + c[7].z);
 #endif

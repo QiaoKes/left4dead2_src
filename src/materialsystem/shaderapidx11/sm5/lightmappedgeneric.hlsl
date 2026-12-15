@@ -4,13 +4,17 @@
 #include "source.hlsli"
 
 #ifdef VERTEX_STAGE
-#if TANGENTSPACE
+#if TANGENTSPACE || SEAMLESS
 float3 WorldAxis(float3 v)
 {
     return float3(dot(v, c[58].xyz), dot(v, c[59].xyz), dot(v, c[60].xyz));
 }
 #endif
+#if SEAMLESS
+Varyings main(VertexInput input, float3 normal : NORMAL0)
+#else
 Varyings main(VertexInput input)
+#endif
 {
     Varyings result = (Varyings)0;
     float4 position = float4(input.position, 1);
@@ -74,6 +78,11 @@ Varyings main(VertexInput input)
 #endif
 #if VERTEXALPHATEXBLENDFACTOR
     result.blendAndBump.x = input.color.a;
+#endif
+#if SEAMLESS
+    float3 axis = normalize(WorldAxis(normal));
+    result.color.rgb = axis * axis;
+    result.blendAndBump.yzw = result.worldAndFog.xyz * c[48].x;
 #endif
     return result;
 }
@@ -146,7 +155,15 @@ float3 BumpWeights(float3 normal)
 
 float4 main(Varyings input) : SV_Target0
 {
+#if SEAMLESS
+    // PC common_lightmappedgeneric_fxc.h uses the interpolated weights directly.
+    float3 p = input.blendAndBump.yzw;
+    float4 base = input.color.r * baseTexture.Sample(baseSampler, p.zy)
+                + input.color.g * baseTexture.Sample(baseSampler, p.xz)
+                + input.color.b * baseTexture.Sample(baseSampler, p.xy);
+#else
     float4 base = baseTexture.Sample(baseSampler, input.uv.xy);
+#endif
 #if MASKEDBLENDING
     float factor = 0.5f;
 #else
@@ -172,7 +189,11 @@ float4 main(Varyings input) : SV_Target0
     detail.rgb *= c[8].rgb;
     float3 albedo = CombineDetail(base, detail, c[8].w).rgb * input.color.rgb;
 #else
+#if SEAMLESS
+    float3 albedo = base.rgb;
+#else
     float3 albedo = base.rgb * input.color.rgb;
+#endif
 #endif
     float3 tint = c[12].rgb;
 #if BLENDTINTBYBASEALPHA

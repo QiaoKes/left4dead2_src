@@ -106,12 +106,29 @@ TEST( NativeSM5, InfectedDepthOnlyReadsWoundMask )
     EXPECT_EQ( textures, 1u << 6 );
 }
 
-// Original PC combo keys observed across stock campaigns. These variants may
+TEST( NativeSM5, ShatteredGlassBindsMaskDetailAndBothCubemaps )
+{
+    CheckShader( FindSM5( true, "shatteredglass_vs20", 5, 0 ), true );
+    for ( int hdr = 0; hdr <= 2; ++hdr )
+    {
+        const auto code = FindSM5( false, "shatteredglass_ps20b", 5 + 16 * hdr, 0 );
+        CheckShader( code, false );
+        UINT comparison = 0, textures = 0;
+        ASSERT_TRUE( DX11::PixelBindings( code, comparison, textures ) );
+        EXPECT_EQ( comparison, 0u );
+        EXPECT_EQ( textures, 0x6fu ); // base, lightmap, reflection, detail, mask, normalization
+    }
+}
+
+// Original PC combo keys observed or modeled across stock campaigns. These variants may
 // omit s0 or b0, so validate their actual stage independently of CheckShader.
 TEST( NativeSM5, CampaignPassesResolveToOriginalStages )
 {
     struct Key { bool vertex; const char *name; int fixed, dynamic; };
     const Key keys[]{
+        { true, "lightmappedgeneric_vs20", 33280, 1 }, { false, "lightmappedgeneric_ps20b", 91422720, 2 },
+        { true, "vertexlit_and_unlit_generic_vs30", 98816, 3 },
+        { false, "vertexlit_and_unlit_generic_ps30", 7909396, 2 },
         { true, "windowimposter_vs20", 1, 0 }, { false, "windowimposter_ps20b", 0, 0 },
         { true, "windowimposter_vs20", 2, 0 }, { false, "windowimposter_ps20", 0, 0 },
         { true, "cable_vs20", 1, 0 }, { false, "cable_ps20b", 0, 0 },

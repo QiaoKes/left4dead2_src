@@ -6,6 +6,9 @@
 #include <gtest/gtest.h>
 #include <d3d9.h>
 #include <filesystem>
+#include <algorithm>
+#include "../../src/materialsystem/shaderapidx11/native_fixed_state.h"
+#include "../../src/materialsystem/shaderapidx11/native_shadow_sampling.h"
 #include <fstream>
 #include <vector>
 #include <array>
@@ -63,6 +66,8 @@ struct Pass
 {
     Program vs, ps;
     UINT width, height, reference, alpha, blend, linear;
+    UINT first, depthFunc, depthWrite, writeMask, srgbRead, srgbWrite, bgra, addressU, addressV;
+    ShaderStencilState_t stencil;
     std::array<float, 256*4> vc;
     std::array<float, 224*4> pc;
     std::vector<Vertex> vertices;
@@ -74,8 +79,25 @@ struct Pass
         height = input.number( 4096 );
         reference = input.number( 255 );
         alpha = input.number( 1 );
-        blend = input.number( 1 );
+        blend = input.number( 2 );
         linear = input.number( 1 );
+        first = input.number( 65535 );
+        depthFunc = input.number( 8 );
+        depthWrite = input.number( 1 );
+        writeMask = input.number( 15 );
+        srgbRead = input.number( 1 );
+        srgbWrite = input.number( 1 );
+        bgra = input.number( 1 );
+        addressU = input.number( 4 );
+        addressV = input.number( 4 );
+        stencil.m_bEnable = input.number( 1 ) != 0;
+        stencil.m_CompareFunc = ShaderStencilFunc_t( input.number( 8 ) );
+        stencil.m_FailOp = ShaderStencilOp_t( input.number( 8 ) );
+        stencil.m_ZFailOp = ShaderStencilOp_t( input.number( 8 ) );
+        stencil.m_PassOp = ShaderStencilOp_t( input.number( 8 ) );
+        stencil.m_nReferenceValue = input.number( 255 );
+        stencil.m_nTestMask = input.number( 255 );
+        stencil.m_nWriteMask = input.number( 255 );
         input.bytes( vc.data(), sizeof( vc ) );
         input.bytes( pc.data(), sizeof( pc ) );
         vertices = input.array<Vertex>( 65535 );
@@ -164,29 +186,46 @@ void Warp( UINT w, UINT h, const std::vector<Pass> &passes, const fs::path &out 
         ComPtr<ID3D11InputLayout> layout;
         ASSERT_EQ( S_OK, DX11::InputLayout( dev.Get(), v, { format, 0, sizeof( Vertex ), 0, 0 }, layout ) );
         ctx->IASetInputLayout( layout.Get() );
-        D3D11_SAMPLER_DESC sample{};
-        sample.Filter = p.linear ? D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT : D3D11_FILTER_MIN_MAG_MIP_POINT;
-        sample.AddressU = sample.AddressV = sample.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-        sample.ComparisonFunc = D3D11_COMPARISON_NEVER;
-        sample.MaxAnisotropy = 1;
+        ASSERT_EQ( S_OK, store.SetTarget( ctx.Get(), 0, { rt, bool(p.srgbWrite) }, depth, nullptr, nullptr, nullptr ) );
+        DX11::SourceSampler samplerState;
+        auto address = []( UINT code ) {
+            if ( code == D3DTADDRESS_WRAP ) return SHADER_TEXWRAPMODE_REPEAT;
+            if ( code == D3DTADDRESS_BORDER ) return SHADER_TEXWRAPMODE_BORDER;
+            return SHADER_TEXWRAPMODE_CLAMP;
+        };
+        samplerState.wrap[0] = address( p.addressU );
+        samplerState.wrap[1] = address( p.addressV );
+        samplerState.minification = samplerState.magnification = p.linear ? SHADER_TEXFILTERMODE_LINEAR : SHADER_TEXFILTERMODE_NEAREST;
+        const auto sample = DX11::SamplerDesc( samplerState, 1, !p.linear, false, false );
         ComPtr<ID3D11SamplerState> sampler;
         ASSERT_EQ( S_OK, dev->CreateSamplerState( &sample, &sampler ) );
         ctx->PSSetSamplers( 0, 1, sampler.GetAddressOf() );
-        D3D11_BLEND_DESC blend{};
-        blend.RenderTarget[0] = { BOOL(p.blend), D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD,
-                                  D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL };
+        DX11::SourceSnapshot snapshot;
+        snapshot.depthTest = p.depthFunc != 0;
+        snapshot.depthWrite = p.depthWrite != 0;
+        snapshot.depthFunc = p.depthFunc ? ShaderDepthFunc_t(p.depthFunc-1) : SHADER_DEPTHFUNC_ALWAYS;
+        snapshot.colorWrite = (p.writeMask & 7) != 0;
+        snapshot.alphaWrite = (p.writeMask & 8) != 0;
+        snapshot.translucent = p.blend != 0;
+        snapshot.colorBlend.src = p.blend == 2 ? SHADER_BLEND_ONE : SHADER_BLEND_SRC_ALPHA;
+        snapshot.colorBlend.dst = p.blend == 2 ? SHADER_BLEND_ONE : SHADER_BLEND_ONE_MINUS_SRC_ALPHA;
+        const auto depthDesc = DX11::DepthStencilDesc( snapshot, state.Pipeline(), p.stencil, false );
+        ComPtr<ID3D11DepthStencilState> ds;
+        ASSERT_EQ( S_OK, dev->CreateDepthStencilState( &depthDesc, &ds ) );
+        ctx->OMSetDepthStencilState( ds.Get(), p.stencil.m_nReferenceValue );
+        const auto blend = DX11::BlendDesc( snapshot, state.Pipeline() );
         ComPtr<ID3D11BlendState> blendState;
         ASSERT_EQ( S_OK, dev->CreateBlendState( &blend, &blendState ) );
         ctx->OMSetBlendState( blendState.Get(), nullptr, ~0u );
-        const float test[]{ p.reference/255.f, float(SHADER_ALPHAFUNC_GEQUAL), float(p.alpha), 0 };
+        const float test[]{ p.reference/255.f, float(SHADER_ALPHAFUNC_GEQUAL), float(p.alpha), float(p.srgbWrite) };
         ctx->UpdateSubresource( alpha.Get(), 0, nullptr, test, 0, 0 );
         ASSERT_TRUE( state.SetVertexConstants( 0, p.vc.data(), 256 ) );
         ASSERT_TRUE( state.SetPixelConstants( 0, p.pc.data(), 224 ) );
         int texture;
-        ASSERT_EQ( S_OK, store.Create( dev.Get(), { p.width, p.height, 1, IMAGE_FORMAT_RGBA8888 }, texture ) );
+        ASSERT_EQ( S_OK, store.Create( dev.Get(), { p.width, p.height, 1, p.bgra ? IMAGE_FORMAT_BGRA8888 : IMAGE_FORMAT_RGBA8888 }, texture ) );
         DX11::TextureUpload data{ 0, 0, 0, 0, p.width, p.height, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{p.rgba} ) };
         ASSERT_EQ( S_OK, store.Upload( ctx.Get(), texture, data ) );
-        ASSERT_EQ( S_OK, store.Bind( ctx.Get(), DX11::TextureStage::Pixel, 0, texture, false ) );
+        ASSERT_EQ( S_OK, store.Bind( ctx.Get(), DX11::TextureStage::Pixel, 0, texture, p.srgbRead != 0 ) );
         const DX11::MeshUpload upload{ std::as_bytes( std::span{p.vertices} ), p.indices, sizeof( Vertex ) };
         const DX11::SourceMeshDraw draw{ MATERIAL_TRIANGLES, 0, 0, int(p.vertices.size()), int(p.indices.size()), 1 };
         ASSERT_EQ( S_OK, buffers.BindConstants( ctx.Get(), state, &planes ) );
@@ -231,13 +270,7 @@ void Original( UINT w, UINT h, const std::vector<Pass> &passes, const fs::path &
     ASSERT_EQ( S_OK, dev->SetDepthStencilSurface( depth.Get() ) );
     ASSERT_EQ( S_OK, dev->Clear( 0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1, 0 ) );
     ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_CULLMODE, D3DCULL_NONE ) );
-    ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_ZENABLE, TRUE ) );
-    ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_ZFUNC, D3DCMP_LESS ) );
     ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL ) );
-    ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_SRCBLEND, D3DBLEND_SRCALPHA ) );
-    ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA ) );
-    ASSERT_EQ( S_OK, dev->SetSamplerState( 0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP ) );
-    ASSERT_EQ( S_OK, dev->SetSamplerState( 0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP ) );
     ASSERT_EQ( S_OK, dev->SetFVF( D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1 ) );
     for ( size_t i = 0; i < passes.size(); ++i )
     {
@@ -253,7 +286,25 @@ void Original( UINT w, UINT h, const std::vector<Pass> &passes, const fs::path &
         ASSERT_EQ( S_OK, dev->SetPixelShaderConstantF( 0, p.pc.data(), 224 ) );
         ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_ALPHATESTENABLE, p.alpha ) );
         ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_ALPHAREF, p.reference ) );
-        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_ALPHABLENDENABLE, p.blend ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_ALPHABLENDENABLE, p.blend != 0 ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_SRCBLEND, p.blend == 2 ? D3DBLEND_ONE : D3DBLEND_SRCALPHA ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_DESTBLEND, p.blend == 2 ? D3DBLEND_ONE : D3DBLEND_INVSRCALPHA ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_COLORWRITEENABLE, p.writeMask ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_SRGBWRITEENABLE, p.srgbWrite ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_ZENABLE, p.depthFunc != 0 ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_ZWRITEENABLE, p.depthWrite ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_ZFUNC, p.depthFunc ? p.depthFunc : D3DCMP_ALWAYS ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_STENCILENABLE, p.stencil.m_bEnable ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_STENCILFUNC, p.stencil.m_CompareFunc ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_STENCILFAIL, p.stencil.m_FailOp ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_STENCILZFAIL, p.stencil.m_ZFailOp ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_STENCILPASS, p.stencil.m_PassOp ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_STENCILREF, p.stencil.m_nReferenceValue ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_STENCILMASK, p.stencil.m_nTestMask ) );
+        ASSERT_EQ( S_OK, dev->SetRenderState( D3DRS_STENCILWRITEMASK, p.stencil.m_nWriteMask ) );
+        ASSERT_EQ( S_OK, dev->SetSamplerState( 0, D3DSAMP_ADDRESSU, p.addressU ) );
+        ASSERT_EQ( S_OK, dev->SetSamplerState( 0, D3DSAMP_ADDRESSV, p.addressV ) );
+        ASSERT_EQ( S_OK, dev->SetSamplerState( 0, D3DSAMP_SRGBTEXTURE, p.srgbRead ) );
         for ( auto setting : { D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER } )
             ASSERT_EQ( S_OK, dev->SetSamplerState( 0, setting, p.linear ? D3DTEXF_LINEAR : D3DTEXF_POINT ) );
         ComPtr<IDirect3DTexture9> texture;
@@ -268,9 +319,28 @@ void Original( UINT w, UINT h, const std::vector<Pass> &passes, const fs::path &
         }
         ASSERT_EQ( S_OK, texture->UnlockRect( 0 ) );
         ASSERT_EQ( S_OK, dev->SetTexture( 0, texture.Get() ) );
+        // The recorded DX9 first index addresses a shared IB. DX11 receives
+        // the equivalent slice rebased to zero. Prefix zeros form degenerate
+        // triangles, so accidentally drawing the prefix is observable.
+        ComPtr<IDirect3DVertexBuffer9> vb;
+        ComPtr<IDirect3DIndexBuffer9> ib;
+        const UINT vbSize = UINT(p.vertices.size()*sizeof(Vertex));
+        const UINT ibSize = UINT((p.first+p.indices.size())*sizeof(uint16_t));
+        ASSERT_EQ( S_OK, dev->CreateVertexBuffer( vbSize, 0, 0, D3DPOOL_MANAGED, &vb, nullptr ) );
+        ASSERT_EQ( S_OK, dev->CreateIndexBuffer( ibSize, 0, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib, nullptr ) );
+        void *ptr = nullptr;
+        ASSERT_EQ( S_OK, vb->Lock( 0, vbSize, &ptr, 0 ) );
+        memcpy( ptr, p.vertices.data(), vbSize );
+        ASSERT_EQ( S_OK, vb->Unlock() );
+        ASSERT_EQ( S_OK, ib->Lock( 0, ibSize, &ptr, 0 ) );
+        memset( ptr, 0, p.first*sizeof(uint16_t) );
+        memcpy( static_cast<uint16_t *>(ptr)+p.first, p.indices.data(), p.indices.size()*sizeof(uint16_t) );
+        ASSERT_EQ( S_OK, ib->Unlock() );
+        ASSERT_EQ( S_OK, dev->SetStreamSource( 0, vb.Get(), 0, sizeof(Vertex) ) );
+        ASSERT_EQ( S_OK, dev->SetIndices( ib.Get() ) );
         ASSERT_EQ( S_OK, dev->BeginScene() );
-        const HRESULT hr = dev->DrawIndexedPrimitiveUP( D3DPT_TRIANGLELIST, 0, UINT(p.vertices.size()),
-            UINT(p.indices.size()/3), p.indices.data(), D3DFMT_INDEX16, p.vertices.data(), sizeof(Vertex) );
+        const HRESULT hr = dev->DrawIndexedPrimitive( D3DPT_TRIANGLELIST, 0, 0, UINT(p.vertices.size()),
+                                                      p.first, UINT(p.indices.size()/3) );
         ASSERT_EQ( S_OK, dev->EndScene() );
         ASSERT_EQ( S_OK, hr );
         ASSERT_EQ( S_OK, dev->GetRenderTargetData( color.Get(), cpu.Get() ) );
@@ -289,7 +359,7 @@ TEST( NativeInputReplay, DISABLED_ExternalFixture )
     ASSERT_LT( n, std::size(path) );
     fs::path root( path );
     Input input( root/"packet.bin" );
-    ASSERT_EQ( input.number( UINT_MAX ), 0x3152494cu );
+    ASSERT_EQ( input.number( UINT_MAX ), 0x3252494cu );
     UINT w = input.number( 4096 ), h = input.number( 4096 ), count = input.number( 64 );
     ASSERT_TRUE( w && h && count );
     std::vector<Pass> passes;

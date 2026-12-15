@@ -37,3 +37,25 @@ python -B tests/renderlab/test_shader_scan.py
 解析范围限 [stdshaders](../src/materialsystem/stdshaders) 顶层 C++ 源码和头文件。每个可识别的声明块只约束唯一、无条件的整数字面量和布尔值。不同调用点取并集，静态和动态分开求值。未处理条件编译、变量、运行时硬件分级及其他外部表达式时保留未知维度。没有识别出选择点时保留全部 VCS 键。已识别调用点只对解析范围内的模型成立，遗漏的调用路径仍需实机日志校正。VMT 特征匹配只用于排序定位，不据此删除组合。按族分析并不能保证画面等价。
 
 需要完整列出未登记的候选时，增加 `--candidates build/unregistered-keys.txt`，仅允许新文件。每行采用[离线迁移工具](../scripts/shader_migrate.py)的 `program:static:dynamic` 格式。候选数量包含大量尚未证明可达的键，先按历史请求、材质族、地图和画质条件缩小范围，避免全量盲编。默认发现实机请求缺键时返回 2。严格模式还拒绝未覆盖候选、模型遗漏、未解析引用和不支持项。普通模式返回 0 只表示请求键已登记或没有请求证据。
+
+## 离线执行高频材质选择代码
+
+先准备上面的清单和含实机请求的审计报告。运行以下命令需要本机 MSVC x64 和 Python 3.10 以上。
+
+```powershell
+python -B scripts/material_exec.py --audit build/campaign-audit.json --candidates build/material-candidates.txt
+python -B scripts/check-shader-pairs.py --modeled build/material-exec.json --out "build/material-pairs-$(Get-Date -Format yyyyMMddHHmmss).json"
+python -B tests/renderlab/test_material_exec.py
+```
+
+[执行器](../scripts/material_exec.py)从仓库内的 C++ 代码提取静态、动态组合赋值块，并从 fxctmp9 的 .inc 提取原始索引类，用 [MSVC 驱动程序](../scripts/material_exec.cpp)执行赋值、范围检查和 GetIndex。临时产物在 build 下，VMT 提供数字输入。读取全局挂载中的 VTF 头以辨别基础纹理 Alpha 和细节纹理 SSBUMP，地图内嵌的 VTF 覆盖尚未建模。
+
+输入适配覆盖以下 PC 分支。材质初始化、硬件、雾、灯光和代理状态由有限样本模拟。
+
+- LightmappedGeneric、WorldVertexTransition、VertexLitGeneric、UnlitGeneric、Infected 和 WindowImposter。带 Phong 的通用材质只测关闭 Phong 时的分支。
+- Sky 按 HDR 压缩纹理参数区分 RGBS 与普通路径。ShatteredGlass 枚举三种 HDR 模式，并检查环境贴图遮罩。DecalModulate 要求顶点色和顶点透明度同时启用才选顶点透明分支。
+- Black、SplineRope、UnlitTwoTexture 和非延迟 Shadow。双纹理材质允许纹理或调制改变透明度。延迟阴影单列为 `shadow/deferred`，不套用普通阴影键。
+
+输出中的 `pairs` 保留同一次执行产生的顶点与像素程序键，以及首个材料样本。[签名检查](../scripts/check-shader-pairs.py)逐对核验生产表和 FXC 输入输出签名。程序选择、运行时所有材质状态及画面质量仍需独立验证。
+
+输出 `build/material-exec.json`。历史请求缺少生产登记时返回失败。relevant 和 reproduced 仅比较已建模程序的历史请求。candidates 按 VCS 存在、缺失、不可比分类，记录第一个输入样本。可选的 --candidates 只导出原版 VCS 支持且当前没有登记的键，格式供离线迁移工具读取。候选出现本身不能证明实机故障。--strict 还要求没有未复现请求、未登记候选、排除族、索引拒绝或未知 VTF。

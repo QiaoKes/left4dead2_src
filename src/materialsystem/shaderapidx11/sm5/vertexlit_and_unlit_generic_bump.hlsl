@@ -108,6 +108,8 @@ float4 main(Varyings input) : SV_Target0
 #if LIGHTWARPTEXTURE
     lighting *= 2.0f * diffuseWarp.Sample(diffuseWarpSampler, float2(0.5f * length(lighting), 0)).rgb;
 #endif
+#elif !DIFFUSELIGHTING
+    float3 lighting = 1;
 #else
     float3 lighting = 0;
 #if AMBIENT_LIGHT
@@ -136,7 +138,11 @@ float4 main(Varyings input) : SV_Target0
 #else
     lighting *= c[1].rgb;
 #endif
+#if SELFILLUM
+    float alpha = c[1].a;
+#else
     float alpha = lerp(1.0f, base.a, c[20].w) * c[1].a;
+#endif
     float4 params = c[21];
     params.z *= c[19].x;
     float fog = FogFactor(input, c[20].xy, params);
@@ -144,6 +150,9 @@ float4 main(Varyings input) : SV_Target0
     alpha = WaterAlpha(c[21].y, world.z, c[19].y);
 #endif
     float3 rgb = base.rgb * lighting;
+#if SELFILLUM
+    rgb = lerp(rgb, c[4].rgb * base.rgb, base.a);
+#endif
 #if CUBEMAP
     float mask = 1;
 #if NORMALMAPALPHAENVMAPMASK
