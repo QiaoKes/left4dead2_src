@@ -2,16 +2,30 @@
 
 参照 `snapshot/dx11-foundation-20261215`（`491f7e1a7492f640fcde473b502b622b7d778cad`）。下列行号指冻结树，使用 `git show 491f7e1:src/materialsystem/shaderapidx9/shaderapidx8.cpp` 等命令复查。仅静态审计。表内右栏是原生后端必须承接的行为与待验项目，尚无双端等价证据。公共文件相对 `src/materialsystem/`，DX9 文件相对其 `shaderapidx9/` 子目录。
 
+## 后端分层映射
+
+当前原生后端按三层实现。
+
+| 层 | 所有者 | 职责 |
+| --- | --- | --- |
+| ABI 外观 | `NativeShaderDevice`、`NativeShaderAPI` | 保持 `IShaderDevice`、`IShaderAPI` 独立虚表和工厂版本，不保存材质业务状态 |
+| Source 语义 | `SourceRenderContext` | 保存纹理句柄、RenderTarget、快照、动态常量、顶点流、索引流、状态失效和 Pass 顺序，复现 DX9 可观察行为 |
+| D3D11 后端 | `D3D11Backend`、`TextureStore` | 管理设备、资源、视图、状态对象、Shader、常量缓冲和提交，不按材质名称另建绘制路径 |
+
+`TextureStore` 是 D3D11 资源管理器。创建标志、修改句柄、采样槽和 RenderTarget 的 Source 语义由 `SourceRenderContext` 解释，再调用资源层。`NativeDeviceBase` 的现有双接口实现属于过渡代码，正式接入 `ShaderApi029` 前应拆为两个 ABI 外观和一个共享后端所有者。
+
+第一条实现闭环为 `UnlitGeneric`。设备、普通纹理、默认目标、快照、动态常量、网格、第二个材质、Present 和退出必须从同一调用链完成。接口表中的其他入口按实际调用覆盖逐项接入，缺失能力保持可诊断失败。
+
 ## 2.1 实现映射
 
 - [设备管理](../src/materialsystem/shaderapidx11/native_factory.cpp)承接适配器、显示模式、首个匹配显卡的级别覆盖和原版视频推荐。复用冻结版 Windows x64 的 `shaderapidx9/wmi.cpp` 与 `videocfg`。两端编译同一份 [CHardwareConfig](../src/materialsystem/shaderapidx9/hardwareconfig.cpp)，原生端独立提供设备和 ShaderUtil。[设备基类](../src/materialsystem/shaderapidx11/native_device_base.h)以 [ResourceLifecycle](../src/materialsystem/shaderapidx11/native_lifecycle.h)管理嵌套计数、排队中的释放和已完成标记。只让持有设备的主线程执行回调。外线程沿用 ShaderUtil 的事件队列。网格和状态等方法仍为纯虚函数，正式设备未导出。
 - [硬件分级](../src/materialsystem/shaderapidx11/native_profile.cpp)按冻结 `shaderdevicedx8.cpp:601–1185` 映射厂商、格式、HDR、雾、裁剪、GL 模拟和命令行。[配置覆盖](../src/materialsystem/shaderapidx11/native_support.cpp)先按首个匹配设备定级，按等级、显卡、全范围厂商例外依次应用，再由 `-shader` 覆盖。首次计数缓存所有卡，选卡时重算。Windows 的 `SetupHardwareCaps` 保留首选等级，模式请求单独限幅和取档。[分级用例](../tests/render/native_profile_tests.cpp)尚未运行。
 - 探测与创建设备共用同一组 DXGI 适配器，管理器关闭时清除。FL11 的纹理尺寸、图元数、SM3 指令槽、Gamma 校准、NVIDIA ATOC、NV_NULL 和 ATI Fetch4 目前含推定值。须按同卡同驱动对照冻结版输出，尤其检查 `ctexture.cpp` 的 mip 选择、阴影和雾，不能据此认定 1:1。
-- [设备资源](../src/materialsystem/shaderapidx11/native_device.cpp)负责 FL 11_0 以上硬件、即时上下文、交换链、线性和 sRGB 后备视图、深度、缩放与 Present。设备入口在正式接口缺失时不可达。全屏、MSAA、自动选屏与反复切模式尚待对照。
+- [设备资源](../src/materialsystem/shaderapidx11/native_device.cpp)负责 FL 11_0 以上硬件、即时上下文、交换链、线性和 sRGB 后备视图、深度、缩放与 Present。设备入口由 `D3D11Backend` 所有，ABI 外观只转发已经确定的 Source 语义。设备入口在正式接口缺失时不可达。全屏、MSAA、自动选屏与反复切模式尚待对照。
 - [帧同步](../src/materialsystem/shaderapidx11/native_sync.cpp)对照冻结版 `shaderapidx8.cpp:4388–4481`。双槽均以 End 初始化，首轮等 0、1 再提交 1，随后交替。普通等待每槽 200 ms，排空每槽 2 秒。保留原开关，抽象基类的 ForceHardwareSync 承接材质系统显式同步点，Present 不推进查询。强制纹理路径通过 CPU 映射与 GPU 复制同一像素建立依赖，映射前调用 SetDefaultState，具体状态实现仍待补齐。与性能时间戳互不共用查询。
 - [设模式](../src/materialsystem/shaderapidx11/native_factory.cpp)的两个入口共用 ModeTransition。首次启动失败仍按首次处理，已完成完整释放则跨失败保留待恢复状态。成功后只恢复一次。游戏从冻结版 `cmaterialsystem.cpp:1419` 调用 `shaderapidx8.cpp:2662`，以活动 D3D 设备决定是否释放恢复。管理器 `shaderdevicedx8.cpp:1375` 看全局设备接口，SetAdapter 已可设置该指针。释放回调完成前保留原句柄表，恢复前先发布可下载的新设备与默认目标。缩放前按新尺寸更新 WIN32WIDE、WIN32HIDEF 和 WIN32LODEF，模式回调仍查询旧后备缓冲尺寸。完整释放后才调整交换链，成功后恢复默认目标、同步对象、网格和材质。部分释放只让材质系统清 RT 等资源，不清空托管纹理。
 - [挂起和重建](../src/materialsystem/shaderapidx11/native_lifecycle.h)合并最小化、其他程序初始化与设备移除。主线程在呈现后检查，队列线程在呈现前检查。普通恢复保留托管策略，实际移除必须完整释放。[私有补释放入口](../src/materialsystem/cmaterialsystem.cpp)仅在已部分释放后又丢设备时经 ShaderFactory 查询，补清其余纹理与光照页，沿用原恢复标志。未修改 IShaderUtil 虚表或 CMaterialSystem 数据布局。窗口消息接收、失活时删除纹理、实机最小化与重建仍待验。
-- [纹理层](../src/materialsystem/shaderapidx11/native_textures.cpp)的 Create、Upload、Bind、SetTarget、Destroy 对应下表创建、修改、采样、增量切目标和删除。仅槽零改深度，其他槽的后备缓冲标记解除该槽。读取真实 VS/PS/OM 绑定。`TargetBindings` 收集连续换槽，在 `CommitTargets` 一次性检验并提交。`_rt_ShadowDummy` 的 NV_NULL 仅保留逻辑尺寸和颜色位置，可搭配较大独立深度。备用 ARGB8888、RGB565 按冻结版选择 BGRA8888、BGR565。较小的自建单采样颜色目标可共享较大 DSV，各槽在左上逻辑区域读写，临时颜色面按尺寸和视图格式复用，切出时写回 mip 0。绑定、上传与双向复制均检查逻辑目标。`CurrentTargets` 核对实际 OM，`UnbindTargets` 在缩放前回写。共享深度清除受逻辑目标范围限制。[WARP 用例](../tests/render/native_texture_tests.cpp)尚未运行。
+- [纹理层](../src/materialsystem/shaderapidx11/native_textures.cpp)的 Create、Upload、Bind、SetTarget、Destroy 对应下表创建、修改、采样、增量切目标和删除。该层只管理 D3D11 资源、视图和实际绑定，Source 侧的句柄选择、Pass 顺序和状态失效由 `SourceRenderContext` 负责。仅槽零改深度，其他槽的后备缓冲标记解除该槽。读取真实 VS/PS/OM 绑定。`TargetBindings` 收集连续换槽，在 `CommitTargets` 一次性检验并提交。`_rt_ShadowDummy` 的 NV_NULL 仅保留逻辑尺寸和颜色位置，可搭配较大独立深度。备用 ARGB8888、RGB565 按冻结版选择 BGRA8888、BGR565。较小的自建单采样颜色目标可共享较大 DSV，各槽在左上逻辑区域读写，临时颜色面按尺寸和视图格式复用，切出时写回 mip 0。绑定、上传与双向复制均检查逻辑目标。`CurrentTargets` 核对实际 OM，`UnbindTargets` 在缩放前回写。共享深度清除受逻辑目标范围限制。[WARP 用例](../tests/render/native_texture_tests.cpp)尚未运行。
 - `TextureFormats::Nearest` 对应冻结版普通与 RT 查询，`CreateFromSource` 保留创建标志 `TEXTURE_CREATE_UNFILTERABLE_OK` 直接作过滤参数的规则，另查实际视图和资源维度。`RequestedFormat` 保留原请求，`Describe` 记录锁区与上传使用的格式。无原生三字节 BGR 时按候选顺序选 BGRX。I8 和 IA88 以复制亮度的 RGBA 存储，A8 保留单通道，BGRX5551 采样强制不透明。UVLX、RAWZ、打包颜色的 sRGB 采样、向亮度与 BGRX5551 的 RT 回拷仍需对照。
 - `TexImage2D`、`TexSubImage2D` 的上传数据以源格式和字节行距解释，写入实际资源格式。常用字节、打包颜色和 UV 格式复用冻结版 bitmap 的逐行转换，含蓝幕透明色和 4444 展开。体纹理 BGRX 的物理 Alpha 固定为 1。同格式 BC 和浮点沿用原始上传，两个 DXT1 名称按相同 8 字节块处理。RGBA16 整数转半浮点除以 65536，反向乘 4096 并限幅，沿用冻结版非对称换算。半浮点转 RGBA32F 按行处理。RGB32F 源及跨压缩格式待核对。
 - `ClearBuffers` 在正式 API 通过抑制检查、提交状态并按模板启用位筛选掩码后，传入 `BufferClear`。颜色逐槽写线性视图，深度按反向开关取 0 或 1，模板独立清零。`ClearStencilBufferRectangle` 使用已生效视口和裁剪，不额外提交。`ClearBuffersObeyStencilEx` 保留独立材质绘制，尚未实现。
