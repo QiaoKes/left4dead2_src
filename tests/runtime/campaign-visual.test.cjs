@@ -111,7 +111,7 @@ for (const mode of ['campaign','smoke','fixture']) test(mode+' readback checks p
     const manifest=['"Algorithm","Hash","Path"',...modules.map(m=>'"SHA256","'+'A'.repeat(64)+'","bin/'+m+'.dll"')].join('\n');
     write('hashes.csv',manifest);
     write('after.csv',manifest);
-    const game='Could not load chromehtml library.DX11: adapter 0 AMD GPU (1002:7550), 12000 MiB, driver 1\nDX11: feature level 11_1, swap chain 1280x720, vsync 1\nShaderAPI: connected shaderapidx11.dll\nDX11: first Present succeeded (1280x720)';
+    const game='Could not load chromehtml library.DX11: adapter 0 AMD GPU (1002:7550), 12000 MiB, driver 1\nDX11: feature level 11_1, swap chain 1280x720, vsync 1\nShaderAPI: connected shaderapidx11.dll\nDX11: first Present succeeded (1280x720)\nDX11: device stopped, frames 100, submitted 200, failed 0, distinct failures 0, rejected batches 0.';
     write('game.log',game);
     write('console.log',(fixture ? refresh : '')+sample(batch));
     write('game.err','');
@@ -147,6 +147,43 @@ for (const mode of ['campaign','smoke','fixture']) test(mode+' readback checks p
         write(name,saved);
     }
     assert.throws(()=>verify(root,id,'3',size,route));
+    if (!smoke) {
+        const high=()=>verify(root,id,'3',size,route);
+        write('requested-video.txt','"setting.gpu_level" "3"\n"setting.gpu_mem_level" "2"');
+        write('after-video.txt',fs.readFileSync(path.join(root,'requested-video.txt')));
+        write('scenario.txt',batch.scenario.replaceAll('echo CAMPAIGN_BEGIN_', 'mat_info\nmat_configcurrent\necho CAMPAIGN_BEGIN_'));
+        const highLog=sample(batch).replaceAll('CAMPAIGN_BEGIN_', 'DX11: GPU vendor 1002 device 7550, driver 1, VRAM 12000 MiB, 1280x720\nshadowdepthtexture: true\nCAMPAIGN_BEGIN_');
+        write('console.log',highLog);
+        assert.equal(high().quality,3);
+        assert.throws(check);
+        write('console.log',highLog.replace('shadowdepthtexture: true','shadowdepthtexture: false'));
+        assert.throws(high,/Depth shadows/);
+        write('console.log',highLog);
+        write('after-video.txt',fs.readFileSync(path.join(root,'requested-video.txt'),'utf8').replace('"3"','"1"'));
+        assert.throws(high,/preset/);
+    }
+});
+
+test('high preset preserves unrelated bytes and rejects malformed settings',()=>{
+    const {highVideo}=require('../../scripts/campaign-visual.cjs');
+    const data=Buffer.from('"setting.gpu_level"\t\t"0"\r\n"setting.gpu_mem_level"\t"1"\r\n"other" "8"\r\n');
+    assert.equal(highVideo(data).toString(),data.toString().replace('"0"','"3"').replace('"1"','"2"'));
+    assert.throws(()=>highVideo(Buffer.concat([data,data])));
+    assert.throws(()=>highVideo(Buffer.from('"setting.gpu_level" "3"')));
+});
+
+test('every device shutdown needs actual submissions without failure or rejection',()=>{
+    const {submissions}=require('../../scripts/campaign-visual.cjs');
+    const good='DX11: device stopped, frames 100, submitted 200, failed 0, distinct failures 0, rejected batches 0.';
+    assert.deepEqual(submissions(good),[{frames:100,submitted:200}]);
+    assert.throws(()=>submissions(''));
+    for (const field of ['failed','distinct failures','rejected batches','submitted','frames']) {
+        const bad=good.replace(new RegExp(field+' (\\d+)'),(_,n)=>field+' '+(n==='0'?'1':'0'));
+        assert.throws(()=>submissions(bad+'\n'+good));
+    }
+    for (const error of ['DX11: failed glass pass 1/1','DX11: rejected batch model','DX11: invalid or unsupported dynamic command']) {
+        assert.throws(()=>verifyLog(sample()+'\n'+error,batch,size));
+    }
 });
 
 test('quick campaign coverage verifies both endpoints and measures yaw against spawn',()=>{

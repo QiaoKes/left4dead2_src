@@ -97,17 +97,20 @@ def review(run, out, routes, perf):
             batch['pending'] = route
             continue
         try:
+            if not (folder/'report.json').exists() and (folder/'validation.log').exists():
+                details = (folder/'validation.log').read_text(encoding='utf-8-sig', errors='replace')[:800]
+                raise ValueError('采集校验失败 ' + details)
             report = json.loads((folder/'report.json').read_text(encoding='utf-8-sig'))
-            if report != node('verifyQuick', folder.resolve(), report['id'], '0', report['size'], *route):
+            if report != node('verifyQuick', folder.resolve(), report['id'], str(report['quality']), report['size'], *route):
                 raise ValueError('report.json 与原始证据不符')
             with (folder/'hashes.csv').open(encoding='utf-8-sig', newline='') as f:
                 modules = {PureWindowsPath(row['Path']).name: row['Hash'].lower() for row in csv.DictReader(f)}
-            batch.update(id=report['id'], size=report['size'], modules=modules)
-            signature = (modules, report['size'])
+            batch.update(id=report['id'], size=report['size'], modules=modules, quality=report['quality'], devices=report['devices'])
+            signature = (modules, report['size'], report['quality'])
             if reference is None:
                 reference = signature
             elif reference != signature:
-                batch['errors'].append('与首个有效战役的模块哈希或分辨率不一致')
+                batch['errors'].append('与首个有效战役的模块哈希、画质或分辨率不一致')
         except (OSError, ValueError, TypeError, KeyError, csv.Error) as exc:
             batch['errors'].append(str(exc))
             continue
@@ -171,6 +174,10 @@ def render(result):
         if batch.get('pending'):
             parts.append('<p>未采集 · '+esc(' / '.join(batch['pending']))+'</p>')
             continue
+        if 'quality' in batch:
+            preset = '高画质 3/2' if batch['quality'] == 3 else '沿用隔离配置'
+            submitted = sum(d['submitted'] for d in batch['devices'])
+            parts.append(f'<p>{preset} · 提交 {submitted} 次 · 失败及拒绝均为零</p>')
         parts.append(peaks({k: v['peak'] for k, v in batch.get('load', {}).items()}))
         windows = batch.get('present', [])
         if windows:

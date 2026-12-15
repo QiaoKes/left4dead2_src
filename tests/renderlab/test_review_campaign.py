@@ -26,7 +26,7 @@ class CampaignReviewTests(unittest.TestCase):
             self.folders.append(folder)
             (folder/name).mkdir(parents=True)
             poses = dict(spawn=[0, 0, 0, 0, 170, 0], settled=[8, 0, 0, 0, -110, 0])
-            report = dict(id=f'cv_{i:010d}', quality=0, size='1280x720', results=[dict(map=name, poses=poses)])
+            report = dict(id=f'cv_{i:010d}', quality=0, size='1280x720', devices=[dict(frames=30, submitted=500)], results=[dict(map=name, poses=poses)])
             self.reports[folder.resolve()] = report
             (folder/'report.json').write_text(json.dumps(report))
             (folder/'hashes.csv').write_text('Algorithm,Hash,Path\nSHA256,'+'a'*64+',bin/client.dll')
@@ -39,7 +39,7 @@ class CampaignReviewTests(unittest.TestCase):
 
     def review(self):
         def verify(cmd, folder, session, quality, size, *route):
-            self.assertEqual((cmd, quality), ('verifyQuick', '0'))
+            self.assertEqual((cmd, quality), ('verifyQuick', str(self.reports[folder]['quality'])))
             self.assertEqual(route, (self.reports[folder]['results'][0]['map'],))
             return self.reports[folder]
         with patch.object(tool, 'node', side_effect=verify):
@@ -58,6 +58,16 @@ class CampaignReviewTests(unittest.TestCase):
         result = self.review()
         self.assertFalse(result['ok'])
         self.assertEqual(result['checked'], 1)
+
+    def test_mixed_quality_fails(self):
+        for folder, report in self.reports.items():
+            report['quality'] = 3
+            (folder/'report.json').write_text(json.dumps(report))
+        self.assertTrue(self.review()['ok'])
+        folder = self.folders[0].resolve()
+        self.reports[folder]['quality'] = 0
+        (folder/'report.json').write_text(json.dumps(self.reports[folder]))
+        self.assertFalse(self.review()['ok'])
 
     def test_mixed_modules_and_modified_report(self):
         (self.folders[1]/'hashes.csv').write_text('Algorithm,Hash,Path\nSHA256,'+'b'*64+',bin/client.dll')

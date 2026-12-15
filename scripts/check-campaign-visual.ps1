@@ -7,6 +7,7 @@ param(
     [Parameter(ParameterSetName='Route')][switch]$Quick,
     [ValidateSet(720,1440)][int]$Height=720,
     [switch]$PlanOnly,
+    [switch]$High,
     [Parameter(ParameterSetName='Smoke')][ValidateNotNullOrEmpty()][string]$Fixture,
     [Parameter(ParameterSetName='Smoke',Mandatory)][switch]$Smoke
 )
@@ -30,12 +31,17 @@ if ($Fixture) {
 if ($LASTEXITCODE) { throw 'Invalid campaign route.' }
 $batch=$json | ConvertFrom-Json
 $Maps=$batch.route
+$quality=if ($High) { '3' } else { '0' }
+if ($High) {
+    $batch.scenario=$batch.scenario.Replace('echo CAMPAIGN_BEGIN_', "mat_info`nmat_configcurrent`necho CAMPAIGN_BEGIN_")
+}
 $width=[int]($Height*16/9)
 $stage="$root/build/windows/x64/release/game"
 $mod="$stage/left4dead2"
 $out="$root/build/perf/campaign-visual-$Run"
 $scriptPath="$mod/testscripts/$id.txt"
 $cfg="$mod/cfg/config.cfg"
+$video="$mod/cfg/video.txt"
 $log="$mod/console.log"
 function Assert-IsolatedPath([string]$path) {
     $current=[IO.Path]::GetFullPath($path)
@@ -71,7 +77,7 @@ foreach ($path in $modules + @("$stage/left4dead2.exe","$mod/gameinfo.txt")) {
     Assert-IsolatedPath $path
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing staged file: $path" }
 }
-foreach ($path in $out,$cfg,$log,$scriptPath,"$mod/screenshots") { Assert-IsolatedPath $path }
+foreach ($path in $out,$cfg,$log,$scriptPath,$video,"$mod/screenshots") { Assert-IsolatedPath $path }
 foreach ($map in $Maps) {
     foreach ($ext in 'bsp','nav') {
         $found=$false
@@ -82,6 +88,11 @@ foreach ($map in $Maps) {
         }
         if (!$found) { throw "Not staged: $map.$ext" }
     }
+}
+if ($High) {
+    if (!(Test-Path -LiteralPath $video -PathType Leaf)) { throw 'Missing isolated cfg/video.txt' }
+    $preset=& node $driver highVideo $video
+    if ($LASTEXITCODE) { throw 'Invalid isolated video settings' }
 }
 if ($PlanOnly) { Write-Output $batch.scenario; return }
 if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
@@ -112,6 +123,12 @@ $p=$null
 $sampler=$null
 if (Test-Path -LiteralPath $log) { Move-Item -LiteralPath $log -Destination "$out/previous.log" }
 try {
+    if ($High) {
+        # Never write through a hard link to the original file.
+        Move-Item -LiteralPath $video -Destination "$out/original-video.txt"
+        [IO.File]::WriteAllBytes($video,[Convert]::FromBase64String($preset))
+        Copy-Item -LiteralPath $video -Destination "$out/requested-video.txt"
+    }
     Copy-Item -LiteralPath "$out/scenario.txt" -Destination $scriptPath
     $p=Start-Process "$stage/left4dead2.exe" -WindowStyle Hidden -WorkingDirectory $stage -ArgumentList $command -PassThru -RedirectStandardOutput "$out/game.log" -RedirectStandardError "$out/game.err"
     if ($Fixture -or $Quick) {
@@ -131,6 +148,13 @@ try {
 } finally {
     if ($p -and !$p.HasExited) { $p.Kill(); [void]$p.WaitForExit(5000) }
     if ($sampler -and !$sampler.HasExited) { $sampler.Kill(); [void]$sampler.WaitForExit(5000) }
+    if (Test-Path -LiteralPath "$out/original-video.txt") {
+        try {
+            if (Test-Path -LiteralPath $video) { Move-Item -LiteralPath $video -Destination "$out/after-video.txt" }
+        } finally {
+            Move-Item -LiteralPath "$out/original-video.txt" -Destination $video -Force
+        }
+    }
     if (Test-Path -LiteralPath "$out/before.cfg") { Copy-Item -LiteralPath "$out/before.cfg" -Destination $cfg -Force }
     elseif (Test-Path -LiteralPath $cfg) { Remove-Item -LiteralPath $cfg }
     if (Test-Path -LiteralPath $scriptPath) { Remove-Item -LiteralPath $scriptPath }
@@ -147,15 +171,18 @@ try {
 Get-FileHash -LiteralPath $modules | Export-Csv "$out/after.csv"
 if (Compare-Object (Get-Content "$out/hashes.csv") (Get-Content "$out/after.csv")) { throw 'Modules changed during capture.' }
 $report=if ($Fixture) {
-    & node $driver verifyFixture $out $id 0 "${width}x$Height" $Fixture
+    & node $driver verifyFixture $out $id $quality "${width}x$Height" $Fixture 2> "$out/validation.log"
 } elseif ($Smoke) {
-    & node $driver verifySmoke $out $id 0 "${width}x$Height"
+    & node $driver verifySmoke $out $id $quality "${width}x$Height" 2> "$out/validation.log"
 } elseif ($Quick) {
-    & node $driver verifyQuick $out $id 0 "${width}x$Height" @Maps
+    & node $driver verifyQuick $out $id $quality "${width}x$Height" @Maps 2> "$out/validation.log"
 } else {
-    & node $driver verify $out $id 0 "${width}x$Height" @Maps
+    & node $driver verify $out $id $quality "${width}x$Height" @Maps 2> "$out/validation.log"
 }
-if ($LASTEXITCODE) { throw 'Campaign capture validation failed.' }
+if ($LASTEXITCODE) {
+    $details=Get-Content -LiteralPath "$out/validation.log" -TotalCount 12 | Out-String
+    throw "Campaign capture validation failed. Evidence in $out. $details"
+}
 $report | Set-Content -LiteralPath "$out/report.json"
 foreach ($result in ($report | ConvertFrom-Json).results) {
     $result | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$out/$($result.map)/poses.json"

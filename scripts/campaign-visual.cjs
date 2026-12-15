@@ -83,7 +83,29 @@ function verifyRefresh(log) {
     return Number(reused[1]);
 }
 
+function highVideo(bytes) {
+    let value=bytes.toString('latin1');
+    for (const [key,level] of [['gpu_level',3],['gpu_mem_level',2]]) {
+        const field=new RegExp('^([ \\t]*"setting\\.'+key+'"[ \\t]+")-?\\d+("[ \\t]*)$','gmi');
+        assert.equal([...value.matchAll(field)].length,1,'Missing or repeated '+key);
+        value=value.replace(field,(_,before,after)=>before+level+after);
+    }
+    return Buffer.from(value,'latin1');
+}
+
+function submissions(game) {
+    const stops=game.split(/\r?\n/).filter(line=>line.includes('DX11: device stopped'));
+    assert(stops.length,'Missing DX11 shutdown evidence');
+    return stops.map(line=>{
+        const match=/^DX11: device stopped, frames ([1-9]\d*), submitted ([1-9]\d*), failed 0, distinct failures 0, rejected batches 0\.$/.exec(line);
+        assert(match,'Invalid DX11 shutdown or failed draws: '+line);
+        return {frames:Number(match[1]),submitted:Number(match[2])};
+    });
+}
+
 function assertDevice(log) {
+    const failure=log.match(/DX11: (?:failed |rejected batch |unsupported |invalid |DrawMesh requires |RenderPass requires |unfinished pass |cannot upload texture|.*\bfailed \(HRESULT)[^\r\n]*/i);
+    assert(!failure, 'DX11 submission error: '+failure?.[0]);
     assert(!/DXGI_ERROR_DEVICE_|device (removed|lost|hung|reset)|DX11(?:[: ]+)Present failed|0x887a000[567]/i.test(log),
         'DX11 device or Present error');
 }
@@ -127,7 +149,16 @@ function verifyLog(log, batch, size) {
 
 function verify(root, id, quality, size, route, smoke=false, fixture=null, quick=false) {
     const batch = plan(id, route, smoke, !!fixture, quick);
-    assert(quality === '0' && /^(1280x720|2560x1440)$/.test(size),'Invalid preset or size');
+    if (quality==='3') {
+        batch.scenario=batch.scenario.replaceAll('echo CAMPAIGN_BEGIN_', 'mat_info\nmat_configcurrent\necho CAMPAIGN_BEGIN_');
+        const preset=fs.readFileSync(path.join(root,'requested-video.txt'));
+        assert.deepEqual(preset,highVideo(preset),'Wrong isolated video preset');
+        const saved=fs.readFileSync(path.join(root,'after-video.txt'));
+        assert.deepEqual(saved,highVideo(saved),'Wrong video preset after shutdown');
+    } else {
+        assert(!fs.existsSync(path.join(root,'requested-video.txt')),'Unexpected high preset');
+    }
+    assert(['0','3'].includes(quality) && /^(1280x720|2560x1440)$/.test(size),'Invalid preset or size');
     const read = file => fs.readFileSync(path.join(root,file),'utf8').replace(/\r\n/g,'\n').trimEnd();
     assert.equal(read('scenario.txt'),batch.scenario);
     assert.equal(read('exit.txt'),'0');
@@ -148,6 +179,20 @@ function verify(root, id, quality, size, route, smoke=false, fixture=null, quick
     assert.deepEqual(modules.sort(),['client.dll','engine.dll','materialsystem.dll','server.dll','shaderapidx11.dll','stdshader_dx9.dll']);
     const game = read('game.log'), log = read('console.log');
     assertDevice(game);
+    const devices=submissions(game);
+    if (quality==='3') {
+        // gpu_level and gpu_mem_level are video settings, not console commands.
+        // Verify the material system's active config between each map and pose.
+        const events=log.split(/\r?\n/).map(line=>line.trimEnd()).filter(line=>
+            /^(Map: |DX11: .* vendor [\da-f]+ device |shadowdepthtexture: |CAMPAIGN_BEGIN_)/i.test(line));
+        for (const map of route) {
+            assert.equal(events.shift(),'Map: '+map);
+            assert.match(events.shift(),/^DX11: .+ vendor [\da-f]+ device [\da-f]+, driver \d+, VRAM \d+ MiB, \d+x\d+$/i);
+            assert.equal(events.shift(),'shadowdepthtexture: true','Depth shadows disabled or missing on '+map);
+            assert.equal(events.shift(),'CAMPAIGN_BEGIN_'+map);
+        }
+        assert.equal(events.length,0,'Unexpected high preset evidence');
+    }
     if (fs.existsSync(path.join(root,'game.err'))) assertDevice(read('game.err'));
     if (smoke || quick) {
         assert(/DX11: adapter \d+ .+$/m.test(game) && !/DX11: adapter .*(WARP|Microsoft Basic Render Driver)/im.test(game),'Missing hardware adapter');
@@ -163,7 +208,7 @@ function verify(root, id, quality, size, route, smoke=false, fixture=null, quick
             assert(data.length>4 && data.readUInt16BE()===0xffd8 && data.readUInt16BE(data.length-2)===0xffd9,'Missing JPEG data');
         }
     }
-    return {id,quality:0,size,results,...(fixture ? {fixture,refreshReused:verifyRefresh(log)} : {})};
+    return {id,quality:Number(quality),size,devices,results,...(fixture ? {fixture,refreshReused:verifyRefresh(log)} : {})};
 }
 
 function verifySmoke(root,id,quality,size) {
@@ -175,10 +220,11 @@ function verifyFixture(root,id,quality,size,fixture) {
     return verify(root,id,quality,size,smokeRoute,true,fixture);
 }
 
-module.exports = {campaigns,plan,smokePlan,fixturePlan,verifyRefresh,verifyLog,verify,verifySmoke,verifyFixture,verifyCampaign: verify};
+module.exports = {highVideo,submissions,campaigns,plan,smokePlan,fixturePlan,verifyRefresh,verifyLog,verify,verifySmoke,verifyFixture,verifyCampaign: verify};
 if (require.main === module) {
     const [command,...args] = process.argv.slice(2);
-    if (command === 'campaigns') console.log(JSON.stringify(campaigns()));
+    if (command === 'highVideo') console.log(highVideo(fs.readFileSync(args[0])).toString('base64'));
+    else if (command === 'campaigns') console.log(JSON.stringify(campaigns()));
     else if (command === 'quick') console.log(JSON.stringify(plan(args[0],args.slice(1),false,false,true)));
     else if (command === 'verifyQuick') console.log(JSON.stringify(verify(...args.slice(0,4),args.slice(4),false,null,true),null,2));
     else if (command === 'plan') console.log(JSON.stringify(plan(args[0],args.slice(1))));
