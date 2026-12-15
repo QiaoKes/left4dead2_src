@@ -16,6 +16,12 @@
 - 根据新架构审查，确认先补齐完整纹理 API 会把资源、ABI、设备恢复和材质绘制顺序耦合在一起。文档改为两个独立 ABI 外观、共享 `NativeBackend`、`SourceRenderContext` 和 `D3D11Backend`，并将 `UnlitGeneric` 垂直闭环设为 2.1→2.3 的首条实现路径。
 - 同步更新[重构方案](dx11-rebuild.md)、[路线图](roadmap.md)和[接口映射](dx11-interfaces.md)。保留 DX9 冻结基准、显式缺失能力、PBR 延后和禁止伪造成功的约束。仅修改文档，未构建、未运行测试，未宣称运行时等价。
 
+### 2026-12-15 · 建立共享后端与 Source 语义状态边界
+
+- 新增 `NativeBackend` 和无 D3D 依赖的 `SourceRenderContext`。后者保存快照代次、Pass、RenderTarget、纹理槽、视口、裁剪、网格双偏移和 VS/PS 常量脏区。保留 `NativeDeviceBase` 作为过渡 ABI，不注册不完整的两个公开接口。
+- 将设备初始化、缩放、Present、设备移除和关闭状态发布到共享后端，接入生产 Xmake 文件。UnlitGeneric 的 DX9 调用链和 `m_FirstIndex` 双重语义已同步到 Shader 文档。
+- 静态检查通过，未构建、未运行测试。SourceRenderContext 尚未接入正式 `ShaderApi029` 绘制调用，仍不能宣称 DX11 可启动或与 DX9 等价。
+
 ### 2026-12-15 · 2.1 延迟切模式、挂起和设备移除
 
 - 设模式提交 `c95259d`。对照冻结版 `shaderdevicedx8.cpp:2464–2519,2722–2866,3427–3564`、`shaderapidx8.cpp:5195,12009` 与 `cmaterialsystem.cpp:1531–1618,3477–3572`。在[设备抽象基类](../src/materialsystem/shaderapidx11/native_factory.cpp)按线程区分呈现前后检查，合并最小化和其他程序初始化，保留最后一次受支持的窗口模式请求，翻页后按原槽位重绑默认目标。补四项[生命周期用例](../tests/render/native_lifecycle_tests.cpp)。

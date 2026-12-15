@@ -9,6 +9,7 @@
 #include <atomic>
 #include <utility>
 #include "native_device.h"
+#include "native_backend.h"
 #include "native_sync.h"
 #include "native_device_base.h"
 #include "tier0/vcrmode.h"
@@ -264,6 +265,7 @@ bool DeviceFailed()
         if ( FAILED( reason ) )
         {
             deviceFailed = true;
+            Backend().PublishFailure();
             Failure( "device removal", reason );
         }
     }
@@ -328,6 +330,7 @@ void Shutdown()
     if ( Context() ) Context()->Flush();
     renderer = {};
     deviceFailed = false;
+    Backend().ClearDevice();
 }
 
 bool Resize( int width, int height, bool vsync )
@@ -346,6 +349,7 @@ bool Resize( int width, int height, bool vsync )
     if ( SUCCEEDED( hr ) && CreateViews() )
     {
         renderer.vsync = vsync;
+        Backend().PublishResize( Width(), Height(), IMAGE_FORMAT_BGRA8888 );
         return true;
     }
     if ( FAILED( hr ) ) Failure( "ResizeBuffers", hr );
@@ -432,6 +436,7 @@ bool Init( void *hwnd, int adapter, int width, int height, bool vsync )
         Shutdown();
         return false;
     }
+    Backend().PublishDevice( adapter, Width(), Height(), IMAGE_FORMAT_BGRA8888 );
     StartGpuTiming();
     return true;
 }
@@ -463,6 +468,7 @@ bool Present()
     if ( FAILED( hr ) )
     {
         deviceFailed = true;
+        Backend().PublishFailure();
         Failure( "Present", hr );
         return false;
     }
@@ -476,6 +482,7 @@ bool Present()
             if ( FAILED( bind ) )
             {
                 deviceFailed = true;
+                Backend().PublishFailure();
                 return Failure( "rebind after Present", bind );
             }
         }

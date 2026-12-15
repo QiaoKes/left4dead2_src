@@ -1,11 +1,10 @@
 #pragma once
 
 #include "bitmap/imageformat.h"
+#include "native_render_context.h"
 
 namespace DX11
 {
-class SourceRenderContext;
-
 // Shared ownership boundary for the native backend.
 // NativeDeviceBase remains the compatibility ABI during migration.
 struct NativeBackendState
@@ -34,13 +33,12 @@ public:
     void PublishFailure();
     void ClearDevice();
 
-    void AttachRenderContext( SourceRenderContext &context );
-    void DetachRenderContext( SourceRenderContext &context );
-    SourceRenderContext *RenderContext() const { return m_context; }
+    SourceRenderContext &RenderContext() { return m_context; }
+    const SourceRenderContext &RenderContext() const { return m_context; }
 
 private:
     NativeBackendState m_state;
-    SourceRenderContext *m_context = nullptr;
+    SourceRenderContext m_context;
 };
 
 NativeBackend &Backend();

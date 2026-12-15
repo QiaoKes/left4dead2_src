@@ -43,18 +43,7 @@ void NativeBackend::PublishFailure()
 void NativeBackend::ClearDevice()
 {
     m_state = {};
+    m_context.Reset();
 }
 
-void NativeBackend::AttachRenderContext( SourceRenderContext &context )
-{
-    Assert( !m_context || m_context == &context );
-    m_context = &context;
-}
-
-void NativeBackend::DetachRenderContext( SourceRenderContext &context )
-{
-    Assert( m_context == &context );
-    if ( m_context == &context )
-        m_context = nullptr;
-}
 }
