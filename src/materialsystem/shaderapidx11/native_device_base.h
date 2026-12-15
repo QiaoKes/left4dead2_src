@@ -6,16 +6,17 @@
 
 namespace DX11
 {
-// Retain the Source device ABI. Mesh, shader and state implementations must
-// supply the remaining methods before ShaderDevice001 can be registered.
-class NativeDeviceBase : public IShaderDevice, public IShaderAPI
+class NativeDeviceFacade;
+// The API owns the mode transition and resource lifecycle during migration.
+class NativeDeviceBase : public IShaderAPI
 {
 public:
     static NativeDeviceBase *Instance() { return s_instance; }
-    void ReleaseResources( bool managed = true ) override { m_resources.Release( *this, managed ); }
-    void ReacquireResources() override { m_resources.Acquire( *this ); }
-    void HandleThreadEvent( uint32 event ) override;
-    bool IsUsingGraphics() const override;
+    virtual NativeDeviceFacade &DeviceInterface() = 0;
+    void ReleaseResources( bool managed = true ) { m_resources.Release( *this, managed ); }
+    void ReacquireResources() { m_resources.Acquire( *this ); }
+    void HandleThreadEvent( uint32 event );
+    bool IsUsingGraphics() const;
     bool CanDownloadTextures() const override { return !IsDeactivated(); }
     bool SetMode( void *window, int adapter, const ShaderDeviceInfo_t &mode ) override;
     void ForceHardwareSync() override;
@@ -51,21 +52,18 @@ public:
     void RenderPass( const unsigned char *pInstanceCommandBuffer, int nPass, int nPassCount ) override;
     void ClearSnapshots() override;
     void SetFullScreenTextureHandle( int handle ) override { m_fullScreen = handle; }
-    void Present() override;
+    void Present();
     void HandleDeviceLost() override;
     void ChangeVideoMode( const ShaderDeviceInfo_t &mode ) override;
-    void GetWindowSize( int &width, int &height ) const override;
-    ImageFormat GetBackBufferFormat() const override { return m_format; }
-    int GetCurrentAdapter() const override { return m_adapter; }
-    int StencilBufferBits() const override { return m_format == IMAGE_FORMAT_UNKNOWN ? 0 : 8; }
-    bool IsAAEnabled() const override { return m_mode.m_nAASamples > 1; }
+    void GetWindowSize( int &width, int &height ) const;
+    ImageFormat GetBackBufferFormat() const { return m_format; }
+    int GetCurrentAdapter() const { return m_adapter; }
+    int StencilBufferBits() const { return m_format == IMAGE_FORMAT_UNKNOWN ? 0 : 8; }
+    bool IsAAEnabled() const { return m_mode.m_nAASamples > 1; }
     void SelectAdapter( int adapter ) { m_adapter = adapter; }
     void ShutdownMode();
     bool ApplyMode( void *window, int adapter, const ShaderDeviceInfo_t &mode, bool managerEntry );
     void GetBackBufferDimensions( int &width, int &height ) const override;
-    // Both non-interactive front buffer operations are Xbox-only at 491f7e1.
-    void EnableNonInteractiveMode( MaterialNonInteractiveMode_t, ShaderNonInteractiveInfo_t * ) override {}
-    void RefreshFrontBufferNonInteractive() override {}
     void AcquireThreadOwnership() override { m_owner = ThreadGetCurrentId(); }
     void ReleaseThreadOwnership() override { m_owner = 0xffffffffu; }
     bool OnOwnerThread() const { return m_owner == ThreadGetCurrentId() && ThreadInMainThread(); }
@@ -118,5 +116,40 @@ private:
     ImageFormat m_format = IMAGE_FORMAT_UNKNOWN;
     bool m_apiStarted = false;
     bool m_resizing = false, m_resizeRetry = false;
+};
+
+// Keep the device ABI separate from ShaderApi029. A concrete API can embed
+// its device facade and return that same object throughout mode replacement.
+// Shader and mesh entry points remain abstract until implemented.
+class NativeDeviceFacade : public IShaderDevice
+{
+public:
+    NativeDeviceFacade( const NativeDeviceFacade & ) = delete;
+    NativeDeviceFacade &operator=( const NativeDeviceFacade & ) = delete;
+
+    NativeDeviceBase &Owner() const { return m_owner; }
+    void ReleaseResources( bool managed = true ) override { m_owner.ReleaseResources( managed ); }
+    void ReacquireResources() override { m_owner.ReacquireResources(); }
+    void HandleThreadEvent( uint32 event ) override { m_owner.HandleThreadEvent( event ); }
+    bool IsUsingGraphics() const override { return m_owner.IsUsingGraphics(); }
+    void Present() override { m_owner.Present(); }
+    void GetWindowSize( int &width, int &height ) const override { m_owner.GetWindowSize( width, height ); }
+    ImageFormat GetBackBufferFormat() const override { return m_owner.GetBackBufferFormat(); }
+    int GetCurrentAdapter() const override { return m_owner.GetCurrentAdapter(); }
+    int StencilBufferBits() const override { return m_owner.StencilBufferBits(); }
+    bool IsAAEnabled() const override { return m_owner.IsAAEnabled(); }
+    void GetBackBufferDimensions( int &width, int &height ) const override
+    {
+        m_owner.GetBackBufferDimensions( width, height );
+    }
+    // Both non-interactive front buffer operations are Xbox-only at 491f7e1.
+    void EnableNonInteractiveMode( MaterialNonInteractiveMode_t, ShaderNonInteractiveInfo_t * ) override {}
+    void RefreshFrontBufferNonInteractive() override {}
+
+protected:
+    explicit NativeDeviceFacade( NativeDeviceBase &owner ) : m_owner( owner ) {}
+
+private:
+    NativeDeviceBase &m_owner;
 };
 }

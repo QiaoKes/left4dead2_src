@@ -215,7 +215,7 @@ public:
         }
         auto *device = static_cast<IShaderDevice *>( Sys_GetFactoryThis()( SHADER_DEVICE_INTERFACE_VERSION, nullptr ) );
         auto *native = DX11::NativeDeviceBase::Instance();
-        if ( !native || static_cast<IShaderDevice *>( native ) != device ||
+        if ( !native || &native->DeviceInterface() != device || &native->DeviceInterface().Owner() != native ||
              static_cast<IShaderAPI *>( native ) != Sys_GetFactoryThis()( SHADERAPI_INTERFACE_VERSION, nullptr ) )
         {
             Warning( "DX11: shader API and device must belong to the same native instance.\n" );
@@ -468,7 +468,7 @@ bool NativeDeviceBase::ApplyMode( void *window, int adapter, const ShaderDeviceI
         const auto &display = mode.m_DisplayMode;
         PublishDisplayConditions( display );
         if ( !DX11::Init( window, adapter, display.m_nWidth, display.m_nHeight, mode.m_bWaitForVSync ) ) return false;
-        g_pShaderDevice = this;
+        g_pShaderDevice = &DeviceInterface();
         m_window = window;
         GetWindowSize( m_windowWidth, m_windowHeight );
         m_adapter = adapter;
