@@ -45,6 +45,10 @@ SamplerState normalSampler : register(s3);
 #if FLASHLIGHT
 #define FLASH_COOKIE t7
 #define FLASH_SAMPLER s7
+#define FLASH_DEPTH t8
+#define FLASH_DEPTH_SAMPLER s8
+#define FLASH_NOISE t6
+#define FLASH_NOISE_SAMPLER s6
 #include "flashlight.hlsli"
 #endif
 #if DETAILTEXTURE
@@ -92,7 +96,7 @@ float4 main(Varyings input) : SV_Target0
     float3 n = normalize(rawNormal);
     float3 world = input.worldAndFog.xyz;
 #if FLASHLIGHT
-    float3 lighting = FlashDiffuse(world, n, FlashProject(world, 24), c[23].xyz, c[22], true);
+    float3 lighting = FlashDiffuse(world, n, FlashProject(world, 24), c[23].xyz, c[22], true, input.position.xy);
 #elif STATICLIGHT3
     // The model basis is rotated 90 degrees from the world lightmap basis.
     const float z = 0.57735025882720947f;

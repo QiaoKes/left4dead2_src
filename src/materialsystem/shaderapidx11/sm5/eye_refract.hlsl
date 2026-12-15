@@ -80,6 +80,11 @@ EyeVaryings main(VertexInput input)
 #if FLASHLIGHT
 #define FLASH_COOKIE t5
 #define FLASH_SAMPLER s5
+#define FLASH_EYE 1
+#define FLASH_DEPTH t6
+#define FLASH_DEPTH_SAMPLER s6
+#define FLASH_NOISE t7
+#define FLASH_NOISE_SAMPLER s7
 #include "flashlight.hlsli"
 #define EYE_LIGHT_COUNT 1
 #else
@@ -137,7 +142,7 @@ float4 main(EyeVaryings input) : SV_Target
 #if FLASHLIGHT
     // Both iris and specular highlights use the projected light without
     // the diffuse Lambert term. The additive pass keeps half the reflection.
-    float3 cookie = FlashDiffuse(input.world, input.normal, input.cookiePosition, c[8].xyz, c[7], false);
+    float3 cookie = FlashDiffuse(input.world, input.normal, input.cookiePosition, c[8].xyz, c[7], false, input.position.xy);
 #endif
 #if EYE_LIGHT_COUNT > 0
     [unroll] for (int j = 0; j < EYE_LIGHT_COUNT; ++j)

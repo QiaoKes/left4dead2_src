@@ -19,9 +19,17 @@ float4 ModelAttenuation(float3 world)
 #else
 #if FLASHLIGHT
 #if MODEL_INFECTED
+#define FLASH_DEPTH t1
+#define FLASH_DEPTH_SAMPLER s1
+#define FLASH_NOISE t2
+#define FLASH_NOISE_SAMPLER s2
 #define FLASH_COOKIE t3
 #define FLASH_SAMPLER s3
 #else
+#define FLASH_DEPTH t4
+#define FLASH_DEPTH_SAMPLER s4
+#define FLASH_NOISE t5
+#define FLASH_NOISE_SAMPLER s5
 #define FLASH_COOKIE t6
 #define FLASH_SAMPLER s6
 #endif
@@ -48,7 +56,7 @@ void ModelLights(Varyings input, float3 n, float3 eye, float exponent,
     // 491f7e1 common_flashlight_fxc.h DoSpecularFlashlight, PC additive
     // pass. Diffuse warp is disabled in the original flashlight path.
     float3 world = input.worldAndFog.xyz;
-    diffuse = FlashDiffuse(world, n, FlashProject(world, 15), c[14].xyz, c[13], true);
+    diffuse = FlashDiffuse(world, n, FlashProject(world, 15), c[14].xyz, c[13], true, input.position.xy);
     specular = diffuse * FlashSpecular(world, n, eye, c[14].xyz, exponent);
 #elif MODEL_INFECTED
     diffuse = input.color.rgb;

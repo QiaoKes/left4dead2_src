@@ -11,6 +11,7 @@
 #include "native_device_base.h"
 #include "native_mesh.h"
 #include "native_sm5.h"
+#include "native_shadow_sampling.h"
 #include "native_textures.h"
 #include "native_input.h"
 #include "materialsystem/imesh.h"
@@ -74,6 +75,7 @@ struct VertexProgram
 struct PixelProgram
 {
     ComPtr<ID3D11PixelShader> shader;
+    UINT comparisonMask = 0;
     bool used = true;
 };
 
@@ -91,7 +93,7 @@ struct PipelineResources
 } resources;
 
 bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &state,
-                   VertexFormat_t format, const MeshUpload &upload )
+                   VertexFormat_t format, const MeshUpload &upload, UINT &comparisonMask )
 {
     const auto &vertex = snapshot.vertexProgram;
     const auto &pixel = snapshot.pixelProgram;
@@ -122,7 +124,9 @@ bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &st
     {
         auto &ps = resources.ps[p.data];
         ps.used = true;
-        if ( !ps.shader && FAILED( Device()->CreatePixelShader( p.data, p.size, nullptr, &ps.shader ) ) ) return false;
+        if ( !ps.shader && ( !ComparisonSamplers( p, ps.comparisonMask ) ||
+             FAILED( Device()->CreatePixelShader( p.data, p.size, nullptr, &ps.shader ) ) ) ) return false;
+        comparisonMask = ps.comparisonMask;
         psObject = ps.shader.Get();
     }
     auto *ctx = Context();
@@ -216,11 +220,8 @@ bool BindFixedState( const SourceSnapshot &snapshot, const SourceRenderContext &
     const bool shadow = snapshot.offset == SHADER_POLYOFFSET_SHADOW_BIAS;
     raster.SlopeScaledDepthBias = shadow ? dynamic.shadowSlope : Reciprocal( decal ? slopeDecal : slopeNormal );
     const float bias = shadow ? dynamic.shadowBias : Reciprocal( decal ? biasDecal : biasNormal );
-    // D3D9 supplies a normalized offset. In D3D11 one integer unit is
-    // the smallest change of the current UNORM depth format.
     const auto *surface = Textures().Describe( pass.depth );
-    const bool d16 = surface && ( surface->format == IMAGE_FORMAT_NV_DST16 || surface->format == IMAGE_FORMAT_ATI_DST16 );
-    raster.DepthBias = int( std::round( (std::clamp)( bias, -1.f, 1.f ) * ( d16 ? 65535.f : 16777215.f ) ) );
+    raster.DepthBias = DepthBiasUnits( bias, surface ? surface->format : IMAGE_FORMAT_UNKNOWN );
     raster.MultisampleEnable = TRUE;
     if ( dynamic.raster )
     {
@@ -244,43 +245,13 @@ bool BindFixedState( const SourceSnapshot &snapshot, const SourceRenderContext &
     }
     return true;
 }
-D3D11_TEXTURE_ADDRESS_MODE Address( ShaderTexWrapMode_t mode )
-{
-    switch ( mode )
-    {
-    case SHADER_TEXWRAPMODE_REPEAT: return D3D11_TEXTURE_ADDRESS_WRAP;
-    case SHADER_TEXWRAPMODE_BORDER: return D3D11_TEXTURE_ADDRESS_BORDER;
-    default: return D3D11_TEXTURE_ADDRESS_CLAMP;
-    }
-}
-
 ID3D11SamplerState *Sampler( const SourceSampler &source, int anisotropy, bool point, bool shadow, bool mip = true )
 {
-    D3D11_SAMPLER_DESC desc{};
-    const auto minMode = source.minification;
-    desc.AddressU = Address( source.wrap[0] );
-    desc.AddressV = Address( source.wrap[1] );
-    desc.AddressW = Address( source.wrap[2] );
-    desc.ComparisonFunc = shadow ? D3D11_COMPARISON_LESS_EQUAL : D3D11_COMPARISON_NEVER;
-    desc.MaxLOD = mip && ( point || minMode >= SHADER_TEXFILTERMODE_NEAREST_MIPMAP_NEAREST ) ? D3D11_FLOAT32_MAX : 0.f;
-    desc.MaxAnisotropy = UINT( (std::clamp)( anisotropy, 1, 16 ) );
-    const auto reduction = shadow ? D3D11_FILTER_REDUCTION_TYPE_COMPARISON : D3D11_FILTER_REDUCTION_TYPE_STANDARD;
-    if ( !point && ( minMode == SHADER_TEXFILTERMODE_ANISOTROPIC ||
-                      source.magnification == SHADER_TEXFILTERMODE_ANISOTROPIC ) )
-        desc.Filter = D3D11_ENCODE_ANISOTROPIC_FILTER( reduction );
-    else
-    {
-        const bool linearMin = minMode == SHADER_TEXFILTERMODE_LINEAR || minMode == SHADER_TEXFILTERMODE_LINEAR_MIPMAP_NEAREST ||
-                               minMode == SHADER_TEXFILTERMODE_LINEAR_MIPMAP_LINEAR;
-        const bool linearMip = minMode == SHADER_TEXFILTERMODE_NEAREST_MIPMAP_LINEAR || minMode == SHADER_TEXFILTERMODE_LINEAR_MIPMAP_LINEAR;
-        auto filter = [point]( bool linear ) { return linear && !point ? D3D11_FILTER_TYPE_LINEAR : D3D11_FILTER_TYPE_POINT; };
-        desc.Filter = D3D11_ENCODE_BASIC_FILTER( filter( linearMin ), filter( source.magnification == SHADER_TEXFILTERMODE_LINEAR ),
-                                                filter( linearMip ), reduction );
-    }
+    const auto desc = SamplerDesc( source, anisotropy, point, shadow, mip );
     return resources.sampler.Resolve( desc, &ID3D11Device::CreateSamplerState );
 }
 
-bool BindSamplers( const SourceSnapshot &snapshot, const SourceRenderContext &state )
+bool BindSamplers( const SourceSnapshot &snapshot, const SourceRenderContext &state, UINT comparisonMask )
 {
     const auto &pipeline = state.Pipeline();
     ID3D11SamplerState *ps[SHADER_SAMPLER_COUNT]{}, *vs[4]{};
@@ -294,7 +265,7 @@ bool BindSamplers( const SourceSnapshot &snapshot, const SourceRenderContext &st
         const auto *texture = Textures().Describe( handle );
         const bool point = pipeline.point[i] || ( !config.bFilterTextures && texture && texture->levels > 1 );
         ps[i] = Sampler( pipeline.Sampler( handle ), pipeline.anisotropy, point,
-                         ( snapshot.shadowFilterMask & bit ) != 0, point || config.bMipMapTextures );
+                         ( comparisonMask & bit ) != 0, point || config.bMipMapTextures );
         if ( !ps[i] ) return false;
     }
     for ( UINT i = 0; i < ARRAYSIZE( vs ); ++i )
@@ -331,7 +302,7 @@ bool BindStateConstants( const SourceSnapshot &snapshot, const SourceRenderConte
                                    float( view.m_nWidth ), float( view.m_nHeight ), view.m_flMinZ, view.m_flMaxZ };
     // DX9 pixel centers lie at integer coordinates. Convert once, in the
     // vertex shader, after projection and before perspective division.
-    if ( !UpdateState( resources.viewport, { 1.f / viewport.Width, -1.f / viewport.Height, 0, 0 } ) ||
+    if ( !UpdateState( resources.viewport, { 1.f / viewport.Width, -1.f / viewport.Height, viewport.TopLeftX, viewport.TopLeftY } ) ||
          !UpdateState( resources.alpha, { snapshot.alphaRef / 255.f, float( snapshot.alphaFunc ),
                                           float( snapshot.alphaTested ), float( snapshot.srgbWrite && !state.Pipeline().linear ) } ) )
         return false;
@@ -339,6 +310,7 @@ bool BindStateConstants( const SourceSnapshot &snapshot, const SourceRenderConte
     ctx->RSSetViewports( 1, &viewport );
     ctx->VSSetConstantBuffers( 2, 1, resources.viewport.GetAddressOf() );
     ctx->PSSetConstantBuffers( 2, 1, resources.alpha.GetAddressOf() );
+    ctx->PSSetConstantBuffers( 4, 1, resources.viewport.GetAddressOf() );
     return true;
 }
 }
@@ -366,8 +338,9 @@ bool NativeDeviceBase::PreparePass( const SourceSnapshot &snapshot, VertexFormat
 {
     if ( !m_upload || !CommitMatrices( true ) || !ExecuteInstanceCommands( commands, instance ) ) return false;
     const auto &state = RenderContext();
-    return !state.PassState().bindingFailed && BindPrograms( snapshot, state, format, *m_upload ) &&
-           BindFixedState( snapshot, state, instance, commands != nullptr ) && BindSamplers( snapshot, state ) &&
+    UINT comparisonMask = 0;
+    return !state.PassState().bindingFailed && BindPrograms( snapshot, state, format, *m_upload, comparisonMask ) &&
+           BindFixedState( snapshot, state, instance, commands != nullptr ) && BindSamplers( snapshot, state, comparisonMask ) &&
            BindStateConstants( snapshot, state );
 }
 

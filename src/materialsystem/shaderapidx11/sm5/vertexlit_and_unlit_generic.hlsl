@@ -8,6 +8,7 @@
 #define GENERIC_FLASH 1
 #endif
 #include "source.hlsli"
+#include "tree_sway.hlsli"
 
 #ifdef VERTEX_STAGE
 #include "vertex_lighting.hlsli"
@@ -15,7 +16,11 @@ Varyings main(VertexInput input)
 {
     Varyings result = (Varyings)0;
     BoneRows rows = ModelRows(input);
+#if TREESWAY
+    float3 world = SwayPosition(input, rows);
+#else
     float3 world = SkinnedPosition(input, rows);
+#endif
     SetPosition(result, Project(float4(world, 1), 8), world);
 #if CUBEMAP || FLASHLIGHT
     result.worldNormal = WorldNormal(input, rows);
@@ -42,6 +47,10 @@ Varyings main(VertexInput input)
 #if FLASHLIGHT
 #define FLASH_COOKIE t7
 #define FLASH_SAMPLER s7
+#define FLASH_DEPTH t8
+#define FLASH_DEPTH_SAMPLER s8
+#define FLASH_NOISE t6
+#define FLASH_NOISE_SAMPLER s6
 #include "flashlight.hlsli"
 #endif
 #if CUBEMAP
@@ -79,7 +88,7 @@ float4 main(Varyings input) : SV_Target0
 #endif
 #if FLASHLIGHT
     float3 flash = FlashDiffuse(input.worldAndFog.xyz, input.worldNormal, input.flashPosition,
-                                c[23].xyz, c[22], DIFFUSELIGHTING != 0);
+                                c[23].xyz, c[22], DIFFUSELIGHTING != 0, input.position.xy);
     lighting = lighting * c[0].a + flash;
 #endif
 #if BLENDTINTBYBASEALPHA

@@ -45,7 +45,11 @@ Varyings main(VertexInput input)
     result.uv.zw += input.pageOffset;
     result.lightmap23.xy = result.uv.zw + input.pageOffset;
     result.lightmap23.zw = result.lightmap23.xy + input.pageOffset;
-#if FASTPATH
+#if DETAILTEXTURE && FANCY_BLENDING
+    // common_lightmappedgeneric_fxc.h BUMPCOORDS uses base UVs when
+    // the blend mask occupies the spare lightmap components.
+    result.blendAndBump.yz = result.uv.xy;
+#elif FASTPATH
     result.blendAndBump.yz = input.uv;
 #elif DETAILTEXTURE
     result.blendAndBump.yz = TransformUV(input.uv, 14);
@@ -156,9 +160,12 @@ float4 main(Varyings input) : SV_Target0
     factor = smoothstep(max(0.0f, mask.g - mask.r), min(1.0f, mask.g + mask.r), factor);
 #endif
 #endif
+    float blendedAlpha = base.a;
 #if BASETEXTURE2
     // The original uses blendedAlpha for environment masking only.
-    base.rgb = lerp(base.rgb, secondBase.Sample(secondSampler, input.uv.xy).rgb, factor);
+    float4 layer = secondBase.Sample(secondSampler, input.uv.xy);
+    base.rgb = lerp(base.rgb, layer.rgb, factor);
+    blendedAlpha = lerp(base.a, layer.a, factor);
 #endif
 #if DETAIL_BLEND_MODE != 12
     float4 detail = detailTexture.Sample(detailSampler, input.detailUV);
@@ -223,7 +230,9 @@ float4 main(Varyings input) : SV_Target0
 #if CUBEMAP
     float3 reflectNormal = input.worldNormal;
 #if BUMPMAP == 2
-    // SS-bump channels encode the responses to the three basis lights.
+    // Reconstruct from the same responses used for lighting, including
+    // TCOMBINE_SSBUMP_BUMP detail (lightmappedgeneric_ps2_3_x.h).
+    normal = weights;
     normal = normalize(float3(0.81649661f * normal.x - 0.40824834f * normal.y - 0.40824822f * normal.z,
                               0.70710677f * normal.y - 0.70710683f * normal.z,
                               0.57735026f * (normal.x + normal.y + normal.z)));
@@ -235,9 +244,12 @@ float4 main(Varyings input) : SV_Target0
 #if NORMALMAPALPHAENVMAPMASK
     reflectMask = normalTexel.aaa;
 #elif BASEALPHAENVMAPMASK
-    reflectMask = 1.0f - base.aaa;
+    reflectMask = 1.0f - blendedAlpha;
 #elif ENVMAPMASK
     reflectMask = envMask.Sample(envMaskSampler, input.maskUV).rgb;
+#endif
+#if DETAIL_BLEND_MODE == 7 && !MASKEDBLENDING && !BASETEXTURE2 && !SELFILLUM
+    reflectMask *= 2.0f * lerp(detail.g, detail.b, base.a);
 #endif
     diffuse += ReflectedLight(reflectNormal, c[10].xyz - input.worldAndFog.xyz, reflectMask);
 #endif

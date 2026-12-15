@@ -49,6 +49,11 @@ Varyings main(WorldVertex input)
     return result;
 }
 #else
+#define FLASH_DEPTH t7
+#define FLASH_DEPTH_SAMPLER s7
+#define FLASH_NOISE t5
+#define FLASH_NOISE_SAMPLER s5
+#include "flash_shadow.hlsli"
 // t0 is the spotlight cookie in this program. The world surface starts at t1.
 Texture2D<float4> surface : register(t1);
 SamplerState surfaceSampler : register(s1);
@@ -127,6 +132,9 @@ float4 main(Varyings input) : SV_Target0
     float d = sqrt(d2);
     float fade = saturate((c[13].w - d) / (0.4f * c[13].w));
     float scale = saturate(fade * dot(c[13].xyz, float3(1, 1.0f / d, 1.0f / d2)));
+#if FLASHLIGHTSHADOWS
+    spot *= FilterShadow(projected, input.position.xy, scale);
+#endif
     float3 tint = c[1].rgb;
 #if BLENDTINTBYBASEALPHA
     tint = lerp(1.0f, tint, base.a);

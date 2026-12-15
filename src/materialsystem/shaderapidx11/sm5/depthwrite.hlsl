@@ -6,6 +6,8 @@
 #define SOURCE_FLEX 1
 #endif
 #include "source.hlsli"
+#define DEPTH_TREE 1
+#include "tree_sway.hlsli"
 #ifdef VERTEX_STAGE
 Varyings main(VertexInput input)
 {
@@ -14,7 +16,11 @@ Varyings main(VertexInput input)
 #if WRITEZ
     SetPosition(result, Project(position, 4), 0.0f);
 #else
+#if TREESWAY
+    float3 world = SwayPosition(input, ModelRows(input));
+#else
     float3 world = SkinnedPosition(input, ModelRows(input));
+#endif
     SetPosition(result, Project(float4(world, 1), 8), world);
     result.uv.xy = input.uv;
 #endif

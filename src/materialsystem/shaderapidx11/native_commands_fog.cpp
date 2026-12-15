@@ -110,7 +110,9 @@ void NativeDeviceBase::ApplyCommandFog()
         SetVertexShaderConstant( VERTEX_SHADER_FOG_PARAMS, params );
     }
     if ( m_fog.delayed != -1 ) SetPixelShaderFogParams( m_fog.delayed );
-    if ( fixed || snapshot->fog == SHADER_FOGMODE_DISABLED || m_fog.mode == MATERIAL_FOG_NONE ) return;
+    // SM5 emulates the DX90 fixed-function fog blend in the pixel shader.
+    // Both paths therefore need the current fog color in c29.
+    if ( snapshot->fog == SHADER_FOGMODE_DISABLED || m_fog.mode == MATERIAL_FOG_NONE ) return;
     float color[]{ 0.f, 0.f, 0.f, 1.f / DepthRange() };
     if ( snapshot->fog == SHADER_FOGMODE_WHITE ) color[0] = color[1] = color[2] = 1.f;
     else if ( snapshot->fog != SHADER_FOGMODE_BLACK )

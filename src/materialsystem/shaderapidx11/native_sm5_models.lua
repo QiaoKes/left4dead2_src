@@ -43,16 +43,17 @@ function main(emit)
              end, kind)
 
         -- PC projected lights reuse the ordinary skinned VS. Both PS
-        -- programs force NUM_LIGHTS=0. The depth filter is only consulted
-        -- under FLASHLIGHTSHADOWS, which is not enabled by these keys.
+        -- programs force NUM_LIGHTS=0. Only shadowed passes select a depth filter.
         emit(infected, false, {"infected" .. suffix},
-             {{"FLASHLIGHT", 1, 1}, {"FLASHLIGHTDEPTHFILTERMODE", 2, alias=true},
+             {{"FLASHLIGHT", 1, 1}, {"FLASHLIGHTSHADOWS"},
+              {"FLASHLIGHTDEPTHFILTERMODE", 2, alias=function(c) return c.FLASHLIGHTSHADOWS == 0 end},
               {"DETAILTEXTURE"}, {"WOUNDED"}, {"EYEGLOW"}, {"BURNDETAILTEXTURE"}, {"TRANSLUCENT"}},
              function(c) return c.BURNDETAILTEXTURE + c.TRANSLUCENT <= 1 end, kind)
 
         -- DoSpecularFlashlight uses Lambert even with a diffuse warp bound.
         -- The additive pass disables CUBEMAP, SELFILLUM and water alpha.
-        local projected = {{"FLASHLIGHT", 1, 1}, {"FLASHLIGHTDEPTHFILTERMODE", 2, alias=true},
+        local projected = {{"FLASHLIGHT", 1, 1}, {"FLASHLIGHTSHADOWS"},
+              {"FLASHLIGHTDEPTHFILTERMODE", 2, alias=function(c) return c.FLASHLIGHTSHADOWS == 0 end},
                            {"HALFLAMBERT", alias=true}, {"LIGHTWARPTEXTURE", alias=true},
                            {"WRINKLEMAP"}, {"SHINYBLOOD"}, {"BLENDTINTBYBASEALPHA"}, {"DETAILTEXTURE"}}
         if sm3 then table.insert(projected, {"WOUNDED"}) end
@@ -70,9 +71,11 @@ function main(emit)
                  local skin = c.WRINKLEMAP + c.LIGHTWARPTEXTURE
                  local extra = c.SHINYBLOOD + c.CUBEMAP + c.BLENDTINTBYBASEALPHA +
                                c.SELFILLUM + c.DETAILTEXTURE + (c.WOUNDED or 0)
-                 -- Initial allow-list covers skin + diffuse warp, or one
-                 -- independent feature. In particular WOUNDED excludes WRINKLEMAP.
-                 return extra == 0 or (skin == 0 and extra == 1)
+                 -- phong_ps20b.fxc applies detail to the base color before
+                 -- CUBEMAP evaluates the mask. Keep the regular light/alpha
+                 -- dimensions for this pair without enabling unrelated triples.
+                 return extra == 0 or (skin == 0 and
+                     (extra == 1 or (extra == 2 and c.CUBEMAP == 1 and c.DETAILTEXTURE == 1)))
              end, kind)
     end
 end

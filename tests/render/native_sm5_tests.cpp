@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 #include <gtest/gtest.h>
 #include "../../src/materialsystem/shaderapidx11/native_sm5.h"
+#include "../../src/materialsystem/shaderapidx11/native_shadow_sampling.h"
 
 namespace
 {
@@ -44,7 +45,8 @@ void CheckShader( DX11::SM5Bytecode code, bool vertex )
         {
             D3D11_SIGNATURE_PARAMETER_DESC input{};
             ASSERT_EQ( reflection->GetInputParameterDesc( i, &input ), S_OK );
-            if ( !_stricmp( input.SemanticName, "COLOR" ) ) color = true;
+            // COLOR1..3 carry baked light on the secondary stream.
+            if ( input.SemanticIndex == 0 && !_stricmp( input.SemanticName, "COLOR" ) ) color = true;
         }
         EXPECT_EQ( color, code.vertexColor );
     }
@@ -56,12 +58,43 @@ void CheckShader( DX11::SM5Bytecode code, bool vertex )
     }
 }
 
-// Original PC combo keys observed in the hotel and streets. These variants may
+// Original PC combo keys observed across stock campaigns. These variants may
 // omit s0 or b0, so validate their actual stage independently of CheckShader.
 TEST( NativeSM5, CampaignPassesResolveToOriginalStages )
 {
     struct Key { bool vertex; const char *name; int fixed, dynamic; };
     const Key keys[]{
+        { true, "windowimposter_vs20", 1, 0 }, { false, "windowimposter_ps20b", 0, 0 },
+        { true, "windowimposter_vs20", 2, 0 }, { false, "windowimposter_ps20", 0, 0 },
+        { true, "cable_vs20", 1, 0 }, { false, "cable_ps20b", 0, 0 },
+        { true, "lightmappedgeneric_vs20", 32940, 1 },
+        { true, "lightmappedgeneric_vs20", 32828, 0 },
+        { true, "lightmappedgeneric_vs20", 34988, 1 },
+        { true, "lightmappedgeneric_vs20", 35000, 0 },
+        { false, "lightmappedgeneric_ps20b", 81893456, 2 },
+        { true, "lightmappedgeneric_vs20", 36908, 1 },
+        { false, "lightmappedgeneric_ps20b", 91237120, 2 },
+        { false, "lightmappedgeneric_ps20b", 91334000, 2 },
+        { false, "lightmappedgeneric_ps20b", 91334000, 6 },
+        { false, "lightmappedgeneric_ps20b", 87303424, 2 },
+        { false, "lightmappedgeneric_ps20b", 89662720, 2 },
+        { false, "flashlight_ps30", 7636, 1 },
+        { true, "vertexlit_and_unlit_generic_vs30", 16384, 7 },
+        { false, "lightmappedgeneric_ps20b", 81798368, 3 },
+        { false, "lightmappedgeneric_ps20b", 81798400, 2 },
+        { false, "lightmappedgeneric_ps20b", 81795104, 6 },
+        { false, "lightmappedgeneric_ps20b", 83361792, 6 },
+        { false, "lightmappedgeneric_ps20b", 84148224, 6 },
+        { false, "vertexlit_and_unlit_generic_ps30", 7864380, 0 },
+        { false, "vertexlit_and_unlit_generic_ps30", 7864380, 2 },
+        { false, "lightmappedgeneric_ps20b", 91226688, 4 },
+        { false, "lightmappedgeneric_ps20b", 91235408, 2 },
+        { false, "lightmappedgeneric_ps20b", 91235584, 6 },
+        { false, "lightmappedgeneric_ps20b", 91235552, 6 },
+        { false, "vertexlit_and_unlit_generic_ps30", 7864340, 2 },
+        { false, "lightmappedgeneric_ps20b", 91235600, 2 },
+        { true, "vertexlit_and_unlit_generic_vs30", 98336, 11 },
+        { false, "phong_ps30", 17960, 2 },
         { true, "spritecard_vs20", 4224, 0 }, { false, "spritecard_ps20b", 43200, 0 },
         { true, "refract_vs20", 8, 0 }, { false, "refract_ps20b", 32, 0 },
         { false, "haloadd_ps20b", 0, 0 },
@@ -96,6 +129,60 @@ TEST( NativeSM5, CampaignPassesResolveToOriginalStages )
     }
 }
 
+TEST( NativeSM5, ProjectedShadowFilterFollowsCompiledProgram )
+{
+    // PC flashlight_ps30: static filter * 1152; dynamic shadow bit = 1.
+    const char *name = "flashlight_ps30";
+    for ( int mode = 0; mode < 3; ++mode )
+    {
+        for ( int enabled = 0; enabled <= 1; ++enabled )
+        {
+            SCOPED_TRACE( mode );
+            auto code = FindSM5( false, name, 6912 + mode * 1152, enabled );
+            ASSERT_NE( code.data, nullptr );
+            UINT mask = ~0u;
+            ASSERT_TRUE( DX11::ComparisonSamplers( code, mask ) );
+            EXPECT_EQ( mask, enabled && mode == 0 ? 1u << 7 : 0u );
+            if ( enabled )
+            {
+                ComPtr<ID3D11ShaderReflection> reflection;
+                ASSERT_EQ( S_OK, D3DReflect( code.data, code.size, IID_PPV_ARGS( &reflection ) ) );
+                CheckBinding( reflection.Get(), "flashDepth", D3D_SIT_TEXTURE, 7 );
+                CheckBinding( reflection.Get(), "randomRotation", D3D_SIT_TEXTURE, 5 );
+                CheckBinding( reflection.Get(), "FlashViewport", D3D_SIT_CBUFFER, 4 );
+            }
+        }
+    }
+}
+
+TEST( NativeSM5, SwampShadowAndWindPasses )
+{
+    struct Entry { const char *name; int fixed, dynamic; UINT slot; };
+    const Entry keys[]{
+        { "water_ps20b", 1272, 1, 7 }, { "infected_ps30", 1990, 5, 1 }, { "eye_refract_ps30", 90, 5, 6 },
+        { "phong_ps30", 2240, 10, 4 }, { "flashlight_ps30", 6934, 1, 7 },
+        { "vertexlit_and_unlit_generic_ps30", 7865088, 1, 8 },
+        { "vertexlit_and_unlit_generic_bump_ps30", 1723600, 20, 8 },
+    };
+    for ( const auto &key : keys )
+    {
+        SCOPED_TRACE( key.name );
+        auto code = FindSM5( false, key.name, key.fixed, key.dynamic );
+        ASSERT_NE( code.data, nullptr );
+        UINT mask = 0;
+        ASSERT_TRUE( DX11::ComparisonSamplers( code, mask ) );
+        EXPECT_EQ( mask, 1u << key.slot );
+    }
+    CheckShader( FindSM5( true, "water_vs20", 12, 0 ), true );
+    CheckShader( FindSM5( true, "depthwrite_vs30", 4, 1 ), true );
+    CheckShader( FindSM5( true, "vertexlit_and_unlit_generic_vs30", 16384, 5 ), true );
+    CheckShader( FindSM5( true, "vertexlit_and_unlit_generic_vs30", 16512, 1 ), true );
+    CheckShader( FindSM5( true, "vertexlit_and_unlit_generic_vs30", 98448, 0 ), true );
+    CheckShader( FindSM5( false, "vertexlit_and_unlit_generic_ps30", 7864468, 2 ), false );
+    CheckShader( FindSM5( false, "vertexlit_and_unlit_generic_ps30", 10076216, 2 ), false );
+    CheckShader( FindSM5( false, "vertexlit_and_unlit_generic_bump_ps30", 1721080, 13 ), false );
+}
+
 TEST( NativeSM5, OriginalGenericOffsetsAndIndependentVertexAlpha )
 {
     // VS20 with static control flow, pixel fog, vertex alpha but no RGB tint.
@@ -113,9 +200,11 @@ TEST( NativeSM5, RejectsInvalidOrUnportedVariants )
     EXPECT_EQ( FindSM5( false, "UnlitGeneric", 0, 0 ).data, nullptr );
     EXPECT_EQ( FindSM5( false, ps, 0, -1 ).data, nullptr );
     EXPECT_EQ( FindSM5( false, ps, 0, 1 ).data, nullptr ); // shadows without flashlight
-    EXPECT_EQ( FindSM5( false, ps, 2048, 0 ).data, nullptr ); // detail mode without texture
-    EXPECT_NE( FindSM5( false, ps, 2048 + 4, 0 ).data, nullptr );
-    EXPECT_EQ( FindSM5( false, ps, 2048 + 4 + 245760, 0 ).data, nullptr );
+    for ( int skipped : { 1, 4, 6 } )
+        EXPECT_EQ( FindSM5( false, ps, skipped * 2048 + 4, 0 ).data, nullptr );
+    EXPECT_EQ( FindSM5( false, ps, 4096, 0 ).data, nullptr ); // detail mode without texture
+    EXPECT_NE( FindSM5( false, ps, 4096 + 4, 0 ).data, nullptr );
+    EXPECT_EQ( FindSM5( false, ps, 4096 + 4 + 245760, 0 ).data, nullptr );
 }
 
 TEST( NativeSM5, PreservesWorldFastPathSkipAndSharesEquivalentBytecode )

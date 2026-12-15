@@ -2,8 +2,38 @@ if not has_config("game") then
     return
 end
 
+rule("dx11.shadow_probe")
+    before_build(function (target)
+        import("core.project.depend")
+        import("lib.detect.find_tool")
+        local fxc = find_tool("fxc.exe", {envs = target:toolchain("msvc"):runenvs(), norun = true})
+        if not fxc then raise("Shadow probe requires Windows SDK fxc.exe.") end
+        local tests = path.join(os.projectdir(), "tests/render")
+        local source = path.join(tests, "native_shadow_pixel.hlsl")
+        local shadow = path.join(os.projectdir(), "src/materialsystem/shaderapidx11/sm5/flash_shadow.hlsli")
+        os.mkdir(target:autogendir())
+        for mode = -1, 2 do
+            local vertex = mode < 0
+            local entry = vertex and "ShadowVS" or "ShadowPS"
+            local symbol = vertex and entry or entry .. tostring(mode)
+            local header = path.join(target:autogendir(), symbol .. ".h")
+            local args = {"/nologo", "/WX", "/O3", "/Ges", "/T", vertex and "vs_5_0" or "ps_5_0",
+                          "/E", entry, "/Vn", "g_" .. symbol, "/Fh", header}
+            if not vertex then
+                table.insert(args, "/D")
+                table.insert(args, "FLASHLIGHTDEPTHFILTERMODE=" .. tostring(mode))
+            end
+            table.insert(args, source)
+            depend.on_changed(function () os.vrunv(fxc.program, args) end,
+                {files = {source, shadow, path.join(tests, "xmake.lua"), fxc.program},
+                 values = args, dependfile = target:dependfile(header), changed = not os.isfile(header)})
+        end
+    end)
+rule_end()
+
 target("render_tests")
-    add_rules("dx11.blit")
+    add_rules("dx11.blit", "dx11.shadow_probe")
+    add_files("native_shadow_pixel_tests.cpp")
     add_deps("dx11_sm5")
     add_files("native_matrix_tests.cpp", "../../src/materialsystem/shaderapidx11/native_matrix.cpp")
     add_files("native_commands_tests.cpp", "native_sm5_tests.cpp")
