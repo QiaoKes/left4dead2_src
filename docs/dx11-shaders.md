@@ -29,14 +29,16 @@
 
 | DX9 语义 | DX11 语义层 | D3D11 后端对象 |
 | --- | --- | --- |
-| `CShaderSystem::TakeSnapshot` 生成的快照 | `SourceRenderContext::SourceSnapshot`，保存 VS、PS、静态组合、输入声明、纹理槽和固定状态 | `ID3D11VertexShader`、`ID3D11PixelShader`、输入布局和状态对象 |
+| `CShaderSystem::TakeSnapshot` 生成的快照 | `DX11::SourceSnapshot`，保存 VS、PS、静态组合、输入声明、纹理槽和固定状态 | `ID3D11VertexShader`、`ID3D11PixelShader`、输入布局和状态对象 |
 | `IShaderDynamicAPI` 的矩阵、颜色、雾和纹理命令 | `SourceRenderContext` 的 VS/PS 常量寄存器、像素纹理槽和顶点纹理槽 | VS/PS 常量缓冲和 SRV、Sampler 绑定 |
-| `CShaderAPIDx8::DrawMesh` 与 `CMeshDX8::RenderPass` | `SourceRenderContext::SourceMeshDraw`，保留顶点基址、primitive 首索引、索引数量、图元类型和实例顺序 | D3D11 顶点缓冲、索引缓冲、输入布局和 `Draw`/`DrawIndexed` |
+| `CShaderAPIDx8::DrawMesh` 与 `CMeshDX8::RenderPass` | `DX11::SourceMeshDraw`，保留顶点基址、primitive 首索引、索引数量、图元类型和实例顺序 | D3D11 顶点缓冲、索引缓冲、输入布局和 `Draw`/`DrawIndexed` |
 | `CShaderAPIDx8::RenderPass` | `SourceRenderContext::PassState`，按 Pass 应用快照、动态命令和目标状态 | `IA`、`VS`、`PS`、`OM` 状态提交 |
 
 这条路径的最小输入声明是位置、颜色和二维 UV。没有颜色流时，颜色默认为白色，不能把顶点颜色条件强行打开。基础纹理固定绑定到像素采样槽 0。`SetVertexShaderTexture`、`SetPixelShaderTexture` 与 `SetRenderTargetEx` 的句柄失效规则由语义层处理，资源层只接受已经解析的绑定。
 
 DX11 侧不直接把 `UnlitGeneric` 按名称派发到专用绘制函数。材质仍从 `DrawVertexLitGeneric_DX9` 进入快照和动态命令，后端只消费快照、命令和网格数据。首条闭环通过后，再按相同映射增加细节、环境、Alpha 测试、雾和手电组合。
+
+[单流提交](../src/materialsystem/shaderapidx11/native_draw.cpp)约定 VS 和 PS 各自的 `b0` 保存独立的 256 个 float4，旧 `cN` 对应第 N 行，不在上传时转置。可写范围仍按硬件配置限制。离线变体需反射核对该布局。[动态缓冲](../src/materialsystem/shaderapidx11/native_mesh.cpp)在首次使用或重建后整段上传，后续按阶段脏标志上传，每个 Pass 重新绑定。程序、布局、采样器、固定状态和实例命令尚待 `PreparePass` 解析，未实现时禁止实例化外观。
 
 ### 网格提交的冻结约束
 

@@ -22,6 +22,7 @@ struct SourcePassState
     ShaderAPITextureHandle_t color = SHADER_RENDERTARGET_BACKBUFFER;
     ShaderAPITextureHandle_t depth = SHADER_RENDERTARGET_DEPTHBUFFER;
     ShaderViewport_t viewport;
+    bool bindingFailed = false;
     bool textureViewport = false;
     int viewportMaxWidth = 0, viewportMaxHeight = 0;
     bool scissorEnabled = false;
@@ -96,6 +97,7 @@ public:
 
     void BeginPass( StateSnapshot_t snapshot );
     void EndPass();
+    void MarkBindingFailed() { m_pass.bindingFailed = true; }
     bool InPass() const { return m_inPass; }
     const SourcePassState &PassState() const { return m_pass; }
 
@@ -123,6 +125,8 @@ public:
     bool SetPixelConstants( int first, const float *values, int count );
     const std::array<float, 4> &VertexConstant( int index ) const { return m_vertexConstants[index]; }
     const std::array<float, 4> &PixelConstant( int index ) const { return m_pixelConstants[index]; }
+    const auto &VertexRegisters() const { return m_vertexConstants; }
+    const auto &PixelRegisters() const { return m_pixelConstants; }
     bool VertexConstantsDirty() const { return m_vertexConstantsDirty; }
     bool PixelConstantsDirty() const { return m_pixelConstantsDirty; }
     void ClearConstantDirtyFlags() { m_vertexConstantsDirty = m_pixelConstantsDirty = false; }

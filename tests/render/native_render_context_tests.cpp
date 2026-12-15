@@ -71,12 +71,15 @@ TEST( NativeRenderContext, PassRetainsRenderTargetViewportAndMeshOffsets )
     EXPECT_EQ( context.MeshDraw().vertexBase, 12 );
     EXPECT_EQ( context.MeshDraw().primitiveFirstIndex, 7 );
     EXPECT_EQ( context.MeshDraw().instanceCount, 2 );
+    context.MarkBindingFailed();
+    EXPECT_TRUE( context.PassState().bindingFailed );
     context.EndPass();
     EXPECT_FALSE( context.InPass() );
     EXPECT_EQ( context.CurrentSnapshot(), -1 );
     context.BeginPass( id );
     EXPECT_EQ( context.MeshDraw().vertexBase, 12 );
     EXPECT_EQ( context.PassState().passCount, 0 );
+    EXPECT_FALSE( context.PassState().bindingFailed );
 }
 
 TEST( NativeRenderContext, UnbindClearsAllAliasesAcrossShaderStages )

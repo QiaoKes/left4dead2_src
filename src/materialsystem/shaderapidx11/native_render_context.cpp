@@ -32,6 +32,7 @@ void SourceRenderContext::InvalidateAll()
     m_snapshots.clear();
     m_invalidated = true;
     m_inPass = false;
+    m_pass.bindingFailed = false;
     m_pass.snapshot = -1;
     m_pass.passIndex = 0;
     m_pass.passCount = 0;
@@ -88,6 +89,7 @@ void SourceRenderContext::SetSnapshot( StateSnapshot_t id )
 
 void SourceRenderContext::BeginPass( StateSnapshot_t snapshot )
 {
+    m_pass.bindingFailed = false;
     m_pass.passIndex = m_pass.passCount = 0;
     SetSnapshot( snapshot );
     m_inPass = FindSnapshot( snapshot ) != nullptr;

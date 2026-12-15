@@ -2,14 +2,19 @@
 
 ## 当前状态
 
-**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 正在调整 2.1→2.2 的实施边界。** 冻结 DX9 为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。旧预览适配器已拆除。架构改为两个独立 ABI 外观、共享 `NativeBackend`、`SourceRenderContext` 和 `D3D11Backend`。设备层已有双槽帧同步和默认目标绑定，已实现嵌套释放、线程事件转交、延迟缩放以及挂起和重建流程。[资源层](dx11-interfaces.md#21-实现映射)已有格式探测与选择、纹理上传和锁定、阴影占位、共享深度、MRT 切换、双向复制和局部清除。默认 DX11 仍不能启动，按材质系统查询顺序，下一处缺失为 `ShaderApi029`。未构建、未运行测试，尚无双端等价证据。纹理入口、状态桥和共享上下文已提交，设备与 ShaderAPI 虚表已拆分，两个外观仍为抽象类。已注册 `ShaderShadow010`，接入快照、动态组合号与浮点常量的 CPU 状态。
+**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 正在实施 2.2 状态与网格。** 冻结 DX9 为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。旧预览适配器已拆除。架构改为两个独立 ABI 外观、共享 `NativeBackend`、`SourceRenderContext` 和 `D3D11Backend`。设备层已有双槽帧同步和默认目标绑定，已实现嵌套释放、线程事件转交、延迟缩放以及挂起和重建流程。[资源层](dx11-interfaces.md#21-实现映射)已有格式探测与选择、纹理上传和锁定、阴影占位、共享深度、MRT 切换、双向复制和局部清除。默认 DX11 仍不能启动，按材质系统查询顺序，下一处缺失为 `ShaderApi029`。未构建、未运行测试，尚无双端等价证据。纹理入口、状态桥和共享上下文已提交，设备与 ShaderAPI 虚表已拆分，两个外观仍为抽象类。已注册 `ShaderShadow010`，已实现快照、动态组合号、单流网格与浮点常量的提交代码。`PreparePass` 仍为抽象接口，尚无实际绘制。
 
 ## 下一步
 
-1. 按[后端分层映射](dx11-interfaces.md#后端分层映射)接通 `UnlitGeneric` 网格提交、命令缓冲、SM5 变体与常量上传，再验证第二个材质、Present 和退出。缺项须明确报错，不提前补齐未到达的完整接口。
-2. 按用户要求暂停构建和端到端测试，必要单元用例沿用 GoogleTest。现有二进制不含本次实现。解除限制后按[构建说明](build.md)重建双端与安装目标，先检查能力字段、配置选择和资源用例，再验 Render Lab、街道、换图与隔离 ZIP。3.7 冻结前不接入增强功能。
+1. 按[后端分层映射](dx11-interfaces.md#后端分层映射)接通 `IMesh` 动态锁定与绘制、`UnlitGeneric` 命令缓冲、SM5 变体与管线绑定，再验证第二个材质、Present 和退出。缺项须明确报错，不提前补齐未到达的完整接口。
+2. 按用户要求暂停构建和运行测试，必要单元用例沿用 GoogleTest。现有二进制不含本次实现。解除限制后按[构建说明](build.md)重建双端与安装目标，先检查能力字段、配置选择和资源用例，再验 Render Lab、街道、换图与隔离 ZIP。3.7 冻结前不接入增强功能。
 
 ## 开发记录
+
+### 2026-12-15 · 2.2 单流网格和常量缓冲
+
+- `git show 491f7e1:src/materialsystem/shaderapidx9/shaderapidx8.cpp` 核对 4209、10731、12734 行，另核对 `meshdx8.cpp:3863,4308`。[材质绘制](../src/materialsystem/shaderapidx11/native_draw.cpp)保留材质页比较和首实例 Alpha，通过原材质回调推进 Pass。[动态网格](../src/materialsystem/shaderapidx11/native_mesh.cpp)分开校验顶点基址、最小索引和图元起点，单流单实例 R16 三角形列表用 WRITE_DISCARD 和 DrawIndexed。VS/PS 各自使用 b0，按能力限制常量范围。
+- 交叉复核后补充失败 Pass 阻断和释放时解除 IA、VS/PS 缓冲引用。新增[网格与常量回读用例源码](../tests/render/native_mesh_tests.cpp)。`git diff --cached --check` 静态检查，未构建、未运行测试。下一项为动态网格调用方，仍缺实际管线、命令解析和 SM5，不能据此认定已出图。
 
 ### 2026-12-15 · 2.2 静态快照与动态常量
 

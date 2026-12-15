@@ -16,6 +16,7 @@ void NativeDeviceBase::BindTexture( Sampler_t sampler, ShaderAPITextureHandle_t 
         : E_INVALIDARG;
     if ( FAILED( hr ) )
     {
+        RenderContext().MarkBindingFailed();
         Warning( "DX11: BindTexture sampler %d handle %d failed 0x%08lX.\n",
                  int( sampler ), textureHandle, static_cast<unsigned long>( hr ) );
         return;
@@ -31,6 +32,7 @@ void NativeDeviceBase::BindVertexTexture( VertexTextureSampler_t sampler, Shader
         : E_INVALIDARG;
     if ( FAILED( hr ) )
     {
+        RenderContext().MarkBindingFailed();
         Warning( "DX11: BindVertexTexture sampler %d handle %d failed 0x%08lX.\n",
                  int( sampler ), textureHandle, static_cast<unsigned long>( hr ) );
         return;
@@ -49,6 +51,7 @@ void NativeDeviceBase::SetRenderTargetEx( int target, ShaderAPITextureHandle_t c
     if ( IsDeactivated() ) return;
     if ( target < 0 || target >= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT )
     {
+        RenderContext().MarkBindingFailed();
         Warning( "DX11: SetRenderTargetEx target %d is outside D3D11 MRT range.\n", target );
         return;
     }
@@ -58,6 +61,7 @@ void NativeDeviceBase::SetRenderTargetEx( int target, ShaderAPITextureHandle_t c
                                              BackBuffer(), BackBuffer( true ), DepthBuffer() );
     if ( FAILED( hr ) )
     {
+        RenderContext().MarkBindingFailed();
         Warning( "DX11: SetRenderTargetEx target %d color %d depth %d failed 0x%08lX.\n",
                  target, color, depth, static_cast<unsigned long>( hr ) );
         return;
@@ -84,6 +88,7 @@ void NativeDeviceBase::SetViewports( int count, const ShaderViewport_t *viewport
 {
     if ( count != 1 || !viewports || viewports->m_nVersion != SHADER_VIEWPORT_VERSION )
     {
+        RenderContext().MarkBindingFailed();
         Warning( "DX11: SetViewports requires one viewport of the supported version.\n" );
         return;
     }
@@ -124,20 +129,6 @@ void NativeDeviceBase::BeginPass( StateSnapshot_t snapshot )
 {
     if ( IsDeactivated() ) return;
     RenderContext().BeginPass( snapshot );
-}
-
-void NativeDeviceBase::RenderPass( const unsigned char *, int pass, int passCount )
-{
-    auto &state = RenderContext();
-    state.SetPassIndex( pass, passCount );
-    if ( !IsDeactivated() )
-    {
-        if ( !state.InPass() || !state.PassState().passCount )
-            Warning( "DX11: invalid snapshot or pass range.\n" );
-        else
-            Warning( "DX11: missing shader and mesh submission for snapshot %d.\n", int( state.CurrentSnapshot() ) );
-    }
-    state.EndPass();
 }
 
 void NativeDeviceBase::ClearSnapshots()

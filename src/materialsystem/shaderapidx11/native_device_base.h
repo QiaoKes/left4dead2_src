@@ -6,6 +6,7 @@
 
 namespace DX11
 {
+struct MeshUpload;
 class NativeDeviceFacade;
 // The API owns the mode transition and resource lifecycle during migration.
 class NativeDeviceBase : public IShaderAPI
@@ -48,6 +49,9 @@ public:
                             ShaderAPITextureHandle_t depthTextureHandle = SHADER_RENDERTARGET_DEPTHBUFFER ) override;
     void SetViewports( int nCount, const ShaderViewport_t *pViewports ) override;
     int GetViewports( ShaderViewport_t *pViewports, int nMax ) const override;
+    void Bind( IMaterial *material ) override;
+    void DrawMesh( const SourceMeshDraw &draw, const MeshUpload &upload, VertexFormat_t format,
+                   const MeshInstanceData_t &instance );
     StateSnapshot_t TakeSnapshot() override;
     bool IsTranslucent( StateSnapshot_t id ) const override;
     bool IsAlphaTested( StateSnapshot_t id ) const override;
@@ -85,6 +89,10 @@ public:
 protected:
     NativeDeviceBase() { Assert( !s_instance ); s_instance = this; }
     ~NativeDeviceBase() { if ( s_instance == this ) s_instance = nullptr; }
+    // Must resolve both SM5 variants, input layout, instance commands and
+    // fixed-function state. A missing implementation blocks API registration.
+    virtual bool PreparePass( const SourceSnapshot &snapshot, VertexFormat_t format,
+                              const MeshInstanceData_t &instance, const unsigned char *commands ) = 0;
     virtual void ReleaseBuffers() = 0;
     virtual void RestoreBuffers() = 0;
     virtual bool OnDeviceInit() = 0;
@@ -94,6 +102,10 @@ protected:
     void OtherAppInitializing( bool active );
     virtual void EvictManagedResourcesInternal() = 0;
 private:
+    IMaterial *m_material = nullptr;
+    const MeshUpload *m_upload = nullptr;
+    const MeshInstanceData_t *m_instance = nullptr;
+    VertexFormat_t m_vertexFormat = 0;
     inline static NativeDeviceBase *s_instance = nullptr;
     friend class ResourceLifecycle;
     friend class ModeTransition;

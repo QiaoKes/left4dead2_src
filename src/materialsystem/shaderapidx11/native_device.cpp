@@ -10,6 +10,7 @@
 #include <utility>
 #include "native_device.h"
 #include "native_backend.h"
+#include "native_mesh.h"
 #include "native_sync.h"
 #include "native_device_base.h"
 #include "tier0/vcrmode.h"
@@ -49,6 +50,7 @@ struct DeviceState
 } renderer;
 std::atomic<bool> deviceFailed{ false };
 TextureStore textures;
+DynamicMeshBuffers meshBuffers;
 FrameSync syncObjects;
 ConVar syncEnabled( "mat_frame_sync_enable", "1", FCVAR_CHEAT );
 ConVar syncTexture( "mat_frame_sync_force_texture", "0", FCVAR_CHEAT, "Force frame syncing to lock a managed texture." );
@@ -295,8 +297,11 @@ void DrainFrameSync()
     if ( hr == S_FALSE ) Warning( "DX11: frame sync drain timed out.\n" );
 }
 
+DynamicMeshBuffers &MeshBuffers() { return meshBuffers; }
+
 void ReleaseInternalTargets( bool managed )
 {
+    meshBuffers.ReleaseBindings( Context() );
     if ( !Context() ) return;
     const HRESULT hr = textures.UnbindTargets( Context() );
     if ( FAILED( hr ) ) Failure( "release internal targets", hr );
@@ -326,6 +331,7 @@ void Shutdown()
         ReleaseGpuTiming();
         Context()->ClearState();
     }
+    meshBuffers.Reset();
     textures.Reset();
     renderer.surface = {};
     renderer.chain.Reset();

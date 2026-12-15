@@ -191,13 +191,15 @@ VertexFormat_t NativeDeviceBase::ComputeVertexFormat( int count, StateSnapshot_t
 // Every accepted write marks the stage dirty, including forced identical writes.
 void NativeDeviceBase::SetVertexShaderConstant( int first, const float *data, int count, bool )
 {
-    if ( !RenderContext().SetVertexConstants( first, data, count ) )
+    if ( count < 0 || first > g_pHardwareConfig->NumVertexShaderConstants() - count ||
+         !RenderContext().SetVertexConstants( first, data, count ) )
         Warning( "DX11: invalid VS constant range %d + %d.\n", first, count );
 }
 
 void NativeDeviceBase::SetPixelShaderConstant( int first, const float *data, int count, bool )
 {
-    if ( !RenderContext().SetPixelConstants( first, data, count ) )
+    if ( count < 0 || first > g_pHardwareConfig->NumPixelShaderConstants() - count ||
+         !RenderContext().SetPixelConstants( first, data, count ) )
         Warning( "DX11: invalid PS constant range %d + %d.\n", first, count );
 }
 }

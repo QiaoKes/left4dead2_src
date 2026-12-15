@@ -29,6 +29,8 @@ bool DeviceFailed();
 // Borrowed on the render thread only. Invalidated by Shutdown / Init.
 ID3D11Device *Device();
 ID3D11DeviceContext *Context();
+class DynamicMeshBuffers;
+DynamicMeshBuffers &MeshBuffers();
 class TextureStore;
 TextureStore &Textures();
 int CurrentAdapter();

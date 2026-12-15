@@ -1,0 +1,122 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <gtest/gtest.h>
+#include "../../src/materialsystem/shaderapidx11/native_mesh.h"
+#include <array>
+#include <vector>
+
+namespace
+{
+using DX11::DynamicMeshBuffers;
+
+TEST( NativeMesh, BindsSeparateConstantBanksAndRestoresAfterRelease )
+{
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ASSERT_EQ( S_OK, D3D11CreateDevice( nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1,
+                                      D3D11_SDK_VERSION, &device, nullptr, &context ) );
+    DX11::SourceRenderContext state;
+    DynamicMeshBuffers buffers;
+    const float vs[] = { 1, 2, 3, 4 }, ps[] = { 5, 6, 7, 8 };
+    ASSERT_TRUE( state.SetVertexConstants( 4, vs, 1 ) );
+    ASSERT_TRUE( state.SetPixelConstants( 4, ps, 1 ) );
+    auto check = [&]( ID3D11Buffer *buffer, const float *expected ) {
+        ASSERT_NE( buffer, nullptr );
+        D3D11_BUFFER_DESC desc{};
+        buffer->GetDesc( &desc );
+        ASSERT_EQ( desc.ByteWidth, DX11::SourceRenderContext::MaxConstantRegisters * 16u );
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Buffer> readback;
+        ASSERT_EQ( S_OK, device->CreateBuffer( &desc, nullptr, &readback ) );
+        context->CopyResource( readback.Get(), buffer );
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        ASSERT_EQ( S_OK, context->Map( readback.Get(), 0, D3D11_MAP_READ, 0, &mapped ) );
+        for ( int i = 0; i < 4; ++i )
+            EXPECT_FLOAT_EQ( static_cast<const float *>( mapped.pData )[16 + i], expected[i] );
+        context->Unmap( readback.Get(), 0 );
+    };
+    for ( int i = 0; i < 3; ++i )
+    {
+        ASSERT_EQ( S_OK, buffers.BindConstants( context.Get(), state ) );
+        EXPECT_FALSE( state.VertexConstantsDirty() );
+        EXPECT_FALSE( state.PixelConstantsDirty() );
+        ComPtr<ID3D11Buffer> vertex, pixel;
+        context->VSGetConstantBuffers( 0, 1, &vertex );
+        context->PSGetConstantBuffers( 0, 1, &pixel );
+        EXPECT_NE( vertex.Get(), pixel.Get() );
+        check( vertex.Get(), vs );
+        check( pixel.Get(), ps );
+        if ( i == 1 )
+        {
+            buffers.ReleaseBindings( context.Get() );
+            context->VSGetConstantBuffers( 0, 1, vertex.ReleaseAndGetAddressOf() );
+            context->PSGetConstantBuffers( 0, 1, pixel.ReleaseAndGetAddressOf() );
+            EXPECT_EQ( vertex.Get(), nullptr );
+            EXPECT_EQ( pixel.Get(), nullptr );
+        }
+        context->ClearState();
+    }
+}
+
+TEST( NativeMesh, ValidatesOnlySelectedIndicesAndAddsVertexBaseOnce )
+{
+    std::array<std::byte, 8 * 12> vertices{};
+    std::array<uint16_t, 5> indices{ 999, 2, 3, 4, 999 };
+    DX11::MeshUpload upload{ vertices, indices, 12, 2 };
+    DX11::SourceMeshDraw draw{ MATERIAL_TRIANGLES, 3, 1, 3, 3, 1 };
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), S_OK );
+    indices[1] = 1;
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
+    indices[1] = 5;
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
+    indices[1] = 2;
+    draw.vertexBase++;
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
+}
+
+TEST( NativeMesh, RejectsInvalidRangesAndUnsupportedCombinations )
+{
+    std::array<std::byte, 36> vertices{};
+    std::array<uint16_t, 3> indices{ 0, 1, 2 };
+    DX11::MeshUpload upload{ vertices, indices, 12 };
+    DX11::SourceMeshDraw draw{ MATERIAL_TRIANGLES, 0, 0, 3, 3, 1 };
+    for ( int first : { -1, 1, INT32_MAX } )
+    {
+        draw.primitiveFirstIndex = first;
+        EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
+    }
+    draw.primitiveFirstIndex = 0;
+    draw.indexCount = 2;
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
+    draw.indexCount = 3;
+    upload.minVertex = UINT32_MAX;
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
+    upload.minVertex = 0;
+    upload.stride = 0;
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
+    upload.stride = 11;
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
+    upload.stride = 12;
+    draw.instanceCount = 2;
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_NOTIMPL );
+    draw.instanceCount = 1;
+    draw.primitiveType = MATERIAL_TRIANGLE_STRIP;
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_NOTIMPL );
+}
+
+TEST( NativeMesh, AllowsInitializedRangesAbovePreviewLimit )
+{
+    std::vector<std::byte> vertices( 32769 * 12 );
+    std::vector<uint16_t> indices( 32769 );
+    indices.back() = 32768;
+    DX11::MeshUpload upload{ vertices, indices, 12 };
+    DX11::SourceMeshDraw draw{ MATERIAL_TRIANGLES, 0, 0, 32769, 32769, 1 };
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), S_OK );
+    upload.vertices = upload.vertices.first( 32768 * 12 );
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
+}
+}
