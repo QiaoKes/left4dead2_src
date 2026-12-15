@@ -311,6 +311,8 @@ bool RestoreDefaultTargetsAndSync()
     defaults.Set( 0, { -1, false }, -1 );
     HRESULT hr = textures.CommitTargets( Context(), defaults, BackBuffer(), BackBuffer( true ), DepthBuffer() );
     if ( FAILED( hr ) ) return Failure( "restore default targets", hr );
+    Backend().RenderContext().SetRenderTarget( SHADER_RENDERTARGET_BACKBUFFER, SHADER_RENDERTARGET_DEPTHBUFFER );
+    Backend().RenderContext().SetViewportLimits( false, Width(), Height() );
     if ( syncObjects.Allocated() ) return true;
     hr = syncObjects.Allocate( Context() );
     return SUCCEEDED( hr ) || Failure( "allocate frame sync", hr );

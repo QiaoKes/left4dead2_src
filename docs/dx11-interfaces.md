@@ -12,7 +12,7 @@
 | Source 语义 | `SourceRenderContext` | 保存纹理句柄、RenderTarget、快照、动态常量、顶点流、索引流、状态失效和 Pass 顺序，复现 DX9 可观察行为 |
 | D3D11 后端 | `D3D11Backend`、`TextureStore` | 管理设备、资源、视图、状态对象、Shader、常量缓冲和提交，不按材质名称另建绘制路径 |
 
-`TextureStore` 是 D3D11 资源管理器。创建标志、修改句柄、采样槽和 RenderTarget 的 Source 语义由 `SourceRenderContext` 解释，再调用资源层。`NativeDeviceBase` 的现有双接口实现属于过渡代码，正式接入 `ShaderApi029` 前应拆为两个 ABI 外观和一个共享后端所有者。
+`TextureStore` 是 D3D11 资源管理器。创建标志、修改句柄、采样槽和 RenderTarget 的 Source 语义由 `SourceRenderContext` 解释，再调用资源层。[NativeDeviceFacade](../src/materialsystem/shaderapidx11/native_device_base.h) 与 `NativeDeviceBase` 分别承接设备和 ShaderAPI 虚表。设备外观转交生命周期调用，过渡期模式管理仍在 API 基类内，设备状态和语义上下文共用 `NativeBackend`。两者仍为抽象类。
 
 第一条实现闭环为 `UnlitGeneric`。设备、普通纹理、默认目标、快照、动态常量、网格、第二个材质、Present 和退出必须从同一调用链完成。接口表中的其他入口按实际调用覆盖逐项接入，缺失能力保持可诊断失败。
 

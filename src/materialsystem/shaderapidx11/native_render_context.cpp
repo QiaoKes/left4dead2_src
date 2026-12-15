@@ -97,6 +97,13 @@ void SourceRenderContext::SetScissorRect( int left, int top, int right, int bott
     m_pass.scissorEnabled = enable;
 }
 
+void SourceRenderContext::UnbindTexture( ShaderAPITextureHandle_t texture )
+{
+    if ( texture <= 0 ) return;
+    std::replace( m_textures.begin(), m_textures.end(), texture, INVALID_SHADERAPI_TEXTURE_HANDLE );
+    std::replace( m_vertexTextures.begin(), m_vertexTextures.end(), texture, INVALID_SHADERAPI_TEXTURE_HANDLE );
+}
+
 void SourceRenderContext::BindTexture( Sampler_t sampler, ShaderAPITextureHandle_t texture )
 {
     if ( sampler < 0 || sampler >= SHADER_SAMPLER_COUNT )

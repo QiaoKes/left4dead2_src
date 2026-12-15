@@ -19,6 +19,8 @@ struct SourcePassState
     ShaderAPITextureHandle_t color = SHADER_RENDERTARGET_BACKBUFFER;
     ShaderAPITextureHandle_t depth = SHADER_RENDERTARGET_DEPTHBUFFER;
     ShaderViewport_t viewport;
+    bool textureViewport = false;
+    int viewportMaxWidth = 0, viewportMaxHeight = 0;
     bool scissorEnabled = false;
     int scissorLeft = 0, scissorTop = 0, scissorRight = 0, scissorBottom = 0;
     SourcePassState() { viewport.Init(); }
@@ -75,6 +77,13 @@ public:
     const SourcePassState &PassState() const { return m_pass; }
 
     void SetRenderTarget( ShaderAPITextureHandle_t color, ShaderAPITextureHandle_t depth );
+    void UnbindTexture( ShaderAPITextureHandle_t texture );
+    void SetViewportLimits( bool texture, int width, int height )
+    {
+        m_pass.textureViewport = texture;
+        m_pass.viewportMaxWidth = width;
+        m_pass.viewportMaxHeight = height;
+    }
     void SetViewport( const ShaderViewport_t &viewport );
     void SetScissorRect( int left, int top, int right, int bottom, bool enable );
     void BindTexture( Sampler_t sampler, ShaderAPITextureHandle_t texture );

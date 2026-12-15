@@ -63,7 +63,11 @@ void NativeDeviceBase::DeleteTexture( int handle )
     if ( !IsTexture( handle ) ) return;
     const HRESULT hr = Textures().Destroy( Context(), handle );
     if ( FAILED( hr ) ) Warning( "DX11: DeleteTexture %d failed 0x%08lX.\n", handle, static_cast<unsigned long>( hr ) );
-    else if ( m_fullScreen == handle ) m_fullScreen = INVALID_SHADERAPI_TEXTURE_HANDLE;
+    else
+    {
+        RenderContext().UnbindTexture( handle );
+        if ( m_fullScreen == handle ) m_fullScreen = INVALID_SHADERAPI_TEXTURE_HANDLE;
+    }
 }
 
 void NativeDeviceBase::ModifyTexture( int handle )

@@ -45,6 +45,18 @@ TEST( NativeRenderContext, PassRetainsRenderTargetViewportAndMeshOffsets )
     EXPECT_EQ( context.MeshDraw().instanceCount, 2 );
 }
 
+TEST( NativeRenderContext, UnbindClearsAllAliasesAcrossShaderStages )
+{
+    DX11::SourceRenderContext context;
+    context.BindTexture( SHADER_SAMPLER0, 7 );
+    context.BindTexture( SHADER_SAMPLER1, 8 );
+    context.BindVertexTexture( VertexTextureSampler_t( 0 ), 7 );
+    context.UnbindTexture( 7 );
+    EXPECT_EQ( context.BoundTexture( SHADER_SAMPLER0 ), INVALID_SHADERAPI_TEXTURE_HANDLE );
+    EXPECT_EQ( context.BoundTexture( SHADER_SAMPLER1 ), 8 );
+    EXPECT_EQ( context.BoundVertexTexture( VertexTextureSampler_t( 0 ) ), INVALID_SHADERAPI_TEXTURE_HANDLE );
+}
+
 TEST( NativeRenderContext, ConstantWritesMarkDirtyAndRejectInvalidRanges )
 {
     DX11::SourceRenderContext context;
