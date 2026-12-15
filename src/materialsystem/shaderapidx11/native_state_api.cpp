@@ -11,6 +11,7 @@ namespace DX11
 void NativeDeviceBase::BindTexture( Sampler_t sampler, ShaderAPITextureHandle_t textureHandle )
 {
     if ( IsDeactivated() ) return;
+    if ( TrackLocalCubemap( sampler, textureHandle ) ) return;
     const HRESULT hr = UINT( sampler ) < RenderContext().TextureBindings().size()
         ? Textures().Bind( Context(), TextureStage::Pixel, UINT( sampler ), textureHandle, false )
         : E_INVALIDARG;
@@ -21,6 +22,7 @@ void NativeDeviceBase::BindTexture( Sampler_t sampler, ShaderAPITextureHandle_t 
                  int( sampler ), textureHandle, static_cast<unsigned long>( hr ) );
         return;
     }
+    Pipeline().OnBind( sampler, textureHandle );
     RenderContext().BindTexture( sampler, textureHandle );
 }
 
@@ -51,7 +53,7 @@ void NativeDeviceBase::SetRenderTargetEx( int target, ShaderAPITextureHandle_t c
     if ( IsDeactivated() ) return;
     if ( target < 0 || target >= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT )
     {
-        RenderContext().MarkBindingFailed();
+        RenderContext().MarkTargetFailed( target );
         Warning( "DX11: SetRenderTargetEx target %d is outside D3D11 MRT range.\n", target );
         return;
     }
@@ -61,7 +63,7 @@ void NativeDeviceBase::SetRenderTargetEx( int target, ShaderAPITextureHandle_t c
                                              BackBuffer(), BackBuffer( true ), DepthBuffer() );
     if ( FAILED( hr ) )
     {
-        RenderContext().MarkBindingFailed();
+        RenderContext().MarkTargetFailed( target );
         Warning( "DX11: SetRenderTargetEx target %d color %d depth %d failed 0x%08lX.\n",
                  target, color, depth, static_cast<unsigned long>( hr ) );
         return;
@@ -70,7 +72,7 @@ void NativeDeviceBase::SetRenderTargetEx( int target, ShaderAPITextureHandle_t c
     auto &state = RenderContext();
     state.UnbindTexture( color );
     state.UnbindTexture( depth );
-    if ( target == 0 ) state.SetRenderTarget( color, depth );
+    state.CommitTargetSlot( target, color, depth );
 
     // DX9 uses the last successful slot change for viewport limits, even
     // though only slot zero changes the actual depth surface.
@@ -88,7 +90,7 @@ void NativeDeviceBase::SetViewports( int count, const ShaderViewport_t *viewport
 {
     if ( count != 1 || !viewports || viewports->m_nVersion != SHADER_VIEWPORT_VERSION )
     {
-        RenderContext().MarkBindingFailed();
+        RenderContext().MarkViewportFailed();
         Warning( "DX11: SetViewports requires one viewport of the supported version.\n" );
         return;
     }
@@ -110,7 +112,16 @@ void NativeDeviceBase::SetViewports( int count, const ShaderViewport_t *viewport
     if ( width > 0 && UINT( desired.m_nWidth ) > UINT( width ) ) desired.m_nWidth = width;
     if ( height > 0 && UINT( desired.m_nHeight ) > UINT( height ) ) desired.m_nHeight = height;
     RenderContext().SetViewport( desired );
-    if ( IsDeactivated() || desired.m_nWidth <= 0 || desired.m_nHeight <= 0 ) return;
+    if ( IsDeactivated() ) return;
+    if ( desired.m_nWidth <= 0 || desired.m_nHeight <= 0 ||
+         !( desired.m_flMinZ >= 0 && desired.m_flMinZ <= 1 &&
+            desired.m_flMaxZ >= 0 && desired.m_flMaxZ <= 1 ) )
+    {
+        RenderContext().MarkViewportFailed();
+        Warning( "DX11: invalid viewport %dx%d, depth [%g,%g].\n", desired.m_nWidth, desired.m_nHeight,
+                 desired.m_flMinZ, desired.m_flMaxZ );
+        return;
+    }
 
     const D3D11_VIEWPORT viewport{
         float( desired.m_nTopLeftX ), float( desired.m_nTopLeftY ),
@@ -129,10 +140,13 @@ void NativeDeviceBase::BeginPass( StateSnapshot_t snapshot )
 {
     if ( IsDeactivated() ) return;
     RenderContext().BeginPass( snapshot );
+    ApplyCommandFog();
 }
 
 void NativeDeviceBase::ClearSnapshots()
 {
+    m_failedPasses.clear();
+    m_tracedPasses.clear();
     RenderContext().InvalidateAll();
     TakeSnapshot();
     if ( !IsDeactivated() ) ResetRenderState();

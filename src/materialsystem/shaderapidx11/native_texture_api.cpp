@@ -66,6 +66,7 @@ void NativeDeviceBase::DeleteTexture( int handle )
     else
     {
         RenderContext().UnbindTexture( handle );
+        Pipeline().textures.erase( handle );
         if ( m_fullScreen == handle ) m_fullScreen = INVALID_SHADERAPI_TEXTURE_HANDLE;
     }
 }
@@ -76,44 +77,35 @@ void NativeDeviceBase::ModifyTexture( int handle )
     if ( FAILED( hr ) ) Warning( "DX11: ModifyTexture %d failed 0x%08lX.\n", handle, static_cast<unsigned long>( hr ) );
 }
 
-namespace
+void *NativeDeviceBase::LockTex( int handle )
 {
-bool MakeUpload( TextureUpload &upload, int level, int face, int x, int y, int z,
-                 int width, int height, ImageFormat format, int stride, void *data )
-{
-    if ( level < 0 || face < 0 || x < 0 || y < 0 || z < 0 || width <= 0 || height <= 0 ||
-         format < 0 || format >= NUM_IMAGE_FORMATS || !data )
-        return false;
-    const auto &info = ImageLoader::ImageFormatInfo( format );
-    const size_t rows = info.m_IsCompressed ? size_t( std::max( 1, ( height + 3 ) / 4 ) ) : size_t( height );
-    const size_t rowBytes = info.m_IsCompressed
-        ? size_t( std::max( 1, ( width + 3 ) / 4 ) ) * size_t( info.m_NumBytes )
-        : size_t( width ) * size_t( info.m_NumBytes );
-    const size_t pitch = stride > 0 ? size_t( stride ) : rowBytes;
-    const size_t bytes = ( rows - 1 ) * pitch + rowBytes;
-    if ( !rowBytes || pitch < rowBytes )
-        return false;
-    upload.level = UINT( level );
-    upload.face = UINT( face );
-    upload.x = UINT( x );
-    upload.y = UINT( y );
-    upload.z = UINT( z );
-    upload.width = UINT( width );
-    upload.height = UINT( height );
-    upload.depth = 1;
-    upload.format = format;
-    upload.pitch = stride > 0 ? UINT( stride ) : 0;
-    upload.bytes = std::span<const std::byte>( static_cast<const std::byte *>( data ), bytes );
-    return true;
+    void *pixels = nullptr;
+    const HRESULT hr = Textures().LockSystem( handle, pixels );
+    if ( FAILED( hr ) ) Warning( "DX11: LockTex %d failed 0x%08lX.\n", handle, hr );
+    return pixels;
 }
+
+void NativeDeviceBase::UnlockTex( int handle )
+{
+    const HRESULT hr = Textures().UnlockSystem( handle );
+    if ( FAILED( hr ) ) Warning( "DX11: UnlockTex %d failed 0x%08lX.\n", handle, hr );
+}
+
+void NativeDeviceBase::UpdateTexture( int x, int y, int w, int h, int dst, int src )
+{
+    const HRESULT hr = Textures().UpdateSurface( Context(), dst, src, x, y, w, h );
+    if ( FAILED( hr ) ) Warning( "DX11: UpdateTexture %d -> %d failed 0x%08lX.\n", src, dst, hr );
 }
 
 void NativeDeviceBase::TexImage2D( int level, int cubeFace, ImageFormat, int zOffset, int width, int height,
                                    ImageFormat srcFormat, bool, void *imageData )
 {
     TextureUpload upload;
-    if ( !MakeUpload( upload, level, cubeFace, 0, 0, zOffset, width, height, srcFormat, 0, imageData ) )
+    if ( !MakeTextureUpload( upload, level, cubeFace, 0, 0, zOffset, width, height, srcFormat, 0, imageData ) )
+    {
+        Warning( "DX11: invalid texture upload dimensions, format or stride.\n" );
         return;
+    }
     const HRESULT hr = Textures().UploadModified( Context(), upload );
     if ( FAILED( hr ) ) Warning( "DX11: TexImage2D failed 0x%08lX.\n", static_cast<unsigned long>( hr ) );
 }
@@ -122,8 +114,11 @@ void NativeDeviceBase::TexSubImage2D( int level, int cubeFace, int xOffset, int 
                                       int width, int height, ImageFormat srcFormat, int srcStride, bool, void *imageData )
 {
     TextureUpload upload;
-    if ( !MakeUpload( upload, level, cubeFace, xOffset, yOffset, zOffset, width, height, srcFormat, srcStride, imageData ) )
+    if ( !MakeTextureUpload( upload, level, cubeFace, xOffset, yOffset, zOffset, width, height, srcFormat, srcStride, imageData ) )
+    {
+        Warning( "DX11: invalid texture upload dimensions, format or stride.\n" );
         return;
+    }
     const HRESULT hr = Textures().UploadModified( Context(), upload );
     if ( FAILED( hr ) ) Warning( "DX11: TexSubImage2D failed 0x%08lX.\n", static_cast<unsigned long>( hr ) );
 }

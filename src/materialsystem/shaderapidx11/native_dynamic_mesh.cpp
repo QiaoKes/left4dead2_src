@@ -1,211 +1,45 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
-#include "native_mesh.h"
+#include <algorithm>
+#include "native_static_mesh.h"
 #include "native_device.h"
-#include "mathlib/mathlib.h"
 #include "native_device_base.h"
+#include "../shaderapidx9/hardwareconfig.h"
 #include "../shaderapidx9/meshbase.h"
-#include "shaderapi/ishaderutil.h"
-
-extern IShaderUtil *g_pShaderUtil;
+#include "materialsystem/ishader.h"
+#include "../imaterialinternal.h"
 
 namespace DX11
 {
 namespace
 {
-bool ValidLayout( VertexFormat_t format )
+SourceMesh mesh( true ), flex( true );
+
+// CMeshMgr::FillEmptyColorBuffer initializes every D3DCOLOR to zero.
+// Size once for the whole batch, keeping each span valid across all passes.
+void SetAuxiliaryStreams( MeshSubmission *batch, int count, IMaterial *material,
+                          std::vector<uint32_t> &emptyColors )
 {
-    if ( UserDataSize( format ) > 4 || NumBoneWeights( format ) != ( ( format & VERTEX_BONE_INDEX ) ? 2 : 0 ) )
-        return false;
-    for ( int i = 0; i < VERTEX_MAX_TEXTURE_COORDINATES; ++i )
-        if ( TexCoordSize( i, format ) > 4 ) return false;
-    return true;
+    auto *internal = static_cast<IMaterialInternal *>( material );
+    const bool useColor = ( material->GetVertexFormat() & VERTEX_COLOR_STREAM_1 ) != 0;
+    const bool vertexID = internal->IsUsingVertexID();
+    size_t size = 0;
+    for ( int i = 0; i < count; ++i )
+    {
+        auto &item = batch[i];
+        item.upload.vertexID = vertexID;
+        if ( useColor && item.upload.color.vertices.empty() && !item.upload.color.stride )
+            size = (std::max)( size, size_t( item.upload.minVertex ) + item.draw.vertexCount + item.draw.vertexBase );
+    }
+    if ( !size ) return;
+    emptyColors.resize( size );
+    for ( int i = 0; i < count; ++i )
+    {
+        auto &color = batch[i].upload.color;
+        if ( color.vertices.empty() && !color.stride )
+            color = { std::as_bytes( std::span( emptyColors ) ), 4, VERTEX_SPECULAR, 0 };
+    }
 }
-
-int Stride( VertexFormat_t format )
-{
-    if ( !format || !ValidLayout( format ) ) return 0;
-    alignas(32) unsigned char scratch[512];
-    VertexDesc_t desc{};
-    ComputeVertexDesc( scratch, format, desc );
-    return desc.m_ActualVertexSize;
-}
-
-// Unbuffered PC dynamic mesh. Appends until the first lock after Draw.
-// The CPU ranges remain alive through all synchronous material passes.
-class DynamicMesh final : public IMesh
-{
-    std::vector<unsigned char> m_vertices;
-    std::vector<uint16_t> m_indices;
-    alignas(4) uint16_t m_scratchIndices[12]{};
-    VertexFormat_t m_format = 0;
-    MaterialPrimitiveType_t m_type = MATERIAL_TRIANGLES;
-    int m_stride = 0, m_vertexCount = 0, m_indexCount = 0;
-    bool m_drawn = false, m_locked = false, m_drawing = false, m_suppressed = false;
-
-    static NativeDeviceBase &Api() { return *NativeDeviceBase::Instance(); }
-    static void Missing( const char *method )
-    {
-        Error( "DX11: dynamic mesh does not support %s.\n", method );
-    }
-    void CheckIdle() const
-    {
-        if ( m_locked || m_drawing ) Error( "DX11: cannot replace an active mesh.\n" );
-    }
-public:
-    void Configure( VertexFormat_t format, int stride )
-    {
-        CheckIdle();
-        if ( format != m_format )
-        {
-            m_format = format;
-            m_stride = stride;
-            m_vertexCount = m_indexCount = 0;
-        }
-    }
-    void Release()
-    {
-        CheckIdle();
-        std::vector<unsigned char>().swap( m_vertices );
-        std::vector<uint16_t>().swap( m_indices );
-        m_vertexCount = m_indexCount = m_stride = 0;
-        m_drawn = false;
-        m_format = 0;
-        m_type = MATERIAL_TRIANGLES;
-    }
-    int Capacity() const { return VertexCapacity( Api().GetCurrentDynamicVBSize(), m_stride ); }
-    void Remaining( int &vertices, int &indices ) const
-    {
-        vertices = UntilFlush( vertices, m_vertexCount );
-        indices = UntilFlush( indices, m_indexCount );
-    }
-    int VertexCount() const override { return m_vertexCount; }
-    int IndexCount() const override { return m_indexCount; }
-    VertexFormat_t GetVertexFormat() const override { return m_format; }
-    MaterialIndexFormat_t IndexFormat() const override { return MATERIAL_INDEX_FORMAT_16BIT; }
-    bool IsDynamic() const override { return true; }
-    IMesh *GetMesh() override { return this; }
-    void MarkAsDrawn() override { m_drawn = true; }
-    void SetPrimitiveType( MaterialPrimitiveType_t type ) override
-    {
-        if ( type != MATERIAL_TRIANGLES ) Missing( "non-triangle lists" );
-        m_type = type;
-    }
-    unsigned ComputeMemoryUsed() override
-    {
-        return static_cast<unsigned>( m_vertices.capacity() + m_indices.capacity() * sizeof( uint16_t ) );
-    }
-    void LockMesh( int vertices, int indices, MeshDesc_t &desc ) override
-    {
-        CheckIdle();
-        g_pShaderUtil->SyncMatrices();
-        if ( m_drawn )
-        {
-            m_vertexCount = m_indexCount = 0;
-            m_drawn = false;
-        }
-        if ( !m_stride || vertices < 0 || indices < 0 || vertices > Capacity() - m_vertexCount ||
-             indices > INDEX_BUFFER_SIZE - m_indexCount )
-        {
-            Error( "DX11: dynamic mesh lock out of range (%d vertices, %d indices).\n", vertices, indices );
-            return;
-        }
-        m_vertices.resize( size_t( m_vertexCount + vertices ) * m_stride );
-        m_indices.resize( m_indexCount + indices );
-        desc = {};
-        m_suppressed = Api().IsDeactivated();
-        if ( vertices && !m_suppressed )
-        {
-            ComputeVertexDesc( m_vertices.data() + size_t( m_vertexCount ) * m_stride, m_format, desc );
-            desc.m_nFirstVertex = m_vertexCount;
-        }
-        else
-        {
-            ComputeVertexDesc( nullptr, 0, desc );
-            desc.m_nFirstVertex = 0;
-        }
-        const bool writeIndices = indices && !m_suppressed;
-        desc.m_nFirstIndex = writeIndices ? m_indexCount : 0;
-        desc.m_pIndices = writeIndices ? m_indices.data() + m_indexCount : m_scratchIndices;
-        desc.m_nIndexSize = writeIndices ? 1 : 0;
-        m_locked = true;
-    }
-    void UnlockMesh( int vertices, int indices, MeshDesc_t & ) override
-    {
-        if ( !m_locked || vertices < 0 || indices < 0 ||
-             size_t( vertices ) > m_vertices.size() / m_stride - m_vertexCount ||
-             size_t( indices ) > m_indices.size() - m_indexCount )
-        {
-            Error( "DX11: dynamic mesh unlock exceeds reservation.\n" );
-            return;
-        }
-        if ( m_suppressed )
-        {
-            vertices = indices = 0;
-            m_vertexCount = m_indexCount = 0;
-        }
-        m_vertexCount += vertices;
-        m_indexCount += indices;
-        m_vertices.resize( size_t( m_vertexCount ) * m_stride );
-        m_indices.resize( m_indexCount );
-        m_locked = false;
-    }
-    void DrawRange( int first, int count, const Vector4D *modulation )
-    {
-        CheckIdle();
-        m_drawn = true;
-        if ( !g_pShaderUtil->OnDrawMesh( this, first, count ) || !m_vertexCount || !m_indexCount ) return;
-        if ( first == -1 || !count )
-        {
-            first = 0;
-            count = m_indexCount;
-        }
-        m_drawing = true;
-        const MeshUpload upload{ std::as_bytes( std::span( m_vertices ) ), m_indices, uint32_t( m_stride ) };
-        const SourceMeshDraw draw{ uint32_t( m_type ), 0, first, m_vertexCount, count, 1 };
-        Api().DrawDynamicMesh( draw, upload, m_format, modulation );
-        m_drawing = false;
-    }
-    void Draw( int first, int count ) override { DrawRange( first, count, nullptr ); }
-    void DrawModulated( const Vector4D &value, int first, int count ) override { DrawRange( first, count, &value ); }
-    void Draw( CPrimList *, int ) override { Missing( "primitive lists" ); }
-    void SetColorMesh( IMesh *mesh, int ) override { if ( mesh ) Missing( "color streams" ); }
-    void SetFlexMesh( IMesh *mesh, int ) override { if ( mesh ) Missing( "flex streams" ); }
-    void DisableFlexMesh() override { SetFlexMesh( nullptr, 0 ); }
-    void BeginCastBuffer( VertexFormat_t ) override { Missing( "vertex casts" ); }
-    void BeginCastBuffer( MaterialIndexFormat_t ) override { Missing( "index casts" ); }
-    void EndCastBuffer() override { Missing( "buffer casts" ); }
-    int GetRoomRemaining() const override { Missing( "separate buffer capacity" ); return 0; }
-    bool Lock( int, bool, VertexDesc_t & ) override { Missing( "separate vertex locks" ); return false; }
-    bool Lock( int, bool, IndexDesc_t & ) override { Missing( "separate index locks" ); return false; }
-    void Unlock( int, VertexDesc_t & ) override { Missing( "separate vertex unlocks" ); }
-    void Unlock( int, IndexDesc_t & ) override { Missing( "separate index unlocks" ); }
-    void ModifyBegin( bool, int, int, IndexDesc_t & ) override { Missing( "index edits" ); }
-    void ModifyEnd( IndexDesc_t & ) override { Missing( "index edits" ); }
-    void ModifyBegin( int, int, int, int, MeshDesc_t & ) override { Missing( "mesh edits" ); }
-    void ModifyBeginEx( bool, int, int, int, int, MeshDesc_t & ) override { Missing( "mesh edits" ); }
-    void ModifyEnd( MeshDesc_t & ) override { Missing( "mesh edits" ); }
-    void CopyToMeshBuilder( int, int, int, int, int, CMeshBuilder & ) override { Missing( "temporary mesh copies" ); }
-    void Spew( int, const IndexDesc_t & ) override { Missing( "index dump" ); }
-    void Spew( int, const VertexDesc_t & ) override { Missing( "vertex dump" ); }
-    void Spew( int, int, const MeshDesc_t & ) override { Missing( "mesh dump" ); }
-    void ValidateData( int count, const VertexDesc_t &desc ) override
-    {
-        if ( count < 0 || ( count && !m_suppressed && ( !desc.m_pPosition || desc.m_ActualVertexSize != m_stride ) ) )
-            Error( "DX11: invalid dynamic vertex description.\n" );
-    }
-    void ValidateData( int count, const IndexDesc_t &desc ) override
-    {
-        if ( count < 0 || ( count && !m_suppressed && ( !desc.m_pIndices || desc.m_nIndexSize != 1 ) ) )
-            Error( "DX11: invalid dynamic index description.\n" );
-    }
-    void ValidateData( int vertices, int indices, const MeshDesc_t &desc ) override
-    {
-        ValidateData( vertices, static_cast<const VertexDesc_t &>( desc ) );
-        ValidateData( indices, static_cast<const IndexDesc_t &>( desc ) );
-    }
-};
-DynamicMesh mesh;
 }
 
 IMesh *NativeDeviceBase::GetDynamicMesh( IMaterial *material, int bones, bool buffered, IMesh *vb, IMesh *ib )
@@ -216,18 +50,29 @@ IMesh *NativeDeviceBase::GetDynamicMesh( IMaterial *material, int bones, bool bu
 IMesh *NativeDeviceBase::GetDynamicMeshEx( IMaterial *material, VertexFormat_t format, int bones,
                                           bool, IMesh *vb, IMesh *ib )
 {
-    if ( !format && material ) format = material->GetVertexFormat() & ~VERTEX_FORMAT_COMPRESSED;
-    format &= ~VERTEX_COLOR_STREAM_1;
-    const bool unsupported = bones || NumBoneWeights( format ) || vb || ib || IsInSelectionMode() ||
-                             ( format & ( VERTEX_FORMAT_COMPRESSED | VERTEX_BONE_INDEX ) );
-    const int stride = unsupported ? 0 : Stride( format );
-    if ( !stride )
+    if ( vb ) format = vb->GetVertexFormat();
+    else
     {
-        Error( "DX11: unsupported dynamic mesh layout, override or selection mode.\n" );
+        if ( format ) bones = (std::max)( bones, int( NumBoneWeights( format ) ) );
+        else if ( material ) format = material->GetVertexFormat();
+        format &= ~( VERTEX_FORMAT_COMPRESSED | VERTEX_COLOR_STREAM_1 | VERTEX_BONE_WEIGHT_MASK );
+        if ( bones > 0 ) format |= VERTEX_BONEWEIGHT( 2 ) | VERTEX_BONE_INDEX;
+    }
+    if ( IsInSelectionMode() || !Stride( format ) )
+    {
+        Error( "DX11: unsupported dynamic mesh layout or selection mode.\n" );
         return nullptr;
     }
-    mesh.Configure( format, stride );
+    mesh.Configure( format, static_cast<SourceMesh *>( vb ), static_cast<SourceMesh *>( ib ) );
     return &mesh;
+}
+
+IMesh *NativeDeviceBase::GetFlexMesh()
+{
+    VertexFormat_t format = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_USE_EXACT_FORMAT;
+    if ( g_pHardwareConfig->GetDXSupportLevel() >= 92 ) format |= VERTEX_WRINKLE;
+    flex.Configure( format, nullptr, nullptr );
+    return &flex;
 }
 
 void NativeDeviceBase::ComputeVertexDescription( unsigned char *data, VertexFormat_t format, MeshDesc_t &desc ) const
@@ -255,16 +100,28 @@ int NativeDeviceBase::GetMaxIndicesToRender() { return INDEX_BUFFER_SIZE; }
 
 void NativeDeviceBase::GetMaxToRender( IMesh *input, bool untilFlush, int *vertices, int *indices )
 {
-    *vertices = input == &mesh ? mesh.Capacity() : input ? 65535 : 0;
-    *indices = input && input != &mesh ? 65535 : INDEX_BUFFER_SIZE;
-    if ( input != &mesh ) return;
-    if ( !mesh.GetVertexFormat() ) *indices = 0;
-    else if ( untilFlush ) mesh.Remaining( *vertices, *indices );
+    if ( input == &mesh || input == &flex )
+    {
+        static_cast<SourceMesh *>( input )->Limits( untilFlush, *vertices, *indices );
+        if ( input == &flex ) *indices = 0;
+        return;
+    }
+    *vertices = input ? 65535 : 0;
+    *indices = input ? 65535 : INDEX_BUFFER_SIZE;
+}
+
+void DiscardDynamicRanges()
+{
+    mesh.Discard();
+    flex.Discard();
+    ReleaseStreams( true );
 }
 
 void NativeDeviceBase::DestroyVertexBuffers( bool exitingLevel )
 {
     mesh.Release();
+    flex.Release();
+    ReleaseStreams( false );
     MeshBuffers().ReleaseBindings( Context() );
     m_exitingLevel = exitingLevel;
 }
@@ -272,23 +129,80 @@ void NativeDeviceBase::DestroyVertexBuffers( bool exitingLevel )
 void NativeDeviceBase::DrawDynamicMesh( const SourceMeshDraw &draw, const MeshUpload &upload,
                                         VertexFormat_t format, const Vector4D *modulation )
 {
-    if ( !m_material || IsDeactivated() )
+    MeshSubmission item{ draw, upload, format, nullptr };
+    DrawPrimitiveLists( &item, 1, modulation );
+}
+
+void NativeDeviceBase::DrawPrimitiveLists( MeshSubmission *batch, int count, const Vector4D *modulation )
+{
+    if ( IsDeactivated() || count <= 0 ) return;
+    if ( !m_material )
     {
-        if ( !m_material ) Warning( "DX11: dynamic mesh has no bound material.\n" );
+        Warning( "DX11: mesh has no bound material.\n" );
         return;
     }
     MeshInstanceData_t instance{};
+    if ( batch->instance )
+    {
+        instance.m_pColorBuffer = batch->instance->m_pColorBuffer;
+        instance.m_nColorVertexOffsetInBytes = batch->instance->m_nColorVertexOffsetInBytes;
+    }
     auto &color = instance.m_DiffuseModulation;
     m_material->GetColorModulation( &color[0], &color[1], &color[2] );
     color[3] = m_material->GetAlphaModulation();
     if ( modulation ) color *= *modulation;
-    float model[16];
-    GetMatrix( MATERIAL_MODEL, model );
-    matrix3x4_t pose;
-    for ( int row = 0; row < 3; ++row )
-        for ( int col = 0; col < 4; ++col ) pose[row][col] = model[4 * col + row];
-    instance.m_nBoneCount = 1;
-    instance.m_pPoseToWorld = &pose;
-    DrawMesh( draw, upload, format, instance );
+    FillMatrixInstance( instance );
+    instance.m_pLightingState = &m_lighting;
+    const bool hasFlex = !batch->upload.flex.vertices.empty();
+    const float scale[] = { hasFlex ? 1.f : 0.f,
+        hasFlex && g_pHardwareConfig->GetDXSupportLevel() >= 92 ? 1.f : 0.f, 0, 0 };
+    SetVertexShaderConstant( VERTEX_SHADER_FLEXSCALE, scale );
+    for ( int i = 0; i < count; ++i ) batch[i].instance = &instance;
+    std::vector<uint32_t> emptyColors;
+    SetAuxiliaryStreams( batch, count, m_material, emptyColors );
+    DrawMeshBatch( batch, count, false );
+}
+
+void NativeDeviceBase::DrawInstances( int count, const MeshInstanceData_t *instances )
+{
+    if ( !count || IsDeactivated() ) return;
+    if ( count < 0 || !instances || !m_material || IsInSelectionMode() )
+    {
+        Warning( "DX11: invalid instance batch, material or selection mode.\n" );
+        return;
+    }
+    std::vector<MeshSubmission> batch;
+    batch.reserve( count );
+    for ( int i = 0; i < count; ++i )
+    {
+        const auto &instance = instances[i];
+        const auto *vb = static_cast<const SourceMesh *>( instance.m_pVertexBuffer );
+        const auto *ib = static_cast<const SourceMesh *>( instance.m_pIndexBuffer );
+        const auto *color = static_cast<const SourceMesh *>( instance.m_pColorBuffer );
+        if ( !vb || !ib || instance.m_nVertexOffsetInBytes < 0 || ( color && instance.m_nColorVertexOffsetInBytes < 0 ) )
+        {
+            Warning( "DX11: missing buffer or invalid byte offset in instance %d.\n", i );
+            return;
+        }
+        const auto stream = vb->Vertices().Stream( instance.m_nVertexOffsetInBytes );
+        if ( !stream.stride || stream.offset >= stream.vertices.size() ||
+             ( i && CompressionType( batch.front().format ) != CompressionType( stream.format ) ) )
+        {
+            Warning( "DX11: invalid stream or inconsistent compression in instance %d.\n", i );
+            return;
+        }
+        MeshUpload upload{ stream.vertices.subspan( stream.offset ), {}, stream.stride };
+        upload.vertexRevision = stream.revision;
+        ib->Indices().Bind( upload );
+        if ( color ) upload.color = color->Vertices().Stream( instance.m_nColorVertexOffsetInBytes );
+        SourceMeshDraw draw{ uint32_t( instance.m_nPrimType ), 0, instance.m_nIndexOffset,
+                             int( upload.vertices.size() / stream.stride ), instance.m_nIndexCount, 1 };
+        batch.push_back( { draw, upload, stream.format, &instance } );
+    }
+    const float scale[4]{};
+    SetVertexShaderConstant( VERTEX_SHADER_FLEXSCALE, scale );
+    std::vector<uint32_t> emptyColors;
+    SetAuxiliaryStreams( batch.data(), count, m_material, emptyColors );
+    DrawMeshBatch( batch.data(), count, true );
 }
 }
