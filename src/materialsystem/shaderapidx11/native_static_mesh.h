@@ -18,16 +18,26 @@ struct VertexStorage
     std::vector<unsigned char> bytes;
     std::vector<unsigned char> expanded;
     MeshStream Stream( unsigned offset = 0 );
+
+    void FinishMeshWrite( bool dynamic, bool suppressed, int endVertex, uint64_t nextRevision )
+    {
+        // 491f7e1 l_studio.cpp:4130-4157 copies the complete color mesh
+        // through Specular()/Normal() without advancing CVertexBuilder.
+        // Static VertexCount() (meshdx8.cpp:3134) is the VB allocation.
+        // Only dynamic meshes trim their reserved tail to the cursor.
+        if ( dynamic || suppressed ) bytes.resize( size_t( endVertex ) * stride );
+        revision = nextRevision;
+    }
 };
 
 struct IndexStorage
 {
     MaterialIndexFormat_t format = MATERIAL_INDEX_FORMAT_16BIT;
     uint64_t revision = 0;
-    std::vector<uint16_t> small;
-    std::vector<uint32_t> large;
+    std::vector<uint16_t> indices16;
+    std::vector<uint32_t> indices32;
     int Size() const { return format == MATERIAL_INDEX_FORMAT_32BIT ? 4 : 2; }
-    int Count() const { return int( Size() == 4 ? large.size() : small.size() ); }
+    int Count() const { return int( Size() == 4 ? indices32.size() : indices16.size() ); }
     void Resize( int count );
     void Describe( int first, IndexDesc_t &desc );
     void Bind( MeshUpload &upload, int byteOffset = 0 ) const;
@@ -63,7 +73,6 @@ public:
     void Draw( int first, int count ) override;
     void DrawModulated( const Vector4D &modulation, int first, int count ) override;
     void Draw( CPrimList *lists, int count ) override;
-    unsigned ComputeMemoryUsed() override;
     void LockMesh( int vertices, int indices, MeshDesc_t &desc ) override;
     void UnlockMesh( int vertices, int indices, MeshDesc_t &desc ) override;
     void ModifyBegin( int first, int vertices, int start, int indices, MeshDesc_t &desc ) override;

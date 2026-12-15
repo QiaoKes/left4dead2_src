@@ -1,27 +1,35 @@
 Test_Wait 4
 Test_SendKey \r
 Test_Wait 1
+jpeg dx11_menu 94
+Test_WaitForCheckPoint screenshot
+Test_Wait 0.1
 map c1m1_hotel coop
-Test_Wait 24
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
 sv_cheats 1
 script_execute compatibility
 unpause
-Test_Wait 6
+Test_Wait 18
 getpos
 +forward
 Test_Wait 1
 -forward
 getpos
 jpeg dx11_hotel_final 94
-Test_Wait 2
+Test_WaitForCheckPoint screenshot
+Test_Wait 0.1
 changelevel c1m2_streets
-Test_Wait 20
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
 sv_cheats 1
 script_execute compatibility
 unpause
-Test_Wait 2
+Test_Wait 4
+getpos
 jpeg dx11_streets_final 94
-Test_Wait 2
+Test_WaitForCheckPoint screenshot
+Test_Wait 0.1
 disconnect
 Test_Wait 1
 quit

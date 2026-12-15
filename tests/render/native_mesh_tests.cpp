@@ -2,7 +2,9 @@
 #define NOMINMAX
 #include <gtest/gtest.h>
 #include "../../src/materialsystem/shaderapidx11/native_mesh.h"
+#include "../../src/materialsystem/shaderapidx11/native_static_mesh.h"
 #include <array>
+#include <cstring>
 #include <vector>
 
 namespace
@@ -119,6 +121,44 @@ TEST( NativeMesh, RejectsInvalidRangesAndUnsupportedCombinations )
     EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), S_OK );
     draw.primitiveType = MATERIAL_HETEROGENOUS;
     EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_NOTIMPL );
+}
+
+TEST( NativeMesh, RawStaticPropLightingSurvivesZeroBuilderCursor )
+{
+    std::array<std::byte, 36> vertices{};
+    std::array<uint16_t, 3> indices{ 2, 0, 1 };
+    DX11::MeshUpload upload{ vertices, indices, 12 };
+    const DX11::SourceMeshDraw draw{ MATERIAL_TRIANGLES, 0, 0, 3, 3, 1 };
+    for ( unsigned stride : { 4u, 12u } )
+    {
+        DX11::VertexStorage color;
+        color.stride = stride;
+        color.format = stride == 4 ? VERTEX_SPECULAR : VERTEX_NORMAL;
+        color.bytes.resize( 4 * stride );
+        auto *target = color.bytes.data();
+        // CColorMeshData writes directly, so End() reports zero advances.
+        std::memset( target, 0x9c, color.bytes.size() );
+        color.FinishMeshWrite( false, false, 0, 17 );
+        ASSERT_EQ( color.bytes.size(), 4 * stride );
+        EXPECT_EQ( target, color.bytes.data() );
+        EXPECT_EQ( color.bytes.back(), 0x9c );
+        EXPECT_EQ( color.revision, 17u );
+        upload.color = { std::as_bytes( std::span( color.bytes ) ), stride, color.format, stride, color.revision };
+        EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), S_OK );
+        upload.color.offset += stride;
+        EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
+    }
+}
+
+TEST( NativeMesh, DynamicMeshStillTrimsUnusedReservation )
+{
+    DX11::VertexStorage vb;
+    vb.stride = 12;
+    vb.bytes.resize( 8 * vb.stride );
+    vb.FinishMeshWrite( true, false, 5, 0 );
+    EXPECT_EQ( vb.bytes.size(), 5 * 12u );
+    vb.FinishMeshWrite( true, false, 0, 0 );
+    EXPECT_TRUE( vb.bytes.empty() );
 }
 
 TEST( NativeMesh, IndependentColorStreamAndWideIndicesHaveCheckedBounds )

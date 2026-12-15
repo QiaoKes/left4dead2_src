@@ -61,6 +61,12 @@ protected:
         ASSERT_EQ( S_OK, source.As( &texture ) );
         D3D11_TEXTURE2D_DESC desc{};
         texture->GetDesc( &desc );
+        ASSERT_LT( level, desc.MipLevels );
+        ASSERT_LT( face, desc.ArraySize );
+        const UINT height = (std::max)( 1u, desc.Height >> level );
+        const bool bc = ImageLoader::IsCompressed( store.Describe( handle )->format );
+        ASSERT_EQ( rows, bc ? ( height + 3u ) / 4u : height );
+        ASSERT_EQ( expected.size() % rows, 0u );
         desc.Usage = D3D11_USAGE_STAGING;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         desc.BindFlags = desc.MiscFlags = 0;
@@ -905,7 +911,7 @@ TEST_F( NativeTexture, TypedSrgbCopiesUseEncodedValuesAndIntegerViewsAreRejected
         ASSERT_EQ( S_OK, store.Upload( context.Get(), texture,
             { 0, 0, 0, 0, 2, 1, IMAGE_FORMAT_RGBA8888, std::as_bytes( std::span{ zeros } ) } ) );
         ASSERT_EQ( result, store.CopyTargetToTexture( context.Get(), 0, texture ) );
-        ExpectBytes( texture, 0, 0, 4, std::as_bytes( std::span{ result == S_OK ? pixels : zeros } ) );
+        ExpectBytes( texture, 0, 0, 1, std::as_bytes( std::span{ result == S_OK ? pixels : zeros } ) );
     }
 }
 
@@ -998,17 +1004,17 @@ TEST_F( NativeTexture, TargetTransitionUnbindsAllAliasesAndAllowsExplicitRebind 
 
 TEST_F( NativeTexture, InvalidTargetSetIsAtomicAndDestroyKeepsOtherOutputs )
 {
-    int first = 0, second = 0, small = 0, depth = 0;
+    int first = 0, second = 0, smallTarget = 0, depth = 0;
     TextureDesc desc{ 4, 4, 1, IMAGE_FORMAT_RGBA8888, false, true };
     ASSERT_EQ( S_OK, store.Create( device.Get(), desc, first ) );
     ASSERT_EQ( S_OK, store.Create( device.Get(), desc, second ) );
     desc.width = desc.height = 2;
-    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, small ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, smallTarget ) );
     ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_NV_DST16, false, false, true, false }, depth ) );
     EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.Bind( context.Get(), PS, 1, depth, false ) );
-    ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 2, small, false ) );
+    ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 2, smallTarget, false ) );
     const ColorTarget valid[]{ { first }, { second } };
-    const ColorTarget mismatch[]{ { small }, { second } };
+    const ColorTarget mismatch[]{ { smallTarget }, { second } };
     const ColorTarget duplicate[]{ { first }, { first, true } };
     ASSERT_EQ( S_OK, store.SetTargets( context.Get(), valid, depth ) );
     // DX9's back-buffer sentinel disables secondary outputs and ignores depth.
@@ -1343,7 +1349,7 @@ TEST_F( NativeTexture, FlashlightDummyDiscardsColorAndKeepsIndependentDepth )
 
 TEST_F( NativeTexture, NullTargetValidatesLogicalSizeBeforeChangingAnyBinding )
 {
-    int dummy = 0, small = 0, depth = 0, invalid = 42;
+    int dummy = 0, smallTarget = 0, depth = 0, invalid = 42;
     TextureDesc desc{ 8, 8, 1, IMAGE_FORMAT_NV_NULL };
     EXPECT_EQ( E_INVALIDARG, store.Create( device.Get(), desc, invalid ) );
     EXPECT_EQ( 0, invalid );
@@ -1355,12 +1361,12 @@ TEST_F( NativeTexture, NullTargetValidatesLogicalSizeBeforeChangingAnyBinding )
     EXPECT_EQ( E_INVALIDARG, store.Create( device.Get(), desc, invalid ) );
     desc.levels = 1;
     ASSERT_EQ( S_OK, store.Create( device.Get(), desc, dummy ) );
-    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 8, 1, IMAGE_FORMAT_RGBA8888, false, true }, small ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 8, 1, IMAGE_FORMAT_RGBA8888, false, true }, smallTarget ) );
     ASSERT_EQ( S_OK, store.Create( device.Get(), { 8, 4, 1, IMAGE_FORMAT_NV_DST24, false, false, true }, depth ) );
     ASSERT_EQ( S_OK, store.Bind( context.Get(), VS, 2, depth, false ) );
     auto input = Input( VS, 2 );
     ASSERT_NE( nullptr, input.Get() );
-    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { small }, NoTarget, nullptr, nullptr, nullptr ) );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { smallTarget }, NoTarget, nullptr, nullptr, nullptr ) );
     EXPECT_EQ( E_INVALIDARG, store.SetTarget( context.Get(), 0, { dummy }, depth, nullptr, nullptr, nullptr ) );
     EXPECT_EQ( input.Get(), Input( VS, 2 ).Get() );
     ComPtr<ID3D11RenderTargetView> prior;
@@ -1368,11 +1374,11 @@ TEST_F( NativeTexture, NullTargetValidatesLogicalSizeBeforeChangingAnyBinding )
     EXPECT_NE( nullptr, prior.Get() );
 
     ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { dummy }, NoTarget, nullptr, nullptr, nullptr ) );
-    EXPECT_EQ( E_INVALIDARG, store.SetTarget( context.Get(), 1, { small }, NoTarget, nullptr, nullptr, nullptr ) );
+    EXPECT_EQ( E_INVALIDARG, store.SetTarget( context.Get(), 1, { smallTarget }, NoTarget, nullptr, nullptr, nullptr ) );
     EXPECT_EQ( E_INVALIDARG, store.SetTarget( context.Get(), 1, { dummy }, NoTarget, nullptr, nullptr, nullptr ) );
     EXPECT_EQ( E_INVALIDARG, store.SetTarget( context.Get(), 0, { dummy }, dummy, nullptr, nullptr, nullptr ) );
     ASSERT_EQ( S_OK, store.Destroy( context.Get(), dummy ) );
-    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 1, { small }, NoTarget, nullptr, nullptr, nullptr ) );
+    ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 1, { smallTarget }, NoTarget, nullptr, nullptr, nullptr ) );
     EXPECT_EQ( input.Get(), Input( VS, 2 ).Get() );
 }
 
@@ -1500,7 +1506,7 @@ TEST_F( NativeTexture, ReadPixelsUsesStoredSrgbBytesAndCallerPitch )
     ASSERT_EQ( S_OK, store.SetTarget( context.Get(), 0, { handle, true }, NoTarget, nullptr, nullptr, nullptr ) );
     std::array<unsigned char, 16> dst;
     dst.fill( 0xcc );
-    const CopyRect crop{ 1, 0, 2, 2 };
+    const DX11::CopyRect crop{ 1, 0, 2, 2 };
     EXPECT_EQ( E_INVALIDARG, store.ReadPixels( context.Get(), crop, 2, 2, dst.data(), IMAGE_FORMAT_BGR888, 5 ) );
     ASSERT_EQ( S_OK, store.ReadPixels( context.Get(), crop, 2, 2, dst.data(), IMAGE_FORMAT_BGR888, 8 ) );
     const std::array<unsigned char, 16> expected{ 0x12,0x34,0x56, 0xab,0xcd,0xef, 0xcc,0xcc,

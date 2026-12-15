@@ -7,6 +7,7 @@
 #include "native_debug.h"
 #include "native_device.h"
 #include "native_textures.h"
+#include "tier0/platform.h"
 #include "materialsystem/idebugtextureinfo.h"
 #include "texture_group_names.h"
 #include "tier1/KeyValues.h"

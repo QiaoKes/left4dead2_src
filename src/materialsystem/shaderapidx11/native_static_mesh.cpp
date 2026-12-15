@@ -65,8 +65,8 @@ MeshStream VertexStorage::Stream( unsigned offset )
 
 void IndexStorage::Resize( int count )
 {
-    if ( Size() == 4 ) large.resize( count );
-    else small.resize( count );
+    if ( Size() == 4 ) indices32.resize( count );
+    else indices16.resize( count );
 }
 
 void IndexStorage::Describe( int first, IndexDesc_t &desc )
@@ -74,7 +74,7 @@ void IndexStorage::Describe( int first, IndexDesc_t &desc )
     desc.m_nIndexSize = Size() / 2;
     desc.m_nFirstIndex = first;
     desc.m_nOffset = 0;
-    desc.m_pIndices = Size() == 4 ? reinterpret_cast<uint16_t *>( large.data() + first ) : small.data() + first;
+    desc.m_pIndices = Size() == 4 ? reinterpret_cast<uint16_t *>( indices32.data() + first ) : indices16.data() + first;
 }
 
 void IndexStorage::Bind( MeshUpload &upload, int byteOffset ) const
@@ -85,8 +85,8 @@ void IndexStorage::Bind( MeshUpload &upload, int byteOffset ) const
         return;
     }
     upload.indexRevision = revision;
-    if ( Size() == 4 ) upload.indices32 = std::span( large ).subspan( byteOffset / 4 );
-    else upload.indices = std::span( small ).subspan( byteOffset / 2 );
+    if ( Size() == 4 ) upload.indices32 = std::span( indices32 ).subspan( byteOffset / 4 );
+    else upload.indices = std::span( indices16 ).subspan( byteOffset / 2 );
 }
 
 SourceMesh::SourceMesh( bool dynamic, Role role, int bytes ) :
@@ -173,12 +173,6 @@ VertexFormat_t SourceMesh::GetVertexFormat() const
     return m_castEnded ? VERTEX_FORMAT_UNKNOWN : m_vb->format;
 }
 
-unsigned SourceMesh::ComputeMemoryUsed()
-{
-    return unsigned( m_vb->bytes.capacity() + m_vb->expanded.capacity() +
-                     m_ib->small.capacity() * 2 + m_ib->large.capacity() * 4 );
-}
-
 void SourceMesh::SetPrimitiveType( MaterialPrimitiveType_t type )
 {
     if ( g_pShaderUtil->OnSetPrimitiveType( this, type ) ) m_type = type;
@@ -260,9 +254,8 @@ void SourceMesh::UnlockMesh( int vertices, int indices, MeshDesc_t & )
         Error( "DX11: mesh unlock exceeds reservation.\n" );
         return;
     }
-    if ( !m_overrideVB ) m_vb->bytes.resize( size_t( m_firstVertex + vertices ) * m_vb->stride );
+    if ( !m_overrideVB ) m_vb->FinishMeshWrite( m_dynamic, m_suppressed, m_firstVertex + vertices, NewRevision() );
     if ( !m_overrideIB ) m_ib->Resize( m_firstIndex + indices );
-    if ( !m_overrideVB ) m_vb->revision = NewRevision();
     if ( !m_overrideIB ) m_ib->revision = NewRevision();
     m_locked = false;
 }
@@ -309,7 +302,7 @@ void SourceMesh::CopyToMeshBuilder( int first, int vertices, int start, int indi
     }
     for ( int i = 0; i < indices; ++i )
     {
-        builder.Index( m_ib->small[start + i] + offset );
+        builder.Index( m_ib->indices16[start + i] + offset );
         builder.AdvanceIndex();
     }
 }
@@ -405,10 +398,10 @@ IMesh *NativeDeviceFacade::CreateStaticMesh( VertexFormat_t format, const char *
 void NativeDeviceFacade::DestroyStaticMesh( IMesh *mesh )
 {
     if ( !mesh ) return;
-    if ( mesh->IsDynamic() ) Error( "DX11: cannot destroy a dynamic mesh as a static mesh.\n" );
+    auto *source = static_cast<SourceMesh *>( mesh );
+    if ( source->IsDynamic() ) Error( "DX11: cannot destroy a dynamic mesh as a static mesh.\n" );
     else
     {
-        auto *source = static_cast<SourceMesh *>( mesh );
         UnbindStreams( source );
         delete source;
     }

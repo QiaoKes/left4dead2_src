@@ -56,7 +56,7 @@ bool NativeDeviceBase::OnDeviceInit()
     if ( !Ready() || !g_pShaderUtil ) return false;
     ResetMatrices();
     ResetCommands();
-    m_frame = m_draws = m_failedDraws = 0;
+    m_frame = m_draws = m_failedDraws = m_rejectedBatches = 0;
     m_failedPasses.clear();
     m_tracedPasses.clear();
     m_tracePasses = CommandLine()->FindParm( "-dx11tracepasses" ) != 0;
@@ -77,8 +77,8 @@ bool NativeDeviceBase::OnDeviceInit()
 
 void NativeDeviceBase::OnDeviceShutdown()
 {
-    Msg( "DX11: device stopped, frames %llu, submitted %llu, failed %llu, distinct failures %zu.\n",
-         m_frame, m_draws, m_failedDraws, m_failedPasses.size() );
+    Msg( "DX11: device stopped, frames %llu, submitted %llu, failed %llu, distinct failures %zu, rejected batches %llu.\n",
+         m_frame, m_draws, m_failedDraws, m_failedPasses.size(), m_rejectedBatches );
     ResetTextureInfo();
     ReleaseQueries();
     ReleasePipeline();

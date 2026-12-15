@@ -37,6 +37,7 @@ void NativeDeviceBase::DrawMeshBatch( const MeshSubmission *batch, int count, bo
     if ( IsDeactivated() || g_pShaderUtil->GetConfig().m_bSuppressRendering ) return;
     if ( !m_material || m_batch || !batch || count <= 0 )
     {
+        ++m_rejectedBatches;
         Warning( "DX11: DrawMesh requires one bound material and no active mesh.\n" );
         return;
     }
@@ -45,12 +46,28 @@ void NativeDeviceBase::DrawMeshBatch( const MeshSubmission *batch, int count, bo
         const HRESULT hr = DynamicMeshBuffers::Validate( batch[i].draw, batch[i].upload );
         if ( FAILED( hr ) || !batch[i].instance || CompressionType( batch[i].format ) != CompressionType( batch->format ) )
         {
-            Warning( "DX11: unsupported mesh or invalid range for %s instance %d (0x%08lX).\n",
-                     m_material->GetName(), i, hr );
+            // A rejected batch never reaches RenderPass. Count every occurrence,
+            // but avoid writing thousands of duplicate diagnostics per frame.
+            if ( ++m_rejectedBatches <= 32 )
+            {
+                const auto &u = batch[i].upload;
+                const auto &draw = batch[i].draw;
+                Warning( "DX11: rejected batch %s instance %d (0x%08lX), VB %zu/%u base %d min %u count %d, "
+                         "IB %zu first %d count %d, color %zu/%u+%u flex %zu/%u+%u.\n",
+                         m_material->GetName(), i, FAILED( hr ) ? hr : E_INVALIDARG,
+                         u.vertices.size(), u.stride, draw.vertexBase, u.minVertex, draw.vertexCount,
+                         u.indices.size() + u.indices32.size(), draw.primitiveFirstIndex, draw.indexCount,
+                         u.color.vertices.size(), u.color.stride, u.color.offset,
+                         u.flex.vertices.size(), u.flex.stride, u.flex.offset );
+            }
             return;
         }
     }
-    if ( !CommitMatrices() ) return;
+    if ( !CommitMatrices() )
+    {
+        ++m_rejectedBatches;
+        return;
+    }
 
     // Source calls the material once for a batch. Each pass visits every
     // instance before the next pass begins. Draw(false) advances in ShaderSystem.

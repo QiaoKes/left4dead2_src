@@ -13,6 +13,7 @@
 #include "native_sm5.h"
 #include "native_textures.h"
 #include "native_input.h"
+#include "materialsystem/imesh.h"
 #include "../shaderapidx9/hardwareconfig.h"
 #include "materialsystem/materialsystem_config.h"
 #include "tier1/convar.h"

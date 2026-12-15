@@ -261,7 +261,7 @@ private:
     std::set<std::tuple<int,int,int,long>> m_failedPasses;
     std::set<std::tuple<int,int,int,VertexFormat_t>> m_tracedPasses;
     bool m_tracePasses = false;
-    uint64_t m_frame = 0, m_draws = 0, m_failedDraws = 0;
+    uint64_t m_frame = 0, m_draws = 0, m_failedDraws = 0, m_rejectedBatches = 0;
     int m_pixDepth = 0;
     std::string m_syncToken;
     std::map<std::string, float> m_knobs;

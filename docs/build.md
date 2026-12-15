@@ -71,17 +71,13 @@ Select-String -Path build/dx11-window.log -Pattern 'ShaderAPI:|DX11:'
 
 ### DX11 双地图复测
 
-先按[双地图复测步骤](official-compatibility.md#独立目录双地图复测)放好地图与 compatibility.nut。复用引擎测试脚本，保持游戏窗口可见以接收输入。
+先按[双地图复测步骤](official-compatibility.md#独立目录双地图复测)放好地图与 compatibility.nut。运行[双地图检查](../scripts/check-dx11-map.ps1)，可加 `-Trace` 记录首次绘制组合。手动对照用 `-Dx9`，默认使用客户端自身选择的 DX11。
 
 ```powershell
-Copy-Item tests/runtime/dx11map.txt "$stage/left4dead2/testscripts/"
-$p = Start-Process "$stage/left4dead2.exe" -WorkingDirectory $stage -PassThru -ArgumentList "$argsGame -testscript dx11map.txt -condebug -conclearlog"
-$p.WaitForExit()
-$p.ExitCode
-Get-Content "$stage/left4dead2/console.log" -Tail 150 | Select-String 'DX11:|COMPAT_PASS|setpos|Wrote'
+./scripts/check-dx11-map.ps1 -Trace
 ```
 
-核对本次运行的两条 COMPAT_PASS、移动前后的坐标、退出码和 screenshots 下新生成的 dx11_hotel_final.jpg、dx11_streets_final.jpg。脚本按固定时间等待，在加载较慢的设备上请检查截图时地图是否已就绪。单独的 COMPAT_PASS 只验证脚本绑定与本地游戏状态。
+一次启动采集菜单、酒店和街道。首图可复用启动期间的 FinishedMapLoad，换图必须等待新的回执。截图等 screenshot 回执，过场和玩家出生另留稳定时间。脚本在独立目录保存日志、模块摘要和三张图，核对两次 COMPAT_PASS、移动、换图、退出码和 DX11 提交失败数。仍需打开图像检查实际场景、HUD 和漏绘。单独的 COMPAT_PASS 只验证脚本绑定与本地游戏状态。
 
 ### 固定视角画面对照
 
