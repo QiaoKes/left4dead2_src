@@ -956,22 +956,31 @@ HRESULT TextureStore::Unlock( ID3D11DeviceContext *context )
 
 HRESULT TextureStore::Bind( ID3D11DeviceContext *context, TextureStage stage, UINT slot, int handle, bool srgb )
 {
-    if ( !Owns( context ) || slot >= SlotCount || ( stage != TextureStage::Vertex && stage != TextureStage::Pixel ) )
-        return E_INVALIDARG;
-    ID3D11ShaderResourceView *view = nullptr;
-    if ( handle )
+    return BindRange( context, stage, slot, { &handle, 1 }, srgb ? 1u : 0u );
+}
+
+// Mask bits are relative to first. Include null views to clear stale slots.
+HRESULT TextureStore::BindRange( ID3D11DeviceContext *context, TextureStage stage, UINT first,
+                                 std::span<const int> handles, UINT srgbMask )
+{
+    if ( !Owns( context ) || first >= SlotCount || handles.size() > 32 || handles.empty() || handles.size() > SlotCount - first ||
+         ( stage != TextureStage::Vertex && stage != TextureStage::Pixel ) ) return E_INVALIDARG;
+    ID3D11ShaderResourceView *views[32]{};
+    for ( UINT i = 0; i < handles.size(); ++i )
     {
+        const int handle = handles[i];
+        if ( !handle ) continue;
         const auto *entry = Find( handle );
         if ( !entry ) return E_INVALIDARG;
-        view = entry->samples[srgb].Get();
-        if ( !view ) return DXGI_ERROR_UNSUPPORTED;
+        views[i] = entry->samples[(srgbMask >> i) & 1u].Get();
+        if ( !views[i] ) return DXGI_ERROR_UNSUPPORTED;
         if ( ( entry->desc.renderTarget || entry->desc.depthStencil ) && IsOutput( context, handle, entry->texture.Get() ) )
             return DXGI_ERROR_INVALID_CALL;
     }
     if ( stage == TextureStage::Vertex )
-        context->VSSetShaderResources( slot, 1, &view );
+        context->VSSetShaderResources( first, UINT( handles.size() ), views );
     else
-        context->PSSetShaderResources( slot, 1, &view );
+        context->PSSetShaderResources( first, UINT( handles.size() ), views );
     return S_OK;
 }
 

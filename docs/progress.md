@@ -2,14 +2,23 @@
 
 ## 当前状态
 
+**2026-12-16 · DX11 提交优化。** [解限屋顶短测](performance.md#参考机与目标)平均 363.704 FPS、1% Low 172.750 FPS，未达到 600/300。普通游戏保留 300 上限。
+
 **2026-12-16 · 原生 DX11 2.4 和 2.5 继续验收。** [离线执行器](shader-scan.md#离线执行高频材质选择代码)已分类 20,074 条记录，1,776 个建模键和 3,137 对接口全部通过。灯塔破损墙体缺失的绘制已恢复。原版参数未更改，23 条来源问题仍由严格检查报告。[连续帧回放](render-lab.md#连续帧输入回放)已验证真实菜单和指定感染者提交，移动投影阴影使用合成输入。已恢复普通 Release x64，街道及灯塔高画质快速验收通过。此前 57 图结果属于旧包。暂缓抗锯齿、Workshop 和 PBR。
 
 ## 下一步
 
-1. 对其余来源问题按实际引用复核，保留原始越界诊断，新增兼容键需以原版请求和 VCS 为依据。
-2. 扩展真实水面反射、折射、粒子与手电阴影的前序附件和跨帧回放。修复差异后只复测影响路径，冻结前再做同版全战役验收。
+1. 分析渲染线程和本地服务端慢帧，核对跨地图缓存占用。相同画质下分别验屋顶与尸潮的平均 600 FPS 和 1% Low 300 FPS。
+2. 对其余来源问题按实际引用复核，保留原始越界诊断，新增兼容键需以原版请求和 VCS 为依据。
+3. 扩展真实水面反射、折射、粒子与手电阴影的前序附件和跨帧回放。修复差异后只复测影响路径，冻结前再做同版全战役验收。
 
 ## 开发记录
+
+### 2026-12-16 · DX11 静态网格和绘制提交
+
+- 独立审查后按版本、地址、长度、绑定类型缓存静态切片。旧版本可能保留至淘汰或重置，缓存预算 256 MiB、最多 8192 项。动态流独立上传。合并纹理绑定，复用未变常量、SM5 命中和批次范围验证。
+- `xmake build -j 12`、`xmake test -v` 通过 9 组（含渲染 140 项）。`python -B -m unittest discover -s tests/performance -p 'test_*.py'` 通过 6 项。`./scripts/check-renderlab.ps1 -Run roofoptwarp -Python (Get-Command python).Source` 生成 WARP 清单。`python -B scripts/parity_validator.py --out build/test-results/roofoptstate --replay tests/renderlab/fixtures/unlit.json tests/renderlab/fixtures/unlit_quad.json tests/renderlab/fixtures/state.json --program vertexlit_and_unlit_generic` 无错误和差异。
+- `./scripts/measure-perf.ps1 -Scene roof -Warmup 25 -Seconds 12 -Uncapped` 前台有效，见 build/perf/20261216-022420-484-roof，P99 4.7942 ms。加 `-ExtraArgs '-perfcpu -dx11stats -dx11gputime '` 的 022139 样本平均 360.756、低帧 155.469，CPU 渲染 1.802 ms。021146 早期样本 106.742/59.856 含临时绘制探针，不能精确归因提速幅度。未复测尸潮和全战役。
 
 ### 2026-12-16 · 灯塔破损砖墙
 

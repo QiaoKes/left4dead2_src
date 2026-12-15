@@ -132,6 +132,7 @@ public:
     HRESULT Lock( ID3D11DeviceContext *context, int handle, UINT level, UINT face,
                   UINT x, UINT y, UINT width, UINT height, CPixelWriter &writer );
     HRESULT Unlock( ID3D11DeviceContext *context );
+    HRESULT BindRange( ID3D11DeviceContext *context, TextureStage stage, UINT first, std::span<const int> handles, UINT srgbMask );
     HRESULT Bind( ID3D11DeviceContext *context, TextureStage stage, UINT slot, int handle, bool srgb );
     // Only slot zero changes depth. Default views are borrowed for this call.
     HRESULT SetTarget( ID3D11DeviceContext *context, UINT slot, ColorTarget color, int depthHandle,

@@ -97,29 +97,66 @@ HRESULT DynamicMeshBuffers::Submit( ID3D11DeviceContext *context, const SourceMe
     if ( !context || context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ) return E_INVALIDARG;
     HRESULT hr = Validate( draw, upload );
     if ( FAILED( hr ) ) return hr;
+    return SubmitValidated( context, draw, upload );
+}
 
+HRESULT DynamicMeshBuffers::SubmitValidated( ID3D11DeviceContext *context, const SourceMeshDraw &draw,
+                                            const MeshUpload &upload )
+{
+    HRESULT hr;
     ComPtr<ID3D11Device> device;
     context->GetDevice( &device );
     SelectDevice( device.Get() );
-    auto stream = [&]( UINT type, std::span<const std::byte> bytes, uint64_t revision, StreamKey &last,
+    auto stream = [&]( UINT type, std::span<const std::byte> bytes, uint64_t revision, unsigned slot,
                        ComPtr<ID3D11Buffer> &buffer ) -> HRESULT {
-        const StreamKey key{ revision, bytes.data(), bytes.size() };
-        if ( revision && key == last && buffer ) return S_OK;
-        last = {};
-        const HRESULT result = Upload( device.Get(), context, type, bytes, buffer );
-        if ( SUCCEEDED( result ) && revision ) last = key;
+        // SourceMesh issues a new serial for every static write. Check the
+        // span as well: the same index storage can be submitted at different offsets.
+        constexpr size_t budget = 256u << 20;
+        const StreamKey key{ revision, reinterpret_cast<uintptr_t>( bytes.data() ), bytes.size(), type };
+        if ( revision && bytes.size() <= budget )
+        {
+            auto found = m_resident.find( key );
+            if ( found != m_resident.end() )
+            {
+                m_recent.splice( m_recent.begin(), m_recent, found->second );
+                buffer = found->second->buffer;
+                return S_OK;
+            }
+            while ( m_residentBytes + bytes.size() > budget || m_recent.size() >= 8192 )
+            {
+                m_residentBytes -= m_recent.back().key.size;
+                m_resident.erase( m_recent.back().key );
+                m_recent.pop_back();
+            }
+            D3D11_BUFFER_DESC desc{};
+            desc.ByteWidth = UINT( bytes.size() );
+            desc.BindFlags = type;
+            desc.Usage = D3D11_USAGE_IMMUTABLE;
+            D3D11_SUBRESOURCE_DATA initial{ bytes.data() };
+            ComPtr<ID3D11Buffer> created;
+            if ( SUCCEEDED( device->CreateBuffer( &desc, &initial, &created ) ) )
+            {
+                m_recent.push_front( { key, created } );
+                m_resident.emplace( key, m_recent.begin() );
+                m_residentBytes += bytes.size();
+                buffer = created;
+                return S_OK;
+            }
+        }
+        const HRESULT result = Upload( device.Get(), context, type, bytes, m_dynamic[slot] );
+        if ( SUCCEEDED( result ) ) buffer = m_dynamic[slot];
         return result;
     };
-    hr = stream( D3D11_BIND_VERTEX_BUFFER, upload.vertices, upload.vertexRevision, m_vbKey, m_vertices );
+    hr = stream( D3D11_BIND_VERTEX_BUFFER, upload.vertices, upload.vertexRevision, 0, m_vertices );
     if ( FAILED( hr ) ) return hr;
     if ( !upload.color.vertices.empty() )
     {
-        hr = stream( D3D11_BIND_VERTEX_BUFFER, upload.color.vertices, upload.color.revision, m_colorKey, m_color );
+        hr = stream( D3D11_BIND_VERTEX_BUFFER, upload.color.vertices, upload.color.revision, 1, m_color );
         if ( FAILED( hr ) ) return hr;
     }
     if ( !upload.flex.vertices.empty() )
     {
-        hr = stream( D3D11_BIND_VERTEX_BUFFER, upload.flex.vertices, upload.flex.revision, m_flexKey, m_flex );
+        hr = stream( D3D11_BIND_VERTEX_BUFFER, upload.flex.vertices, upload.flex.revision, 2, m_flex );
         if ( FAILED( hr ) ) return hr;
     }
 
@@ -134,7 +171,7 @@ HRESULT DynamicMeshBuffers::Submit( ID3D11DeviceContext *context, const SourceMe
         indices32 = expanded;
     }
     auto data = indices32.empty() ? std::as_bytes( upload.indices ) : std::as_bytes( indices32 );
-    hr = stream( D3D11_BIND_INDEX_BUFFER, data, expanded.empty() ? upload.indexRevision : 0, m_ibKey, m_indices );
+    hr = stream( D3D11_BIND_INDEX_BUFFER, data, expanded.empty() ? upload.indexRevision : 0, 3, m_indices );
     if ( FAILED( hr ) ) return hr;
 
     ID3D11Buffer *streams[]{ m_vertices.Get(), upload.color.vertices.empty() ? nullptr : m_color.Get(),
@@ -176,9 +213,13 @@ HRESULT DynamicMeshBuffers::BindConstants( ID3D11DeviceContext *context, SourceR
     if ( planes )
     {
         static_assert( sizeof( MatrixClipPlanes ) % 16 == 0 );
-        hr = Upload( device.Get(), context, D3D11_BIND_CONSTANT_BUFFER,
-                     std::as_bytes( std::span( planes, 1 ) ), m_planes );
-        if ( FAILED( hr ) ) return hr;
+        if ( !m_planes || std::memcmp( &m_lastPlanes, planes, sizeof( *planes ) ) )
+        {
+            hr = Upload( device.Get(), context, D3D11_BIND_CONSTANT_BUFFER,
+                         std::as_bytes( std::span( planes, 1 ) ), m_planes );
+            if ( FAILED( hr ) ) { m_planes.Reset(); return hr; }
+            m_lastPlanes = *planes;
+        }
         context->VSSetConstantBuffers( 3, 1, m_planes.GetAddressOf() );
     }
     context->VSSetConstantBuffers( 0, 1, m_vsConstants.GetAddressOf() );
@@ -219,7 +260,10 @@ void DynamicMeshBuffers::ReleaseBindings( ID3D11DeviceContext *context )
 
 void DynamicMeshBuffers::Reset()
 {
-    m_vbKey = m_ibKey = m_colorKey = m_flexKey = {};
+    m_resident.clear();
+    m_recent.clear();
+    m_residentBytes = 0;
+    for ( auto &buffer : m_dynamic ) buffer.Reset();
     m_planes.Reset();
     m_vsConstants.Reset();
     m_psConstants.Reset();

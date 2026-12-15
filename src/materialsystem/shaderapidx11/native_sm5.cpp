@@ -157,11 +157,21 @@ public:
 
     SM5Bytecode Find( bool vertex, const char *name, int fixed, int dynamic )
     {
+        // Only Current() performs lookups. Its validated rows and decoded blocks
+        // live for the lifetime of the module. Never cache caller-owned strings.
+        struct Hit { const Variant *row; SM5Bytecode code; };
+        static thread_local Hit recent[2][256]{};
+        U32 hash = U32( fixed ) * 2654435761u + U32( dynamic ) * 2246822519u;
+        for ( const char *p = name; *p; ++p ) hash = ( hash ^ U32( *p ) ) * 16777619u;
+        Hit &hit = recent[vertex][hash >> 24];
+        if ( hit.row && hit.row->fixed == U32( fixed ) && hit.row->dynamic == U32( dynamic ) &&
+             std::strcmp( Name( *hit.row ), name ) == 0 ) return hit.code;
         auto it = std::lower_bound( rows.begin(), rows.end(), name, [&]( const auto &v, const char *key ) {
             return Compare( v, vertex, key, fixed, dynamic ) < 0;
         } );
         if ( it == rows.end() || Compare( *it, vertex, name, fixed, dynamic ) ) return {};
-        return Resolve( *it );
+        hit = { &*it, Resolve( *it ) };
+        return hit.code;
     }
 
     bool ValidateAll()

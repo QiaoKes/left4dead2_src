@@ -119,20 +119,15 @@ HRESULT BindViews( const SourceRenderContext &state, const SourceSnapshot &snaps
     // infected DEPTHONLY skips binding the gradient, leaving an unrelated
     // previous texture in s5. Unbind unused SRVs without changing Source state.
     const unsigned textures = snapshot.samplerMask & state.Pipeline().pixelTextures;
-    for ( UINT i = 0; i < state.TextureBindings().size(); ++i )
+    auto handles = state.TextureBindings();
+    for ( UINT i = 0; i < handles.size(); ++i )
     {
-        const UINT bit = 1u << i;
-        const int handle = ( textures & bit ) ? state.TextureBindings()[i] : INVALID_SHADERAPI_TEXTURE_HANDLE;
-        const HRESULT hr = Textures().Bind( context, TextureStage::Pixel, i, handle, ( snapshot.srgbReadMask & bit ) != 0 );
-        if ( FAILED( hr ) ) return hr;
-        RecordTextureBinding( i, handle );
+        if ( !( textures & ( 1u << i ) ) ) handles[i] = INVALID_SHADERAPI_TEXTURE_HANDLE;
+        RecordTextureBinding( i, handles[i] );
     }
-    for ( UINT i = 0; i < state.VertexTextureBindings().size(); ++i )
-    {
-        const HRESULT hr = Textures().Bind( context, TextureStage::Vertex, i, state.VertexTextureBindings()[i], false );
-        if ( FAILED( hr ) ) return hr;
-    }
-    return S_OK;
+    HRESULT hr = Textures().BindRange( context, TextureStage::Pixel, 0, handles, snapshot.srgbReadMask );
+    if ( FAILED( hr ) ) return hr;
+    return Textures().BindRange( context, TextureStage::Vertex, 0, state.VertexTextureBindings(), 0 );
 }
 }
 
@@ -265,7 +260,9 @@ void NativeDeviceBase::RenderPass( const unsigned char *commands, int pass, int 
             const auto *planes = Pipeline().clearingQuad ? &disabled : &MatrixPlanes();
             if ( SUCCEEDED( hr ) ) hr = MeshBuffers().BindConstants( Context(), state, planes );
             if ( SUCCEEDED( hr ) && !BindExtraConstants() ) hr = E_FAIL;
-            if ( SUCCEEDED( hr ) ) hr = MeshBuffers().Submit( Context(), state.MeshDraw(), *m_upload );
+            // The batch was range-checked before entering the material. Submit
+            // exactly the checked range, including for multi-pass materials.
+            if ( SUCCEEDED( hr ) ) hr = MeshBuffers().SubmitValidated( Context(), entry.draw, entry.upload );
             if ( FAILED( hr ) )
             {
                 ReportFailedPass( *snapshot, hr );

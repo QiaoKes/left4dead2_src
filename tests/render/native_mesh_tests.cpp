@@ -75,6 +75,39 @@ TEST( NativeMesh, BindsSeparateConstantBanksAndRestoresAfterRelease )
     }
 }
 
+TEST( NativeMesh, StaticSlicesSurviveAlternationAndDynamicWrites )
+{
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ASSERT_EQ( S_OK, D3D11CreateDevice( nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1,
+                                      D3D11_SDK_VERSION, &device, nullptr, &context ) );
+    DynamicMeshBuffers buffers;
+    std::array<std::byte, 72> vertices{};
+    std::array<uint16_t, 3> indices{0, 1, 2};
+    DX11::SourceMeshDraw draw{ MATERIAL_TRIANGLES, 0, 0, 3, 3, 1 };
+    auto submit = [&]( size_t start, uint64_t revision ) {
+        DX11::MeshUpload upload{ std::span( vertices ).subspan( start, 36 ), indices, 12 };
+        upload.vertexRevision = revision;
+        upload.indexRevision = 9;
+        EXPECT_EQ( S_OK, buffers.Submit( context.Get(), draw, upload ) );
+        ComPtr<ID3D11Buffer> buffer;
+        UINT stride, offset;
+        context->IAGetVertexBuffers( 0, 1, &buffer, &stride, &offset );
+        return buffer;
+    };
+    auto a = submit( 0, 1 );
+    ASSERT_NE( a.Get(), nullptr );
+    EXPECT_NE( a.Get(), submit( 36, 1 ).Get() );
+    EXPECT_NE( a.Get(), submit( 0, 0 ).Get() );
+    EXPECT_EQ( a.Get(), submit( 0, 1 ).Get() );
+    auto revised = submit( 0, 2 );
+    EXPECT_NE( a.Get(), revised.Get() );
+    buffers.ReleaseBindings( context.Get() );
+    EXPECT_NE( revised.Get(), submit( 0, 2 ).Get() );
+}
+
 TEST( NativeMesh, ValidatesOnlySelectedIndicesAndAddsVertexBaseOnce )
 {
     std::array<std::byte, 8 * 12> vertices{};

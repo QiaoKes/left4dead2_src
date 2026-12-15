@@ -3,10 +3,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <list>
+#include <unordered_map>
 #include <d3d11.h>
 #include <wrl/client.h>
 #include "materialsystem/imaterialsystem.h"
 #include "native_render_context.h"
+#include "native_matrix.h"
 
 namespace DX11
 {
@@ -55,7 +58,7 @@ struct MeshSubmission
 };
 
 void DiscardDynamicRanges();
-struct MatrixClipPlanes;
+
 class DynamicMeshBuffers final
 {
 public:
@@ -67,17 +70,34 @@ public:
     void Reset();
 
 private:
+    friend class NativeDeviceBase;
+    HRESULT SubmitValidated( ID3D11DeviceContext *context, const SourceMeshDraw &draw, const MeshUpload &upload );
     void SelectDevice( ID3D11Device *device );
     struct StreamKey
     {
         uint64_t revision = 0;
-        const std::byte *data = nullptr;
+        uintptr_t address = 0;
         size_t size = 0;
+        UINT bind = 0;
         bool operator==( const StreamKey & ) const = default;
     };
-    // Each slot can reuse its last initialized, unchanged static range.
-    // Dynamic ranges always map with DISCARD, even on address reuse.
-    StreamKey m_vbKey, m_ibKey, m_colorKey, m_flexKey;
+    struct StreamHash
+    {
+        size_t operator()( const StreamKey &key ) const noexcept
+        {
+            return key.revision * 0x9e3779b97f4a7c15ull ^ key.address ^ ( key.size << 8 ) ^ key.bind;
+        }
+    };
+    struct Resident
+    {
+        StreamKey key;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
+    };
+    std::list<Resident> m_recent;
+    std::unordered_map<StreamKey, std::list<Resident>::iterator, StreamHash> m_resident;
+    MatrixClipPlanes m_lastPlanes{};
+    size_t m_residentBytes = 0;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> m_dynamic[4];
     Microsoft::WRL::ComPtr<ID3D11Buffer> m_vertices, m_indices, m_color, m_flex, m_vsConstants, m_psConstants, m_planes;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
 };

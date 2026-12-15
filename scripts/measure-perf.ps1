@@ -7,6 +7,7 @@ param(
     [ValidateRange(1,600)][int]$Warmup=30, [ValidateRange(3,600)][int]$Seconds=60,
     [string]$ExtraArgs='', [string]$PresentMon=$env:PRESENTMON_EXE,
     [Parameter(ParameterSetName='Capture')][switch]$PrepareOnly,
+    [Parameter(ParameterSetName='Capture')][switch]$Uncapped,
     [Parameter(ParameterSetName='Capture')][switch]$AllowBackgroundDiagnostic,
     [Parameter(ParameterSetName='Capture')][switch]$VProf,
     [Parameter(Mandatory,ParameterSetName='Compare')][string]$Baseline,
@@ -19,6 +20,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot
+if ($Uncapped) { $ExtraArgs += ' -perfuncapped' }
 if ($PSCmdlet.ParameterSetName -eq 'Capture' -and !$PrepareOnly -and
     (Test-Path -LiteralPath "$root/build/perf/stop-capture.flag")) {
     throw 'Capture queue stopped by build/perf/stop-capture.flag before launching the game.'
@@ -195,6 +197,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Compare') {
         [pscustomobject]@{ Run=$run; Data=$summary }
     })
     $a,$b = $runs
+    if ([bool]$a.Data['Uncapped'] -ne [bool]$b.Data['Uncapped']) { throw 'Mismatch in FPS limit' }
     if ($a.Run.Scene -ne $b.Run.Scene -or $a.Run.Seconds -ne $b.Run.Seconds -or $a.Run.Warmup -ne $b.Run.Warmup -or
         $a.Data.SwapChain -ne $b.Data.SwapChain -or ($a.Data.ThreadModes -join ',') -ne ($b.Data.ThreadModes -join ',')) {
         throw 'Mismatch in scene, duration, warmup, swap chain or material thread mode'
@@ -423,7 +426,12 @@ try {
         throw 'Background diagnostics unavailable. Rebuild engine.dll with Xmake --perf_background=y and restage the client.'
     }
     if (!$engineFocus.Count) { throw 'No PERF_FOCUS samples. Rebuild and restage engine.dll with -perfmonitor support.' }
-    if ($result.FpsLimit300 -ne $engineFocus.Count) { throw 'Engine did not confirm fps_max=300 throughout the sample' }
+    $result.Uncapped = [bool]$Uncapped
+    if ($Uncapped) {
+        if (@($engineFocus | Where-Object { $_.Value -notmatch '\bfps_max=0(?:\.0+)?(?:\s|$)' }).Count) {
+            throw 'Engine did not confirm fps_max=0 throughout the sample'
+        }
+    } elseif ($result.FpsLimit300 -ne $engineFocus.Count) { throw 'Engine did not confirm fps_max=300 throughout the sample' }
     if (!$AllowBackgroundDiagnostic -and $result.BackgroundEnabled) { throw 'Background mode unexpectedly active in a foreground run' }
     if (!$AllowBackgroundDiagnostic -and ($result.SyncIntervals.Count -ne 1 -or $result.SyncIntervals[0] -ne '0')) {
         throw 'Expected SyncInterval=0 on every main-chain Present'
@@ -440,6 +448,7 @@ try {
     }
     $focused = $observations.Count -gt 0 -and !$result.LostFocusPolls -and !$result.EngineFocusLosses
     $meta.Valid = $result.Valid = $focused -and !$AllowBackgroundDiagnostic -and !$VProf -and !$meta.Diagnostics.Contains('GpuFailure')
+    if ($Uncapped) { $result.Meets600And300 = $result.Valid -and $result.AverageFps -ge 600 -and $result.Low1Fps -ge 300 }
     Write-JsonFile $result "$out/summary.json"
     if (!$focused -and !$AllowBackgroundDiagnostic) { throw 'Focus lost during sampling. Raw capture retained, invalid for comparison.' }
     if ($meta.Diagnostics.Contains('VProfFailure')) { throw $meta.Diagnostics.VProfFailure }

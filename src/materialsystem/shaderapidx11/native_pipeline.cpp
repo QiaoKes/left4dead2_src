@@ -91,6 +91,7 @@ struct PipelineResources
     StateCache<D3D11_BLEND_DESC, ID3D11BlendState> blend;
     StateCache<D3D11_SAMPLER_DESC, ID3D11SamplerState> sampler;
     ComPtr<ID3D11Buffer> viewport, alpha;
+    std::array<float, 4> viewportValue{}, alphaValue{};
 } resources;
 
 bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &state,
@@ -222,8 +223,10 @@ bool BindSamplers( const SourceSnapshot &snapshot, const SourceRenderContext &st
     return true;
 }
 
-bool UpdateState( ComPtr<ID3D11Buffer> &buffer, const std::array<float, 4> &state )
+bool UpdateState( ComPtr<ID3D11Buffer> &buffer, std::array<float, 4> &last, const std::array<float, 4> &state )
 {
+    if ( buffer && !std::memcmp( last.data(), state.data(), sizeof( state ) ) ) return true;
+    last = state;
     if ( !buffer )
     {
         D3D11_BUFFER_DESC desc{};
@@ -244,8 +247,8 @@ bool BindStateConstants( const SourceSnapshot &snapshot, const SourceRenderConte
                                    float( view.m_nWidth ), float( view.m_nHeight ), view.m_flMinZ, view.m_flMaxZ };
     // DX9 pixel centers lie at integer coordinates. Convert once, in the
     // vertex shader, after projection and before perspective division.
-    if ( !UpdateState( resources.viewport, { 1.f / viewport.Width, -1.f / viewport.Height, viewport.TopLeftX, viewport.TopLeftY } ) ||
-         !UpdateState( resources.alpha, { snapshot.alphaRef / 255.f, float( snapshot.alphaFunc ),
+    if ( !UpdateState( resources.viewport, resources.viewportValue, { 1.f / viewport.Width, -1.f / viewport.Height, viewport.TopLeftX, viewport.TopLeftY } ) ||
+         !UpdateState( resources.alpha, resources.alphaValue, { snapshot.alphaRef / 255.f, float( snapshot.alphaFunc ),
                                           float( snapshot.alphaTested ), float( snapshot.srgbWrite && !state.Pipeline().linear ) } ) )
         return false;
     auto *ctx = Context();

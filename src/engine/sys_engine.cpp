@@ -278,6 +278,11 @@ void CEngine::Frame( void )
 {
 	// Never persist the diagnostic override in engine_no_focus_sleep.
 	static const bool monitor = CommandLine()->FindParm( "-perfmonitor" ) != 0;
+	// Local benchmark sessions only. fps_max is not archived.
+	static const bool uncapped = monitor && CommandLine()->FindParm( "-perfuncapped" )
+		&& CommandLine()->FindParm( "-localbaseline" ) && CommandLine()->FindParm( "-insecure" )
+		&& CommandLine()->FindParm( "-testscript" );
+	if ( uncapped && fps_max.GetFloat() != 0.0f ) fps_max.SetValue( 0.0f );
 	static const bool background =
 #if defined( L4D2_PERF_BACKGROUND_BUILD ) && defined( _WIN32 ) && !defined( _X360 )
 		CommandLine()->FindParm( "-perfbackground" ) && CommandLine()->FindParm( "-localbaseline" )

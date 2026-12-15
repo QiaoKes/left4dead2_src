@@ -212,6 +212,12 @@ TEST_F( NativeTexture, VolumePreservesSlicesAndPitchedSubregionsAcrossMips )
     srgb->GetDesc( &srv );
     EXPECT_EQ( D3D11_SRV_DIMENSION_TEXTURE3D, srv.ViewDimension );
     EXPECT_EQ( DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, srv.Format );
+    const int slots[]{ handle, 0, handle };
+    ASSERT_EQ( S_OK, store.BindRange( context.Get(), VS, 0, slots, 4 ) );
+    EXPECT_NE( Input( VS, 0 ).Get(), srgb.Get() );
+    EXPECT_EQ( Input( VS, 1 ).Get(), nullptr );
+    EXPECT_EQ( Input( VS, 2 ).Get(), srgb.Get() );
+    EXPECT_EQ( E_INVALIDARG, store.BindRange( context.Get(), VS, 127, slots, 0 ) );
     ASSERT_EQ( S_OK, store.Destroy( context.Get(), handle ) );
     EXPECT_EQ( nullptr, Input( PS, 3 ).Get() );
     EXPECT_EQ( nullptr, Input( VS, 1 ).Get() );
