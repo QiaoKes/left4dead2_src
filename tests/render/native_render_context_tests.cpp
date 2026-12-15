@@ -19,6 +19,34 @@ TEST( NativeRenderContext, SnapshotGenerationInvalidatesAfterReset )
     EXPECT_TRUE( context.IsInvalidated() );
 }
 
+TEST( NativeRenderContext, StaticSnapshotsRetainBlendFactorsButClearIncompatibleCoverage )
+{
+    DX11::SourceRenderContext context;
+    auto &shadow = context.Shadow();
+    shadow.vertexProgram = { "test_vs", 24 };
+    shadow.pixelProgram = { "test_ps", 8 };
+    const auto opaque = context.TakeSnapshot();
+    shadow.colorBlend = { SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA };
+    shadow.alphaToCoverage = true;
+    EXPECT_EQ( context.TakeSnapshot(), opaque );
+    shadow.translucent = true;
+    const auto blended = context.TakeSnapshot();
+    ASSERT_NE( opaque, blended );
+    ASSERT_NE( context.FindSnapshot( blended ), nullptr );
+    EXPECT_EQ( context.FindSnapshot( blended )->alphaRef, 1 );
+    EXPECT_FALSE( context.FindSnapshot( blended )->alphaToCoverage );
+    EXPECT_FALSE( shadow.alphaToCoverage );
+    shadow.pixelProgram.staticIndex++;
+    EXPECT_NE( context.TakeSnapshot(), blended );
+    context.SetPixelIndex( 3 );
+    context.BeginPass( blended );
+    EXPECT_EQ( context.PixelIndex(), 3 );
+    context.InvalidateAll();
+    EXPECT_FALSE( context.InPass() );
+    EXPECT_EQ( context.FindSnapshot( blended ), nullptr );
+    EXPECT_EQ( context.TakeSnapshot(), 0 );
+}
+
 TEST( NativeRenderContext, PassRetainsRenderTargetViewportAndMeshOffsets )
 {
     DX11::SourceRenderContext context;
@@ -43,6 +71,12 @@ TEST( NativeRenderContext, PassRetainsRenderTargetViewportAndMeshOffsets )
     EXPECT_EQ( context.MeshDraw().vertexBase, 12 );
     EXPECT_EQ( context.MeshDraw().primitiveFirstIndex, 7 );
     EXPECT_EQ( context.MeshDraw().instanceCount, 2 );
+    context.EndPass();
+    EXPECT_FALSE( context.InPass() );
+    EXPECT_EQ( context.CurrentSnapshot(), -1 );
+    context.BeginPass( id );
+    EXPECT_EQ( context.MeshDraw().vertexBase, 12 );
+    EXPECT_EQ( context.PassState().passCount, 0 );
 }
 
 TEST( NativeRenderContext, UnbindClearsAllAliasesAcrossShaderStages )
@@ -66,6 +100,8 @@ TEST( NativeRenderContext, ConstantWritesMarkDirtyAndRejectInvalidRanges )
     EXPECT_FLOAT_EQ( context.VertexConstant( 3 )[0], 1.0f );
     EXPECT_FLOAT_EQ( context.VertexConstant( 4 )[3], 8.0f );
     context.ClearConstantDirtyFlags();
+    EXPECT_FALSE( context.VertexConstantsDirty() );
+    EXPECT_TRUE( context.SetVertexConstants( 256, nullptr, 0 ) );
     EXPECT_FALSE( context.VertexConstantsDirty() );
 
     EXPECT_FALSE( context.SetPixelConstants( -1, values.data(), 1 ) );

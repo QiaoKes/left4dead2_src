@@ -3,7 +3,10 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <map>
+#include <string>
 #include <vector>
+#include "shaderapi/ishadershadow.h"
 #include "shaderapi/ishaderapi.h"
 #include "shaderapi/shareddefs.h"
 
@@ -26,23 +29,37 @@ struct SourcePassState
     SourcePassState() { viewport.Init(); }
 };
 
+struct SourceProgram
+{
+    std::string name;
+    int staticIndex = 0;
+    auto operator<=>( const SourceProgram & ) const = default;
+};
+
+struct SourceBlend
+{
+    ShaderBlendFactor_t src = SHADER_BLEND_ZERO, dst = SHADER_BLEND_ZERO;
+    ShaderBlendOp_t op = SHADER_BLEND_OP_ADD;
+    auto operator<=>( const SourceBlend & ) const = default;
+};
+
 struct SourceSnapshot
 {
-    uint32_t generation = 0;
-    uint32_t vertexProgram = 0;
-    uint32_t pixelProgram = 0;
-    uint32_t vertexInput = 0;
-    uint32_t samplerMask = 0;
-    uint32_t blendState = 0;
-    uint32_t depthStencilState = 0;
-    uint32_t rasterizerState = 0;
-    uint32_t staticFlags = 0;
-    uint64_t vertexUsage = 0;
-    uint64_t vertexFormat = 0;
-    bool translucent = false;
-    bool alphaTested = false;
-    bool depthWrite = true;
-    bool usesVertexAndPixelShaders = false;
+    SourceProgram vertexProgram, pixelProgram;
+    VertexFormat_t vertexUsage = 0;
+    uint32_t samplerMask = 0, srgbReadMask = 0, shadowFilterMask = 0;
+    SourceBlend colorBlend, alphaBlend;
+    ShaderDepthFunc_t depthFunc = SHADER_DEPTHFUNC_NEAREROREQUAL;
+    ShaderAlphaFunc_t alphaFunc = SHADER_ALPHAFUNC_GEQUAL;
+    int alphaRef = 178;
+    PolygonOffsetMode_t offset = SHADER_POLYOFFSET_DISABLE;
+    ShaderPolyMode_t fill = SHADER_POLYMODE_FILL;
+    ShaderFogMode_t fog = SHADER_FOGMODE_DISABLED;
+    bool vertexFog = false, disableFogGamma = false;
+    bool translucent = false, separateAlpha = false, alphaTested = false;
+    bool depthWrite = true, depthTest = true, cull = true;
+    bool colorWrite = true, alphaWrite = false, srgbWrite = false, alphaToCoverage = false;
+    auto operator<=>( const SourceSnapshot & ) const = default;
 };
 
 struct SourceMeshDraw
@@ -66,6 +83,12 @@ public:
     bool IsInvalidated() const { return m_invalidated; }
     uint32_t Generation() const { return m_generation; }
 
+    SourceSnapshot &Shadow() { return m_shadow; }
+    StateSnapshot_t TakeSnapshot();
+    void SetVertexIndex( int index ) { m_vertexIndex = index; }
+    void SetPixelIndex( int index ) { m_pixelIndex = index; }
+    int VertexIndex() const { return m_vertexIndex; }
+    int PixelIndex() const { return m_pixelIndex; }
     StateSnapshot_t CreateSnapshot( const SourceSnapshot &snapshot );
     const SourceSnapshot *FindSnapshot( StateSnapshot_t id ) const;
     void SetSnapshot( StateSnapshot_t id );
@@ -110,6 +133,9 @@ private:
     bool m_inPass = false;
     SourcePassState m_pass;
     SourceMeshDraw m_mesh;
+    int m_vertexIndex = -1, m_pixelIndex = 0;
+    SourceSnapshot m_shadow;
+    std::map<SourceSnapshot, StateSnapshot_t> m_ids;
     std::vector<SourceSnapshot> m_snapshots;
     std::array<ShaderAPITextureHandle_t, SHADER_SAMPLER_COUNT> m_textures{};
     std::array<ShaderAPITextureHandle_t, 4> m_vertexTextures{};

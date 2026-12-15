@@ -48,6 +48,17 @@ public:
                             ShaderAPITextureHandle_t depthTextureHandle = SHADER_RENDERTARGET_DEPTHBUFFER ) override;
     void SetViewports( int nCount, const ShaderViewport_t *pViewports ) override;
     int GetViewports( ShaderViewport_t *pViewports, int nMax ) const override;
+    StateSnapshot_t TakeSnapshot() override;
+    bool IsTranslucent( StateSnapshot_t id ) const override;
+    bool IsAlphaTested( StateSnapshot_t id ) const override;
+    bool IsDepthWriteEnabled( StateSnapshot_t id ) const override;
+    bool UsesVertexAndPixelShaders( StateSnapshot_t id ) const override;
+    VertexFormat_t ComputeVertexFormat( int count, StateSnapshot_t *ids ) const override;
+    VertexFormat_t ComputeVertexUsage( int count, StateSnapshot_t *ids ) const override;
+    void SetVertexShaderIndex( int index = -1 ) override { RenderContext().SetVertexIndex( index ); }
+    void SetPixelShaderIndex( int index = 0 ) override { RenderContext().SetPixelIndex( index ); }
+    void SetVertexShaderConstant( int first, const float *data, int count = 1, bool force = false ) override;
+    void SetPixelShaderConstant( int first, const float *data, int count = 1, bool force = false ) override;
     void BeginPass( StateSnapshot_t snapshot ) override;
     void RenderPass( const unsigned char *pInstanceCommandBuffer, int nPass, int nPassCount ) override;
     void ClearSnapshots() override;

@@ -12,6 +12,10 @@ void SourceRenderContext::Reset()
     m_inPass = false;
     m_pass = {};
     m_mesh = {};
+    m_shadow = {};
+    m_vertexIndex = -1;
+    m_pixelIndex = 0;
+    m_ids.clear();
     m_snapshots.clear();
     m_textures.fill( INVALID_SHADERAPI_TEXTURE_HANDLE );
     m_vertexTextures.fill( INVALID_SHADERAPI_TEXTURE_HANDLE );
@@ -23,6 +27,9 @@ void SourceRenderContext::Reset()
 void SourceRenderContext::InvalidateAll()
 {
     ++m_generation;
+    m_shadow = {};
+    m_ids.clear();
+    m_snapshots.clear();
     m_invalidated = true;
     m_inPass = false;
     m_pass.snapshot = -1;
@@ -32,23 +39,40 @@ void SourceRenderContext::InvalidateAll()
     m_vertexConstantsDirty = m_pixelConstantsDirty = true;
 }
 
+StateSnapshot_t SourceRenderContext::TakeSnapshot()
+{
+    // Normalize blend factors only on the stored copy. A later pass can re-enable blending
+    // without specifying its factors again (DX9 ComputeAggregateShadowState).
+    auto state = m_shadow;
+    if ( !state.translucent ) state.colorBlend = { SHADER_BLEND_ONE, SHADER_BLEND_ZERO };
+    if ( !state.separateAlpha ) state.alphaBlend = { SHADER_BLEND_ONE, SHADER_BLEND_ZERO };
+    if ( !state.alphaTested )
+    {
+        state.alphaFunc = SHADER_ALPHAFUNC_GEQUAL;
+        state.alphaRef = state.translucent && state.colorBlend.src == SHADER_BLEND_SRC_ALPHA &&
+                         state.colorBlend.dst == SHADER_BLEND_ONE_MINUS_SRC_ALPHA ? 1 : 0;
+    }
+    // DX9 clears this flag on the shadow itself, unlike the saved blend factors.
+    if ( state.translucent || !state.alphaTested ) state.alphaToCoverage = m_shadow.alphaToCoverage = false;
+    return CreateSnapshot( state );
+}
+
 StateSnapshot_t SourceRenderContext::CreateSnapshot( const SourceSnapshot &snapshot )
 {
-    if ( m_snapshots.size() >= static_cast<size_t>( std::numeric_limits<StateSnapshot_t>::max() ) )
-        return static_cast<StateSnapshot_t>( -1 );
-    SourceSnapshot copy = snapshot;
-    copy.generation = m_generation;
-    m_snapshots.push_back( copy );
+    if ( auto it = m_ids.find( snapshot ); it != m_ids.end() ) return it->second;
+    if ( m_snapshots.size() > static_cast<size_t>( (std::numeric_limits<StateSnapshot_t>::max)() ) )
+        return -1;
+    const auto id = static_cast<StateSnapshot_t>( m_snapshots.size() );
+    m_ids.emplace( snapshot, id );
+    m_snapshots.push_back( snapshot );
     m_invalidated = false;
-    return static_cast<StateSnapshot_t>( m_snapshots.size() - 1 );
+    return id;
 }
 
 const SourceSnapshot *SourceRenderContext::FindSnapshot( StateSnapshot_t id ) const
 {
-    if ( id < 0 || static_cast<size_t>( id ) >= m_snapshots.size() )
-        return nullptr;
-    const SourceSnapshot &snapshot = m_snapshots[id];
-    return snapshot.generation == m_generation ? &snapshot : nullptr;
+    if ( id < 0 || static_cast<size_t>( id ) >= m_snapshots.size() ) return nullptr;
+    return &m_snapshots[id];
 }
 
 void SourceRenderContext::SetSnapshot( StateSnapshot_t id )
@@ -64,6 +88,7 @@ void SourceRenderContext::SetSnapshot( StateSnapshot_t id )
 
 void SourceRenderContext::BeginPass( StateSnapshot_t snapshot )
 {
+    m_pass.passIndex = m_pass.passCount = 0;
     SetSnapshot( snapshot );
     m_inPass = FindSnapshot( snapshot ) != nullptr;
 }
@@ -74,7 +99,6 @@ void SourceRenderContext::EndPass()
     m_pass.snapshot = -1;
     m_pass.passIndex = 0;
     m_pass.passCount = 0;
-    m_mesh = {};
 }
 
 void SourceRenderContext::SetRenderTarget( ShaderAPITextureHandle_t color, ShaderAPITextureHandle_t depth )
@@ -148,7 +172,9 @@ bool SourceRenderContext::SetVertexConstants( int first, const float *values, in
 {
     if ( first < 0 || count < 0 || first > MaxConstantRegisters - count || ( count && !values ) )
         return false;
-    std::memcpy( m_vertexConstants[first].data(), values, static_cast<size_t>( count ) * 16 );
+    if ( !count ) return true;
+    for ( int i = 0; i < count; ++i )
+        std::memcpy( m_vertexConstants[first + i].data(), values + 4 * i, 4 * sizeof( float ) );
     m_vertexConstantsDirty = true;
     return true;
 }
@@ -157,7 +183,9 @@ bool SourceRenderContext::SetPixelConstants( int first, const float *values, int
 {
     if ( first < 0 || count < 0 || first > MaxConstantRegisters - count || ( count && !values ) )
         return false;
-    std::memcpy( m_pixelConstants[first].data(), values, static_cast<size_t>( count ) * 16 );
+    if ( !count ) return true;
+    for ( int i = 0; i < count; ++i )
+        std::memcpy( m_pixelConstants[first + i].data(), values + 4 * i, 4 * sizeof( float ) );
     m_pixelConstantsDirty = true;
     return true;
 }

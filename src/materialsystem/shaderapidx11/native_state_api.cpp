@@ -122,18 +122,28 @@ int NativeDeviceBase::GetViewports( ShaderViewport_t *viewports, int max ) const
 
 void NativeDeviceBase::BeginPass( StateSnapshot_t snapshot )
 {
+    if ( IsDeactivated() ) return;
     RenderContext().BeginPass( snapshot );
 }
 
 void NativeDeviceBase::RenderPass( const unsigned char *, int pass, int passCount )
 {
-    RenderContext().SetPassIndex( pass, passCount );
-    if ( !RenderContext().InPass() )
-        Warning( "DX11: RenderPass received an invalid snapshot.\n" );
+    auto &state = RenderContext();
+    state.SetPassIndex( pass, passCount );
+    if ( !IsDeactivated() )
+    {
+        if ( !state.InPass() || !state.PassState().passCount )
+            Warning( "DX11: invalid snapshot or pass range.\n" );
+        else
+            Warning( "DX11: missing shader and mesh submission for snapshot %d.\n", int( state.CurrentSnapshot() ) );
+    }
+    state.EndPass();
 }
 
 void NativeDeviceBase::ClearSnapshots()
 {
     RenderContext().InvalidateAll();
+    TakeSnapshot();
+    if ( !IsDeactivated() ) ResetRenderState();
 }
 }
