@@ -32,6 +32,10 @@ public:
     // The frozen PC residency query is unconditional (shaderapidx8.cpp:9652).
     bool IsTextureResident( int ) override { return true; }
     void ModifyTexture( int handle ) override;
+    void TexImage2D( int level, int cubeFace, ImageFormat dstFormat, int zOffset, int width, int height,
+                     ImageFormat srcFormat, bool srcIsTiled, void *imageData ) override;
+    void TexSubImage2D( int level, int cubeFace, int xOffset, int yOffset, int zOffset, int width, int height,
+                        ImageFormat srcFormat, int srcStride, bool srcIsTiled, void *imageData ) override;
     bool TexLock( int level, int face, int x, int y, int width, int height, CPixelWriter &writer ) override;
     void TexUnlock() override;
     void SetFullScreenTextureHandle( int handle ) override { m_fullScreen = handle; }

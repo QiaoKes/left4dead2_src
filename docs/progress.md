@@ -22,6 +22,7 @@
 - 将设备初始化、缩放、Present、设备移除和关闭状态发布到共享后端，接入生产 Xmake 文件。UnlitGeneric 的 DX9 调用链和 `m_FirstIndex` 双重语义已同步到 Shader 文档。
 - 交叉 Review 后补充多 Pass 索引、顶点纹理槽、64 位 `VertexFormat_t`、网格状态清理和 DX9 顶点基址与 primitive 首索引的区分。静态检查通过，未构建、未运行测试。SourceRenderContext 尚未接入正式 `ShaderApi029` 绘制调用，仍不能宣称 DX11 可启动或与 DX9 等价。
 - 接入原生纹理句柄的格式查询、批量创建、配对深度、删除、修改和锁定入口，设备停用时 `IsTexture` 仍可查询旧句柄。当前 `TexImage2D`、`TexSubImage2D`、系统内存纹理和正式 ShaderAPI 绘制仍未接通。
+- 补入 PC `TexImage2D` 和 `TexSubImage2D` 的单切片上传入口，忽略 DX9 的 tiled 标志，按源格式、压缩块行距、子矩形和修改句柄转交 `TextureStore`。系统内存纹理、`UpdateTexture`、完整格式转换和正式绘制仍未接通。
 
 ### 2026-12-15 · 2.1 延迟切模式、挂起和设备移除
 
