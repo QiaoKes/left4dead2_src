@@ -9,3 +9,54 @@
 独立探针只覆盖离屏设备、BC5 读取和计算结果，无法证明游戏材质等价。2.2 需在设备初始化后按 `DecalModulate_dx9` 的顶点 Alpha、压缩与快速顶点纹理组合对照快照和动态网格。2.4 需把生产法线解码加入离屏对照，另验资源上传和采样。
 
 保留设备、计时、读回和可选捕获代码。原增强专用 32 项、黄金图、HTML 报告和性能门槛只适用于冻结版本 `dd02170`。基础版离屏验证结果见[进度页](progress.md#当前状态)。
+
+## 高画质阴影
+
+[NativeShadowPixel](../tests/render/native_shadow_pixel_tests.cpp) 在 WARP 上使用生产纹理存储、采样器和深度偏移计算。验证 NV_NULL 与 D16、D24 配对，深度写入、解绑、清除、读写冲突、遮挡边界以及 PCF、普通采样、Fetch4。测试着色器按构建规则离线编译。实机另从 mat_configcurrent 核实设置，从固定机位核实手电投射和阴影。
+
+## 双端采集
+
+只在隔离目录使用。诊断构建和普通构建共用本地输出，先结束当前采样再切换暂存目录。要记录 GPU 命令，先在 `build/tools/renderdoc/RenderDoc_1.47_64` 准备 x64 RenderDoc 1.47 的 renderdoc_app.h 和 renderdoc.dll。只采集文本可省略 SDK。用 PowerShell 7，Python 需 NumPy、Pillow。
+
+```powershell
+xmake f -y -p windows -a x64 -m release --game=y --tests=y --sdk_checks=y --render_capture=y
+xmake build launcher_install
+./scripts/capture-render-pair.ps1 -Run menu01 -Start 60 -Frames 2 -Gpu
+./scripts/capture-render-pair.ps1 -Run light01 -Scene installed_world -Shot installed_world_light -High -Frames 1 -Gpu
+```
+
+[脚本](../scripts/capture-render-pair.ps1)依次启动手动 DX9 和默认 DX11。两个进程均使用 `-localbaseline -insecure -rendercapture`，菜单固定同一背景。地图用例在指定的 jpeg 命令前设置 mat_lab_capture_ready，帧开始时才允许采集。Start 为最早帧号。可用 `-Material` 限定大小写敏感的材质名子串。指定镜头后，脚本只运行到该截图完成。已有可复用的 DX9 截图时，使用 `-Dx11Only` 只生成候选端，另行核对参考端配置和镜头。文本窗口从首次命中算起，GPU 窗口从首个符合帧号和镜头条件的帧算起，过滤时需要用标记核对帧号。每次最多 8 帧、4096 次选中提交。记录上限溢出应缩小范围。
+
+输出在 `build/test-results/pair-<Run>`。核对模块摘要、启动参数、截图和日志。DX9 与 DX11 的 JSONL 都记录 Source 侧状态。[对照器](../scripts/compare-render-captures.py)按相对帧配对，按材质、Pass、几何参数和纹理名对齐，输出 `diff.json`。未配对绘制保留在报告中。首个常量差异附寄存器、原始位和 float4。仅比较公共寄存器区间，另列各端长度。索引起点可能因缓冲区分配而不同，结合内容再判断。相同机位仍需复核角色位置、时刻、曝光和贴图。文件不同会触发脚本报错并保留证据。
+
+## 离线回放与图像对照
+
+[构建脚本](../scripts/build-render-replay.ps1)首次使用加 `-FetchHeaders`，下载并校验 [RenderDoc v1.47 回放头文件](https://github.com/baldurk/renderdoc/tree/v1.47/renderdoc/api/replay)。独立工具按该版本头文件用 MSVC C++17 编译，游戏继续用 C++23。只打开本地生成的 RDC。回放不启动游戏。
+
+```powershell
+./scripts/build-render-replay.ps1 -FetchHeaders
+$p='build/test-results/pair-menu01'
+./scripts/replay-render-frames.ps1 "$p/dx11" "$p/sequence"
+$exe='./build/tools/render-replay/replay.exe'
+& $exe "$p/dx11/renderlab_capture.rdc" "$p/single" 59
+& $exe "$p/dx11/renderlab_capture.rdc" "$p/range" 59 1067
+python -B scripts/render-diff.py --reference "$p/dx9/main.jpg" --candidate "$p/dx11/main.jpg" --output "$p/menu.json"
+```
+
+[连续帧脚本](../scripts/replay-render-frames.ps1)按标记检查连续性，保存 `frames.json` 和每帧的 `draws.tsv`。示例事件号只适用于对应录制，实际从 TSV 按 f、d、p 查帧、绘制和 Pass。单个事件和区间均先重放必要的前序命令，导出首个绘制前和末个绘制后的颜色与深度附件。默认只选最后一次绘制，`--frame` 选择所有绘制。回放只能重现已录制的 DX11 命令。DX9 使用文本和截图对照。
+
+[图像工具](../scripts/render-diff.py)两端分别按帧顺序传入等长文件列表。优先用相同格式的无损 DDS，D24S8 按整数深度和模板分开，浮点附件不裁剪。记录每通道绝对误差、变化像素数、99 分位、最差 64×64 区域和相邻帧变化量的差异。拒绝不同尺寸、不同格式和非有限值。JPEG 仅用于定位。两个 Python 对照器返回 0 表示所比较的内容相同，2 表示检测到差异，1 表示输入或执行错误。
+
+## 高画质战役路线
+
+恢复普通构建后再验收，诊断产物禁止打包。
+
+```powershell
+xmake f -y -p windows -a x64 -m release --game=y --tests=y --sdk_checks=y --render_capture=n
+xmake build
+xmake test -v
+./scripts/run-campaign-review.ps1 -Run high01 -Full -High
+./scripts/run-campaign-review.ps1 -Run high01
+```
+
+日常优先[复用实机日志](shader-migration.md#复用实机日志)，然后用 `./scripts/check-campaign-visual.ps1 -Run focus01 -High -Quick -Maps c6m2_bedlam,c4m5_milltown_escape,c14m2_lighthouse` 在单进程验证感染者深度、窗户和灯塔场景。根据实际失败类型调整地图。全战役脚本不传路线时只离线复核原始日志和图像。使用 `-Campaign 3,4 -High` 可单独跑相关战役，缺其他战役时完整报告仍会提示缺项。中断后同构建用 `-Full -High -Resume`，模块或配置改变应换 Run。每图只留出生和移动转向后两张截图，记录实际位移、深度阴影设置、设备提交、失败、拒绝和进程退出。报告位于 `build/test-results/campaign-<Run>`。检查黑白屏、异常洋红和运动告警。此路线不覆盖完整通关、创意工坊与联网。

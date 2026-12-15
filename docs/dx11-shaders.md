@@ -6,6 +6,8 @@
 
 [复制程序](../src/materialsystem/shaderapidx11/native_blit.hlsl)仅实现冻结版 PC 的线性 StretchRect，无材质组合。BlitVS 用 SV_VertexID 生成三角形。BlitPS 使用 t0、s0 和 b0 内的源起点、范围与尺寸倒数，线性视图保留颜色 Alpha。目的视口控制写区，采样中心限制在源矩形内。边缘行为待与冻结驱动逐像素比较。局部深度或模板清除复用该 VS，禁用 PS 和颜色输出，用视口深度映射和 ALWAYS、REPLACE 状态独立写入选定通道。
 
+[组合审计与离线迁移](shader-migration.md)将下表的离线程序、VCS 与生产 SM5 注册键相互核对。高画质动态阴影分别见[投影光滤波](../src/materialsystem/shaderapidx11/sm5/flash_shadow.hlsli)、[采样器与偏移](../src/materialsystem/shaderapidx11/native_shadow_sampling.h)和[离屏验证](../tests/render/native_shadow_pixel_tests.cpp)。[水面组合](../src/materialsystem/shaderapidx11/native_sm5_water.lua)按原版高低开销程序分别登记。
+
 ## 从材质找到 Pass
 
 表内省略同一程序的模型后缀，实际名称、组合权重和源码见下方程序表。每个布局均须结合 `VertexShaderVertexFormat`、实时流声明、压缩方式和最终 VS 输入签名。纹理槽与常量分阶段解释，不能把同号寄存器当成跨程序的固定语义。

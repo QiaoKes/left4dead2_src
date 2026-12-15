@@ -6,6 +6,8 @@ Windows x64、MSVC、C++23 和 Xmake。游戏逻辑、AI Director、VPhysics / I
 
 ### DX11 对照底座
 
+[组合审计与离线迁移](shader-migration.md)只读取源码、隔离目录中的 VCS 和组合表。候选、捕获和重放输出均在 build 下，不能由游戏自动生成材质。普通构建不包含[双端采集](render-lab.md#双端采集)代码，带采集功能的模块不得打包。
+
 `codex/dx11-native` 从 `491f7e1` 分出，冻结点为 `snapshot/dx11-foundation-20261215`。`codex/dx11-foundation` 继承 `0f38fa5` 的工程框架。[DX11 目录](../src/materialsystem/shaderapidx11) 在迁移提交 `cd5e517` 对齐 `62dea8f`。DX11 默认启用，DX9 只通过 `-shaderapi shaderapidx9.dll` 显式对照。启动器不再读取增强预设，原有配置文件保留。`-dx11parity` 已移除。DX9 与 DX11 共用引擎和材质系统，比较后端时还要排查两端共同受到的改动。
 
 ## 从资源到画面

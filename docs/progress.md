@@ -2,14 +2,22 @@
 
 ## 当前状态
 
-**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 已通过 2.4 首批双地图和安装验收。** 冻结参照为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。原有预览适配器已拆除。双 ABI 外观共享 `NativeBackend`、`SourceRenderContext` 和 `D3D11Backend`。设备层已有帧同步、默认目标、释放恢复和延迟缩放。资源层已增加 BC 行距、系统内存表面、局部更新和主目标读回。已接入矩阵栈、裁剪、快照排序、绑定失败失效和多流提交数据。动态与实例命令、雾和灯光、独立 VB/IB 及网格已接入 ABI 代码。已接入正式工厂、纹理调试、输出、查询和离线 SM5。首批程序覆盖菜单、世界、模型和后处理的部分变体。Release x64 默认硬件 DX11 已通过菜单、酒店、移动、街道换图和退出。当前配置 208 个 GoogleTest 通过，实机本轮绘制失败和网格拒绝均为零。隔离 ZIP 首次进图、升级重启、配置和 EMS 保留均通过。此结果限本次场景和配置，尚未冻结基础画面。
+**2026-12-15 · 原生 DX11 2.4 和 2.5 进行中。** `codex/dx11-native` 在 `9e6f6fa` 的代码已恢复普通 Release x64 配置，默认硬件 DX11。212 项 GoogleTest、37 项 Python、18 项 Node 测试通过。高画质单进程复验 c6m2、c4m5、c14m2，通过进图、移动、转向、两次换图与退出。218,728 次提交，零失败、零批次拒绝。已接入[组合审计与签名核对](shader-migration.md)、投影光阴影、补充材质、[双端诊断和离线回放](render-lab.md#双端采集)。完整 57 图仅有修复前的采样，不能算作当前版本通过。3.7 未冻结，暂缓 Workshop 和 PBR。
 
 ## 下一步
 
-1. 按 2.4 继续做高画质的固定机位对照。固定队友位置与动画时刻，核对街道轮廓、投影光及深度采样，记录首个可复现偏差。
-2. 继续核查带深度阴影的手电、其他特效和不同画质组合。3.7 需要全战役和旧 Mod 配对验收，冻结前不接入增强功能。
+1. 复用 `build/campaign-audit.json`、`build/pairs01.json` 和已保存的 DX11 录制。按首个差异排查菜单索引起点与纹理存储格式。街道需要固定队友与感染者位置、动画时刻、HUD 和曝光，配对同一投影光镜头，验证遮挡边缘与透明顺序。
+2. 核实 infected 四项 VCS 静态布局和指令差异，补充剩余可达组合。日常只跑受影响的离屏和代表场景，保留正式冻结时同一版本全路线及后续旧 Mod 的独立验收。
 
 ## 开发记录
+
+### 2026-12-15 · 高画质组合、投影阴影与复用失败日志
+
+- `./scripts/run-campaign-review.ps1 -Run nativehq02 -Full -High` 使用修复前同一构建完成 14 个战役 57 张图的采样，均报告深度阴影开启。c1、c2 的 9 张图通过，另 12 个战役因提交失败被拒，计 160,239 次失败、零批次拒绝。记录按战役验收，不能认定每张图都发生过错误。保留原始证据。根据失败记录补齐反射与细节叠加、水面折射的雾 Alpha、双层地表、窗户、树木和灯塔模型等组合。修正 SSBump 反射法线和混合遮罩坐标。按 DXBC 实际读取解绑多余纹理，修正跨快照清空时的失败计数。
+- `python -B scripts/shader_audit.py` 读取隔离 hl2 VCS，附加上述 14 份 console.log 与 `map_5f93d75577cb-shaderapidx11` 的 game.log、console.log。341 个程序、13,881 个注册键、5,038 个编译符号，170 个日志键无缺失，无已知 SKIP 冲突或越界。335 个布局相符程序在 1,092,682 个包内键中覆盖 13,257 个，包内数量不等于实际可达数量。`python -B scripts/check-shader-pairs.py` 复核 125 对实际 VS/PS，接口不匹配为零。`python -B scripts/shader_migrate.py --keys build/vcs-keys.json` 生成 13 个候选、12 份不同 DXBC。infected 专项 46 组资源和声明匹配，实际提交的 10 组指令摘要均不同，严格审计尚未通过。
+- `--render_capture=y` 下用 `./scripts/capture-render-pair.ps1 -Run menu04 -Shot main -Frames 1 -Gpu` 配对 29 次绘制，差异退出符合预期，28 处起始索引、9 处采样器差异。菜单 960×540 JPEG 有 3,520 个变化像素。早期 `light01` 的 DX9 触发变量不可用，保留 JPEG，未得到可用 DX9 文本。修复诊断变量和脚本变量冲突后，用 `-Run light02 -Scene installed_world -Shot installed_world_light -High -Frames 1 -Gpu -Dx11Only` 复用参考图。204,766 次提交零失败，街道 JPEG 平均绝对误差 3.28/255，队友轮廓、角色位置和 HUD 不同，地面 x=[220,700)、y=[220,450) 误差 0.68。未认定双端像素等价。
+- `./scripts/build-render-replay.ps1`、`./scripts/replay-render-frames.ps1` 与 `python -B scripts/render-diff.py` 已验证菜单及街道录制，街道 203 次绘制关联 GPU 标记。早期 menu01 第 60、61 帧同一录制重复回放，颜色和深度附件变化像素均为零。
+- 恢复 `--render_capture=n`，`xmake build -j 10`、`xmake test -v` 全部 9 个目标通过，其中渲染 135 项，含生产纹理存储、深度偏移、PCF、普通采样和 Fetch4 的 WARP 像素测试。`./scripts/check-renderlab.ps1 -Run hqfinalwarp`、Python unittest 的 renderlab 和 performance、Node 的 campaign-visual 和 check-runtime-layout 通过。`./scripts/check-campaign-visual.ps1 -High -Quick -Maps c6m2_bedlam,c4m5_milltown_escape,c14m2_lighthouse -Run hqfocus01` 三图移动及转向有效，6 张截图均可解码，详见 `build/perf/campaign-visual-hqfocus01`。未重复全量战役、打包或联机。
 
 ### 2026-12-15 · 隔离 ZIP 与固定庭院镜头
 
