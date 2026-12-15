@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 正在集成 2.1 至 2.3。** 冻结参照为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。原有预览适配器已拆除。双 ABI 外观共享 `NativeBackend`、`SourceRenderContext` 和 `D3D11Backend`。设备层已有帧同步、默认目标、释放恢复和延迟缩放。资源层已增加 BC 行距、系统内存表面、局部更新和主目标读回。矩阵、命令、网格、正式工厂和离线 SM5 正在并行集成。此版本尚未构建或运行，旧二进制不能证明能进游戏。
+**2026-12-15 · 原生 DX11 分支 `codex/dx11-native` 正在集成 2.1 至 2.3。** 冻结参照为 `snapshot/dx11-foundation-20261215`（`491f7e1`）。原有预览适配器已拆除。双 ABI 外观共享 `NativeBackend`、`SourceRenderContext` 和 `D3D11Backend`。设备层已有帧同步、默认目标、释放恢复和延迟缩放。资源层已增加 BC 行距、系统内存表面、局部更新和主目标读回。已接入矩阵栈、裁剪、快照排序、绑定失败失效和多流提交数据。命令、正式工厂和离线 SM5 正在并行集成。此版本尚未构建或运行，旧二进制不能证明能进游戏。
 
 ## 下一步
 
@@ -10,6 +10,12 @@
 2. 用户已要求集中在开发完成后验收。按[构建说明](build.md)重建双端、安装目标和受影响的 GoogleTest，先验 Render Lab，再验隔离目录的默认硬件 DX11 启动、主菜单、实际进图、换图和退出。缺失变体和漏绘均须追查。3.7 冻结前不接入增强功能。
 
 ## 开发记录
+
+### 2026-12-15 · 2.2 状态、矩阵与网格数据
+
+- [矩阵栈](../src/materialsystem/shaderapidx11/native_matrix.cpp)按冻结版的行列、视图与投影顺序生成 c4、c8、c58，用户裁剪面在像素中心调整前求值。[快照](../src/materialsystem/shaderapidx11/native_render_context.cpp)对照 `491f7e1` 的 `vertexshaderdx8.cpp:3539–3667` 和 `shaderapidx8.cpp:13695`，按首次请求分配 VS、PS 句柄，清除后按原顺序复用空位。输出绑定失败按槽和视口保持，直至对应重绑成功。
+- [提交层](../src/materialsystem/shaderapidx11/native_mesh.cpp)沿用冻结 `meshdx8.cpp:4125–4310,6444` 的双偏移，增加独立颜色和 Flex、R32 索引及点线三角形和条带。R16 条带的 0xffff 先提升为 R32。仅当版本、地址和长度均相同时复用同一槽最后一次静态数据。动态范围始终 DISCARD。
+- 交叉复核后补充快照地址稳定、跨 Pass 失败与索引范围用例。执行 `git diff --cached --check` 和文档链接、锚点检查，尚未构建或运行。下一步用材质回调逐 Pass 绑定实例和原始程序组合。
 
 ### 2026-12-15 · 2.1 系统内存表面、块压缩与读回
 

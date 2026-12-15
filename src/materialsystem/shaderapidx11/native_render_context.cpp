@@ -11,6 +11,11 @@ void SourceRenderContext::Reset()
     m_invalidated = true;
     m_inPass = false;
     m_pass = {};
+    m_failedTargets = 0;
+    m_viewportFailed = m_transientFailure = false;
+    m_vertexPrograms = {};
+    m_pixelPrograms = {};
+    m_pipeline = {};
     m_mesh = {};
     m_shadow = {};
     m_vertexIndex = -1;
@@ -24,6 +29,27 @@ void SourceRenderContext::Reset()
     m_vertexConstantsDirty = m_pixelConstantsDirty = true;
 }
 
+void SourceRenderContext::ResetDynamicState( bool full )
+{
+    // The texture sampling policy and the snapshot table survive device-state
+    // resets. Only a full device teardown can invalidate texture ownership.
+    auto textures = std::move( m_pipeline.textures );
+    m_pipeline = {};
+    m_pipeline.textures = std::move( textures );
+    EndPass();
+    m_pass.scissorEnabled = false;
+    m_vertexIndex = -1;
+    m_pixelIndex = 0;
+    m_textures.fill( INVALID_SHADERAPI_TEXTURE_HANDLE );
+    m_vertexTextures.fill( INVALID_SHADERAPI_TEXTURE_HANDLE );
+    if ( full )
+    {
+        m_vertexConstants = {};
+        m_pixelConstants = {};
+    }
+    m_vertexConstantsDirty = m_pixelConstantsDirty = true;
+}
+
 void SourceRenderContext::InvalidateAll()
 {
     ++m_generation;
@@ -32,12 +58,63 @@ void SourceRenderContext::InvalidateAll()
     m_snapshots.clear();
     m_invalidated = true;
     m_inPass = false;
-    m_pass.bindingFailed = false;
+    m_transientFailure = false;
+    RefreshFailure();
     m_pass.snapshot = -1;
     m_pass.passIndex = 0;
     m_pass.passCount = 0;
     m_mesh = {};
     m_vertexConstantsDirty = m_pixelConstantsDirty = true;
+}
+
+// 491f7e1 vertexshaderdx8.cpp:3539-3605 allocates separate handles by
+// first request for each (case-insensitive name, static combination).
+int SourceRenderContext::Intern( bool vertex, SourceProgram &program )
+{
+    if ( program.name.empty() ) return -1;
+    for ( char &ch : program.name )
+        if ( ch >= 'A' && ch <= 'Z' ) ch = char( ch - 'A' + 'a' );
+    auto &table = vertex ? m_vertexPrograms : m_pixelPrograms;
+    auto [it, inserted] = table.ids.try_emplace( program );
+    auto &handle = it->second;
+    if ( inserted )
+    {
+        handle.order = table.serial++;
+        handle.id = table.available.empty() ? int( table.ids.size() - 1 ) : table.available.back();
+        if ( !table.available.empty() ) table.available.pop_back();
+    }
+    handle.used = true;
+    return handle.id;
+}
+
+void SourceRenderContext::ClearProgramReferences()
+{
+    for ( auto *table : { &m_vertexPrograms, &m_pixelPrograms } )
+        for ( auto &entry : table->ids ) entry.second.used = false;
+}
+
+void SourceRenderContext::PurgePrograms()
+{
+    // vertexshaderdx8.cpp:3607-3667 removes in insertion order. CUtlLinkedList
+    // puts the most recently released handle at the front of its free list.
+    for ( auto *table : { &m_vertexPrograms, &m_pixelPrograms } )
+    {
+        std::vector<std::pair<uint64_t, int>> released;
+        std::erase_if( table->ids, [&]( const auto &entry ) {
+            auto handle = entry.second;
+            if ( !handle.used ) released.emplace_back( handle.order, handle.id );
+            return !handle.used;
+        } );
+        std::sort( released.begin(), released.end() );
+        for ( auto handle : released ) table->available.push_back( handle.second );
+    }
+}
+
+void SourceRenderContext::SetProgram( bool vertex, const char *name, int index )
+{
+    auto &program = vertex ? m_shadow.vertexProgram : m_shadow.pixelProgram;
+    program = { name ? name : "", index };
+    Intern( vertex, program );
 }
 
 StateSnapshot_t SourceRenderContext::TakeSnapshot()
@@ -60,12 +137,15 @@ StateSnapshot_t SourceRenderContext::TakeSnapshot()
 
 StateSnapshot_t SourceRenderContext::CreateSnapshot( const SourceSnapshot &snapshot )
 {
-    if ( auto it = m_ids.find( snapshot ); it != m_ids.end() ) return it->second;
+    auto key = snapshot;
+    const int vertex = Intern( true, key.vertexProgram );
+    const int pixel = Intern( false, key.pixelProgram );
+    if ( auto it = m_ids.find( key ); it != m_ids.end() ) return it->second;
     if ( m_snapshots.size() > static_cast<size_t>( (std::numeric_limits<StateSnapshot_t>::max)() ) )
         return -1;
     const auto id = static_cast<StateSnapshot_t>( m_snapshots.size() );
-    m_ids.emplace( snapshot, id );
-    m_snapshots.push_back( snapshot );
+    const auto entry = m_ids.emplace( std::move( key ), id ).first;
+    m_snapshots.push_back( { &entry->first, vertex, pixel } );
     m_invalidated = false;
     return id;
 }
@@ -73,7 +153,20 @@ StateSnapshot_t SourceRenderContext::CreateSnapshot( const SourceSnapshot &snaps
 const SourceSnapshot *SourceRenderContext::FindSnapshot( StateSnapshot_t id ) const
 {
     if ( id < 0 || static_cast<size_t>( id ) >= m_snapshots.size() ) return nullptr;
-    return &m_snapshots[id];
+    return m_snapshots[id].state;
+}
+
+int SourceRenderContext::CompareSnapshots( StateSnapshot_t lhs, StateSnapshot_t rhs ) const
+{
+    if ( lhs == rhs || !FindSnapshot( lhs ) || !FindSnapshot( rhs ) ) return int( lhs ) - rhs;
+    const auto &a = m_snapshots[lhs], &b = m_snapshots[rhs];
+    if ( a.vertex != b.vertex ) return a.vertex - b.vertex;
+    if ( a.state->vertexProgram.staticIndex != b.state->vertexProgram.staticIndex )
+        return a.state->vertexProgram.staticIndex < b.state->vertexProgram.staticIndex ? -1 : 1;
+    if ( a.pixel != b.pixel ) return a.pixel - b.pixel;
+    if ( a.state->pixelProgram.staticIndex != b.state->pixelProgram.staticIndex )
+        return a.state->pixelProgram.staticIndex < b.state->pixelProgram.staticIndex ? -1 : 1;
+    return int( lhs ) - rhs;
 }
 
 void SourceRenderContext::SetSnapshot( StateSnapshot_t id )
@@ -82,14 +175,17 @@ void SourceRenderContext::SetSnapshot( StateSnapshot_t id )
     {
         m_pass.snapshot = -1;
         m_invalidated = true;
+        m_inPass = false;
         return;
     }
+    m_invalidated = false;
     m_pass.snapshot = id;
 }
 
 void SourceRenderContext::BeginPass( StateSnapshot_t snapshot )
 {
-    m_pass.bindingFailed = false;
+    if ( m_inPass ) m_transientFailure = false; // Previous pass was skipped by Draw(false).
+    RefreshFailure();
     m_pass.passIndex = m_pass.passCount = 0;
     SetSnapshot( snapshot );
     m_inPass = FindSnapshot( snapshot ) != nullptr;
@@ -97,6 +193,8 @@ void SourceRenderContext::BeginPass( StateSnapshot_t snapshot )
 
 void SourceRenderContext::EndPass()
 {
+    m_transientFailure = false;
+    RefreshFailure();
     m_inPass = false;
     m_pass.snapshot = -1;
     m_pass.passIndex = 0;
@@ -105,13 +203,43 @@ void SourceRenderContext::EndPass()
 
 void SourceRenderContext::SetRenderTarget( ShaderAPITextureHandle_t color, ShaderAPITextureHandle_t depth )
 {
+    // Full default-target restoration replaces all slots.
+    m_failedTargets = 0;
+    RefreshFailure();
     m_pass.color = color;
     m_pass.depth = depth;
+}
+
+void SourceRenderContext::MarkTargetFailed( int slot )
+{
+    // Unaddressable slots can be recovered by a successful slot-zero bind.
+    m_failedTargets |= 1u << ( unsigned( slot ) < 8 ? slot : 0 );
+    RefreshFailure();
+}
+
+void SourceRenderContext::CommitTargetSlot( int slot, ShaderAPITextureHandle_t color, ShaderAPITextureHandle_t depth )
+{
+    if ( unsigned( slot ) >= 8 ) return MarkTargetFailed( slot );
+    m_failedTargets &= ~( 1u << slot );
+    if ( !slot )
+    {
+        m_pass.color = color;
+        m_pass.depth = depth;
+    }
+    RefreshFailure();
+}
+
+void SourceRenderContext::MarkViewportFailed()
+{
+    m_viewportFailed = true;
+    RefreshFailure();
 }
 
 void SourceRenderContext::SetViewport( const ShaderViewport_t &viewport )
 {
     m_pass.viewport = viewport;
+    m_viewportFailed = false;
+    RefreshFailure();
 }
 
 void SourceRenderContext::SetScissorRect( int left, int top, int right, int bottom, bool enable )
@@ -173,7 +301,10 @@ void SourceRenderContext::SetPassIndex( int index, int count )
 bool SourceRenderContext::SetVertexConstants( int first, const float *values, int count )
 {
     if ( first < 0 || count < 0 || first > MaxConstantRegisters - count || ( count && !values ) )
+    {
+        MarkBindingFailed();
         return false;
+    }
     if ( !count ) return true;
     for ( int i = 0; i < count; ++i )
         std::memcpy( m_vertexConstants[first + i].data(), values + 4 * i, 4 * sizeof( float ) );
@@ -184,7 +315,10 @@ bool SourceRenderContext::SetVertexConstants( int first, const float *values, in
 bool SourceRenderContext::SetPixelConstants( int first, const float *values, int count )
 {
     if ( first < 0 || count < 0 || first > MaxConstantRegisters - count || ( count && !values ) )
+    {
+        MarkBindingFailed();
         return false;
+    }
     if ( !count ) return true;
     for ( int i = 0; i < count; ++i )
         std::memcpy( m_pixelConstants[first + i].data(), values + 4 * i, 4 * sizeof( float ) );

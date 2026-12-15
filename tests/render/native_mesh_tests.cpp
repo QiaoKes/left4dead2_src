@@ -116,7 +116,26 @@ TEST( NativeMesh, RejectsInvalidRangesAndUnsupportedCombinations )
     EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_NOTIMPL );
     draw.instanceCount = 1;
     draw.primitiveType = MATERIAL_TRIANGLE_STRIP;
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), S_OK );
+    draw.primitiveType = MATERIAL_HETEROGENOUS;
     EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_NOTIMPL );
+}
+
+TEST( NativeMesh, IndependentColorStreamAndWideIndicesHaveCheckedBounds )
+{
+    std::array<std::byte, 36> vertices{};
+    std::array<std::byte, 16> colors{};
+    std::array<uint32_t, 3> indices{ 2, 0, 1 };
+    DX11::MeshUpload upload{ vertices, {}, 12 };
+    upload.indices32 = indices;
+    upload.color = { colors, 4, VERTEX_SPECULAR, 4 };
+    DX11::SourceMeshDraw draw{ MATERIAL_TRIANGLES, 0, 0, 3, 3, 1 };
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), S_OK );
+    upload.color.offset++;
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
+    upload.color.offset = 0;
+    indices[2] = 65537;
+    EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
 }
 
 TEST( NativeMesh, AllowsInitializedRangesAbovePreviewLimit )

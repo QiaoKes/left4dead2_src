@@ -9,6 +9,7 @@
 #include "shaderapi/ishadershadow.h"
 #include "shaderapi/ishaderapi.h"
 #include "shaderapi/shareddefs.h"
+#include "native_pipeline.h"
 
 namespace DX11
 {
@@ -78,14 +79,21 @@ class SourceRenderContext final
 public:
     static constexpr int MaxConstantRegisters = 256;
     SourceRenderContext() { Reset(); }
+    SourceRenderContext( const SourceRenderContext & ) = delete;
+    SourceRenderContext &operator=( const SourceRenderContext & ) = delete;
 
     void Reset();
+    void ResetDynamicState( bool full );
+    PipelineState &Pipeline() { return m_pipeline; }
+    const PipelineState &Pipeline() const { return m_pipeline; }
     void InvalidateAll();
     bool IsInvalidated() const { return m_invalidated; }
     uint32_t Generation() const { return m_generation; }
 
     SourceSnapshot &Shadow() { return m_shadow; }
+    void SetProgram( bool vertex, const char *name, int index );
     StateSnapshot_t TakeSnapshot();
+    int CompareSnapshots( StateSnapshot_t lhs, StateSnapshot_t rhs ) const;
     void SetVertexIndex( int index ) { m_vertexIndex = index; }
     void SetPixelIndex( int index ) { m_pixelIndex = index; }
     int VertexIndex() const { return m_vertexIndex; }
@@ -97,7 +105,11 @@ public:
 
     void BeginPass( StateSnapshot_t snapshot );
     void EndPass();
-    void MarkBindingFailed() { m_pass.bindingFailed = true; }
+    void MarkBindingFailed() { m_transientFailure = m_pass.bindingFailed = true; }
+    void MarkTargetFailed( int slot );
+    void MarkViewportFailed();
+    bool OutputBindingFailed() const { return m_failedTargets || m_viewportFailed; }
+    void CommitTargetSlot( int slot, ShaderAPITextureHandle_t color, ShaderAPITextureHandle_t depth );
     bool InPass() const { return m_inPass; }
     const SourcePassState &PassState() const { return m_pass; }
 
@@ -130,17 +142,39 @@ public:
     bool VertexConstantsDirty() const { return m_vertexConstantsDirty; }
     bool PixelConstantsDirty() const { return m_pixelConstantsDirty; }
     void ClearConstantDirtyFlags() { m_vertexConstantsDirty = m_pixelConstantsDirty = false; }
+    void ClearProgramReferences();
+    void PurgePrograms();
 
 private:
+    void RefreshFailure() { m_pass.bindingFailed = m_transientFailure || OutputBindingFailed(); }
+    int Intern( bool vertex, SourceProgram &program );
+    uint32_t m_failedTargets = 0;
+    bool m_viewportFailed = false, m_transientFailure = false;
     uint32_t m_generation = 1;
     bool m_invalidated = true;
     bool m_inPass = false;
+    PipelineState m_pipeline;
     SourcePassState m_pass;
     SourceMeshDraw m_mesh;
     int m_vertexIndex = -1, m_pixelIndex = 0;
     SourceSnapshot m_shadow;
     std::map<SourceSnapshot, StateSnapshot_t> m_ids;
-    std::vector<SourceSnapshot> m_snapshots;
+    // Map keys have stable addresses across insertions, including nested
+    // material initialization while a draw still references a snapshot.
+    struct SnapshotEntry
+    {
+        const SourceSnapshot *state;
+        int vertex, pixel;
+    };
+    std::vector<SnapshotEntry> m_snapshots;
+    struct ProgramTable
+    {
+        struct Handle { int id; bool used; uint64_t order; };
+        std::map<SourceProgram, Handle> ids;
+        std::vector<int> available;
+        uint64_t serial = 0;
+    };
+    ProgramTable m_vertexPrograms, m_pixelPrograms;
     std::array<ShaderAPITextureHandle_t, SHADER_SAMPLER_COUNT> m_textures{};
     std::array<ShaderAPITextureHandle_t, 4> m_vertexTextures{};
     std::array<std::array<float, 4>, MaxConstantRegisters> m_vertexConstants{};

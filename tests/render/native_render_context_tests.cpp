@@ -47,6 +47,106 @@ TEST( NativeRenderContext, StaticSnapshotsRetainBlendFactorsButClearIncompatible
     EXPECT_EQ( context.TakeSnapshot(), 0 );
 }
 
+TEST( NativeRenderContext, RebuiltSnapshotsReusePurgedHandlesInReverseReleaseOrder )
+{
+    DX11::SourceRenderContext context;
+    context.SetProgram( true, "z_vs", 0 );
+    context.SetProgram( true, "keep_vs", 0 );
+    context.SetProgram( true, "a_vs", 0 );
+    context.ClearProgramReferences();
+    context.SetProgram( true, "keep_vs", 0 );
+    const auto kept = context.TakeSnapshot();
+    context.PurgePrograms();
+    context.SetProgram( true, "x_vs", 0 );
+    const auto reusedHigh = context.TakeSnapshot();
+    context.SetProgram( true, "y_vs", 0 );
+    const auto reusedLow = context.TakeSnapshot();
+    EXPECT_LT( context.CompareSnapshots( reusedLow, kept ), 0 );
+    EXPECT_LT( context.CompareSnapshots( kept, reusedHigh ), 0 );
+}
+
+TEST( NativeRenderContext, SnapshotOrderUsesFirstStaticProgramRequestPerStage )
+{
+    DX11::SourceRenderContext context;
+    context.SetProgram( true, "Z_vs", 18 );
+    context.SetProgram( false, "z_ps", 10 );
+    context.SetProgram( true, "a_vs", 0 );
+    const auto laterVS = context.TakeSnapshot();
+    context.SetProgram( true, "z_VS", 18 );
+    context.SetProgram( false, "a_ps", 0 );
+    const auto laterPS = context.TakeSnapshot();
+    context.SetProgram( false, "Z_PS", 10 );
+    const auto first = context.TakeSnapshot();
+    const auto *stable = context.FindSnapshot( first );
+    ASSERT_NE( stable, nullptr );
+    EXPECT_LT( context.CompareSnapshots( first, laterPS ), 0 );
+    EXPECT_LT( context.CompareSnapshots( laterPS, laterVS ), 0 );
+    EXPECT_GT( context.CompareSnapshots( laterVS, first ), 0 );
+    context.SetProgram( false, "z_ps", 10 );
+    EXPECT_EQ( context.TakeSnapshot(), first );
+    context.Shadow().alphaWrite = true;
+    const auto next = context.TakeSnapshot();
+    EXPECT_LT( context.CompareSnapshots( first, next ), 0 );
+    EXPECT_EQ( context.FindSnapshot( first ), stable );
+    context.InvalidateAll();
+    context.SetProgram( true, "a_vs", 0 );
+    const auto reloaded = context.TakeSnapshot();
+    context.SetProgram( true, "z_vs", 18 );
+    EXPECT_LT( context.CompareSnapshots( context.TakeSnapshot(), reloaded ), 0 );
+}
+
+TEST( NativeRenderContext, FailedOutputsStayBlockedUntilTheAffectedSlotsRecover )
+{
+    DX11::SourceRenderContext context;
+    const auto id = context.TakeSnapshot();
+    context.MarkTargetFailed( 2 );
+    context.MarkViewportFailed();
+    context.BeginPass( id );
+    EXPECT_TRUE( context.PassState().bindingFailed );
+    context.EndPass();
+    context.CommitTargetSlot( 0, 17, 19 );
+    context.BeginPass( id );
+    EXPECT_TRUE( context.PassState().bindingFailed );
+    context.CommitTargetSlot( 2, 23, SHADER_RENDERTARGET_NONE );
+    EXPECT_TRUE( context.OutputBindingFailed() );
+    EXPECT_EQ( context.PassState().color, 17 );
+    EXPECT_EQ( context.PassState().depth, 19 );
+    ShaderViewport_t viewport;
+    viewport.Init( 0, 0, 640, 480 );
+    context.SetViewport( viewport );
+    EXPECT_FALSE( context.PassState().bindingFailed );
+    context.MarkTargetFailed( 1 );
+    context.InvalidateAll();
+    EXPECT_TRUE( context.OutputBindingFailed() );
+    context.SetRenderTarget( SHADER_RENDERTARGET_BACKBUFFER, SHADER_RENDERTARGET_DEPTHBUFFER );
+    EXPECT_FALSE( context.OutputBindingFailed() );
+}
+
+TEST( NativeRenderContext, InvalidConstantsCannotDrawWithThePreviousValues )
+{
+    DX11::SourceRenderContext context;
+    const auto id = context.TakeSnapshot();
+    const float value[4]{ 1, 2, 3, 4 };
+    ASSERT_TRUE( context.SetPixelConstants( 255, value, 1 ) );
+    context.ClearConstantDirtyFlags();
+    EXPECT_FALSE( context.SetPixelConstants( 255, value, 2 ) );
+    EXPECT_FALSE( context.PixelConstantsDirty() );
+    context.BeginPass( id );
+    EXPECT_TRUE( context.PassState().bindingFailed );
+    context.EndPass();
+    context.BeginPass( id );
+    EXPECT_FALSE( context.PassState().bindingFailed );
+    EXPECT_FALSE( context.SetVertexConstants( 0, nullptr, 1 ) );
+    EXPECT_TRUE( context.PassState().bindingFailed );
+    context.EndPass();
+    context.BeginPass( -1 );
+    EXPECT_TRUE( context.IsInvalidated() );
+    EXPECT_FALSE( context.InPass() );
+    context.BeginPass( id );
+    EXPECT_FALSE( context.IsInvalidated() );
+    EXPECT_TRUE( context.InPass() );
+}
+
 TEST( NativeRenderContext, PassRetainsRenderTargetViewportAndMeshOffsets )
 {
     DX11::SourceRenderContext context;

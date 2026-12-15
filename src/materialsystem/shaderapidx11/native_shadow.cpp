@@ -90,11 +90,11 @@ public:
     }
     void SetVertexShader( const char *name, int index ) override
     {
-        State().vertexProgram = { name ? name : "", index };
+        Backend().RenderContext().SetProgram( true, name, index );
     }
     void SetPixelShader( const char *name, int index ) override
     {
-        State().pixelProgram = { name ? name : "", index };
+        Backend().RenderContext().SetProgram( false, name, index );
     }
     void EnableSRGBWrite( bool enabled ) override { State().srgbWrite = enabled && g_pHardwareConfig->SupportsSRGB(); }
     void EnableSRGBRead( Sampler_t slot, bool enabled ) override
@@ -191,15 +191,21 @@ VertexFormat_t NativeDeviceBase::ComputeVertexFormat( int count, StateSnapshot_t
 // Every accepted write marks the stage dirty, including forced identical writes.
 void NativeDeviceBase::SetVertexShaderConstant( int first, const float *data, int count, bool )
 {
-    if ( count < 0 || first > g_pHardwareConfig->NumVertexShaderConstants() - count ||
+    if ( first < 0 || count < 0 || first > g_pHardwareConfig->NumVertexShaderConstants() - count ||
          !RenderContext().SetVertexConstants( first, data, count ) )
+    {
+        RenderContext().MarkBindingFailed();
         Warning( "DX11: invalid VS constant range %d + %d.\n", first, count );
+    }
 }
 
 void NativeDeviceBase::SetPixelShaderConstant( int first, const float *data, int count, bool )
 {
-    if ( count < 0 || first > g_pHardwareConfig->NumPixelShaderConstants() - count ||
+    if ( first < 0 || count < 0 || first > g_pHardwareConfig->NumPixelShaderConstants() - count ||
          !RenderContext().SetPixelConstants( first, data, count ) )
+    {
+        RenderContext().MarkBindingFailed();
         Warning( "DX11: invalid PS constant range %d + %d.\n", first, count );
+    }
 }
 }
