@@ -4,7 +4,7 @@ param([ValidatePattern('^[a-z0-9_-]{1,36}$')][string]$Run=(Get-Date -Format yyyy
       [ValidateRange(1,1000000)][int]$Start=30, [ValidateRange(1,120)][int]$Frames=2,
       [switch]$Inputs,
       [ValidatePattern('^[a-zA-Z0-9_./-]+$')][string]$Material,
-      [ValidateSet('menu','installed_world','street_lighting')][string]$Scene='menu',
+      [ValidateSet('menu','installed_world','street_lighting','lighthouse_brick')][string]$Scene='menu',
       [ValidatePattern('^[a-z0-9_]+$')][string]$Shot,
       [switch]$High,
       [switch]$Dx11Only,
@@ -26,7 +26,7 @@ if ($Scene -eq 'menu' -and $Inputs) {
     $scenario=$scenario.Replace('Test_SendKey', "mat_lab_capture_ready 1`nTest_RunFrame`nTest_RunFrame`nTest_SendKey")
 }
 if ($Scene -ne 'menu' -or $Shot) {
-    if (!$Shot) { $Shot=if ($Scene -eq 'installed_world') {'installed_world_light'} else {'sign_west'} }
+    if (!$Shot) { $Shot=if ($Scene -eq 'installed_world') {'installed_world_light'} elseif ($Scene -eq 'lighthouse_brick') {'brick'} else {'sign_west'} }
     $target="jpeg $Shot 100"
     if ([regex]::Matches($scenario,"(?m)^$target\r?$").Count -ne 1) {throw "Unknown shot $Shot"}
     $motion=if ($Inputs) { "+left`nTest_Wait 0.15`n-left`n" + ("Test_RunFrame`n" * $Frames) } else { '' }

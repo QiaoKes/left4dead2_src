@@ -50,6 +50,23 @@ TEST( NativeSM5, SharedBytecodeAddressSurvivesOtherBlockLoads )
     EXPECT_EQ( std::memcmp( a.data, "DXBC", 4 ), 0 );
 }
 
+TEST( NativeSM5, LighthouseBrokenWallUsesRetailDetailAlias )
+{
+    const char *ps = "vertexlit_and_unlit_generic_bump_ps30";
+    for ( int fog : { 0, 1720320 } )
+    {
+        for ( int lights = 0; lights <= 4; ++lights )
+            for ( int flags = 0; flags < 4; ++flags )
+            {
+                const int dynamic = lights + 5 * flags;
+                const auto wall = FindSM5( false, ps, fog + 77560, dynamic );
+                ASSERT_NE( wall.data, nullptr );
+                EXPECT_EQ( wall.data, FindSM5( false, ps, fog + 5880, dynamic ).data );
+            }
+        EXPECT_NE( FindSM5( false, ps, fog + 80080, 20 ).data, nullptr );
+    }
+}
+
 void CheckBinding( ID3D11ShaderReflection *reflection, const char *name, D3D_SHADER_INPUT_TYPE kind, UINT slot )
 {
     D3D11_SHADER_INPUT_BIND_DESC binding{};

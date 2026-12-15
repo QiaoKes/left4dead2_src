@@ -1,0 +1,23 @@
+Test_Wait 5
+Test_SendKey \r
+Test_Wait 2
+map c14m2_lighthouse coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 3
+sv_cheats 1
+unpause
+director_stop
+sb_stop 1
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+noclip
+Test_Wait 1
+ent_fire brick_broken2 Enable
+r_novis 1
+setpos_exact -3888 3610 800
+setang_exact 5 90 0
+Test_Wait 2
+jpeg brick 100
+Test_WaitForCheckPoint screenshot
+quit

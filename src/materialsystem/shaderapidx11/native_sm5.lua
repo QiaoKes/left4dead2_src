@@ -244,6 +244,14 @@ rule("dx11.sm5")
                  if c.DETAIL_BLEND_MODE == 2 then return true end
                  return c.LIGHTWARPTEXTURE == 0 and (c.DETAIL_BLEND_MODE == 5 or c.CUBEMAP == 0)
              end)
+        -- Lighthouse broken wall requests detail mode 7. The retail PS30
+        -- index carries into filter bit 1. Without a flashlight the VCS
+        -- aliases 1797880 to 1726200 (mode 0), including both fog writes.
+        emit(bump, false, {bump .. "_ps30"},
+             {{"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"HALFLAMBERT", 0, alias=noLights},
+              {"NUM_LIGHTS", 4}, {"AMBIENT_LIGHT"}, {"DETAILTEXTURE", 1, 1}, {"DETAIL_BLEND_MODE", 0},
+              {"LIGHTWARPTEXTURE", 0, alias=noLights}, {"CUBEMAP", 1, 1}, {"NORMALMAPALPHAENVMAPMASK", 1, 1},
+              {"WRITEWATERFOGTODESTALPHA"}, {"FLASHLIGHTDEPTHFILTERMODE", 1, 1, alias=true}})
         local staticBump = {{"STATICLIGHT3", 1, 1}, {"DOPIXELFOG"}, {"COMPRESSED_VERTS"},
                             {"USE_WITH_2B", 1, 1}, {"HALFLAMBERT", alias=true}, {"DECAL", alias=true}}
         emit(bump, true, {bump .. "_vs30"}, staticBump)
