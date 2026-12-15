@@ -48,6 +48,9 @@
 #include "gpubufferallocator.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef L4D2_RENDER_CAPTURE
+#include "../render_capture.h"
+#endif
 #include "tier0/memdbgon.h"
 
 #ifdef _X360
@@ -3904,6 +3907,9 @@ void CMeshDX8::RenderPass( const unsigned char *pInstanceCommandBuffer )
 
 			// (For point/instanced-quad lists, we don't actually fill in indices, but we treat it as
 			// though there are indices for the list up until here).
+#ifdef L4D2_RENDER_CAPTURE
+			RenderCapture::RecordMesh( m_Type, s_NumVertices, 0, s_FirstVertex, 0, m_VertexFormat );
+#endif
 			Dx9Device()->DrawPrimitive( m_Mode, s_FirstVertex, pPrim->m_NumIndices );
 		}
 		else if ( m_Type == MATERIAL_SUBD_QUADS )
@@ -3940,6 +3946,9 @@ void CMeshDX8::RenderPass( const unsigned char *pInstanceCommandBuffer )
 				VPROF_INCREMENT_GROUP_COUNTER( "render/DrawIndexedPrimitive", COUNTER_GROUP_TELEMETRY, 1 );
 				VPROF_INCREMENT_GROUP_COUNTER( "render/numPrimitives", COUNTER_GROUP_TELEMETRY, 1 );
 
+#ifdef L4D2_RENDER_CAPTURE
+				RenderCapture::RecordMesh( m_Type, s_NumVertices, pPrim->m_NumIndices, m_FirstIndex, pPrim->m_FirstIndex, m_VertexFormat );
+#endif
 				Dx9Device()->DrawIndexedPrimitive( 
 					m_Mode,			// Member of the D3DPRIMITIVETYPE enumerated type, describing the type of primitive to render. D3DPT_POINTLIST is not supported with this method.
 
@@ -6523,6 +6532,9 @@ void CMeshMgr::RenderPassForInstances( const unsigned char *pInstanceCommandBuff
 		VPROF_INCREMENT_GROUP_COUNTER( "render/DrawIndexedPrimitive", COUNTER_GROUP_TELEMETRY, 1 );
 		VPROF_INCREMENT_GROUP_COUNTER( "render/numPrimitives", COUNTER_GROUP_TELEMETRY, 1 );
 
+#ifdef L4D2_RENDER_CAPTURE
+		RenderCapture::RecordMesh( instance.m_nPrimType, pVertexMesh->VertexCount(), instance.m_nIndexCount, 0, instance.m_nIndexOffset, nMeshFormat );
+#endif
 		Dx9Device()->DrawIndexedPrimitive( 
 			nMode,			// Member of the D3DPRIMITIVETYPE enumerated type, describing the type
 							// of primitive to render. D3DPT_POINTLIST is not supported with this method.
@@ -6614,6 +6626,9 @@ void CMeshMgr::RenderPassWithVertexAndIndexBuffers( const unsigned char *pInstan
 					}
 				}
 #endif // CHECK_INDICES
+#ifdef L4D2_RENDER_CAPTURE
+				RenderCapture::RecordMesh( m_PrimitiveType, m_pVertexCount[0], m_nNumIndices, 0, m_nFirstIndex, g_LastVertexFormat );
+#endif
 				Dx9Device()->DrawIndexedPrimitive( 
 					ComputeMode( m_PrimitiveType ),		// Member of the D3DPRIMITIVETYPE enumerated type, describing the type of primitive to render. D3DPT_POINTLIST is not supported with this method.
 
@@ -6653,5 +6668,3 @@ void CMeshMgr::SetIndexStreamState( int firstVertexIdx )
 		g_LastVertexIdx = -1;
 	}
 }
-
-

@@ -39,6 +39,15 @@ target("dx11_sm5")
 target_end()
 
 target("shaderapidx11")
+    if has_config("render_capture") then
+        add_defines("L4D2_RENDER_CAPTURE")
+        local sdk = path.join(os.projectdir(), "build/tools/renderdoc/RenderDoc_1.47_64")
+        if os.isfile(path.join(sdk, "renderdoc_app.h")) and os.isfile(path.join(sdk, "renderdoc.dll")) then
+            add_includedirs(sdk)
+            add_files("native_gpu_capture.cpp")
+            add_defines('LAB_RENDERDOC_DLL=L"' .. path.join(sdk, "renderdoc.dll"):gsub("\\", "/") .. '"')
+        end
+    end
     add_rules("dx11.blit")
     add_deps("dx11_sm5")
     add_files("native_matrix.cpp", "native_matrix_api.cpp")

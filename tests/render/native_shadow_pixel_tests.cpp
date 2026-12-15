@@ -88,7 +88,8 @@ void CheckShadowMap( ImageFormat format )
         SCOPED_TRACE( radius );
         const auto code = shaders[mode];
         UINT mask = 0;
-        ASSERT_TRUE( DX11::ComparisonSamplers( code, mask ) );
+        UINT texturesRead = 0;
+        ASSERT_TRUE( DX11::PixelBindings( code, mask, texturesRead ) );
         ASSERT_EQ( mode == 0 ? ( 1u << 7 ) : 0u, mask );
         const auto depthSampler = DX11::SamplerDesc( source, 4, mode != 0, ( mask & ( 1u << 7 ) ) != 0, true );
         ComPtr<ID3D11SamplerState> filter;

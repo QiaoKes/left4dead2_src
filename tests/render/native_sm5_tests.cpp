@@ -58,6 +58,16 @@ void CheckShader( DX11::SM5Bytecode code, bool vertex )
     }
 }
 
+TEST( NativeSM5, InfectedDepthOnlyReadsWoundMask )
+{
+    const auto code = FindSM5( false, "infected_ps30", 720, 0 );
+    ASSERT_NE( code.data, nullptr );
+    UINT comparison = 0, textures = 0;
+    ASSERT_TRUE( DX11::PixelBindings( code, comparison, textures ) );
+    EXPECT_EQ( comparison, 0u );
+    EXPECT_EQ( textures, 1u << 6 );
+}
+
 // Original PC combo keys observed across stock campaigns. These variants may
 // omit s0 or b0, so validate their actual stage independently of CheckShader.
 TEST( NativeSM5, CampaignPassesResolveToOriginalStages )
@@ -78,6 +88,11 @@ TEST( NativeSM5, CampaignPassesResolveToOriginalStages )
         { false, "lightmappedgeneric_ps20b", 91334000, 6 },
         { false, "lightmappedgeneric_ps20b", 87303424, 2 },
         { false, "lightmappedgeneric_ps20b", 89662720, 2 },
+        { false, "lightmappedgeneric_ps20b", 81795328, 2 },
+        { true, "lightmappedgeneric_vs20", 32788, 0 },
+        { true, "lightmappedgeneric_vs20", 32956, 0 },
+        { false, "lightmappedgeneric_ps20b", 81798416, 2 },
+        { false, "lightmappedgeneric_ps20b", 81789888, 3 },
         { false, "flashlight_ps30", 7636, 1 },
         { true, "vertexlit_and_unlit_generic_vs30", 16384, 7 },
         { false, "lightmappedgeneric_ps20b", 81798368, 3 },
@@ -95,6 +110,8 @@ TEST( NativeSM5, CampaignPassesResolveToOriginalStages )
         { false, "lightmappedgeneric_ps20b", 91235600, 2 },
         { true, "vertexlit_and_unlit_generic_vs30", 98336, 11 },
         { false, "phong_ps30", 17960, 2 },
+        { false, "phong_ps30", 448020, 2 },
+        { false, "vertexlit_and_unlit_generic_bump_ps30", 1725520, 14 },
         { true, "spritecard_vs20", 4224, 0 }, { false, "spritecard_ps20b", 43200, 0 },
         { true, "refract_vs20", 8, 0 }, { false, "refract_ps20b", 32, 0 },
         { false, "haloadd_ps20b", 0, 0 },
@@ -141,7 +158,8 @@ TEST( NativeSM5, ProjectedShadowFilterFollowsCompiledProgram )
             auto code = FindSM5( false, name, 6912 + mode * 1152, enabled );
             ASSERT_NE( code.data, nullptr );
             UINT mask = ~0u;
-            ASSERT_TRUE( DX11::ComparisonSamplers( code, mask ) );
+            UINT texturesRead = 0;
+            ASSERT_TRUE( DX11::PixelBindings( code, mask, texturesRead ) );
             EXPECT_EQ( mask, enabled && mode == 0 ? 1u << 7 : 0u );
             if ( enabled )
             {
@@ -170,7 +188,8 @@ TEST( NativeSM5, SwampShadowAndWindPasses )
         auto code = FindSM5( false, key.name, key.fixed, key.dynamic );
         ASSERT_NE( code.data, nullptr );
         UINT mask = 0;
-        ASSERT_TRUE( DX11::ComparisonSamplers( code, mask ) );
+        UINT texturesRead = 0;
+        ASSERT_TRUE( DX11::PixelBindings( code, mask, texturesRead ) );
         EXPECT_EQ( mask, 1u << key.slot );
     }
     CheckShader( FindSM5( true, "water_vs20", 12, 0 ), true );

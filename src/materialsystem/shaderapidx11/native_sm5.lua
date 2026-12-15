@@ -217,6 +217,10 @@ rule("dx11.sm5")
         emit(bump, false, {bump .. "_ps20b", bump .. "_ps30"},
              {{"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"HALFLAMBERT", alias=noLights},
               {"NUM_LIGHTS", 4}, {"AMBIENT_LIGHT"}, {"CUBEMAP", 1, 1}, {"NORMALMAPALPHAENVMAPMASK"}, {"WRITEWATERFOGTODESTALPHA"}})
+        -- Lighthouse brick uses detail with regular per-pixel lights.
+        emit(bump, false, {bump .. "_ps20b", bump .. "_ps30"},
+             {{"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"HALFLAMBERT", alias=noLights},
+              {"NUM_LIGHTS", 4}, {"AMBIENT_LIGHT"}, {"DETAILTEXTURE", 1, 1}, {"WRITEWATERFOGTODESTALPHA"}})
         local staticBump = {{"STATICLIGHT3", 1, 1}, {"DOPIXELFOG"}, {"COMPRESSED_VERTS"},
                             {"USE_WITH_2B", 1, 1}, {"HALFLAMBERT", alias=true}, {"DECAL", alias=true}}
         emit(bump, true, {bump .. "_vs30"}, staticBump)
@@ -328,18 +332,23 @@ rule("dx11.sm5")
               {"DETAIL_BLEND_MODE", 12, 12}, {"DOPIXELFOG"}, {"FASTPATH"}, {"FASTPATHENVMAPCONTRAST"},
               {"WRITEWATERFOGTODESTALPHA"}},
              function (c) return c.FASTPATH == 1 or c.FASTPATHENVMAPCONTRAST == 0 end)
-        -- Reflective metal, brick and sidewalk with mod2x, two-pattern or SSBump detail and a normal/SSBump
-        -- alpha mask shares the bump UV and uses a separate detail transform.
+        -- Reflective detail uses an optional normal alpha mask on bumpmapped
+        -- surfaces, or the inverse base alpha on flat material.
         emit(world, true, {world .. "_vs20"},
-             {{"TANGENTSPACE", 1, 1}, {"VERTEXCOLOR"}, {"DOPIXELFOG"}, {"FASTPATH"}, {"DETAILTEXTURE", 1, 1},
-              {"BUMPMAP", 1, 1}, {"DIFFUSEBUMPMAP", 1, 1}})
+             {{"TANGENTSPACE", 1, 1}, {"VERTEXCOLOR"}, {"DOPIXELFOG"}, {"FASTPATH"}, {"DETAILTEXTURE", 1, 1}, {"VERTEXALPHATEXBLENDFACTOR"},
+              {"BUMPMAP"}, {"DIFFUSEBUMPMAP"}},
+             function (c) return c.BUMPMAP == c.DIFFUSEBUMPMAP end)
         emit(world, false, {world .. "_ps20b"},
              {{"CUBEMAP", 1, 1}, {"DOPIXELFOG"}, {"WRITEWATERFOGTODESTALPHA"}, {"DETAIL_BLEND_MODE", 10}, {"FASTPATH"},
-              {"FASTPATHENVMAPCONTRAST"}, {"BUMPMAP", 2, 1}, {"DIFFUSEBUMPMAP", 1, 1},
-              {"NORMALMAPALPHAENVMAPMASK", 1, 1}},
+              {"FASTPATHENVMAPCONTRAST"}, {"BUMPMAP", 2}, {"DIFFUSEBUMPMAP"},
+              {"NORMALMAPALPHAENVMAPMASK"}, {"BASEALPHAENVMAPMASK"}, {"BASETEXTURE2"}},
              function (c)
-                 return (c.DETAIL_BLEND_MODE == 0 or c.DETAIL_BLEND_MODE == 7 or c.DETAIL_BLEND_MODE == 10) and
-                        (c.FASTPATH == 1 or c.FASTPATHENVMAPCONTRAST == 0)
+                 if c.BASETEXTURE2 ~= 0 and c.DETAIL_BLEND_MODE ~= 0 then return false end
+                 if c.FASTPATH == 0 and c.FASTPATHENVMAPCONTRAST ~= 0 then return false end
+                 if (c.BUMPMAP ~= 0) ~= (c.DIFFUSEBUMPMAP ~= 0) then return false end
+                 if c.BUMPMAP == 0 then return c.NORMALMAPALPHAENVMAPMASK == 0 and c.DETAIL_BLEND_MODE == 0 end
+                 return c.BASEALPHAENVMAPMASK == 0 and
+                        (c.DETAIL_BLEND_MODE == 0 or c.DETAIL_BLEND_MODE == 7 or c.DETAIL_BLEND_MODE == 10)
              end)
         -- Reflective world surfaces without detail or a second normal map.
         emit(world, true, {world .. "_vs20"},

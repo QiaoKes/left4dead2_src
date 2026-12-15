@@ -12,7 +12,12 @@ const stage = path.join(root,'build/windows/x64/release');
 const game = path.join(stage,'game');
 
 function installManifest(manifest, read, exe) {
-    checkLayout(manifest, read);
+    checkLayout(manifest, file => {
+        const image = read(file);
+        if (/^bin\/shaderapidx(?:9|11)\.dll$/i.test(file))
+            assert(!image.includes(Buffer.from('-rendercapture\0')), 'Diagnostic ShaderAPI in package: '+file);
+        return image;
+    });
     checkPE(exe, 'left4dead2.exe');
     assert(exe.includes(Buffer.from('L4D2ResolveInstalledModule\0')), 'Wrong entry point');
     for (const {path:file} of manifest.files) {

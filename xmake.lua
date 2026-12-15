@@ -27,6 +27,12 @@ option("game")
     set_description("Build the Windows x64 client with DX11 and the DX9 reference backend")
 option_end()
 
+option("render_capture")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build isolated dual-backend diagnostics (not for distribution)")
+option_end()
+
 option("tests")
     set_default(false)
     set_showmenu(true)

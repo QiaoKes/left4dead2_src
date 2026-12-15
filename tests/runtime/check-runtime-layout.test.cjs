@@ -121,3 +121,12 @@ test('PowerShell installation gate accepts only program destinations and one fix
             fs.rmdirSync(dir);
         }
     });
+
+test('rejects capture-enabled modules even when staged hashes are valid', () => {
+    const {installManifest} = require('../../scripts/prepare-runtime.cjs');
+    const {manifest, read, digest} = fixture();
+    const shader = read('bin/shaderapidx11.dll');
+    shader.write('-rendercapture\0', 256);
+    manifest.files.find(row => row.path.endsWith('shaderapidx11.dll')).sha256 = digest(shader);
+    assert.throws(() => installManifest(manifest, read, read('left4dead2.exe')), /Diagnostic ShaderAPI/);
+});

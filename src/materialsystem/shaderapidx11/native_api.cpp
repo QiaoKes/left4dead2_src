@@ -6,6 +6,11 @@
 #include <cstdarg>
 #include <cstring>
 #include "native_device.h"
+#include "native_gpu_capture.h"
+#ifdef L4D2_RENDER_CAPTURE
+#include "../render_capture.h"
+ConVar RenderCapture::ready( "mat_lab_capture_ready", "0", FCVAR_RELEASE | FCVAR_DONTRECORD );
+#endif
 #include "native_debug.h"
 #include "native_device_base.h"
 #include "native_mesh.h"
@@ -58,6 +63,7 @@ bool NativeDeviceBase::OnDeviceInit()
     ResetCommands();
     m_frame = m_draws = m_failedDraws = m_rejectedBatches = 0;
     m_failedPasses.clear();
+    m_distinctFailures = 0;
     m_tracedPasses.clear();
     m_tracePasses = CommandLine()->FindParm( "-dx11tracepasses" ) != 0;
     m_time = 0;
@@ -77,8 +83,11 @@ bool NativeDeviceBase::OnDeviceInit()
 
 void NativeDeviceBase::OnDeviceShutdown()
 {
+#ifdef LAB_RENDERDOC_DLL
+    EndGpuCapture( Device(), m_frame );
+#endif
     Msg( "DX11: device stopped, frames %llu, submitted %llu, failed %llu, distinct failures %zu, rejected batches %llu.\n",
-         m_frame, m_draws, m_failedDraws, m_failedPasses.size(), m_rejectedBatches );
+         m_frame, m_draws, m_failedDraws, m_distinctFailures, m_rejectedBatches );
     ResetTextureInfo();
     ReleaseQueries();
     ReleasePipeline();
@@ -344,9 +353,18 @@ void NativeDeviceBase::BeginFrame()
 {
     Assert( !m_accessDisallowed.load() );
     BeginTextureFrame( ++m_frame );
+#ifdef L4D2_RENDER_CAPTURE
+    if ( !RenderCapture::FrameReady() ) return;
+#endif
+#ifdef LAB_RENDERDOC_DLL
+    BeginGpuCapture( Device(), m_frame );
+#endif
 }
 void NativeDeviceBase::EndFrame()
 {
+#ifdef LAB_RENDERDOC_DLL
+    EndGpuCapture( Device(), m_frame );
+#endif
     EndTextureFrame();
     if ( RenderContext().InPass() && !m_batch )
     {

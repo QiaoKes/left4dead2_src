@@ -258,6 +258,9 @@ private:
     int m_selectionSize = 0;
     bool m_selecting = false, m_hwMorph = false;
     void ReportFailedPass( const SourceSnapshot &snapshot, long result );
+    // Snapshot IDs are reused after ClearSnapshots. Keep the total across
+    // generations, but deduplicate diagnostic lines within one generation.
+    size_t m_distinctFailures = 0;
     std::set<std::tuple<int,int,int,long>> m_failedPasses;
     std::set<std::tuple<int,int,int,VertexFormat_t>> m_tracedPasses;
     bool m_tracePasses = false;

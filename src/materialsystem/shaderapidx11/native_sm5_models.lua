@@ -72,10 +72,10 @@ function main(emit)
                  local extra = c.SHINYBLOOD + c.CUBEMAP + c.BLENDTINTBYBASEALPHA +
                                c.SELFILLUM + c.DETAILTEXTURE + (c.WOUNDED or 0)
                  -- phong_ps20b.fxc applies detail to the base color before
-                 -- CUBEMAP evaluates the mask. Keep the regular light/alpha
+                 -- reflective or shiny-blood shading. Keep the regular light/alpha
                  -- dimensions for this pair without enabling unrelated triples.
                  return extra == 0 or (skin == 0 and
-                     (extra == 1 or (extra == 2 and c.CUBEMAP == 1 and c.DETAILTEXTURE == 1)))
+                     (extra == 1 or (extra == 2 and c.CUBEMAP + c.SHINYBLOOD == 1 and c.DETAILTEXTURE == 1)))
              end, kind)
     end
 end

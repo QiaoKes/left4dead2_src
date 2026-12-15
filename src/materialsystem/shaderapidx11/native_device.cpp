@@ -11,6 +11,7 @@
 #include <memory>
 #include <utility>
 #include "native_device.h"
+#include "native_gpu_capture.h"
 #include "native_backend.h"
 #include "native_commands.h"
 #include "native_mesh.h"
@@ -96,6 +97,9 @@ struct AdapterList
     bool Ensure()
     {
         if ( factory ) return true;
+#ifdef LAB_RENDERDOC_DLL
+        LoadGpuCapture();
+#endif
         ComPtr<IDXGIFactory2> next;
         HRESULT hr = CreateDXGIFactory1( IID_PPV_ARGS( &next ) );
         if ( FAILED( hr ) ) return Failure( "CreateDXGIFactory1", hr );

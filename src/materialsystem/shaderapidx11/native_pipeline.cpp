@@ -75,7 +75,7 @@ struct VertexProgram
 struct PixelProgram
 {
     ComPtr<ID3D11PixelShader> shader;
-    UINT comparisonMask = 0;
+    UINT comparisonMask = 0, textureMask = 0;
     bool used = true;
 };
 
@@ -93,7 +93,7 @@ struct PipelineResources
 } resources;
 
 bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &state,
-                   VertexFormat_t format, const MeshUpload &upload, UINT &comparisonMask )
+                   VertexFormat_t format, const MeshUpload &upload, UINT &comparisonMask, UINT &textureMask )
 {
     const auto &vertex = snapshot.vertexProgram;
     const auto &pixel = snapshot.pixelProgram;
@@ -124,9 +124,10 @@ bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &st
     {
         auto &ps = resources.ps[p.data];
         ps.used = true;
-        if ( !ps.shader && ( !ComparisonSamplers( p, ps.comparisonMask ) ||
+        if ( !ps.shader && ( !PixelBindings( p, ps.comparisonMask, ps.textureMask ) ||
              FAILED( Device()->CreatePixelShader( p.data, p.size, nullptr, &ps.shader ) ) ) ) return false;
         comparisonMask = ps.comparisonMask;
+        textureMask = ps.textureMask;
         psObject = ps.shader.Get();
     }
     auto *ctx = Context();
@@ -339,7 +340,8 @@ bool NativeDeviceBase::PreparePass( const SourceSnapshot &snapshot, VertexFormat
     if ( !m_upload || !CommitMatrices( true ) || !ExecuteInstanceCommands( commands, instance ) ) return false;
     const auto &state = RenderContext();
     UINT comparisonMask = 0;
-    return !state.PassState().bindingFailed && BindPrograms( snapshot, state, format, *m_upload, comparisonMask ) &&
+    Pipeline().pixelTextures = 0;
+    return !state.PassState().bindingFailed && BindPrograms( snapshot, state, format, *m_upload, comparisonMask, Pipeline().pixelTextures ) &&
            BindFixedState( snapshot, state, instance, commands != nullptr ) && BindSamplers( snapshot, state, comparisonMask ) &&
            BindStateConstants( snapshot, state );
 }

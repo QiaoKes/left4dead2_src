@@ -117,6 +117,10 @@ mat_fullbright 1 doesn't work properly on alpha materials in testroom_standards
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef L4D2_RENDER_CAPTURE
+#include "../render_capture.h"
+ConVar RenderCapture::ready( "mat_lab_capture_ready", "0", FCVAR_RELEASE | FCVAR_DONTRECORD );
+#endif
 #include "tier0/memdbgon.h"
 
 #ifdef _WIN32
@@ -625,6 +629,9 @@ public:
 	// constructor, destructor
 	CShaderAPIDx8( );
 	virtual ~CShaderAPIDx8();
+#ifdef L4D2_RENDER_CAPTURE
+	friend void RenderCapture::RecordMesh( int, int, int, int, int, unsigned long long );
+#endif
 
 	// Methods of IShaderAPI
 public:
@@ -4514,6 +4521,9 @@ void CShaderAPIDx8::BeginFrame()
 #endif
 
 	++m_CurrentFrame;
+#ifdef L4D2_RENDER_CAPTURE
+	RenderCapture::FrameReady();
+#endif
 	m_nTextureMemoryUsedLastFrame = 0;
 
 #ifdef ENABLE_STAT_VISUALIZER
@@ -9253,6 +9263,10 @@ void CShaderAPIDx8::SetRenderTargetEx( int nRenderTargetID, ShaderAPITextureHand
 	if ( nRenderTargetID == 0 )
 	{
 		Dx9Device()->SetDepthStencilSurface( pZSurface );
+#ifdef L4D2_RENDER_CAPTURE
+		RenderCapture::target = colorTextureHandle;
+		RenderCapture::depth = depthTextureHandle;
+#endif
 	}
 
 	if ( m_UsingTextureRenderTarget )
@@ -10728,6 +10742,94 @@ void CShaderAPIDx8::BeginPass( StateSnapshot_t snapshot )
 //-----------------------------------------------------------------------------
 // Render da polygon!
 //-----------------------------------------------------------------------------
+#ifdef L4D2_RENDER_CAPTURE
+void RenderCapture::RecordMesh( int primitive, int vertices, int indices, int base, int first, unsigned long long format )
+{
+	auto &api = g_ShaderAPIDX8;
+	if ( !api.m_pMaterial || api.m_nCurrentSnapshot == -1 ) return;
+	const auto ticket = Begin( api.m_CurrentFrame, api.m_pMaterial->GetName() );
+	if ( !ticket ) return;
+
+	const auto &s = api.m_TransitionTable.GetSnapshot( api.m_nCurrentSnapshot );
+	const auto &state = api.m_DynamicState;
+	Draw d;
+	d.material = api.m_pMaterial->GetName();
+	d.pass = currentPass;
+	d.passes = currentPasses;
+	d.vs = currentVS;
+	d.ps = currentPS;
+	d.primitive = primitive;
+	d.vertices = vertices;
+	d.indices = indices;
+	d.base = base;
+	d.first = first;
+	d.format = format;
+	d.x = state.m_Viewport.X;
+	d.y = state.m_Viewport.Y;
+	d.width = state.m_Viewport.Width;
+	d.height = state.m_Viewport.Height;
+	d.scissored = state.m_RenderState[D3DRS_SCISSORTESTENABLE] != 0;
+	if ( d.scissored )
+	{
+		d.scissor[0] = state.m_ScissorRect.left;
+		d.scissor[1] = state.m_ScissorRect.top;
+		d.scissor[2] = state.m_ScissorRect.right;
+		d.scissor[3] = state.m_ScissorRect.bottom;
+	}
+	ShaderStencilState_t stencil;
+	api.GetCurrentStencilState( &stencil );
+	d.Stencil( stencil );
+	d.depthFunc = s.m_ZEnable ? int( s.m_ZFunc ) : 0;
+	d.depthWrite = s.m_ZWriteEnable;
+	d.bias = s.m_ZBias;
+	d.alphaFunc = s.m_AlphaTestEnable ? int( s.m_AlphaFunc ) : 0;
+	d.alphaRef = s.m_AlphaTestEnable ? s.m_AlphaRef : 0;
+	d.writeMask = s.m_ColorWriteEnable;
+	d.cull = s.m_CullEnable;
+	d.srgbWrite = s.m_SRGBWriteEnable;
+	if ( s.m_AlphaBlendEnable )
+	{
+		d.blend[0] = s.m_SrcBlend;
+		d.blend[1] = s.m_DestBlend;
+		d.blend[2] = s.m_BlendOp;
+		d.blend[3] = s.m_SeparateAlphaBlendEnable ? s.m_SrcBlendAlpha : s.m_SrcBlend;
+		d.blend[4] = s.m_SeparateAlphaBlendEnable ? s.m_DestBlendAlpha : s.m_DestBlend;
+		d.blend[5] = s.m_SeparateAlphaBlendEnable ? s.m_BlendOpAlpha : s.m_BlendOp;
+	}
+	auto texture = [&]( int handle ) -> Texture
+	{
+		if ( handle == -1 ) return { "@default" };
+		if ( handle == -2 ) return { "@none" };
+		if ( handle <= 0 || !api.TextureIsAllocated( handle ) ) return {};
+		auto &tex = api.GetTexture( handle );
+		return { tex.m_DebugName.String(), tex.m_Width, tex.m_Height };
+	};
+	d.target = texture( target ).name;
+	d.depth = texture( depth ).name;
+	for ( int i = 0; i < 16 && i < MAX_SAMPLERS; ++i )
+	{
+		if ( !s.m_SamplerState[i].m_TextureEnable ) continue;
+		d.samplerMask |= 1u << i;
+		if ( s.m_SamplerState[i].m_SRGBReadEnable ) d.srgbRead |= 1u << i;
+		const auto &sampler = state.m_SamplerState[i];
+		const int handle = sampler.m_BoundTexture;
+		d.textures[i] = texture( handle );
+		if ( handle > 0 && api.TextureIsAllocated( handle ) )
+		{
+			d.samplers[i] = { int(api.GetTexture( handle ).GetImageFormat()), int(sampler.m_UTexWrap),
+				int(sampler.m_VTexWrap), int(sampler.m_WTexWrap), int(sampler.m_MinFilter),
+				int(sampler.m_MagFilter), int(sampler.m_MipFilter),
+				sampler.m_MinFilter == D3DTEXF_ANISOTROPIC ? sampler.m_nAnisotropicLevel : 1 };
+		}
+	}
+	d.vc = state.m_pVectorVertexShaderConstant;
+	d.pc = state.m_pVectorPixelShaderConstant;
+	d.vcCount = g_pHardwareConfig->Caps().m_NumVertexShaderConstants;
+	d.pcCount = g_pHardwareConfig->Caps().m_NumPixelShaderConstants;
+	Write( ticket, d );
+}
+#endif
+
 void CShaderAPIDx8::RenderPass( const unsigned char *pInstanceCommandBuffer, int nPass, int nPassCount )
 {
 	if ( IsDeactivated() )
@@ -10736,6 +10838,10 @@ void CShaderAPIDx8::RenderPass( const unsigned char *pInstanceCommandBuffer, int
 	Assert( m_nCurrentSnapshot != -1 );
 //	Assert( m_pRenderMesh );  MESHFIXME
 
+#ifdef L4D2_RENDER_CAPTURE
+	RenderCapture::currentPass = nPass;
+	RenderCapture::currentPasses = nPassCount;
+#endif
 	m_TransitionTable.UseSnapshot( m_nCurrentSnapshot );
 	CommitPerPassStateChanges( m_nCurrentSnapshot );
 

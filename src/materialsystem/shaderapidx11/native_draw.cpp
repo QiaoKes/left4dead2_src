@@ -1,6 +1,10 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <algorithm>
+#ifdef L4D2_RENDER_CAPTURE
+#include <d3d11_1.h>
+#include "../render_capture.h"
+#endif
 #include "native_mesh.h"
 #include "native_device_base.h"
 #include "native_device.h"
@@ -111,11 +115,14 @@ HRESULT BindViews( const SourceRenderContext &state, const SourceSnapshot &snaps
         if ( FAILED( hr ) ) return hr;
     }
 
-    // The same handle may need a different view on the very next pass.
+    // The snapshot can keep slots enabled across permutations. For instance,
+    // infected DEPTHONLY skips binding the gradient, leaving an unrelated
+    // previous texture in s5. Unbind unused SRVs without changing Source state.
+    const unsigned textures = snapshot.samplerMask & state.Pipeline().pixelTextures;
     for ( UINT i = 0; i < state.TextureBindings().size(); ++i )
     {
         const UINT bit = 1u << i;
-        const int handle = ( snapshot.samplerMask & bit ) ? state.TextureBindings()[i] : INVALID_SHADERAPI_TEXTURE_HANDLE;
+        const int handle = ( textures & bit ) ? state.TextureBindings()[i] : INVALID_SHADERAPI_TEXTURE_HANDLE;
         const HRESULT hr = Textures().Bind( context, TextureStage::Pixel, i, handle, ( snapshot.srgbReadMask & bit ) != 0 );
         if ( FAILED( hr ) ) return hr;
         RecordTextureBinding( i, handle );
@@ -128,6 +135,108 @@ HRESULT BindViews( const SourceRenderContext &state, const SourceSnapshot &snaps
     return S_OK;
 }
 }
+
+#ifdef L4D2_RENDER_CAPTURE
+static void RecordMesh( unsigned long long frame, const char *material, const SourceSnapshot &s,
+                        const SourceRenderContext &state, const MeshSubmission &entry, bool hasCommands )
+{
+    auto ticket = RenderCapture::Begin( frame, material );
+    if ( !ticket ) return;
+
+    const auto &out = state.PassState();
+    const auto &pipeline = state.Pipeline();
+    RenderCapture::Draw d;
+    d.material = material;
+    d.pass = out.passIndex;
+    d.passes = out.passCount;
+    d.vs = { s.vertexProgram.name.c_str(), s.vertexProgram.staticIndex, state.VertexIndex() };
+    d.ps = { s.pixelProgram.name.c_str(), s.pixelProgram.staticIndex, state.PixelIndex() };
+    d.primitive = entry.draw.primitiveType;
+    d.vertices = entry.draw.vertexCount;
+    d.indices = entry.draw.indexCount;
+    d.base = entry.draw.vertexBase;
+    d.first = entry.draw.primitiveFirstIndex;
+    d.format = entry.format;
+    d.x = out.viewport.m_nTopLeftX;
+    d.y = out.viewport.m_nTopLeftY;
+    d.width = out.viewport.m_nWidth;
+    d.height = out.viewport.m_nHeight;
+    d.scissored = out.scissorEnabled;
+    if ( d.scissored )
+    {
+        d.scissor[0] = out.scissorLeft;
+        d.scissor[1] = out.scissorTop;
+        d.scissor[2] = out.scissorRight;
+        d.scissor[3] = out.scissorBottom;
+    }
+    d.Stencil( hasCommands && entry.instance->m_pStencilState ? *entry.instance->m_pStencilState : pipeline.stencil );
+    d.depthFunc = s.depthTest ? int(s.depthFunc) + 1 : 0;
+    d.depthWrite = s.depthWrite;
+    d.bias = s.offset;
+    d.alphaFunc = s.alphaTested ? int(s.alphaFunc) + 1 : 0;
+    d.alphaRef = s.alphaTested ? s.alphaRef : 0;
+    d.writeMask = ( s.colorWrite ? 7 : 0 ) | ( s.alphaWrite ? 8 : 0 );
+    d.cull = s.cull;
+    d.srgbWrite = s.srgbWrite;
+    if ( s.translucent )
+    {
+        // Source factor enumeration differs from D3DBLEND.
+        constexpr int factors[]{ 1, 2, 9, 10, 5, 6, 7, 8, 11, 3, 4 };
+        const auto &alpha = s.separateAlpha ? s.alphaBlend : s.colorBlend;
+        d.blend[0] = factors[s.colorBlend.src];
+        d.blend[1] = factors[s.colorBlend.dst];
+        d.blend[2] = int(s.colorBlend.op) + 1;
+        d.blend[3] = factors[alpha.src];
+        d.blend[4] = factors[alpha.dst];
+        d.blend[5] = int(alpha.op) + 1;
+    }
+    auto texture = []( int handle ) -> RenderCapture::Texture
+    {
+        if ( handle == -1 ) return { "@default" };
+        if ( handle == -2 ) return { "@none" };
+        const auto *id = Textures().Identity( handle );
+        const auto *desc = Textures().Describe( handle );
+        if ( !id || !desc ) return {};
+        return { id->name.c_str(), int(desc->width), int(desc->height) };
+    };
+    d.target = texture( out.color ).name;
+    d.depth = texture( out.depth ).name;
+    d.samplerMask = s.samplerMask;
+    d.srgbRead = s.srgbReadMask & s.samplerMask;
+    for ( int i = 0; i < 16; ++i )
+    {
+        if ( !( d.samplerMask & (1u << i) ) ) continue;
+        const int handle = state.TextureBindings()[i];
+        d.textures[i] = texture( handle );
+        auto *desc = Textures().Describe( handle );
+        if ( !desc ) continue;
+        Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler;
+        Context()->PSGetSamplers( i, 1, sampler.GetAddressOf() );
+        if ( !sampler ) continue;
+        D3D11_SAMPLER_DESC config{};
+        sampler->GetDesc( &config );
+        bool aniso = D3D11_DECODE_IS_ANISOTROPIC_FILTER( config.Filter );
+        d.samplers[i] = { int(desc->format), int(config.AddressU), int(config.AddressV), int(config.AddressW),
+            aniso ? 3 : int(D3D11_DECODE_MIN_FILTER( config.Filter )) + 1,
+            aniso ? 3 : int(D3D11_DECODE_MAG_FILTER( config.Filter )) + 1,
+            config.MaxLOD > 0 ? int(D3D11_DECODE_MIP_FILTER( config.Filter )) + 1 : 0,
+            aniso ? int(config.MaxAnisotropy) : 1 };
+    }
+    d.vc = state.VertexRegisters().data();
+    d.pc = state.PixelRegisters().data();
+    d.vcCount = int(state.VertexRegisters().size());
+    d.pcCount = int(state.PixelRegisters().size());
+    RenderCapture::Write( ticket, d );
+
+    Microsoft::WRL::ComPtr<ID3DUserDefinedAnnotation> annotation;
+    if ( SUCCEEDED( Context()->QueryInterface( IID_PPV_ARGS( &annotation ) ) ) )
+    {
+        wchar_t label[96];
+        swprintf_s( label, L"L4D2 f=%llu d=%u p=%d", ticket.frame, ticket.draw, d.pass );
+        annotation->SetMarker( label );
+    }
+}
+#endif
 
 void NativeDeviceBase::RenderPass( const unsigned char *commands, int pass, int passCount )
 {
@@ -163,6 +272,9 @@ void NativeDeviceBase::RenderPass( const unsigned char *commands, int pass, int 
                 break;
             }
             ++m_draws;
+#ifdef L4D2_RENDER_CAPTURE
+            RecordMesh( m_frame, m_material->GetName(), *snapshot, state, entry, commands != nullptr );
+#endif
             if ( m_tracePasses && m_tracedPasses.emplace( state.CurrentSnapshot(), state.VertexIndex(),
                                                           state.PixelIndex(), m_vertexFormat ).second )
             {
@@ -192,6 +304,7 @@ void NativeDeviceBase::ReportFailedPass( const SourceSnapshot &snapshot, long re
     auto &state = RenderContext();
     const int id = state.CurrentSnapshot();
     if ( !m_failedPasses.emplace( id, state.VertexIndex(), state.PixelIndex(), result ).second ) return;
+    ++m_distinctFailures;
     const auto &vs = snapshot.vertexProgram, &ps = snapshot.pixelProgram;
     const bool missingVS = !FindSM5( true, vs.name.c_str(), vs.staticIndex, (std::max)( 0, state.VertexIndex() ) ).data;
     const bool missingPS = !ps.name.empty() && !FindSM5( false, ps.name.c_str(), ps.staticIndex, state.PixelIndex() ).data;

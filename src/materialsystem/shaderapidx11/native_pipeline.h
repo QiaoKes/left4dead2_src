@@ -29,6 +29,7 @@ struct PipelineState
     unsigned unusedFlags = 0, unusedTexCoords = 0;
     bool flip = false, equal = false, linear = false, alphaCoverage = false;
     bool clearingQuad = false;
+    unsigned pixelTextures = 0;
     float shadowSlope = 16.0f, shadowBias = 0.00008f;
     int anisotropy = 4;
 

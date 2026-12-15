@@ -1,4 +1,5 @@
 target("shaderapidx9")
+    if has_config("render_capture") then add_defines("L4D2_RENDER_CAPTURE") end
     set_kind("shared")
     add_deps("win64_redist", {inherit = false})
     add_defines("_USRDLL", "DLLNAME=shaderapidx9", "MEMOVERRIDE_MODULE=shaderapidx9")

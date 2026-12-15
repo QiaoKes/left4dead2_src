@@ -14,21 +14,22 @@ namespace DX11
 {
 // A Fetch4 declaration is a gather, not a D3D11 comparison sampler.
 // Resolve the actual compiled signature once when creating each shader.
-inline bool ComparisonSamplers( SM5Bytecode code, UINT &mask )
+inline bool PixelBindings( SM5Bytecode code, UINT &mask, UINT &textures )
 {
     Microsoft::WRL::ComPtr<ID3D11ShaderReflection> reflection;
     if ( FAILED( D3DReflect( code.data, code.size, IID_PPV_ARGS( &reflection ) ) ) ) return false;
     D3D11_SHADER_DESC desc{};
     if ( FAILED( reflection->GetDesc( &desc ) ) ) return false;
-    mask = 0;
+    mask = textures = 0;
     for ( UINT i = 0; i < desc.BoundResources; ++i )
     {
         D3D11_SHADER_INPUT_BIND_DESC binding{};
         if ( FAILED( reflection->GetResourceBindingDesc( i, &binding ) ) ) return false;
-        if ( binding.Type == D3D_SIT_SAMPLER && ( binding.uFlags & D3D_SIF_COMPARISON_SAMPLER ) )
+        const bool comparison = binding.Type == D3D_SIT_SAMPLER && ( binding.uFlags & D3D_SIF_COMPARISON_SAMPLER );
+        if ( comparison || binding.Type == D3D_SIT_TEXTURE )
         {
             if ( binding.BindPoint >= 16 || binding.BindCount > 16 - binding.BindPoint ) return false;
-            mask |= ( ( 1u << binding.BindCount ) - 1 ) << binding.BindPoint;
+            ( comparison ? mask : textures ) |= ( ( 1u << binding.BindCount ) - 1 ) << binding.BindPoint;
         }
     }
     return true;

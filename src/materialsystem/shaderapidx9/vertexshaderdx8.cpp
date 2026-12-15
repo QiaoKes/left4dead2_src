@@ -81,6 +81,9 @@ typedef int SOCKET;
 #endif
 
 // NOTE: This has to be the last file included!
+#ifdef L4D2_RENDER_CAPTURE
+#include "../render_capture.h"
+#endif
 #include "tier0/memdbgon.h"
 
 static CUtlStringMap<const ShaderComboSemantics_t *> s_ShaderComboInfoByName;
@@ -3713,6 +3716,9 @@ void CShaderManager::SetVertexShader( VertexShader_t shader )
 	// Determine which vertex shader to use...
 	if ( shader == INVALID_SHADER )
 	{
+		#ifdef L4D2_RENDER_CAPTURE
+		RenderCapture::currentVS = {};
+#endif
 		SetVertexShaderState( 0 );
 		return;
 	}
@@ -3725,6 +3731,9 @@ void CShaderManager::SetVertexShader( VertexShader_t shader )
 	}
 
 	ShaderLookup_t &vshLookup = m_VertexShaderDict[shader];
+#ifdef L4D2_RENDER_CAPTURE
+	RenderCapture::currentVS = { m_ShaderSymbolTable.String( vshLookup.m_Name ), vshLookup.m_nStaticIndex, vshIndex };
+#endif
 //	Warning( "vsh: %s static: %d dynamic: %d\n", m_ShaderSymbolTable.String( lookup.m_Name ), lookup.m_nStaticIndex, m_nVertexShaderIndex );
 
 #ifdef DYNAMIC_SHADER_COMPILE
@@ -3833,6 +3842,9 @@ void CShaderManager::SetPixelShader( PixelShader_t shader )
 {
 	if ( shader == INVALID_SHADER )
 	{
+		#ifdef L4D2_RENDER_CAPTURE
+		RenderCapture::currentPS = {};
+#endif
 		SetPixelShaderState( 0 );
 		return;
 	}
@@ -3840,6 +3852,9 @@ void CShaderManager::SetPixelShader( PixelShader_t shader )
 	int pshIndex = m_nPixelShaderIndex;
 	Assert( pshIndex >= 0 );
 	ShaderLookup_t &pshLookup = m_PixelShaderDict[shader];
+#ifdef L4D2_RENDER_CAPTURE
+	RenderCapture::currentPS = { m_ShaderSymbolTable.String( pshLookup.m_Name ), pshLookup.m_nStaticIndex, pshIndex };
+#endif
 	if ( pshIndex > pshLookup.m_ShaderStaticCombos.m_nCount )
 	{
 		SetPixelShaderState( 0 );
