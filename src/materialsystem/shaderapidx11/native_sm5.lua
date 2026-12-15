@@ -1,5 +1,5 @@
--- Only FXC at build time produces DXBC. The DLL and render_tests each get
--- their own header and use the same original PC shader combo definitions.
+-- Only FXC at build time produces DXBC. The DLL and render_tests share
+-- one compiled set of original PC shader permutations through dx11_sm5.
 rule("dx11.sm5")
     on_load(function (target)
         target:add("includedirs", target:autogendir())
@@ -111,7 +111,9 @@ rule("dx11.sm5")
                         end
                     end
                     local color = vertex and (combos.VERTEXCOLOR == 1 or combos.VERTEXALPHATEXBLENDFACTOR == 1
-                                              or combos.USESCOLOR == 1 or family == "spritecard")
+                                              or combos.USESCOLOR == 1 or combos.COLORMODULATE == 1
+                                              or combos.WORLDVERTEXTRANSITION == 1
+                                              or family == "spritecard" or family == "spline")
                     local key = string.format("%d:%s:%010d:%010d", vertex and 1 or 0, program:lower() .. "!", static, dynamic)
                     if byKey[key] then raise("Duplicate SM5 key " .. key) end
                     table.insert(rows, key)
@@ -130,8 +132,7 @@ rule("dx11.sm5")
             enumerate(1)
         end
 
-        -- Explicit PC allow-list. Unlisted terms are zero. In particular no
-        -- flashlight, preview or hardware fog.
+        -- Explicit PC allow-list. Unlisted terms are zero.
         local generic = "vertexlit_and_unlit_generic"
         local function rigid(c) return c.SKINNING == 0 end
         local function staticOnly(c) return c.DYNAMIC_LIGHT == 0 end
@@ -175,8 +176,19 @@ rule("dx11.sm5")
               {"WRITEWATERFOGTODESTALPHA"}},
              function (c) return c.VERTEXCOLOR == 0 or c.DIFFUSELIGHTING == 0 end)
 
+        -- Rigid props can use a single baked color, local lights, or both.
+        local prop = {{"CUBEMAP", 1, 1}, {"STATICLIGHT"}, {"DYNAMIC_LIGHT"}, {"DOPIXELFOG"},
+                      {"COMPRESSED_VERTS"}, {"HALFLAMBERT", alias=staticOnly}}
+        emit(generic, true, {generic .. "_vs30"}, prop, nil, "SOURCE_VS30")
+        table.insert(prop, {"USE_STATIC_CONTROL_FLOW", 1, 1})
+        emit(generic, true, {generic .. "_vs20"}, prop)
+        emit(generic, false, {generic .. "_ps20b", generic .. "_ps30"},
+             {{"CUBEMAP", 1, 1}, {"DIFFUSELIGHTING"}, {"DOPIXELFOG"}, {"ENVMAPMASK"},
+              {"BASEALPHAENVMAPMASK"}, {"ENVMAPFRESNEL"}, {"BLENDTINTBYBASEALPHA"}},
+             function (c) return c.BASEALPHAENVMAPMASK + c.ENVMAPMASK <= 1 end)
+
         -- Bump VS passes attenuation, PS computes direction and the diffuse
-        -- term. No warp, environment, self illumination or static light streams.
+        -- term. With three baked colors the PS ignores dynamic light counts.
         local bump = generic .. "_bump"
         local bvs = {{"DOPIXELFOG"}, {"SKINNING"}, {"COMPRESSED_VERTS"}, {"USE_WITH_2B", 1, 1},
                      {"HALFLAMBERT", alias=true}, {"DECAL", alias=true}}
@@ -187,9 +199,62 @@ rule("dx11.sm5")
              function (c) return c.USE_STATIC_CONTROL_FLOW == 0 or c.NUM_LIGHTS == 0 end)
         emit(bump, false, {bump .. "_ps20b", bump .. "_ps30"},
              {{"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"HALFLAMBERT", alias=noLights}, {"WRITEWATERFOGTODESTALPHA"},
-              {"NUM_LIGHTS", 4}, {"AMBIENT_LIGHT"}})
+              {"NUM_LIGHTS", 4}, {"AMBIENT_LIGHT"}, {"LIGHTWARPTEXTURE", alias=noLights},
+              {"NORMALMAPALPHAENVMAPMASK", alias=true}})
+        emit(bump, false, {bump .. "_ps20b", bump .. "_ps30"},
+             {{"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"HALFLAMBERT", alias=noLights},
+              {"NUM_LIGHTS", 4}, {"AMBIENT_LIGHT"}, {"CUBEMAP", 1, 1}, {"NORMALMAPALPHAENVMAPMASK"}})
+        local staticBump = {{"STATICLIGHT3", 1, 1}, {"DOPIXELFOG"}, {"COMPRESSED_VERTS"},
+                            {"USE_WITH_2B", 1, 1}, {"HALFLAMBERT", alias=true}, {"DECAL", alias=true}}
+        emit(bump, true, {bump .. "_vs30"}, staticBump)
+        staticBump[#staticBump] = {"USE_STATIC_CONTROL_FLOW", alias=true}
+        emit(bump, true, {bump .. "_vs20"}, staticBump)
+        emit(bump, false, {bump .. "_ps20b", bump .. "_ps30"},
+             {{"STATICLIGHT3", 1, 1}, {"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"}, {"CUBEMAP"},
+              {"LIGHTWARPTEXTURE"}, {"NORMALMAPALPHAENVMAPMASK", alias=function(c) return c.CUBEMAP == 0 end},
+              {"HALFLAMBERT", alias=true}, {"NUM_LIGHTS", 4, alias=true}, {"AMBIENT_LIGHT", alias=true},
+              {"WRITEWATERFOGTODESTALPHA"}})
+        -- PC flashlight without shadow depth. The shadow filter index is
+        -- still supplied by the helpers, but only affects a shadowed pass.
+        local filter = {"FLASHLIGHTDEPTHFILTERMODE", 2, alias=true}
+        local flashVS = {{"FLASHLIGHT", 1, 1}, {"DOPIXELFOG"}, {"SKINNING"}, {"COMPRESSED_VERTS"},
+                         {"STATICLIGHT"}, {"DYNAMIC_LIGHT"}, {"HALFLAMBERT", alias=staticOnly},
+                         {"DECAL", alias=true}}
+        emit(generic, true, {generic .. "_vs30"}, flashVS, nil, "SOURCE_VS30")
+        flashVS[#flashVS] = {"USE_STATIC_CONTROL_FLOW", alias=staticOnly}
+        emit(generic, true, {generic .. "_vs20"}, flashVS,
+             function(c) return c.DYNAMIC_LIGHT == 0 or c.USE_STATIC_CONTROL_FLOW == 1 end)
+        local function validFlashDetail(c)
+            if c.DETAILTEXTURE == 0 then return c.DETAIL_BLEND_MODE == 0 end
+            return c.BLENDTINTBYBASEALPHA == 0
+        end
+        emit(generic, false, {generic .. "_ps20b", generic .. "_ps30"},
+             {{"FLASHLIGHT", 1, 1}, filter, {"DIFFUSELIGHTING"}, {"DOPIXELFOG"},
+              {"DETAILTEXTURE"}, {"DETAIL_BLEND_MODE", 9}, {"BLENDTINTBYBASEALPHA"}}, validFlashDetail)
+        -- The PC bump VS is unchanged. The PS replaces all local lighting
+        -- with the projected light. NUM_LIGHTS and AMBIENT_LIGHT must be zero.
+        emit(bump, false, {bump .. "_ps20b", bump .. "_ps30"},
+             {{"FLASHLIGHT", 1, 1}, filter, {"DIFFUSELIGHTING", 1, 1}, {"DOPIXELFOG"},
+              {"HALFLAMBERT", alias=true}, {"LIGHTWARPTEXTURE", alias=true},
+              {"NORMALMAPALPHAENVMAPMASK", alias=true}, {"STATICLIGHT3", alias=true},
+              {"DETAILTEXTURE"}, {"DETAIL_BLEND_MODE", 6}, {"BLENDTINTBYBASEALPHA"}}, validFlashDetail)
+        emit("world_flashlight", true, {"lightmappedgeneric_flashlight_vs20", "lightmappedgeneric_flashlight_vs30"},
+             {{"DOPIXELFOG"}, {"NORMALMAP"}, {"WORLDVERTEXTRANSITION"}, {"DETAIL"}})
+        emit("world_flashlight", false, {"flashlight_ps20b", "flashlight_ps30"},
+             {filter, {"DOPIXELFOG"}, {"NORMALMAP", 2}, {"NORMALMAP2"}, {"WORLDVERTEXTRANSITION"},
+              {"BLENDTINTBYBASEALPHA"}, {"DETAILTEXTURE"}, {"DETAIL_BLEND_MODE", 11}},
+             function(c)
+                 if c.NORMALMAP2 == 1 and (c.NORMALMAP == 0 or c.WORLDVERTEXTRANSITION == 0) then return false end
+                 if c.DETAILTEXTURE == 0 then return c.DETAIL_BLEND_MODE == 0 end
+                 if c.DETAIL_BLEND_MODE == 10 then return c.NORMALMAP ~= 0 end
+                 if c.DETAIL_BLEND_MODE == 11 then return c.NORMALMAP == 0 end
+                 return c.DETAIL_BLEND_MODE == 0 or (c.NORMALMAP == 0 and c.BLENDTINTBYBASEALPHA == 0)
+             end)
         local registerModels = import("native_sm5_models", {rootdir = dir})
         registerModels(emit)
+        import("native_sm5_eyes", {rootdir = dir})(emit)
+        import("native_sm5_misc", {rootdir = dir})(emit)
+        import("native_sm5_effects", {rootdir = dir})(emit)
         local world = "lightmappedgeneric"
         emit(world, true, {world .. "_vs20"},
              {{"VERTEXCOLOR"}, {"DOPIXELFOG"}, {"VERTEXALPHATEXBLENDFACTOR"}, {"FASTPATH"},
@@ -215,6 +280,30 @@ rule("dx11.sm5")
                  if c.MASKEDBLENDING ~= 0 and c.FANCY_BLENDING == 0 then return false end
                  if c.BLENDTINTBYBASEALPHA ~= 0 and c.FANCY_BLENDING ~= 0 then return false end
                  return true
+             end)
+        -- Source leaves BASEALPHAENVMAPMASK enabled when the map cubemap
+        -- is unavailable. Base alpha still must not become opacity.
+        emit(world, false, {world .. "_ps20b"},
+             {{"BASEALPHAENVMAPMASK", 1, 1}, {"DETAIL_BLEND_MODE", 12, 12}, {"DOPIXELFOG"},
+              {"FASTPATH", alias=true}, {"FASTPATHENVMAPCONTRAST", alias=true}, {"WRITEWATERFOGTODESTALPHA"},
+              {"BASETEXTURE2"}},
+             function (c) return c.FASTPATH == 1 or c.FASTPATHENVMAPCONTRAST == 0 end)
+        -- Reflective world surfaces without detail or a second normal map.
+        emit(world, true, {world .. "_vs20"},
+             {{"TANGENTSPACE", 1, 1}, {"VERTEXCOLOR"}, {"DOPIXELFOG"}, {"FASTPATH"}, {"ENVMAP_MASK"},
+              {"BUMPMAP"}, {"DIFFUSEBUMPMAP"}},
+             function (c) return c.BUMPMAP == c.DIFFUSEBUMPMAP and c.ENVMAP_MASK + c.BUMPMAP <= 1 end)
+        emit(world, false, {world .. "_ps20b"},
+             {{"CUBEMAP", 1, 1}, {"DOPIXELFOG"}, {"DETAIL_BLEND_MODE", 12, 12}, {"FASTPATH"},
+              {"FASTPATHENVMAPCONTRAST"}, {"BUMPMAP", 2}, {"DIFFUSEBUMPMAP"}, {"BASEALPHAENVMAPMASK"},
+              {"ENVMAPMASK"}, {"NORMALMAPALPHAENVMAPMASK"}, {"BLENDTINTBYBASEALPHA"}},
+             function (c)
+                 if c.FASTPATH == 0 and c.FASTPATHENVMAPCONTRAST ~= 0 then return false end
+                 if (c.BUMPMAP ~= 0) ~= (c.DIFFUSEBUMPMAP ~= 0) then return false end
+                 if c.BUMPMAP == 0 then
+                     return c.NORMALMAPALPHAENVMAPMASK == 0 and c.BASEALPHAENVMAPMASK + c.ENVMAPMASK <= 1
+                 end
+                 return c.BASEALPHAENVMAPMASK == 0 and c.ENVMAPMASK == 0
              end)
         -- The fast path selects a white self-illumination tint, otherwise c7.
         emit(world, false, {world .. "_ps20b"},
@@ -280,6 +369,10 @@ rule("dx11.sm5")
         emit("sprite", true, {"sprite_vs20"}, {{"VERTEXCOLOR"}, {"SRGB"}, {"DOPIXELFOG", 1, 1}})
         emit("sprite", false, {"sprite_ps20b"},
              {{"VERTEXCOLOR"}, {"SRGB"}, {"CONSTANTCOLOR"}, {"HDRTYPE", 2}, {"HDRENABLED"}})
+        emit("spline", true, {"splinerope_vs20"}, {}, nil, "ROPE")
+        emit("spline", false, {"splinerope_ps20b"}, {{"SHADOWDEPTH"}}, nil, "ROPE")
+        emit("spline", true, {"splinecard_vs20"},
+             {{"ORIENTATION", 3}, {"VERTEXFOG"}, {"ANIMBLEND_OR_MAXLUMFRAMEBLEND1", alias=true}})
         -- Single sequence PC particles. The unified interface always sends
         -- both frames and tint, so packing and anim flags only affect the PS.
         emit("spritecard", true, {"spritecard_vs20"},
@@ -296,6 +389,12 @@ rule("dx11.sm5")
              end)
         emit("screen", true, {"motion_blur_vs20"}, {})
         emit("motion_blur", false, {"motion_blur_ps20b"}, {{"D_NUM_BLUR_SAMPLES", 14}})
+        -- A second sequence occupies TEXCOORD5..7, excluding normal alignment.
+        emit("spritecard", true, {"spritecard_vs20"},
+             {{"DUALSEQUENCE", 1, 1}, {"ZOOM_ANIMATE_SEQ2"}, {"ORIENTATION", 2}, {"SPRITECARDVERTEXFOG"},
+              {"ANIMBLEND_OR_MAXLUMFRAMEBLEND1", alias=true}})
+        emit("spritecard", false, {"spritecard_ps20b"},
+             {{"DUALSEQUENCE", 1, 1}, {"SEQUENCE_BLEND_MODE", 2}, {"ANIMBLEND"}, {"ADDSELF"}})
         emit("downsample_nohdr", false, {"downsample_nohdr_ps20b"},
              {{"BLOOMTYPE"}, {"SRGB_ADAPTER"}, {"FLOAT_BACK_BUFFER"}})
         -- AA is X360-only. Tool, output-adapter and Mac-only paths are absent.

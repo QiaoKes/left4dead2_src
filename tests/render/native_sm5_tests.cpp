@@ -56,6 +56,46 @@ void CheckShader( DX11::SM5Bytecode code, bool vertex )
     }
 }
 
+// Original PC combo keys observed in the hotel and streets. These variants may
+// omit s0 or b0, so validate their actual stage independently of CheckShader.
+TEST( NativeSM5, CampaignPassesResolveToOriginalStages )
+{
+    struct Key { bool vertex; const char *name; int fixed, dynamic; };
+    const Key keys[]{
+        { true, "spritecard_vs20", 4224, 0 }, { false, "spritecard_ps20b", 43200, 0 },
+        { true, "refract_vs20", 8, 0 }, { false, "refract_ps20b", 32, 0 },
+        { false, "haloadd_ps20b", 0, 0 },
+        { true, "lightmappedgeneric_flashlight_vs30", 2, 0 }, { false, "flashlight_ps30", 12, 0 },
+        { true, "eye_refract_vs30", 152, 3 }, { false, "eye_refract_ps30", 90, 0 },
+        { false, "infected_ps30", 1990, 0 }, { false, "infected_ps30", 70, 0 },
+        { false, "vertexlit_and_unlit_generic_ps30", 528, 0 },
+        { false, "vertexlit_and_unlit_generic_ps30", 532, 0 },
+        { false, "vertexlit_and_unlit_generic_ps30", 246288, 0 },
+        { true, "black_vs20", 0, 0 }, { false, "black_ps20b", 0, 0 },
+        { false, "luminance_compare_ps20b", 0, 0 },
+        { true, "eye_refract_vs30", 136, 4 }, { true, "eye_refract_vs30", 136, 7 },
+        { false, "eye_refract_ps30", 80, 1 }, { false, "eye_refract_ps30", 80, 2 },
+        { false, "lightmappedgeneric_ps20b", 9437952, 2 },
+        { true, "splinecard_vs20", 0, 0 }, { true, "splinerope_vs20", 0, 0 },
+        { false, "splinerope_ps20b", 0, 0 }, { false, "spritecard_ps20b", 3, 0 },
+        { true, "spritecard_vs20", 1036, 0 }, { true, "spritecard_vs20", 12, 0 },
+        { false, "vertexlit_and_unlit_generic_bump_ps30", 240, 12 },
+        { false, "vertexlit_and_unlit_generic_bump_ps30", 240, 14 },
+    };
+    for ( const auto &key : keys )
+    {
+        SCOPED_TRACE( key.name );
+        auto code = FindSM5( key.vertex, key.name, key.fixed, key.dynamic );
+        ASSERT_NE( nullptr, code.data );
+        ComPtr<ID3D11ShaderReflection> reflection;
+        ASSERT_EQ( S_OK, D3DReflect( code.data, code.size, IID_PPV_ARGS( &reflection ) ) );
+        D3D11_SHADER_DESC desc{};
+        ASSERT_EQ( S_OK, reflection->GetDesc( &desc ) );
+        EXPECT_EQ( D3D11_SHVER_GET_TYPE( desc.Version ),
+                   key.vertex ? D3D11_SHVER_VERTEX_SHADER : D3D11_SHVER_PIXEL_SHADER );
+    }
+}
+
 TEST( NativeSM5, OriginalGenericOffsetsAndIndependentVertexAlpha )
 {
     // VS20 with static control flow, pixel fog, vertex alpha but no RGB tint.

@@ -22,7 +22,7 @@ struct VertexInput
     float3 position : POSITION0;
 #if SOURCE_FLEX
     float4 flexPosition : POSITION1;
-#if DYNAMIC_LIGHT || MODEL_BUMP
+#if DYNAMIC_LIGHT || MODEL_BUMP || MODEL_REFLECT
     float3 flexNormal : NORMAL1;
 #endif
 #endif
@@ -40,7 +40,7 @@ struct VertexInput
 #endif
     uint4 indices : BLENDINDICES0;
 #endif
-#if DYNAMIC_LIGHT || MODEL_BUMP
+#if DYNAMIC_LIGHT || MODEL_BUMP || MODEL_REFLECT
 #if COMPRESSED_VERTS
     uint4 normal : NORMAL0;
 #else
@@ -50,8 +50,12 @@ struct VertexInput
 #endif
 #endif
 #endif
-#if STATICLIGHT
+#if STATICLIGHT || STATICLIGHT3
     float3 staticLight : COLOR1;
+#endif
+#if STATICLIGHT3
+    float3 staticLight2 : COLOR2;
+    float3 staticLight3 : COLOR3;
 #endif
 #if VERTEXCOLOR || VERTEXALPHATEXBLENDFACTOR
     float4 color : COLOR0;
@@ -62,6 +66,11 @@ struct VertexInput
     float2 pageOffset : TEXCOORD2;
 #endif
 #endif
+#if LIGHTMAPPED && TANGENTSPACE
+    float3 normal : NORMAL0;
+    float3 tangentS : TANGENT0;
+    float3 tangentT : BINORMAL0;
+#endif
 };
 #endif
 
@@ -71,6 +80,9 @@ struct Varyings
     float4 uv : TEXCOORD0;
     float4 worldAndFog : TEXCOORD1;
     float4 color : TEXCOORD2;
+#if DUALSEQUENCE
+    float4 sequenceUV : TEXCOORD3;
+#endif
 #if MODEL_BUMP
     float3 worldNormal : TEXCOORD3;
     float4 worldTangent : TEXCOORD4;
@@ -82,6 +94,22 @@ struct Varyings
 #endif
 #if MODEL_PHONG
     float4 binormalWrinkle : TEXCOORD6;
+#endif
+#if MODEL_REFLECT
+    float3 worldNormal : TEXCOORD3;
+    float3 eyeVector : TEXCOORD4;
+#endif
+#if GENERIC_FLASH || WORLD_FLASH
+    float4 flashPosition : TEXCOORD5;
+#endif
+#if WORLD_FLASH
+    float3 toLight : TEXCOORD3;
+    float3 surfaceNormal : TEXCOORD4;
+#endif
+#if STATICLIGHT3
+    float3 baked0 : TEXCOORD6;
+    float3 baked1 : TEXCOORD7;
+    float3 baked2 : TEXCOORD8;
 #endif
 #if BLUR_CROSS
     float4 middle : TEXCOORD3;
@@ -95,6 +123,11 @@ struct Varyings
     float4 lightmap23 : TEXCOORD4;
     float2 maskUV : TEXCOORD5;
     float2 detailUV : TEXCOORD6;
+#if TANGENTSPACE || CUBEMAP
+    float3 tangentS : TEXCOORD7;
+    float3 tangentT : TEXCOORD8;
+    float3 worldNormal : TEXCOORD9;
+#endif
 #endif
 #ifdef VERTEX_STAGE
     float4 clip0 : SV_ClipDistance0;

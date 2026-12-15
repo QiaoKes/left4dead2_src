@@ -54,6 +54,7 @@ private:
     unsigned m_localCubemapMask = 0;
     CommandFog m_fog;
     FlashlightState_t m_commandFlashlight;
+    UberlightConstants m_uberlight;
     VMatrix m_flashlightMatrix;
     ITexture *m_flashlightDepth = nullptr;
     bool m_singlePassFlashlight = false, m_flashlightValid = false;

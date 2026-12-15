@@ -42,6 +42,23 @@ function main(emit)
                  return c.BURNDETAILTEXTURE + c.TRANSLUCENT <= 1
              end, kind)
 
+        -- PC projected lights reuse the ordinary skinned VS. Both PS
+        -- programs force NUM_LIGHTS=0. The depth filter is only consulted
+        -- under FLASHLIGHTSHADOWS, which is not enabled by these keys.
+        emit(infected, false, {"infected" .. suffix},
+             {{"FLASHLIGHT", 1, 1}, {"FLASHLIGHTDEPTHFILTERMODE", 2, alias=true},
+              {"DETAILTEXTURE"}, {"WOUNDED"}, {"EYEGLOW"}, {"BURNDETAILTEXTURE"}, {"TRANSLUCENT"}},
+             function(c) return c.BURNDETAILTEXTURE + c.TRANSLUCENT <= 1 end, kind)
+
+        -- DoSpecularFlashlight uses Lambert even with a diffuse warp bound.
+        -- The additive pass disables CUBEMAP, SELFILLUM and water alpha.
+        local projected = {{"FLASHLIGHT", 1, 1}, {"FLASHLIGHTDEPTHFILTERMODE", 2, alias=true},
+                           {"HALFLAMBERT", alias=true}, {"LIGHTWARPTEXTURE", alias=true},
+                           {"WRINKLEMAP"}, {"SHINYBLOOD"}, {"BLENDTINTBYBASEALPHA"}, {"DETAILTEXTURE"}}
+        if sm3 then table.insert(projected, {"WOUNDED"}) end
+        emit(phong, false, {"phong" .. suffix}, projected,
+             function(c) return c.WRINKLEMAP + (c.WOUNDED or 0) <= 1 end, kind)
+
         -- These two terms only change the per-light diffuse loop.
         local function noLights(c) return c.NUM_LIGHTS == 0 end
         local features = {{"NUM_LIGHTS", 4}, {"WRITEWATERFOGTODESTALPHA"}, {"HALFLAMBERT", alias=noLights},

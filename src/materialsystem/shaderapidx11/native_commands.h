@@ -70,6 +70,44 @@ struct CommandReader
     }
 };
 
+// 491f7e1 commandbuilder.h:454-468 serializes both bools as full int words.
+struct PixelFlashlightCommand
+{
+    int lightSampler, depthSampler, noiseSampler;
+    int color, attenuation, origin, depthTweak, screenScale, worldToTexture;
+    int noLambert, singlePass;
+};
+static_assert( sizeof( PixelFlashlightCommand ) == 11 * sizeof( int ) );
+
+// 491f7e1 shaderapidx8.cpp:7148-7165,13250-13275. Updating the cache
+// depends on the light type. Dispatch of the six destinations does not.
+struct UberlightConstants
+{
+    float parameters[5][4]{};
+    float worldToLight[16]{};
+
+    void Update( const UberlightState_t &u, const float *matrix )
+    {
+        const float values[][4]{
+            { 0.f, u.m_fCutOn - u.m_fNearEdge, u.m_fCutOff, 0.f },
+            { 0.f, u.m_fCutOn, u.m_fCutOff + u.m_fFarEdge, 0.f },
+            { 0.f, 1.f / u.m_fNearEdge, 1.f / u.m_fFarEdge, 0.f },
+            { u.m_fShearx, u.m_fSheary, 2.f / u.m_fRoundness, -u.m_fRoundness / 2.f },
+            { u.m_fWidth, u.m_fWidth + u.m_fWedge, u.m_fHeight, u.m_fHeight + u.m_fHedge }
+        };
+        std::memcpy( parameters, values, sizeof parameters );
+        std::memcpy( worldToLight, matrix, sizeof worldToLight );
+    }
+
+    template<class SetConstant>
+    void Upload( CommandReader &stream, SetConstant set ) const
+    {
+        const auto registers = stream.Read<std::array<int, 6>>();
+        for ( int i = 0; i < 5; ++i ) set( registers[i], parameters[i], 1 );
+        set( registers[5], worldToLight, 4 );
+    }
+};
+
 struct Modulation
 {
     bool vertex;

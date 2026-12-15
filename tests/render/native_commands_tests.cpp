@@ -40,6 +40,84 @@ TEST( NativeCommands, RejectsRecursiveSubroutineAndUnknownCommand )
     EXPECT_FALSE( DX11::CommandReader{ reinterpret_cast<const unsigned char *>( &invalid ) }.Run( reject ) );
 }
 
+TEST( NativeCommands, OrdinaryFlashlightConsumesUberlightBlockBeforeShaderIndex )
+{
+    // 491f7e1 vertexlitgeneric_dx9_helper.cpp:1231-1253 emits both blocks
+    // for a regular PC flashlight whenever DXLevel > 92.
+    static_assert( CBCMD_SET_PIXEL_SHADER_UBERLIGHT_STATE == 15 );
+    const int commands[]{
+        CBCMD_SET_PIXEL_SHADER_FLASHLIGHT_STATE, 7, 8, 6, 28, 22, 23, 2, 31, 24, 1, 0,
+        CBCMD_SET_PIXEL_SHADER_UBERLIGHT_STATE, 33, 34, 35, 36, 37, 38,
+        CBCMD_SET_PSHINDEX, 12, CBCMD_END
+    };
+    DX11::CommandReader reader{ reinterpret_cast<const unsigned char *>( commands ) };
+    DX11::UberlightConstants cached{};
+    int writes = 0, index = -1;
+    ASSERT_TRUE( reader.Run( [&]( int op, DX11::CommandReader &stream ) {
+        if ( op == CBCMD_SET_PIXEL_SHADER_FLASHLIGHT_STATE )
+        {
+            const auto slots = stream.Read<DX11::PixelFlashlightCommand>();
+            EXPECT_EQ( slots.lightSampler, 7 );
+            EXPECT_EQ( slots.depthSampler, 8 );
+            EXPECT_EQ( slots.noiseSampler, 6 );
+            EXPECT_EQ( slots.color, 28 );
+            EXPECT_EQ( slots.attenuation, 22 );
+            EXPECT_EQ( slots.origin, 23 );
+            EXPECT_EQ( slots.depthTweak, 2 );
+            EXPECT_EQ( slots.screenScale, 31 );
+            EXPECT_EQ( slots.worldToTexture, 24 );
+            EXPECT_EQ( slots.noLambert, 1 );
+            EXPECT_EQ( slots.singlePass, 0 );
+        }
+        else if ( op == CBCMD_SET_PIXEL_SHADER_UBERLIGHT_STATE )
+        {
+            cached.Upload( stream, [&]( int reg, const float *values, int count ) {
+                EXPECT_EQ( reg, 33 + writes );
+                EXPECT_EQ( count, writes == 5 ? 4 : 1 );
+                for ( int i = 0; i < count * 4; ++i ) EXPECT_EQ( values[i], 0.f );
+                ++writes;
+            } );
+        }
+        else if ( op == CBCMD_SET_PSHINDEX ) index = stream.Read<int>();
+        else return false;
+        return true;
+    } ) );
+    EXPECT_EQ( writes, 6 );
+    EXPECT_EQ( index, 12 );
+    EXPECT_EQ( reader.pc, reinterpret_cast<const unsigned char *>( commands ) + sizeof commands );
+}
+
+TEST( NativeCommands, UberlightUsesEncodedRegistersAndAllFourMatrixRows )
+{
+    DX11::UberlightConstants cached{};
+    UberlightState_t light;
+    light.m_fShearx = 2.f;
+    light.m_fSheary = -3.f;
+    light.m_fRoundness = 0.5f;
+    float matrix[16];
+    for ( int i = 0; i < 16; ++i ) matrix[i] = float( i + 1 );
+    cached.Update( light, matrix );
+    matrix[15] = 0.f;
+    const int registers[]{ 48, 39, 57, 42, 43, 50 };
+    float output[64][4]{};
+    DX11::CommandReader stream{ reinterpret_cast<const unsigned char *>( registers ) };
+    cached.Upload( stream, [&]( int reg, const float *values, int count ) {
+        ASSERT_GE( reg, 0 );
+        ASSERT_LE( reg + count, 64 );
+        std::memcpy( output[reg], values, count * sizeof output[0] );
+    } );
+    EXPECT_FLOAT_EQ( output[48][1], 8.f );
+    EXPECT_FLOAT_EQ( output[39][2], 750.f );
+    EXPECT_FLOAT_EQ( output[57][1], 0.5f );
+    EXPECT_FLOAT_EQ( output[57][2], 0.01f );
+    EXPECT_FLOAT_EQ( output[42][0], 2.f );
+    EXPECT_FLOAT_EQ( output[42][1], -3.f );
+    EXPECT_FLOAT_EQ( output[42][2], 4.f );
+    EXPECT_FLOAT_EQ( output[42][3], -0.25f );
+    EXPECT_FLOAT_EQ( output[43][3], 0.35f );
+    for ( int i = 0; i < 16; ++i ) EXPECT_FLOAT_EQ( output[50 + i / 4][i % 4], float( i + 1 ) );
+}
+
 TEST( NativeCommands, BoolAndIntegerRegistersAreIndependent )
 {
     DX11::ExtraRegisters regs;

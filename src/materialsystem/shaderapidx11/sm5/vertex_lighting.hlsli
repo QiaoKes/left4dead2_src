@@ -24,7 +24,7 @@ float3 TransformDirection(float3 n, BoneRows rows)
     return normalize(float3(dot(n, rows.x.xyz), dot(n, rows.y.xyz), dot(n, rows.z.xyz)));
 }
 
-#if DYNAMIC_LIGHT || MODEL_BUMP
+#if DYNAMIC_LIGHT || MODEL_BUMP || MODEL_REFLECT
 float3 WorldNormal(VertexInput input, BoneRows rows)
 {
 #if COMPRESSED_VERTS

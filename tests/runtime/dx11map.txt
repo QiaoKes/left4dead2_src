@@ -16,6 +16,8 @@ getpos
 Test_Wait 1
 -forward
 getpos
+setang_exact 8 -45 0
+Test_Wait 0.5
 jpeg dx11_hotel_final 94
 Test_WaitForCheckPoint screenshot
 Test_Wait 0.1

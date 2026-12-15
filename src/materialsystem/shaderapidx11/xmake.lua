@@ -30,9 +30,18 @@ rule("dx11.blit")
     end)
 rule_end()
 
+-- Keep one offline table per architecture and configuration. The production
+-- DLL and render_tests link the very same variant lookup and bytecode.
+target("dx11_sm5")
+    set_kind("static")
+    add_rules("dx11.sm5")
+    add_files("native_sm5.cpp")
+target_end()
+
 target("shaderapidx11")
-    add_rules("dx11.blit", "dx11.sm5")
-    add_files("native_matrix.cpp", "native_matrix_api.cpp", "native_sm5.cpp")
+    add_rules("dx11.blit")
+    add_deps("dx11_sm5")
+    add_files("native_matrix.cpp", "native_matrix_api.cpp")
     add_files("native_commands.cpp", "native_commands_lighting.cpp", "native_commands_fog.cpp")
     add_files("native_api.cpp", "native_output.cpp", "native_pipeline.cpp", "native_input.cpp", "native_queries.cpp", "native_debug.cpp")
     add_syslinks("d3dcompiler")

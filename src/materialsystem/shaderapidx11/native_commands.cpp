@@ -84,6 +84,7 @@ void NativeDeviceBase::ResetCommands()
     m_commandFlashlight.m_pSpotlightTexture = nullptr;
     m_commandFlashlight.m_bEnableShadows = false;
     m_commandFlashlight.m_bUberlight = false;
+    m_uberlight = {};
     m_commandFlashlight.m_flAmbientOcclusion = 0.f;
     m_flashlightMatrix.Identity();
 }

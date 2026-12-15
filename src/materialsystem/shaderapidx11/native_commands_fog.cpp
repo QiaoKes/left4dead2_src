@@ -152,6 +152,15 @@ void NativeDeviceBase::SetFlashlightStateEx( const FlashlightState_t &state, con
     }
     m_flashlightScale = g_pHardwareConfig->GetHDREnabled() ? flashlightBrightness.GetFloat() : 2.f;
     m_flashlightValid = true;
+    if ( state.m_bUberlight && g_pHardwareConfig->HasFastVertexTextures() )
+    {
+        QAngle angles;
+        QuaternionAngles( state.m_quatOrientation, angles );
+        VMatrix inverse, worldToLight;
+        inverse.SetupMatrixOrgAngles( state.m_vecLightOrigin, angles );
+        m_flashlightValid = MatrixInverseGeneral( inverse, worldToLight );
+        if ( m_flashlightValid ) m_uberlight.Update( state.m_uberlightState, worldToLight.Base() );
+    }
 }
 
 const FlashlightState_t &NativeDeviceBase::GetFlashlightState( VMatrix &matrix ) const
@@ -179,65 +188,53 @@ bool NativeDeviceBase::FlashlightCommand( int op, CommandReader &stream )
     if ( op == CBCMD_SET_VERTEX_SHADER_FLASHLIGHT_STATE )
     {
         SetVertexShaderConstant( stream.Read<int>(), m_flashlightMatrix.Base(), 4 );
-        return true;
+        return !RenderContext().PassState().bindingFailed;
     }
     if ( op == CBCMD_SET_PIXEL_SHADER_UBERLIGHT_STATE )
     {
-        if ( !state.m_bUberlight || !g_pHardwareConfig->HasFastVertexTextures() ) return false;
-        const auto &u = state.m_uberlightState;
-        const float data[][4]{
-            { 0.f, u.m_fCutOn - u.m_fNearEdge, u.m_fCutOff, 0.f },
-            { 0.f, u.m_fCutOn, u.m_fCutOff + u.m_fFarEdge, 0.f },
-            { 0.f, 1.f / u.m_fNearEdge, 1.f / u.m_fFarEdge, 0.f },
-            { u.m_fShearx, u.m_fSheary, 2.f / u.m_fRoundness, -u.m_fRoundness / 2.f },
-            { u.m_fWidth, u.m_fWidth + u.m_fWedge, u.m_fHeight, u.m_fHeight + u.m_fHedge }
-        };
-        QAngle angles;
-        QuaternionAngles( state.m_quatOrientation, angles );
-        VMatrix inverse, worldToLight;
-        inverse.SetupMatrixOrgAngles( state.m_vecLightOrigin, angles );
-        if ( !MatrixInverseGeneral( inverse, worldToLight ) ) return false;
-        for ( const auto &value : data ) SetPixelShaderConstant( stream.Read<int>(), value );
-        SetPixelShaderConstant( stream.Read<int>(), worldToLight.Base(), 4 );
-        return true;
+        // Ordinary PC flashlight passes also emit this opcode at DXLevel > 92.
+        m_uberlight.Upload( stream, [this]( int reg, const float *values, int count ) {
+            SetPixelShaderConstant( reg, values, count );
+        } );
+        return !RenderContext().PassState().bindingFailed;
     }
-    const auto slots = stream.Read<std::array<int, 11>>();
+    const auto slots = stream.Read<PixelFlashlightCommand>();
     if ( !state.m_pSpotlightTexture ) return false;
     const auto texture = g_pShaderUtil->GetShaderAPITextureBindHandle( state.m_pSpotlightTexture, state.m_nSpotlightTextureFrame, 0 );
     if ( !texture ) return false;
-    BindTexture( Sampler_t( slots[0] ), texture );
+    BindTexture( Sampler_t( slots.lightSampler ), texture );
     const float atten[]{ state.m_fConstantAtten, state.m_fLinearAtten, state.m_fQuadraticAtten, state.m_FarZAtten };
     const auto &p = state.m_vecLightOrigin;
     const float pos[]{ p.x, p.y, p.z, state.m_FarZ };
-    SetPixelShaderConstant( slots[4], atten );
-    SetPixelShaderConstant( slots[5], pos );
-    float color[]{ 0.f, 0.f, 0.f, slots[9] ? 2.f : 0.f };
+    SetPixelShaderConstant( slots.attenuation, atten );
+    SetPixelShaderConstant( slots.origin, pos );
+    float color[]{ 0.f, 0.f, 0.f, slots.noLambert ? 2.f : 0.f };
     const bool srgb = g_pHardwareConfig->UsesSRGBCorrectBlending();
     for ( int i = 0; i < 3; ++i )
     {
         color[i] = m_flashlightScale * state.m_Color[i];
-        if ( srgb || slots[10] ) color[i] *= 2.5f;
+        if ( srgb || slots.singlePass ) color[i] *= 2.5f;
     }
-    SetPixelShaderConstant( slots[3], color );
-    if ( slots[8] >= 0 ) SetPixelShaderConstant( slots[8], m_flashlightMatrix.Base(), 4 );
-    BindStandardTexture( Sampler_t( slots[2] ), TEXTURE_SHADOW_NOISE_2D );
+    SetPixelShaderConstant( slots.color, color );
+    if ( slots.worldToTexture >= 0 ) SetPixelShaderConstant( slots.worldToTexture, m_flashlightMatrix.Base(), 4 );
+    BindStandardTexture( Sampler_t( slots.noiseSampler ), TEXTURE_SHADOW_NOISE_2D );
     if ( m_flashlightDepth && state.m_bEnableShadows && g_pShaderUtil->GetConfig().ShadowDepthTexture() )
     {
         const auto depth = g_pShaderUtil->GetShaderAPITextureBindHandle( m_flashlightDepth, 0, 0 );
         if ( !depth ) return false;
-        BindTexture( Sampler_t( slots[1] ), depth );
+        BindTexture( Sampler_t( slots.depthSampler ), depth );
         const int seed = int( std::fmod( state.m_flShadowJitterSeed, 1.f ) * 128 * 128 );
         const float tweaks[]{ state.m_flShadowFilterSize / 1024.f, state.m_flShadowAtten * ( srgb ? .1f : 1.f ),
                               ( seed / 128 ) / 128.f, ( seed % 128 ) / 128.f };
-        SetPixelShaderConstant( slots[6], tweaks );
+        SetPixelShaderConstant( slots.depthTweak, tweaks );
         int w, h, tw, th;
         GetBackBufferDimensions( w, h );
         GetStandardTextureDimensions( &tw, &th, TEXTURE_SHADOW_NOISE_2D );
         if ( !tw || !th ) return false;
         const float scale[]{ float( w ) / tw, float( h ) / th, 0.f, 0.f };
-        SetPixelShaderConstant( slots[7], scale );
+        SetPixelShaderConstant( slots.screenScale, scale );
     }
-    else BindStandardTexture( Sampler_t( slots[1] ), TEXTURE_WHITE );
+    else BindStandardTexture( Sampler_t( slots.depthSampler ), TEXTURE_WHITE );
     return !RenderContext().PassState().bindingFailed;
 }
 }

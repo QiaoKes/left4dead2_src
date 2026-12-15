@@ -1,4 +1,4 @@
-// 491f7e1 phong_vs20.fxc and phong_ps20b.fxc, PC non-flashlight passes.
+// 491f7e1 phong_vs20.fxc and phong_ps20b.fxc, PC ordinary and additive passes.
 // The PS includes common_fog_ps_fxc.h which forces pixel fog for PS20b/30.
 #define MODEL_PHONG 1
 #define MODEL_BUMP 1

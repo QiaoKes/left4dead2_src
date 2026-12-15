@@ -4,11 +4,29 @@
 #include "source.hlsli"
 
 #ifdef VERTEX_STAGE
+#if TANGENTSPACE
+float3 WorldAxis(float3 v)
+{
+    return float3(dot(v, c[58].xyz), dot(v, c[59].xyz), dot(v, c[60].xyz));
+}
+#endif
 Varyings main(VertexInput input)
 {
     Varyings result = (Varyings)0;
     float4 position = float4(input.position, 1);
     SetPosition(result, Project(position, 4), ModelToWorld(position));
+#if TANGENTSPACE
+    result.tangentS = WorldAxis(input.tangentS);
+    result.tangentT = WorldAxis(input.tangentT);
+    result.worldNormal = WorldAxis(input.normal);
+#if ENVMAP_MASK
+#if FASTPATH
+    result.maskUV = input.uv;
+#else
+    result.maskUV = TransformUV(input.uv, 52);
+#endif
+#endif
+#endif
 #if FASTPATH
     result.uv.xy = input.uv;
 #else
@@ -58,6 +76,32 @@ Varyings main(VertexInput input)
 #else
 Texture2D<float4> lightmap : register(t1);
 SamplerState lightmapSampler : register(s1);
+#if CUBEMAP
+TextureCube<float4> environment : register(t2);
+SamplerState environmentSampler : register(s2);
+#if ENVMAPMASK
+Texture2D<float4> envMask : register(t5);
+SamplerState envMaskSampler : register(s5);
+#endif
+
+float3 ReflectedLight(float3 n, float3 eye, float3 mask)
+{
+    float3 direction = 2.0f * dot(n, eye) * n - dot(n, n) * eye;
+    float3 specular = c[30].z * environment.Sample(environmentSampler, direction).rgb * mask * c[0].rgb;
+#if FASTPATH
+#if FASTPATHENVMAPCONTRAST
+    specular *= specular;
+#endif
+#else
+    specular = lerp(specular, specular * specular, c[2].rgb);
+    float grey = dot(specular, float3(0.299f, 0.587f, 0.114f));
+    specular = lerp(grey.xxx, specular, c[3].rgb);
+    float f = 1.0f - dot(n, normalize(eye));
+    specular *= (f * f * f * f * f) * c[4].b + c[4].a;
+#endif
+    return specular;
+}
+#endif
 #if DETAIL_BLEND_MODE != 12
 #include "detail.hlsli"
 Texture2D<float4> detailTexture : register(t12);
@@ -104,7 +148,7 @@ float4 main(Varyings input) : SV_Target0
 #else
     float factor = input.blendAndBump.x;
 #endif
-#if FANCY_BLENDING
+#if FANCY_BLENDING && BASETEXTURE2
     float2 mask = maskTexture.Sample(maskSampler, input.maskUV).rg;
 #if MASKEDBLENDING
     factor = smoothstep(mask.g - mask.r, mask.g + mask.r, factor);
@@ -130,7 +174,8 @@ float4 main(Varyings input) : SV_Target0
     float3 page1 = lightmap.Sample(lightmapSampler, input.uv.zw).rgb;
 #if DIFFUSEBUMPMAP
     float2 bumpUV = input.blendAndBump.yz;
-    float3 normal = bumpMap.Sample(bumpSampler, bumpUV).rgb;
+    float4 normalTexel = bumpMap.Sample(bumpSampler, bumpUV);
+    float3 normal = normalTexel.rgb;
 #if BUMPMAP == 1
     normal = normal * 2.0f - 1.0f;
 #endif
@@ -158,7 +203,7 @@ float4 main(Varyings input) : SV_Target0
     float3 lighting = page1 * tint;
 #endif
     float alpha = input.color.a;
-#if !SELFILLUM
+#if !SELFILLUM && !BASEALPHAENVMAPMASK
     alpha *= base.a;
 #endif
 #if WRITEWATERFOGTODESTALPHA
@@ -174,6 +219,27 @@ float4 main(Varyings input) : SV_Target0
 #endif
 #if DETAIL_BLEND_MODE == 5
     diffuse += c[8].w * detail.rgb;
+#endif
+#if CUBEMAP
+    float3 reflectNormal = input.worldNormal;
+#if BUMPMAP == 2
+    // SS-bump channels encode the responses to the three basis lights.
+    normal = normalize(float3(0.81649661f * normal.x - 0.40824834f * normal.y - 0.40824822f * normal.z,
+                              0.70710677f * normal.y - 0.70710683f * normal.z,
+                              0.57735026f * (normal.x + normal.y + normal.z)));
+#endif
+#if BUMPMAP
+    reflectNormal = normal.x * input.tangentS + normal.y * input.tangentT + normal.z * input.worldNormal;
+#endif
+    float3 reflectMask = 1;
+#if NORMALMAPALPHAENVMAPMASK
+    reflectMask = normalTexel.aaa;
+#elif BASEALPHAENVMAPMASK
+    reflectMask = 1.0f - base.aaa;
+#elif ENVMAPMASK
+    reflectMask = envMask.Sample(envMaskSampler, input.maskUV).rgb;
+#endif
+    diffuse += ReflectedLight(reflectNormal, c[10].xyz - input.worldAndFog.xyz, reflectMask);
 #endif
     return FinalOutput(diffuse, alpha, FogFactor(input, c[10].xy, c[11]));
 }

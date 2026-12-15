@@ -3,9 +3,10 @@ if not has_config("game") then
 end
 
 target("render_tests")
-    add_rules("dx11.blit", "dx11.sm5")
+    add_rules("dx11.blit")
+    add_deps("dx11_sm5")
     add_files("native_matrix_tests.cpp", "../../src/materialsystem/shaderapidx11/native_matrix.cpp")
-    add_files("native_commands_tests.cpp", "native_sm5_tests.cpp", "../../src/materialsystem/shaderapidx11/native_sm5.cpp")
+    add_files("native_commands_tests.cpp", "native_sm5_tests.cpp")
     add_files("native_unlit_tests.cpp", "../../src/materialsystem/shaderapidx11/native_input.cpp")
     add_syslinks("d3dcompiler")
     set_kind("binary")

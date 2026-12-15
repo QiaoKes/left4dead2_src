@@ -40,7 +40,7 @@ DX11 侧不直接把 `UnlitGeneric` 按名称派发到专用绘制函数。材�
 
 [按 Pass 提交](../src/materialsystem/shaderapidx11/native_draw.cpp)约定 VS 和 PS 各自的 `b0` 保存独立的 256 个 float4，旧 `cN` 对应第 N 行，不在上传时转置。可写范围仍按硬件配置限制。离线变体需反射核对该布局。[动态缓冲](../src/materialsystem/shaderapidx11/native_mesh.cpp)在首次使用或重建后整段上传，后续按阶段脏标志上传，每个 Pass 重新绑定。[`PreparePass`](../src/materialsystem/shaderapidx11/native_pipeline.cpp) 先提交矩阵和每实例命令，再查离线组合、输入布局及管线状态。VS/PS 的 b1 分别容纳 16 个 int4 和 16 个标量布尔寄存器。VS b2 仅做一次像素中心调整，PS b2 保存 Alpha 比较和写入颜色空间，VS b3 以原始裁剪空间计算六个平面。
 
-[离线编译规则](../src/materialsystem/shaderapidx11/native_sm5.lua)解析 `stdshaders/fxctmp9` 的两个 GetIndex 权重，按阶段、程序名、静态组合和动态组合排序。枚举未覆盖的值不会匹配相近程序。通过 [SM5 查询](../src/materialsystem/shaderapidx11/native_sm5.cpp)拿到 DXBC 后，[输入布局](../src/materialsystem/shaderapidx11/native_input.cpp)反射 VS 签名并按冻结 PC 顶点描述查找偏移，主流、颜色流与 Flex 分槽。额外传入 `-dx11tracepasses` 可记录首次成功提交的变体、格式、首索引和槽 0。失败日志区分 VS/PS 缺项、绑定失败与其他提交错误，设备关闭时汇总。
+[离线编译规则](../src/materialsystem/shaderapidx11/native_sm5.lua)解析 `stdshaders/fxctmp9` 的两个 GetIndex 权重，按阶段、程序名、静态组合和动态组合排序。同一架构与配置下只生成一份 `dx11_sm5` 静态库，正式模块和渲染测试链接同一份查找代码及字节码。枚举未覆盖的值不会匹配相近程序。通过 [SM5 查询](../src/materialsystem/shaderapidx11/native_sm5.cpp)拿到 DXBC 后，[输入布局](../src/materialsystem/shaderapidx11/native_input.cpp)反射 VS 签名并按冻结 PC 顶点描述查找偏移，主流、颜色流与 Flex 分槽。额外传入 `-dx11tracepasses` 可记录首次成功提交的变体、格式、首索引和槽 0。失败日志区分 VS/PS 缺项、绑定失败与其他提交错误，设备关闭时汇总。
 
 ### 网格提交的冻结约束
 

@@ -1,4 +1,4 @@
-// 491f7e1 infected_vs20.fxc and infected_ps2x.fxc, PC non-flashlight passes.
+// 491f7e1 infected_vs20.fxc and infected_ps2x.fxc, PC ordinary and additive passes.
 #define MODEL_INFECTED 1
 #define DYNAMIC_LIGHT 1
 #ifndef NUM_LIGHTS
@@ -98,7 +98,11 @@ float4 main(Varyings input) : SV_Target0
     specular *= c[26].rgb * c[19].w * mask * ModelFresnel(n, eye, mask);
 #if EYEGLOW
     float glow = saturate(-1.1f * masks.g - 0.1f);
+#if FLASHLIGHT
+    float ambient = c[6].x;
+#else
     float ambient = 2.0f * dot(diffuse, float3(0.33f, 0.33f, 0.33f));
+#endif
     specular += glow * c[0].rgb * ambient * pow(saturate(dot(n, eye)), 30.0f);
 #endif
     float3 result = specular + albedo * diffuse;
@@ -107,6 +111,9 @@ float4 main(Varyings input) : SV_Target0
 #endif
 #if TRANSLUCENT
     float alpha = c[1].a;
+#if FLASHLIGHT
+    result *= alpha;
+#endif
 #else
     float alpha = WaterAlpha(c[12].y, input.worldAndFog.z, c[4].w);
 #endif
