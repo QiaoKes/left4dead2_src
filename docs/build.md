@@ -54,7 +54,7 @@ $env:Path = "$env:LOCALAPPDATA\l4d2-build\xmake\xmake;$env:Path"
 
 ## DX11 主菜单
 
-以下是恢复验证且正式接口齐备后的验收步骤。当前阶段和缺口见[进度页](progress.md#当前状态)。禁止用遗留 DLL 代替当前分支。
+使用同一隔离目录中匹配的模块。禁止用遗留 DLL 代替当前分支。
 
 先按[双地图复测步骤](official-compatibility.md#独立目录双地图复测)准备独立目录中的游戏资源，确认 Steam 已登录。关闭运行中的游戏后再重新装配。以下命令在仓库根目录执行。
 
@@ -80,6 +80,8 @@ Select-String -Path build/dx11-window.log -Pattern 'ShaderAPI:|DX11:'
 一次启动采集菜单、酒店和街道。首图可复用启动期间的 FinishedMapLoad，换图必须等待新的回执。截图等 screenshot 回执，过场和玩家出生另留稳定时间。脚本在独立目录保存日志、模块摘要和三张图，核对两次 COMPAT_PASS、移动、换图、退出码和 DX11 提交失败数。仍需打开图像检查实际场景、HUD 和漏绘。单独的 COMPAT_PASS 只验证脚本绑定与本地游戏状态。
 
 ### 固定视角画面对照
+
+原生 MSAA 专项使用 `xmake build -j 8 render_tests`、`xmake run render_tests`，再将 release 下的 shaderapidx11.dll、materialsystem.dll、gameui.dll 同步到已有隔离 game/bin。运行 [check-msaa.ps1](../scripts/check-msaa.ps1)，仅支持部分档位时传 `-Modes 2,4`。需要两张地图 c1m2_streets 和 c1m1_hotel、可写的隔离配置及 2560×1440 窗口。脚本核对模块哈希、设备档位、视角、保存、重启和换图，输出截图、日志和 summary.csv。Test_VideoAA 仅在 -localbaseline 和 -testscript 同时存在时调用菜单共用设置函数。控件操作需单独复核。
 
 先完成隔离资源和匹配构建。街道对照使用同一份 `tests/runtime/street_lighting.txt`，固定曝光和颗粒设置，记录五次取景、模块哈希、截图和退出码。
 

@@ -1,12 +1,12 @@
-# DX11 模型材质绑定
+# DX11 模型材质绑定实验归档
 
 > 增强版历史资料。以下内容对应冻结前的实现，源码与命令请在 `dd02170` 或所述提交查阅。当前入口见[基础版索引](README.md)。
 
-不透明刚体与符合条件的[普通蒙皮](pbr-materials.md#普通蒙皮样板)已接入 PBR。实际接线见 InitPbr（`../src/materialsystem/stdshaders/pbr_init.inl`）、ScenePbrMaterial（`../src/materialsystem/shaderapidx11/pbr_material.inl`） 和 BindPbr（`../src/materialsystem/shaderapidx11/pbr_binding.inl`）。旧材质的 Phong、法线和专用遮罩按原语义参与[通用光照](architecture.md#通用材质与光照)，无需 PBR 声明。
+不透明刚体与符合条件的[普通蒙皮](pbr-materials.md#普通蒙皮样板)在旧版已接入 PBR。实际接线见 InitPbr（`../src/materialsystem/stdshaders/pbr_init.inl`）、ScenePbrMaterial（`../src/materialsystem/shaderapidx11/pbr_material.inl`） 和 BindPbr（`../src/materialsystem/shaderapidx11/pbr_binding.inl`）。旧材质的 Phong、法线和专用遮罩按原语义参与[通用光照](architecture.md#通用材质与光照)，无需 PBR 声明。
 
-## 已有路径
+## 旧版路径
 
-| 位置 | 当前行为 |
+| 位置 | 旧版行为 |
 | --- | --- |
 | [`CMaterial::PrecacheVars`、`InitializeShader`](../src/materialsystem/cmaterial.cpp) | 通过已有文件系统和 Patch 规则取得生效的材质，建立参数并调用 `InitShaderParameters`。材质代理也由 MaterialSystem 管理 |
 | [`VertexLitGeneric`](../src/materialsystem/stdshaders/vertexlitgeneric_dx9.cpp) | `SHADER_INIT_PARAMS` 处理参数默认值。`CMaterial::Precache` 调用 `InitShaderInstance`，进入 `SHADER_INIT` 加载纹理。DX11 复用这份材质定义 |
@@ -14,7 +14,7 @@
 | `UITextureParameter`（历史文件 `dd02170:src/materialsystem/shaderapidx11/ui_submit.inl`）、`UITexture`（历史文件 `dd02170:src/materialsystem/shaderapidx11/ui_texture.inl`） | 通过 `ITextureInternal::GetTextureHandle` 取得当前帧的 ShaderAPI 句柄，解析成设备资源。`UIWriteTexture` 对普通上传传 `srgb=true`，具体视图格式由 `GetLayout`（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_texture.cpp`） 决定 |
 | `DrawModel`（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_model.cpp`）、`ModelPS`（历史文件 `dd02170:src/materialsystem/shaderapidx11/model.hlsl`） | 提交纹理、常量和骨骼矩阵，计算烘焙光、环境光、局部光、Phong 和雾。手电使用额外的投影光通道 |
 
-当前模型槽位如下。纹理通常使用同编号采样器，深度比较使用 `Load`。
+旧版模型槽位如下。纹理通常使用同编号采样器，深度比较使用 `Load`。
 
 | 槽位 | 旧输入与解释 |
 | --- | --- |
@@ -39,9 +39,9 @@
 
 ### 独立 DDS 输入的目标
 
-[3.1A 与 3.1C](roadmap.md#材质接入顺序)复用纹理管理器和已有 PBR 绘制接口。[纹理管理器](../src/materialsystem/texturemanager.cpp)接收已选择的 DDS，交给 CTexture 上传各级压缩块。DX11 纹理映射（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_texture.cpp`）按通道区分 BC7 sRGB 主色和线性数据。共用解码（`../src/materialsystem/shaderapidx11/pbr_channels.hlsli`）保留 RGB 法线与 ORM，BC5 法线重建正 Z，BC4 粗糙度与 ORM 复用同一槽位。
+旧版 3.1A 与 3.1C 复用纹理管理器和已有 PBR 绘制接口。[纹理管理器](../src/materialsystem/texturemanager.cpp)接收已选择的 DDS，交给 CTexture 上传各级压缩块。DX11 纹理映射（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_texture.cpp`）按通道区分 BC7 sRGB 主色和线性数据。共用解码（`../src/materialsystem/shaderapidx11/pbr_channels.hlsli`）保留 RGB 法线与 ORM，BC5 法线重建正 Z，BC4 粗糙度与 ORM 复用同一槽位。
 
-新增 DDS 入口先支持普通二维 BC4、BC5、BC7，按[通道语义](pbr-materials.md#独立增强包格式)选择视图和解码。保留各级压缩块，分开验证文件内容、驻留 mip 与着色结果。纹理对象的缓存、重载、释放沿用现有生命周期。下文槽位表描述当前实现，新增编码不得改变旧材质含义。
+新增 DDS 入口先支持普通二维 BC4、BC5、BC7，按[通道语义](pbr-materials.md#独立增强包格式)选择视图和解码。保留各级压缩块，分开验证文件内容、驻留 mip 与着色结果。纹理对象的缓存、重载、释放沿用现有生命周期。下文槽位表描述旧版实现，新增编码不得改变旧材质含义。
 
 ### 选择时机和所有权
 
@@ -77,9 +77,3 @@ ORM 与法线通过 `PrepareLinear`、`BindLinear` 使用线性视图。线性�
 **世界过渡与裁剪。** 增强档按原版双层材质语义分开处理主色、反射遮罩和覆盖范围。两层 Alpha 混合值用于反射遮罩，裁剪沿用首层 Alpha。主色 Alpha 专用于环境遮罩时不再参与透明度。位移顶点 Alpha 只控制混合，即使第二层资源损坏也不转为透明度。世界网格改用 DepthWrite 投射阴影时，按基础纹理裁剪，忽略顶点混合权重。普通法线抵消或 UV 导数退化时使用几何法线和普通光照页，SSBump 的零权重仍表示遮挡。BSP 面查询和显式世界探针都排除默认占位、错误纹理和单级立方图。
 
 [离屏验证](render-lab.md)核对渐变和遮罩。世界 GTest（`../tests/render/world_lighting_tests.cpp`）补充探针准入、阴影顶点权重和退化输入。实机需分别检查跨图地形过渡、近远植被投影、刚体 LOD、干湿表面和反射脱屏，不能由离屏用例代签。
-
-### 诊断和验收
-
-- 对显式请求但回退的材质，记录最终材质名、字段和原因。按材质实例、加载代次和原因去重。区分版本、类型、参数范围、缺图、错误纹理、资源视图和着色器不可用。没有增强声明的旧材质不逐件打印。
-- 分开统计已声明、资源有效、实际绘制、回退的材质数量。启用 PBR 后直接光与 IBL 使用新响应，避免再叠加旧 Phong。手电附加通道只增加该光源的贡献。关闭后恢复旧资源和旧绘制，不切换到 DX9。
-- 用同镜头、同曝光的金属与非金属样例验证 ORM 和标量，再测试缺图、未知版本、代理、共用纹理、禁用增强包、重载和设备重建。关闭 PBR 时不查独立成品。开启后，未声明的旧材质可查清单，无匹配项时不加载额外贴图。阶段 5 再按[性能方案](performance.md)报告显存和 GPU 耗时。

@@ -20,6 +20,10 @@ Windows x64、MSVC、C++23 和 Xmake。游戏逻辑、AI Director、VPhysics / I
 
 ### 原生后端与可选 PBR
 
+[DX11 主显示表面](../src/materialsystem/shaderapidx11/native_msaa.h)保持单采样 flip 交换链。关闭时直接使用后缓冲，启用时主颜色与深度使用同档采样，后处理纹理沿用单采样。复制及读回按需解析，最终显示前解析一次。保留原版视频菜单与 video.txt。
+
+参考微软 [SimpleMSAA_PC](https://github.com/microsoft/Xbox-ATG-Samples/blob/ff629a6e4876e38fe8761ead116a0e53f634ca67/PCSamples/IntroGraphics/SimpleMSAA_PC/SimpleMSAA_PC.cpp) 的 DX11 交换链解析、[DXUT](https://github.com/microsoft/DirectX-SDK-Samples/blob/07e3eaa10e7dd026ec9d95fe326db2d5c4227e1b/C++/DXUT/Core/DXUTenum.cpp) 的质量级查询。核对 [DirectXTK](https://github.com/microsoft/DirectXTK/blob/e8a055c3c34d19f64b7aa36eb64b7de2ccce4d4a/Src/BasicPostProcess.cpp) 全屏绘制及 [DirectX-Graphics-Samples](https://github.com/microsoft/DirectX-Graphics-Samples/blob/f07dd946f12850a735847a3eff51e1245a2327aa/MiniEngine/Core/ColorBuffer.cpp) 的 DX12 资源描述。复用仓库现有 DX11 Blit 和 SM5 管线，未引入外部代码或运行依赖。
+
 [1:1 等价重构](dx11-rebuild.md#11-等价重构)要求业务逻辑、对外行为和最终画面完全等价。下述模块按职责划分，允许优化共享代码、数据结构和执行方式。涉及共享逻辑时，保留重构前 DX9 作为独立对照。
 
 [目标架构](dx11-rebuild.md#共用一条材质调用链)由两个后端共用 MaterialSystem、ShaderSystem 和标准材质 C++ 决策。DX11 实现快照、命令、常量、网格及 SM5 变体，替换预览后端的手工材质分发。原版 DX9 保留作行为参照。
