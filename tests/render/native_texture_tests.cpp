@@ -10,6 +10,7 @@
 #include "../../src/materialsystem/shaderapidx11/native_textures.h"
 #include "../../src/materialsystem/shaderapidx11/native_sync.h"
 #include "shaderapi/ishaderapi.h"
+#include "../../src/materialsystem/shaderapidx11/native_profile.h"
 #include "pixelwriter.h"
 #include "mathlib/mathlib.h"
 
@@ -139,6 +140,26 @@ protected:
         context->Unmap( staging.Get(), level );
     }
 };
+
+TEST_F( NativeTexture, LegacyManagedTexturesUseGpuStorageWithoutPreloadDraws )
+{
+    const auto caps = MaterialProfile( {}, {}, {} );
+    EXPECT_FALSE( caps.m_bPreferTexturesInHWMemory );
+    EXPECT_TRUE( caps.m_bPreferHardwareSync );
+
+    int handles[1]{};
+    ASSERT_EQ( S_OK, store.CreateFrames( device.Get(), handles, 4, 4, 1, IMAGE_FORMAT_RGBA8888,
+                                        1, 1, TEXTURE_CREATE_MANAGED, "managed", nullptr ) );
+    std::array<std::byte, 64> pixels{};
+    pixels.fill( std::byte{ 0x5a } );
+    const TextureUpload upload{ 0, 0, 0, 0, 4, 4, IMAGE_FORMAT_RGBA8888, pixels };
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handles[0], upload ) );
+    ExpectBytes( handles[0], 0, 0, 4, pixels );
+
+    int outputOnly = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_NV_NULL, false, true }, outputOnly ) );
+    EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.Bind( context.Get(), PS, 0, outputOnly, false ) );
+}
 
 TEST_F( NativeTexture, FrameSyncCanDrainAndReallocateAcrossModeChanges )
 {

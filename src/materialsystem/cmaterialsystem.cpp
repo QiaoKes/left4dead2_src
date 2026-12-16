@@ -2914,7 +2914,8 @@ void CMaterialSystem::CacheUsedMaterials( )
 			pMat->Precache();
 		}
 	}
-	if( mat_forcemanagedtextureintohardware.GetBool() )
+	// Even a manual override cannot populate a D3D9 managed pool on DX11.
+	if ( !IsNativeDX11( m_pShaderDLL ) && mat_forcemanagedtextureintohardware.GetBool() )
 	{
 		TextureManager()->ForceAllTexturesIntoHardware();
 	}

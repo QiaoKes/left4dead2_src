@@ -43,7 +43,10 @@ HardwareCaps_t MaterialProfile( const MaterialAdapterInfo_t &gpu, const FormatSu
     caps.m_MaxTextureWidth = caps.m_MaxTextureHeight = caps.m_MaxTextureAspectRatio = 16384;
     caps.m_MaxTextureDepth = 2048;
     caps.m_MaxPrimitiveCount = 0xfffff;
-    caps.m_bPreferTexturesInHWMemory = caps.m_bPreferHardwareSync = true;
+    // This legacy capability requests a draw per D3D9 managed texture.
+    // D3D11 creates GPU resources directly, including output-only targets.
+    caps.m_bPreferTexturesInHWMemory = false;
+    caps.m_bPreferHardwareSync = true;
     caps.m_ZBiasAndSlopeScaledDepthBiasSupported = true;
     caps.m_MaxUserClipPlanes = options.noUserClip ? 0 : MAXUSERCLIPPLANES;
     caps.m_UseFastClipping = options.noUserClip;

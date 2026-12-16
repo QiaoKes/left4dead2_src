@@ -51,7 +51,6 @@ void ApplyGroup( KeyValues *group, HardwareCaps_t &caps )
     caps.m_bPreferZPrepass = ReadFlag( group, "setting.PreferZPrepass", caps.m_bPreferZPrepass );
     caps.m_bSuppressPixelShaderCentroidHackFixup = ReadFlag( group, "setting.SuppressPixelShaderCentroidHackFixup",
                                                           caps.m_bSuppressPixelShaderCentroidHackFixup );
-    caps.m_bPreferTexturesInHWMemory = ReadFlag( group, "setting.PreferTexturesInHWMemory", caps.m_bPreferTexturesInHWMemory );
     caps.m_bPreferHardwareSync = ReadFlag( group, "setting.PreferHardwareSync", caps.m_bPreferHardwareSync );
     caps.m_bUnsupported = ReadFlag( group, "setting.Unsupported", caps.m_bUnsupported );
 }
