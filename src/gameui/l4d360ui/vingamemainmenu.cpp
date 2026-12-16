@@ -262,6 +262,12 @@ void InGameMainMenu::OnCommand( const char *command )
 		// brightness options dialog, PC only
 		OpenGammaDialog( GetVParent() );
 	}
+#ifdef _WIN64
+	else if ( !Q_strcmp( command, "SteamController" ) )
+	{
+		GameUI().ShowSteamControllerBindings( iUserSlot );
+	}
+#endif
 	else if (!Q_strcmp(command, "KeyboardMouse"))
 	{
 		// standalone keyboard/mouse dialog, PC only

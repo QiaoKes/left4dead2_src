@@ -696,7 +696,7 @@ void LoadingProgress::SetupPoster( void )
 
 			if ( pName == NULL )
 			{
-				g_pVGuiLocalize->ConvertANSIToUnicode( m_PlayerNames[i], szName, sizeof( szPlayerNames ) );
+				g_pVGuiLocalize->ConvertANSIToUnicode( m_PlayerNames[i], szName, sizeof( szName ) );
 			}
 			else
 			{
@@ -705,14 +705,14 @@ void LoadingProgress::SetupPoster( void )
 		}
 		else
 		{
-			g_pVGuiLocalize->ConvertANSIToUnicode( m_PlayerNames[i], szName, sizeof( szPlayerNames ) );
+			g_pVGuiLocalize->ConvertANSIToUnicode( m_PlayerNames[i], szName, sizeof( szName ) );
 		}
 
-		wcsncat( szPlayerNames, szName, sizeof( szPlayerNames ) );
+		V_wcsncat( szPlayerNames, szName, ARRAYSIZE( szPlayerNames ) );
 
 		if ( i != NUM_LOADING_CHARACTERS-1 )
 		{
-			wcsncat( szPlayerNames, L", ", sizeof( szPlayerNames ) );
+			V_wcsncat( szPlayerNames, L", ", ARRAYSIZE( szPlayerNames ) );
 		}
 	}
 

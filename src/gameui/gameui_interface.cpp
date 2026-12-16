@@ -102,6 +102,48 @@ IWorkshop *workshop = NULL;
 static CSteamAPIContext g_SteamAPIContext;
 CSteamAPIContext *steamapicontext = &g_SteamAPIContext;
 
+#ifdef _WIN64
+// The bundled x64 Steamworks library exports SteamInput006. The legacy
+// CSteamAPIContext headers predate it, so use the public flat API.
+struct ISteamInput;
+extern "C"
+{
+	__declspec(dllimport) ISteamInput *SteamAPI_SteamInput_v006();
+	__declspec(dllimport) bool SteamAPI_ISteamInput_Init( ISteamInput *, bool );
+	__declspec(dllimport) bool SteamAPI_ISteamInput_Shutdown( ISteamInput * );
+	__declspec(dllimport) void SteamAPI_ISteamInput_RunFrame( ISteamInput *, bool );
+	__declspec(dllimport) uint64 SteamAPI_ISteamInput_GetControllerForGamepadIndex( ISteamInput *, int );
+	__declspec(dllimport) int SteamAPI_ISteamInput_GetConnectedControllers( ISteamInput *, uint64 * );
+	__declspec(dllimport) bool SteamAPI_ISteamInput_ShowBindingPanel( ISteamInput *, uint64 );
+}
+
+static ISteamInput *s_menuInput = nullptr;
+
+void CGameUI::ShowSteamControllerBindings( int slot )
+{
+	if ( !s_menuInput && steamapicontext->SteamUser() )
+	{
+		ISteamInput *input = SteamAPI_SteamInput_v006();
+		if ( input && SteamAPI_ISteamInput_Init( input, false ) )
+			s_menuInput = input;
+	}
+	if ( s_menuInput )
+	{
+		SteamAPI_ISteamInput_RunFrame( s_menuInput, false );
+		uint64 handle = SteamAPI_ISteamInput_GetControllerForGamepadIndex( s_menuInput, slot );
+		if ( !handle )
+		{
+			uint64 handles[16] = {}; // STEAM_INPUT_MAX_COUNT
+			if ( SteamAPI_ISteamInput_GetConnectedControllers( s_menuInput, handles ) == 1 )
+				handle = handles[0];
+		}
+		if ( handle && SteamAPI_ISteamInput_ShowBindingPanel( s_menuInput, handle ) )
+			return;
+	}
+	Warning( "Steam Input binding panel unavailable for player %d\n", slot );
+}
+#endif
+
 class CGameUI;
 CGameUI *g_pGameUI = NULL;
 
@@ -541,6 +583,13 @@ void CGameUI::Shutdown()
 		Sys_ReleaseMutex(g_hWaitMutex);
 	}
 
+#ifdef _WIN64
+	if ( s_menuInput )
+	{
+		SteamAPI_ISteamInput_Shutdown( s_menuInput );
+		s_menuInput = nullptr;
+	}
+#endif
 	steamapicontext->Clear();
 #ifndef _X360
 	// SteamAPI_Shutdown(); << Steam shutdown is controlled by engine

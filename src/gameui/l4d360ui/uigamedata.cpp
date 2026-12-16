@@ -1529,9 +1529,16 @@ int CUIGameData::GetModeType( const char *pModeName )
 //////////////////////////////////////////////////////////////////////////
 
 
+static KeyValues *FindGameModeInfo( char const *szGameMode )
+{
+	return g_pIMatchExtL4D && szGameMode && *szGameMode
+		? g_pIMatchExtL4D->GetGameModeInfo( szGameMode ) : NULL;
+}
+
 bool GameModeHasDifficulty( char const *szGameMode )
 {
-	return g_pIMatchExtL4D->GetGameModeInfo( szGameMode )->GetBool( "hasdifficulty" );
+	KeyValues *pMode = FindGameModeInfo( szGameMode );
+	return pMode && pMode->GetBool( "hasdifficulty" );
 }
 
 char const * GameModeGetDefaultDifficulty( char const *szGameMode )
@@ -1554,33 +1561,37 @@ char const * GameModeGetDefaultDifficulty( char const *szGameMode )
 
 bool GameModeHasRoundLimit( char const *szGameMode )
 {
-	szGameMode = g_pIMatchExtL4D->GetGameModeInfo( szGameMode )->GetString( "base", szGameMode );
-	return !Q_stricmp( szGameMode, "scavenge" );
+	KeyValues *pMode = FindGameModeInfo( szGameMode );
+	const char *pBaseMode = pMode ? pMode->GetString( "base", szGameMode ) : szGameMode;
+	return pBaseMode && !Q_stricmp( pBaseMode, "scavenge" );
 }
 
 bool GameModeIsSingleChapter( char const *szGameMode )
 {
-	KeyValues *kvGameMode = g_pIMatchExtL4D->GetGameModeInfo( szGameMode );
-	KeyValues *kvBaseMode = g_pIMatchExtL4D->GetGameModeInfo( kvGameMode->GetString( "base", szGameMode ) );
-
-	return kvGameMode->GetBool( "singlechapter", kvBaseMode->GetBool( "singlechapter" ) );
+	KeyValues *kvGameMode = FindGameModeInfo( szGameMode );
+	if ( !kvGameMode ) return false;
+	KeyValues *kvBaseMode = FindGameModeInfo( kvGameMode->GetString( "base", szGameMode ) );
+	return kvGameMode->GetBool( "singlechapter", kvBaseMode && kvBaseMode->GetBool( "singlechapter" ) );
 }
 
 bool GameModeIsMutation( const char *szGameMode )
 {
-	return g_pIMatchExtL4D->GetGameModeInfo( szGameMode )->GetBool( "mutation" );
+	KeyValues *pMode = FindGameModeInfo( szGameMode );
+	return pMode && pMode->GetBool( "mutation" );
 }
 
 bool GameModeIsAddon( const char *szGameMode )
 {
 	// If we can't find the mode, assume it must be an addon that we don't have installed
-	return g_pIMatchExtL4D->GetGameModeInfo( szGameMode )->GetBool( "addon", true );
+	KeyValues *pMode = FindGameModeInfo( szGameMode );
+	return !pMode || pMode->GetBool( "addon", true );
 }
 
 bool GameModeIsCustom( const char *szGameMode )
 {
-	const char *pBaseMode = g_pIMatchExtL4D->GetGameModeInfo( szGameMode )->GetString( "base", szGameMode );
-	return CUIGameData::Get()->GetModeType( pBaseMode ) == CUIGameData::MODE_TYPE_CUSTOM;
+	KeyValues *pMode = FindGameModeInfo( szGameMode );
+	const char *pBaseMode = pMode ? pMode->GetString( "base", szGameMode ) : szGameMode;
+	return s_modeTypes->GetToken( pBaseMode ? pBaseMode : "" ) == CUIGameData::MODE_TYPE_CUSTOM;
 }
 
 

@@ -319,13 +319,13 @@ void ScriptedModes::LoadModeInfo( KeyValues *pMode, ModeInfo &modeInfo )
 	const wchar_t *pDescription = pMode->GetWString( "Description", pMode->GetWString( "ShortDescription", g_pVGuiLocalize->Find( CFmtStr( "#L4D360UI_Mode_verbose_%s", pMode->GetName() ) ) ) );
 	if ( pDescription )
 	{
-		V_wcsncpy( modeInfo.szDescription, pDescription, ARRAYSIZE( modeInfo.szDescription ) );
+		V_wcsncpy( modeInfo.szDescription, pDescription, sizeof( modeInfo.szDescription ) );
 	}
 #if !defined( NO_STEAM )
 	else if ( pInfo )
 	{
 		// No description provided, use the one from the workshop
-		g_pVGuiLocalize->ConvertANSIToUnicode( pInfo->m_rgchDescription, modeInfo.szDescription, ARRAYSIZE( modeInfo.szDescription ) );
+		g_pVGuiLocalize->ConvertANSIToUnicode( pInfo->m_rgchDescription, modeInfo.szDescription, sizeof( modeInfo.szDescription ) );
 	}
 #endif
 	// Use the image provided in the mode script
@@ -339,13 +339,13 @@ void ScriptedModes::LoadModeInfo( KeyValues *pMode, ModeInfo &modeInfo )
 	const wchar_t *pAuthorName = pMode->GetWString( "Author", NULL );
 	if ( pAuthorName )
 	{
-		V_wcsncpy( modeInfo.szAuthor, pAuthorName, ARRAYSIZE( modeInfo.szAuthor ) );
+		V_wcsncpy( modeInfo.szAuthor, pAuthorName, sizeof( modeInfo.szAuthor ) );
 	}
 #if !defined( NO_STEAM )
 	else if ( pInfo )
 	{
 		// They didn't provide an author, use the one from the workshop
-		GetPersonaNameForSteamID( modeInfo.szAuthor, ARRAYSIZE( modeInfo.szAuthor ), pInfo->m_ulSteamIDOwner );
+		GetPersonaNameForSteamID( modeInfo.szAuthor, sizeof( modeInfo.szAuthor ), pInfo->m_ulSteamIDOwner );
 	}
 #endif
 }
@@ -670,8 +670,9 @@ void ScriptedModes::SetDetailsUIForSelectedAddon( void )
 	wchar_t wsAuthorLabel[130] = {0};
 	if ( pAddonInfo->szAuthor[0] )
 	{
-		V_wcsncpy( wsAuthorLabel, g_pVGuiLocalize->Find( "#L4D360UI_Addon_By" ), sizeof( wsAuthorLabel ) );
-		wcsncat( wsAuthorLabel, pAddonInfo->szAuthor, sizeof( wsAuthorLabel ) );
+		if ( const wchar_t *prefix = g_pVGuiLocalize->Find( "#L4D360UI_Addon_By" ) )
+			V_wcscat_safe( wsAuthorLabel, prefix );
+		V_wcscat_safe( wsAuthorLabel, pAddonInfo->szAuthor );
 	}
 	m_lblAuthor->SetText( wsAuthorLabel );
 

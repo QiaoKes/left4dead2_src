@@ -67,6 +67,41 @@ KeyboardMouse::~KeyboardMouse()
 }
 
 //=============================================================================
+// These rows first appeared in a later PC resource set. Only offer a
+// toggle if the loaded client actually provides its archived variable.
+struct GamepadToggle
+{
+	const char *control;
+	const char *cvar;
+	const char *on;
+	const char *off;
+};
+
+static const GamepadToggle s_gamepadToggles[] =
+{
+	{ "DrpGamepadVibration", "joy_vibration", "GamepadVibrationEnabled", "GamepadVibrationDisabled" },
+	{ "DrpGamepadAutoAim", "cl_autoaim", "GamepadAutoAimEnabled", "GamepadAutoAimDisabled" },
+};
+
+void KeyboardMouse::UpdateGamepadToggles( bool joystickEnabled )
+{
+	for ( const auto &toggle : s_gamepadToggles )
+	{
+		auto *menu = dynamic_cast< DropDownMenu* >( FindChildByName( toggle.control ) );
+		if ( !menu )
+			continue;
+		CGameUIConVarRef value( toggle.cvar, true );
+		const bool enabled = joystickEnabled && value.IsValid();
+		if ( !enabled )
+			menu->CloseDropDown();
+		menu->SetEnabled( enabled );
+		if ( value.IsValid() )
+			menu->SetCurrentSelection( value.GetBool() ? toggle.on : toggle.off );
+		if ( FlyoutMenu *flyout = menu->GetCurrentFlyout() )
+			flyout->SetListener( this );
+	}
+}
+
 void KeyboardMouse::Activate()
 {
 	BaseClass::Activate();
@@ -265,6 +300,7 @@ void KeyboardMouse::Activate()
 		}
 	}
 
+	UpdateGamepadToggles( joystick.GetBool() );
 	UpdateFooter( true );
 
 	if ( m_btnEditBindings )
@@ -413,6 +449,18 @@ void KeyboardMouse::OnKeyCodePressed(KeyCode code)
 //=============================================================================
 void KeyboardMouse::OnCommand(const char *command)
 {
+	for ( const auto &toggle : s_gamepadToggles )
+	{
+		const bool on = !Q_stricmp( toggle.on, command );
+		if ( on || !Q_stricmp( toggle.off, command ) )
+		{
+			CGameUIConVarRef value( toggle.cvar, true );
+			if ( value.IsValid() && CGameUIConVarRef( "joystick" ).GetBool() )
+				value.SetValue( on );
+			return;
+		}
+	}
+
 	if( Q_stricmp( "#L4D360UI_Controller_Edit_Keys_Buttons", command ) == 0 )
 	{
 		FlyoutMenu::CloseActiveMenu();
@@ -490,6 +538,7 @@ void KeyboardMouse::OnCommand(const char *command)
 		}
 
 		joystick.SetValue( true );
+		UpdateGamepadToggles( true );
 
 		SetControlEnabled( "SldGamepadHSensitivity", true );
 		SetControlEnabled( "SldGamepadVSensitivity", true );
@@ -510,6 +559,7 @@ void KeyboardMouse::OnCommand(const char *command)
 		}
 
 		joystick.SetValue( false );
+		UpdateGamepadToggles( false );
 
 		SetControlEnabled( "SldGamepadHSensitivity", false );
 		SetControlEnabled( "SldGamepadVSensitivity", false );

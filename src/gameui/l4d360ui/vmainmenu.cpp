@@ -5,6 +5,7 @@
 //=====================================================================================//
 
 #include "vmainmenu.h"
+#include "gameui_interface.h"
 #include "engineinterface.h"
 #include "vfooterpanel.h"
 #include "vhybridbutton.h"
@@ -775,6 +776,12 @@ void MainMenu::OnCommand( const char *command )
 			OpenGammaDialog( GetVParent() );
 		}
 	}
+#ifdef _WIN64
+	else if ( !Q_strcmp( command, "SteamController" ) )
+	{
+		GameUI().ShowSteamControllerBindings( iUserSlot );
+	}
+#endif
 	else if (!Q_strcmp(command, "KeyboardMouse"))
 	{
 		if ( ui_old_options_menu.GetBool() )
@@ -1403,6 +1410,19 @@ void MainMenu::ApplySchemeSettings( IScheme *pScheme )
 	SetControlVisible( "BtnQuit", engine->IsDemoHostedFromShell() );
 #endif
 
+	// The official Simplified Chinese update translates Add-ons and Extras
+	// identically. Keep both actions and respect distinct labels from mods.
+	auto *addons = dynamic_cast< Button* >( FindChildByName( "BtnAddons" ) );
+	auto *extras = dynamic_cast< Button* >( FindChildByName( "BtnExtras" ) );
+	if ( addons && extras )
+	{
+		wchar_t addonsLabel[128], extrasLabel[128];
+		addons->GetText( addonsLabel, sizeof( addonsLabel ) );
+		extras->GetText( extrasLabel, sizeof( extrasLabel ) );
+		if ( !wcscmp( addonsLabel, L"\u9644\u52a0\u5185\u5bb9" ) && !wcscmp( addonsLabel, extrasLabel ) )
+			extras->SetText( L"\u989d\u5916\u5185\u5bb9" );
+	}
+
 	// Enable the blog post button
 	if ( vgui::Panel *btn = FindChildByName( "BtnBlogPost" ) )
 	{
@@ -1648,6 +1668,48 @@ void MainMenu::OnDeferredCommand( const char *lpszCommand )
 #endif // !NO_STEAM
 
 #ifndef _X360
+// Resolve real menu controls without opening an online session or changing focus.
+CON_COMMAND( Test_MainMenuControls, "Check loaded main-menu labels and dynamic game mode flyouts." )
+{
+	if ( !CommandLine()->FindParm( "-localbaseline" ) || !CommandLine()->FindParm( "-testscript" ) )
+		return;
+	auto *menu = CL4DBasePanel::GetSingleton().GetWindow( WT_MAINMENU );
+	if ( !menu || !menu->IsVisible() )
+	{
+		Warning( "[GameUI] menu controls=fail missing main menu\n" );
+		return;
+	}
+
+	auto *addons = dynamic_cast< Button* >( menu->FindChildByName( "BtnAddons" ) );
+	auto *extras = dynamic_cast< Button* >( menu->FindChildByName( "BtnExtras" ) );
+	wchar_t a[128] = {}, b[128] = {};
+	if ( addons && addons->IsVisible() ) addons->GetText( a, sizeof( a ) );
+	if ( extras && extras->IsVisible() ) extras->GetText( b, sizeof( b ) );
+	const bool distinct = a[0] && b[0] && wcscmp( a, b );
+
+	auto *modes = dynamic_cast< GameModes* >( menu->FindChildByName( "BtnGameModes" ) );
+	int matched = 0;
+	const char *names[] = { "Realism", "RealismVersus", "VersusSurvival" };
+	for ( const char *name : names )
+	{
+		CFmtStr command( "Flm%sFlyout", name );
+		auto *flyout = dynamic_cast< FlyoutMenu* >( menu->FindChildByName( command ) );
+		if ( !modes || !flyout || !flyout->GetChildCount() )
+			continue;
+		for ( int i = 0; i < modes->GetNumGameInfos(); ++i )
+		{
+			auto *button = modes->GetHybridButton( i );
+			if ( button && button->GetCommand() && !Q_strcmp( button->GetCommand()->GetString( "command" ), command ) )
+			{
+				++matched;
+				break;
+			}
+		}
+	}
+	Msg( "[GameUI] menu controls=%s distinct=%d flyouts=%d\n",
+		distinct && matched == 3 ? "pass" : "fail", distinct, matched );
+}
+
 CON_COMMAND( openserverbrowser, "Opens server browser" )
 {
 	bool isSteam = IsPC() && steamapicontext->SteamFriends() && steamapicontext->SteamUtils();

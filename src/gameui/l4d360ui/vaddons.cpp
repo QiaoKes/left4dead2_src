@@ -426,17 +426,23 @@ void Addons::BuildTagString( AddonInfo &info )
 	// Generate the types string based on the value of keys
 	info.szTypes[0] = NULL;
 
-	(info.iTagBits & TAG_BIT_CAMPAIGNS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Campaigns" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_MISCELLANEOUS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Miscellaneous" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_SKINS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Skin" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_WEAPONS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Weapons" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_MUTATIONS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Mutations" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_INFECTED) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Infected" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_SURVIVORS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Survivors" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_SOUNDS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Sound" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_SCRIPTS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Script" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_UI) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_UI" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_ITEMS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Items" ), sizeof( info.szTypes ) ) : NULL;
+	auto appendTag = [&]( int bit, const char *token ) {
+		if ( !( info.iTagBits & bit ) )
+			return;
+		if ( const wchar_t *label = g_pVGuiLocalize->Find( token ) )
+			V_wcscat_safe( info.szTypes, label );
+	};
+	appendTag( TAG_BIT_CAMPAIGNS, "#L4D360UI_Addon_Type_Campaigns" );
+	appendTag( TAG_BIT_MISCELLANEOUS, "#L4D360UI_Addon_Type_Miscellaneous" );
+	appendTag( TAG_BIT_SKINS, "#L4D360UI_Addon_Type_Skin" );
+	appendTag( TAG_BIT_WEAPONS, "#L4D360UI_Addon_Type_Weapons" );
+	appendTag( TAG_BIT_MUTATIONS, "#L4D360UI_Addon_Type_Mutations" );
+	appendTag( TAG_BIT_INFECTED, "#L4D360UI_Addon_Type_Infected" );
+	appendTag( TAG_BIT_SURVIVORS, "#L4D360UI_Addon_Type_Survivors" );
+	appendTag( TAG_BIT_SOUNDS, "#L4D360UI_Addon_Type_Sound" );
+	appendTag( TAG_BIT_SCRIPTS, "#L4D360UI_Addon_Type_Script" );
+	appendTag( TAG_BIT_UI, "#L4D360UI_Addon_Type_UI" );
+	appendTag( TAG_BIT_ITEMS, "#L4D360UI_Addon_Type_Items" );
 
 	// Remove trailing ','
 	if ( wcslen( info.szTypes ) )
@@ -472,10 +478,10 @@ bool Addons::LoadWorkshopAddOn( const char *lpszAddonName, PublishedFileId_t nFi
 	V_strncpy( info.szDirectory, lpszAddonName, sizeof( info.szDirectory ) ); 
 
 	// Convert the title
-	g_pVGuiLocalize->ConvertANSIToUnicode( pInfo->m_rgchTitle, info.szName, ARRAYSIZE(info.szName) );
+	g_pVGuiLocalize->ConvertANSIToUnicode( pInfo->m_rgchTitle, info.szName, sizeof(info.szName) );
 
 	// Convert the description
-	g_pVGuiLocalize->ConvertANSIToUnicode( pInfo->m_rgchDescription, info.szDescription, ARRAYSIZE(info.szDescription) );
+	g_pVGuiLocalize->ConvertANSIToUnicode( pInfo->m_rgchDescription, info.szDescription, sizeof(info.szDescription) );
 
 	// Setup the basic information
 	info.nWorkshopId	= nFileID;
@@ -483,7 +489,7 @@ bool Addons::LoadWorkshopAddOn( const char *lpszAddonName, PublishedFileId_t nFi
 	info.nAuthorId		= pInfo->m_ulSteamIDOwner;
 
 	// Setup our persona name
-	GetPersonaNameForSteamID( info.szAuthor, ARRAYSIZE(info.szAuthor), pInfo->m_ulSteamIDOwner );
+	GetPersonaNameForSteamID( info.szAuthor, sizeof(info.szAuthor), pInfo->m_ulSteamIDOwner );
 
 	// Get the name of our JPEG filename
 	workshop->WorkshopManager()->GetUGCFullPath( pInfo->m_hPreviewFile, info.szImageName, sizeof( info.szImageName ) );
@@ -1246,10 +1252,11 @@ void Addons::SetDetailsUIForSelectedAddon( void )
 	if ( !pAddonInfo )
 		return;
 
-	wchar_t wsAuthorLabel[130];
+	wchar_t wsAuthorLabel[130] = {};
 
-	V_wcsncpy( wsAuthorLabel, g_pVGuiLocalize->Find( "#L4D360UI_Addon_By" ), sizeof( wsAuthorLabel ) );
-	wcsncat( wsAuthorLabel, pAddonInfo->szAuthor, sizeof( wsAuthorLabel ) );
+	if ( const wchar_t *prefix = g_pVGuiLocalize->Find( "#L4D360UI_Addon_By" ) )
+		V_wcscat_safe( wsAuthorLabel, prefix );
+	V_wcscat_safe( wsAuthorLabel, pAddonInfo->szAuthor );
 
 	m_LblName->SetText( pAddonInfo->szName );
 	m_LblType->SetText( pAddonInfo->szTypes );
@@ -1451,7 +1458,7 @@ void Addons::Steam_OnPersonaUpdated( PersonaStateChange_t *pPersonaStateChanged 
 	{
 		if ( m_addonInfoList[itr].nAuthorId == pPersonaStateChanged->m_ulSteamID )
 		{			
-			GetPersonaNameForSteamID( m_addonInfoList[itr].szAuthor, ARRAYSIZE(m_addonInfoList[itr].szAuthor), pPersonaStateChanged->m_ulSteamID );
+			GetPersonaNameForSteamID( m_addonInfoList[itr].szAuthor, sizeof(m_addonInfoList[itr].szAuthor), pPersonaStateChanged->m_ulSteamID );
 		}
 	}
 

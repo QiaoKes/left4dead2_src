@@ -10,6 +10,8 @@
 #include "l4d360ui.h"
 #include "vflyoutmenu.h"
 
+class IMatchSession;
+
 namespace L4D360UI {
 
 class DropDownMenu;
@@ -67,6 +69,8 @@ protected:
 	void GenerateDefaultMissionAndChapter( char const *&szMission, int &nChapter );
 
 private:
+	bool HasCurrentSettings() const;
+	IMatchSession *ReleaseSettings();
 	void UpdateFooter();
 
 	KeyValues *m_pSettings;

@@ -75,6 +75,8 @@ void InGameChapterSelect::ApplySchemeSettings(vgui::IScheme *pScheme)
 	// Determine current game settings
 	KeyValues *pGameSettings = g_pMatchFramework->GetMatchNetworkMsgController()->GetActiveServerGameDetails( NULL );
 	KeyValues::AutoDelete autodelete_pGameSettings( pGameSettings );
+	if ( !pGameSettings )
+		return;
 
 	char const *szGameMode = pGameSettings->GetString( "Game/mode", "coop" );
 
@@ -111,7 +113,9 @@ void InGameChapterSelect::ApplySchemeSettings(vgui::IScheme *pScheme)
 	DropDownMenu *pChapterDropDown = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpChapter" ) );
 	if( pMissionDropDown && pChapterDropDown ) //missions change what the available campaigns are, we should listen on that flyout as well
 	{
-		pMissionDropDown->SetFlyout( CFmtStr( "FlmMission%s", g_pIMatchExtL4D->GetGameModeInfo( szGameMode )->GetString( "base", szGameMode ) ) );
+		KeyValues *pModeInfo = g_pIMatchExtL4D->GetGameModeInfo( szGameMode );
+		const char *szBaseMode = pModeInfo ? pModeInfo->GetString( "base", szGameMode ) : szGameMode;
+		pMissionDropDown->SetFlyout( CFmtStr( "FlmMission%s", szBaseMode ) );
 
 		if ( pInfoMission && pInfoChapter )
 		{
@@ -172,9 +176,10 @@ void InGameChapterSelect::MsgOnMissionSelectConfirmed()
 
 void InGameChapterSelect::InitiateVote( bool bConfirmation )
 {
-	KeyValues *pNewSelectedMissionItem = g_pIMatchExtL4D->GetAllMissions()->FindKey( m_chCampaign );
+	KeyValues *pAllMissions = g_pIMatchExtL4D->GetAllMissions();
+	KeyValues *pNewSelectedMissionItem = pAllMissions && *m_chCampaign ? pAllMissions->FindKey( m_chCampaign ) : NULL;
 	// Validate that other people have this DLC if this is a DLC
-	if ( bConfirmation && *m_chCampaign && pNewSelectedMissionItem && pNewSelectedMissionItem->GetUint64( "dlcmask" ) )
+	if ( bConfirmation && pNewSelectedMissionItem && pNewSelectedMissionItem->GetUint64( "dlcmask" ) )
 	{
 		// Walk over all the session members and count how many don't have this DLC
 		uint64 nDlcMask = pNewSelectedMissionItem->GetUint64( "dlcmask" );
@@ -182,6 +187,9 @@ void InGameChapterSelect::InitiateVote( bool bConfirmation )
 		
 		IMatchSession *pMatchSession = g_pMatchFramework->GetMatchSession();
 		KeyValues *pSessionSettings = pMatchSession ? pMatchSession->GetSessionSettings() : NULL;
+
+		if ( !pSessionSettings )
+			return;
 
 		for ( int im = 0, numMachines = pSessionSettings->GetInt( "members/numMachines" ); im < numMachines; ++ im )
 		{
@@ -216,6 +224,8 @@ void InGameChapterSelect::InitiateVote( bool bConfirmation )
 	// -
 	KeyValues *pGameSettings = g_pMatchFramework->GetMatchNetworkMsgController()->GetActiveServerGameDetails( NULL );
 	KeyValues::AutoDelete autodelete_pGameSettings( pGameSettings );
+	if ( !pGameSettings || !pNewSelectedMissionItem )
+		return;
 
 	if ( !GameModeIsSingleChapter( pGameSettings->GetString( "Game/mode" ) ) )
 		m_nChapter = 1;
@@ -253,17 +263,19 @@ void InGameChapterSelect::OnMissionSelected( char const *szMissionItem )
 		return;
 	CAutoPushPop< bool > autoPreventReentry( s_bPreventReentry, true );
 
-	if ( !Q_stricmp( szMissionItem, m_chCampaign ) )
+	if ( !szMissionItem || !Q_stricmp( szMissionItem, m_chCampaign ) )
 		return;	// Setting to same mission
 
 	DropDownMenu *pMissionDropDown = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpMission" ) );
 
 	// Validate that the campaign being selected is not requiring dlc
-	KeyValues *pNewSelectedMissionItem = g_pIMatchExtL4D->GetAllMissions()->FindKey( szMissionItem );
+	KeyValues *pAllMissions = g_pIMatchExtL4D->GetAllMissions();
+	KeyValues *pNewSelectedMissionItem = pAllMissions ? pAllMissions->FindKey( szMissionItem ) : NULL;
 	if ( *szMissionItem && pNewSelectedMissionItem && pNewSelectedMissionItem->GetInt( "dlcrequired" ) )
 	{
 		char const *szPreviousMission = m_chCampaign;
-		pMissionDropDown->SetCurrentSelection( CFmtStr( "cmd_campaign_%s", szPreviousMission ) );
+		if ( pMissionDropDown )
+			pMissionDropDown->SetCurrentSelection( CFmtStr( "cmd_campaign_%s", szPreviousMission ) );
 
 		// Show them a confirmation prompt
 		GenericConfirmation* confirmation = 
@@ -297,7 +309,7 @@ void InGameChapterSelect::OnMissionSelected( char const *szMissionItem )
 			uint64 uiDlcMaskOnServer = ~0ull;
 			IMatchSession *pMatchSession = g_pMatchFramework->GetMatchSession();
 			KeyValues *pMatchSessionSettings = pMatchSession ? pMatchSession->GetSessionSettings() : NULL;
-			if ( !Q_stricmp( "listen", pMatchSessionSettings->GetString( "server/server" ) ) )
+			if ( pMatchSessionSettings && !Q_stricmp( "listen", pMatchSessionSettings->GetString( "server/server" ) ) )
 			{
 				uiDlcMaskOnServer = pMatchSessionSettings->GetUint64( "members/machine0/dlcmask" );
 			}
@@ -308,7 +320,8 @@ void InGameChapterSelect::OnMissionSelected( char const *szMissionItem )
 				Panel *child = missionFlyout->GetChild( k );
 				if ( L4D360HybridButton* button = dynamic_cast< L4D360HybridButton* >( child ) )
 				{
-					if ( const char* commandValue = button->GetCommand()->GetString( "command", NULL ) )
+					KeyValues *pCommand = button->GetCommand();
+					if ( const char* commandValue = pCommand ? pCommand->GetString( "command", NULL ) : NULL )
 					{
 						if ( char const *szMissionName = StringAfterPrefix( commandValue, "cmd_campaign_" ) )
 						{
@@ -320,7 +333,7 @@ void InGameChapterSelect::OnMissionSelected( char const *szMissionItem )
 							bool bMustDisable = false;
 							// If it is a listen server and the host doesn't have the
 							// required DLC for the mission, then it will be disabled
-							uint64 uiMissionDlcMask = pMissionInfo->GetUint64( "dlcmask" );
+							uint64 uiMissionDlcMask = pMissionInfo ? pMissionInfo->GetUint64( "dlcmask" ) : 0;
 							if ( ( uiDlcMaskOnServer & uiMissionDlcMask ) != uiMissionDlcMask )
 								 bMustDisable = true;
 
@@ -384,7 +397,8 @@ void InGameChapterSelect::OnNotifyChildFocus( vgui::Panel* child )
 
 	if ( L4D360HybridButton* button = dynamic_cast< L4D360HybridButton* >( child ) )
 	{
-		if ( const char* commandValue = button->GetCommand()->GetString( "command", NULL ) )
+		KeyValues *pCommand = button->GetCommand();
+		if ( const char* commandValue = pCommand ? pCommand->GetString( "command", NULL ) : NULL )
 		{
 			if ( char const *szMission = StringAfterPrefix( commandValue, "cmd_campaign_" ) )
 			{

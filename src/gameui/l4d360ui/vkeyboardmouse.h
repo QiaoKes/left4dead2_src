@@ -42,6 +42,7 @@ protected:
 	virtual void OnCommand( const char *command );
 
 private:
+	void UpdateGamepadToggles( bool joystickEnabled );
 	void UpdateFooter( bool bEnableCloud );	
 
 	L4D360HybridButton	*m_btnEditBindings;

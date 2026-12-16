@@ -255,8 +255,8 @@ void FlyoutMenu::OpenMenu( vgui::Panel * flyFrom, vgui::Panel* initialSelection,
 
 void FlyoutMenu::CloseMenu( vgui::Panel * flyTo )
 {
-	Assert( sm_pActiveMenu == NULL || sm_pActiveMenu == this );		// if we think there is an active menu right now, it should be us
-	sm_pActiveMenu = NULL;
+	if ( sm_pActiveMenu == this )
+		sm_pActiveMenu = NULL;
 
 	//clear any items that may have been highlighted
 	for ( int i = 0; i != GetChildCount(); ++i )
@@ -272,15 +272,16 @@ void FlyoutMenu::CloseMenu( vgui::Panel * flyTo )
 
 	SetVisible( false );
 	
-	if ( m_listener )
-	{
-		m_listener->OnFlyoutMenuClose( flyTo );
-	}
-
 	L4D360HybridButton *button = dynamic_cast< L4D360HybridButton* >( m_navFrom );
 	if ( button )
 	{
 		button->SetClosed();
+	}
+
+	// The listener may close the owning panel.
+	if ( m_listener )
+	{
+		m_listener->OnFlyoutMenuClose( flyTo );
 	}
 }
 
@@ -709,15 +710,10 @@ void FlyoutMenu::OnCommand( const char* command )
 
 void FlyoutMenu::CloseActiveMenu( vgui::Panel *pFlyTo )
 {
-	if ( sm_pActiveMenu )
-	{
-		if ( sm_pActiveMenu->IsVisible() )
-		{
-			FlyoutMenu *pOldActiveMenu = sm_pActiveMenu;
-			sm_pActiveMenu = NULL;
-			pOldActiveMenu->CloseMenu( pFlyTo );
-		}		
-	}
+	FlyoutMenu *pOldActiveMenu = sm_pActiveMenu;
+	sm_pActiveMenu = NULL;
+	if ( pOldActiveMenu && pOldActiveMenu->IsVisible() )
+		pOldActiveMenu->CloseMenu( pFlyTo );
 }
 
 int FlyoutMenu::GetOriginalTall() const

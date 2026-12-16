@@ -566,6 +566,11 @@ CRC32_t CMatSystemTexture::GetCRC() const
 
 void CMatSystemTexture::SetMaterial( IMaterial *pMaterial )
 {
+	// Different texture paths can resolve to the same material. Hold the new
+	// reference before cleanup can release the last reference to that material.
+	if ( pMaterial )
+		pMaterial->IncrementReferenceCount();
+
 	// Decrement references to old texture
 	CleanUpMaterial();
 
@@ -578,9 +583,6 @@ void CMatSystemTexture::SetMaterial( IMaterial *pMaterial )
 		m_s1 = m_t1 = 1.0f;
 		return;
 	}
-
-	// Increment its reference count
-	m_pMaterial->IncrementReferenceCount();
 
 	// Compute texture size
 	m_iWide = m_pMaterial->GetMappingWidth();
@@ -633,6 +635,10 @@ void CMatSystemTexture::SetMaterial( IMaterial *pMaterial )
 //-----------------------------------------------------------------------------
 void CMatSystemTexture::ReferenceOtherProcedural( CMatSystemTexture *pTexture, IMaterial *pMaterial )
 {
+	// Keep the incoming material alive while clearing the previous binding.
+	if ( pMaterial )
+		pMaterial->IncrementReferenceCount();
+
 	// Decrement references to old texture
 	CleanUpMaterial();
 
@@ -658,9 +664,6 @@ void CMatSystemTexture::ReferenceOtherProcedural( CMatSystemTexture *pTexture, I
 	m_t1 = pTexture->m_t1;
 
 	Assert( (pMaterial->GetMappingWidth() == m_iWide) && (pMaterial->GetMappingHeight() == m_iTall) );
-
-	// Increment its reference count
-	m_pMaterial->IncrementReferenceCount();
 
 	bool bFound;
 	IMaterialVar *tv = m_pMaterial->FindVar( "$baseTexture", &bFound );

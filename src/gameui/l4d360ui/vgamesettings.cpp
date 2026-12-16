@@ -5,6 +5,7 @@
 //=====================================================================================//
 
 #include "vgamesettings.h"
+#include "settings_lifetime.h"
 #include "keyvalues.h"
 
 #include <ctype.h>
@@ -188,6 +189,11 @@ namespace L4D360UI
 
 	KeyValues *GetMapInfoRespectingAnyChapter( KeyValues *pSettings, KeyValues **ppMissionInfo )
 	{
+		if ( ppMissionInfo )
+			*ppMissionInfo = NULL;
+		if ( !pSettings )
+			return NULL;
+
 		char const *szMission = pSettings->GetString( "Game/campaign", "" );
 		if ( !szMission || !*szMission )
 		{
@@ -252,7 +258,8 @@ GameSettings::GameSettings( vgui::Panel *parent, const char *panelName ):
 	m_bEditingSession( false ),
 	m_bAllowChangeToCustomCampaign( true ),
 	m_bPreventSessionModifications( false ),
-	m_bPreventActiveControlUpdate( 0 )
+	m_bPreventActiveControlUpdate( 0 ),
+	m_bCloseSessionOnClose( false )
 {
 	SetDeleteSelfOnClose(true);
 	SetProportional( true );
@@ -285,8 +292,17 @@ void GameSettings::SetDataSettings( KeyValues *pSettings )
 	}
 }
 
+bool GameSettings::HasCurrentSettings() const
+{
+	return SettingsAreCurrent( m_pSettings, m_bEditingSession,
+		m_bEditingSession ? g_pMatchFramework->GetMatchSession() : nullptr );
+}
+
 void GameSettings::UpdateSessionSettings( KeyValues *pUpdate )
 {
+	if ( !HasCurrentSettings() )
+		return;
+
 	if ( m_bEditingSession )
 	{
 		if ( m_bPreventSessionModifications )
@@ -306,6 +322,9 @@ void GameSettings::UpdateSessionSettings( KeyValues *pUpdate )
 
 void GameSettings::PaintBackground()
 {
+	if ( !HasCurrentSettings() )
+		return;
+
 	const char *pTitle = NULL;
 	const wchar_t *pTitleFormatted = NULL;
 	wchar_t szTitleBuffer[128];
@@ -378,6 +397,9 @@ void GameSettings::GenerateDefaultMissionAndChapter( char const *&szMission, int
 //=============================================================================
 void GameSettings::Activate()
 {
+	if ( !HasCurrentSettings() )
+		return;
+
 	BaseClass::Activate();
 
 	CAutoPushPop< bool > autoPreventSessionModification( m_bPreventSessionModifications, true );
@@ -600,6 +622,12 @@ void GameSettings::Activate()
 
 void GameSettings::OnThink()
 {
+	if ( !HasCurrentSettings() )
+	{
+		BaseClass::OnThink();
+		return;
+	}
+
 	m_bAllowChangeToCustomCampaign = true;
 
 	if ( m_bPreventActiveControlUpdate > 0 )
@@ -650,12 +678,8 @@ void GameSettings::OnKeyCodePressed(KeyCode code)
 			}
 			else
 			{
-				if ( m_bCloseSessionOnClose )
-				{
+				if ( ReleaseSettings() )
 					g_pMatchFramework->CloseSession();
-					m_bCloseSessionOnClose = false;
-				}
-				m_pSettings = NULL;
 				CL4DBasePanel::GetSingleton().OpenFrontScreen();
 			}
 			break;
@@ -729,7 +753,7 @@ static void OnSwitchToGameModeConfirmed()
 
 void GameSettings::SwitchToGameMode( char const *szNewGameMode, bool bConfirmed )
 {
-	if ( !IsEditingExistingLobby() )
+	if ( !HasCurrentSettings() || !IsEditingExistingLobby() )
 		return;
 
 	if ( !bConfirmed )
@@ -843,6 +867,9 @@ void GameSettings::SwitchToGameMode( char const *szNewGameMode, bool bConfirmed 
 //=============================================================================
 void GameSettings::OnCommand(const char *command)
 {
+	if ( !HasCurrentSettings() )
+		return;
+
 	if( V_strcmp( command, "JoinAny" ) == 0 )	// Join game in progress
 	{
 		DoCustomMatch( "game" );
@@ -1134,6 +1161,9 @@ static void OnConfirmSelectMission()
 
 void GameSettings::OnMissionSelected( char const *szMissionItem, bool bConfirmation )
 {
+	if ( !HasCurrentSettings() || !szMissionItem )
+		return;
+
 	static bool s_bPreventReentry = false;
 	if ( s_bPreventReentry )
 		return;
@@ -1353,6 +1383,9 @@ void GameSettings::OnMissionSelected( char const *szMissionItem, bool bConfirmat
 
 void GameSettings::MsgOnCustomCampaignSelected( int chapter, const char *campaign )
 {
+	if ( !HasCurrentSettings() )
+		return;
+
 	if ( !m_bAllowChangeToCustomCampaign )
 	{
 		Assert( chapter == -10 );
@@ -1410,6 +1443,8 @@ void GameSettings::MsgOnCustomCampaignSelected( int chapter, const char *campaig
 void GameSettings::ApplySchemeSettings( vgui::IScheme *pScheme )
 {
 	BaseClass::ApplySchemeSettings( pScheme );
+	if ( !HasCurrentSettings() )
+		return;
 
 	char const *szNetwork = m_pSettings->GetString( "System/network", "LIVE" );
 	char const *szAccess = m_pSettings->GetString( "System/access", "public" );
@@ -1438,7 +1473,8 @@ void GameSettings::ApplySchemeSettings( vgui::IScheme *pScheme )
 		pSuffix1 = "_";
 		if ( StringHasPrefix( szGameMode, "team" ) )
 			pSuffix2team = "team";
-		pSuffix2 = g_pIMatchExtL4D->GetGameModeInfo( szGameMode )->GetString( "base", szGameMode );
+		KeyValues *pModeInfo = g_pIMatchExtL4D->GetGameModeInfo( szGameMode );
+		pSuffix2 = pModeInfo ? pModeInfo->GetString( "base", szGameMode ) : szGameMode;
 
 		if ( GameModeIsCustom( pSuffix2 ) )
 		{
@@ -1550,35 +1586,34 @@ bool GameSettings::IsAnyChapterAllowed()
 	return false;
 }
 
+IMatchSession *GameSettings::ReleaseSettings()
+{
+	// A closing settings panel does not need a flyout focus or preview refresh.
+	FlyoutMenu *pFlyout = FlyoutMenu::GetActiveMenu();
+	if ( pFlyout && pFlyout->HasParent( GetVPanel() ) )
+	{
+		pFlyout->SetListener( NULL );
+		pFlyout->CloseMenu( NULL );
+	}
+
+	// Don't let a later OnClose destroy a different session.
+	return DetachSettings( m_pSettings, m_bEditingSession, m_bCloseSessionOnClose,
+		m_bEditingSession ? g_pMatchFramework->GetMatchSession() : nullptr );
+}
+
 void GameSettings::OnClose()
 {
+	IMatchSession *pClosingSession = ReleaseSettings();
 	BaseClass::OnClose();
-
-	if( m_drpCharacter)
-		m_drpCharacter->CloseDropDown();
-
-	if( m_drpChapter )
-		m_drpChapter->CloseDropDown();
-
-	if( m_drpMission )
-		m_drpMission->CloseDropDown();
-
-	if( m_drpDifficulty )
-		m_drpDifficulty->CloseDropDown();
-
-	if( m_drpRoundsLimit )
-		m_drpRoundsLimit->CloseDropDown();
-
-	m_pSettings = NULL;	// NULL out settings in case we get some calls
-	// after we are closed
-	if ( m_bCloseSessionOnClose )
-	{
+	if ( pClosingSession && pClosingSession == g_pMatchFramework->GetMatchSession() )
 		g_pMatchFramework->CloseSession();
-	}
 }
 
 void GameSettings::Navigate()
 {
+	if ( !HasCurrentSettings() )
+		return;
+
 	CL4DBasePanel::GetSingleton().PlayUISound( UISOUND_ACCEPT );
 
 	char const *szNetwork = m_pSettings->GetString( "System/network", "offline" );
@@ -1625,7 +1660,7 @@ void GameSettings::Navigate()
 
 void GameSettings::OnNotifyChildFocus( vgui::Panel* child )
 {
-	if ( !child )
+	if ( !child || !HasCurrentSettings() )
 	{
 		return;
 	}
@@ -1754,6 +1789,9 @@ void GameSettings::UpdateCharacterList( void )
 
 void GameSettings::UpdateChapterImage( int nChapterIdx /* = -1 */, char const *szCampaign /* = NULL */ )
 {
+	if ( !HasCurrentSettings() )
+		return;
+
 	char const *szMapImagePath = "maps/any";
 
 	if ( !m_drpChapter || !m_drpChapter->IsVisible() )
@@ -1820,12 +1858,18 @@ void GameSettings::UpdateFooter()
 
 void GameSettings::OnFlyoutMenuClose( vgui::Panel* flyTo )
 {
+	if ( !HasCurrentSettings() )
+		return;
+
 	UpdateFooter();
 	UpdateChapterImage();
 }
 
 void GameSettings::OnFlyoutMenuCancelled()
 {
+	if ( !HasCurrentSettings() )
+		return;
+
 	//we need to make sure that if the user cancelled and closed the flyout without making a selection
 	//we update the image so that it reflects the current selected map.
 	if( m_drpChapter )

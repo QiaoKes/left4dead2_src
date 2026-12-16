@@ -2,6 +2,8 @@
 
 ## 当前状态
 
+- x64 片头、背景播放、菜单与确认框已接入，保留 -novid。用户已验收确认框，保留当前布局。
+
 - 已实现[动态三角形分批、纹理预热修复、预算和异常定位](mod-stability.md#动态网格容量)。modfour1 实机确认分批，DX11 提交失败与拒绝批次均为 0。
 
 - [共存版 CI](build.md#github-actions-打包) 已触发，新增编译、SM5 和依赖三类缓存。云端热缓存耗时及标签发布待验。
@@ -28,6 +30,10 @@
 2. 共存版需补测 Steam 启动与双端切换，确认共享按键和 Mod 状态。冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
 
 ## 开发记录
+
+### 2026-12-16 · 界面与视频提交验收
+
+- 使用隔离包 modfour1 的 media 运行 xmake run video_tests，3 项通过。xmake run runtime_tests 按 ConfirmationLayout.* 和 GameSettingsLifetime.* 筛选，7 项通过。node --test tests/runtime/check-runtime-layout.test.cjs 通过 9 项。用户确认当前效果，结束确认框截图对照。
 
 ### 2026-12-16 · 分批、预热、内存与异常来源
 

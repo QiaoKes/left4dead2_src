@@ -36,6 +36,9 @@ public:
 
 	// plays the startup mp3 when GameUI starts
 	void PlayGameStartupSound();
+#ifdef _WIN64
+	void ShowSteamControllerBindings( int slot );
+#endif
 
 	// Engine wrappers for activating / hiding the gameUI
 	void ActivateGameUI();

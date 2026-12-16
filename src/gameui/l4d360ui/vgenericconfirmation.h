@@ -47,6 +47,7 @@ public:
 	};
 
 	int  SetUsageData( const Data_t & data );     // returns the usageId, different number each time this is called
+	bool UsesResourceDialog() const { return m_bResourceDialog; }
 	int  GetUsageId() const { return m_usageId; }
 
 	// 
@@ -82,6 +83,7 @@ private:
 	static int sm_currentUsageId;
 
 	bool	m_bNeedsMoveToFront;
+	bool	m_bResourceDialog;
 
 	vgui::HFont		m_hTitleFont;
 	vgui::HFont		m_hMessageFont;
