@@ -418,7 +418,7 @@ static VertexFormat_t GetUncompressedFormat( const IMaterial * pMaterial )
 void Shader_DecalDrawPoly( CDecalVert *v, IMaterial *pMaterial, SurfaceHandle_t surfID, int vertCount, decal_t *pdecal, float flFade )
 {
 #ifndef DEDICATED
-	int vertexFormat = 0;
+	VertexFormat_t vertexFormat = 0;
 	CMatRenderContextPtr pRenderContext( materials );
 
 #ifdef USE_CONVARS
@@ -2497,8 +2497,10 @@ void R_DrawDecalsAll_Gathered( IMatRenderContext *pRenderContext, decal_t **ppDe
 			continue;
 		nCount = pDecal->clippedVertCount;
 
-		// Overflow - new mesh, batch.
-		if ( ( ( nVertCount + nCount ) > nDecalSortMaxVerts ) || ( nIndexCount + ( nCount - 2 ) > nDecalSortMaxIndices ) )
+		// A clipped polygon emits three indices per triangle.
+		if ( nCount < 3 || nCount > nDecalSortMaxVerts || ( nCount - 2 ) > nDecalSortMaxIndices / 3 )
+			continue;
+		if ( nVertCount > nDecalSortMaxVerts - nCount || nIndexCount > nDecalSortMaxIndices - 3 * ( nCount - 2 ) )
 		{
 			// Finish this batch.
 			if ( pBatch )
@@ -2756,8 +2758,10 @@ void R_DrawDecalsAll( IMatRenderContext *pRenderContext, int iGroup, int iTreeTy
 					continue;
 				nCount = pDecal->clippedVertCount;
 				
-				// Overflow - new mesh, batch.
-				if ( ( ( nVertCount + nCount ) > nDecalSortMaxVerts ) || ( nIndexCount + ( nCount - 2 ) > nDecalSortMaxIndices ) )
+				// A clipped polygon emits three indices per triangle.
+				if ( nCount < 3 || nCount > nDecalSortMaxVerts || ( nCount - 2 ) > nDecalSortMaxIndices / 3 )
+					continue;
+				if ( nVertCount > nDecalSortMaxVerts - nCount || nIndexCount > nDecalSortMaxIndices - 3 * ( nCount - 2 ) )
 				{
 					// Finish this batch.
 					if ( pBatch )

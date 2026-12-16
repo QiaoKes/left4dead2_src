@@ -27,6 +27,17 @@ constexpr bool ValidStrip( int first, int count, int groupSize )
     return first >= 0 && count >= 0 && first <= groupSize && count <= groupSize - first;
 }
 
+constexpr bool NeedsRetirement( int vertices, int indices )
+{
+    return vertices > 2048 || indices > 2048;
+}
+
+constexpr bool FitsDraw( int vertices, int indices, int maxVertices, int maxIndices )
+{
+    return vertices >= 3 && vertices <= maxVertices && vertices <= 0xffff &&
+        indices > 0 && indices % 3 == 0 && indices <= maxIndices;
+}
+
 // The linked list uses 0xffff as its invalid index. A clipped triangle
 // can append additional vertices after the mesh projection has finished.
 constexpr bool CanAppend( int stored )

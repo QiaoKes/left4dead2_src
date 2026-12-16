@@ -665,6 +665,9 @@ private:
 	float m_flFogMaxDensity;
 	color24 m_FogColor;
 
+	byte *AllocQueuedGeometry( CMemoryStack &stack, size_t bytes );
+	void FreeQueuedGeometryOverflow();
+	CUtlVector<byte *> m_GeometryOverflow;
 	CMemoryStack m_Vertices;
 	CMemoryStack m_Indices;
 

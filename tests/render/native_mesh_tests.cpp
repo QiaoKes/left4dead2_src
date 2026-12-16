@@ -1,6 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <gtest/gtest.h>
+#include <d3dcompiler.h>
+#include "../../src/studiorender/triangle_batches.h"
 #include "../../src/materialsystem/shaderapidx11/native_mesh.h"
 #include "../../src/materialsystem/shaderapidx11/native_pass_bindings.h"
 #include "../../src/materialsystem/shaderapidx11/native_static_mesh.h"
@@ -69,6 +71,10 @@ TEST( NativeMesh, InstanceBindingsReuseOnlyWithinPass )
 
 TEST( NativeMesh, BatchLimitsRespectStrideAndIndependentWrap )
 {
+    EXPECT_EQ( DX11::VertexCapacity( DX11::DynamicVertexBytes, 128 ), 65535 );
+    EXPECT_EQ( DX11::VertexCapacity( DX11::DynamicVertexBytes, 256 ), 32768 );
+    EXPECT_EQ( DX11::DynamicIndexCount, 65535 );
+    EXPECT_EQ( DX11::UntilFlush( DX11::DynamicIndexCount, 65532 ), 3 );
     EXPECT_EQ( DX11::VertexCapacity( 1536 * 1024, 16 ), 65535 );
     EXPECT_EQ( DX11::VertexCapacity( 1536 * 1024, 32 ), 49152 );
     EXPECT_EQ( DX11::VertexCapacity( 384 * 1024, 32 ), 12288 );
@@ -260,6 +266,156 @@ TEST( NativeMesh, AppendPreservesByteOffsetsAndWrapsIndependently )
         EXPECT_EQ( ib, i * 16 );
         EXPECT_EQ( fmt, DXGI_FORMAT_R16_UINT );
     }
+}
+
+TEST( NativeMesh, BatchRejectsUnaddressableGroupBeforeDrawing )
+{
+    const std::array<unsigned short, 6> indices{ 0, 1, 2, 0, 1, 65535 };
+    int draws = 0;
+    auto emit = [&]( auto, auto ) { ++draws; return true; };
+    EXPECT_FALSE( StudioMesh::BatchTriangles( indices, 65537, 3, 3, emit ) );
+    EXPECT_FALSE( StudioMesh::BatchTriangles( indices, 65535, 3, 3, emit ) );
+    EXPECT_EQ( draws, 0 );
+    EXPECT_TRUE( StudioMesh::BatchTriangles( indices, 65536, 3, 3, emit ) );
+    EXPECT_EQ( draws, 2 );
+}
+
+TEST( NativeMesh, WarpFullDynamicGroupsRejectOverrunsAndRecover )
+{
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ASSERT_EQ( S_OK, D3D11CreateDevice( nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1,
+                                      D3D11_SDK_VERSION, &device, nullptr, &context ) );
+
+    constexpr char shader[] = R"(
+        struct V { float4 pos : SV_Position; nointerpolation uint tag : TEXCOORD0; };
+        V vs(float3 input : POSITION) {
+            V v;
+            v.pos = float4(input.xy, 0, 1);
+            v.tag = (uint)input.z;
+            return v;
+        }
+        uint ps(V v) : SV_Target { return v.tag; }
+    )";
+    ComPtr<ID3DBlob> v, p;
+    ASSERT_EQ( S_OK, D3DCompile( shader, sizeof(shader)-1, nullptr, nullptr, nullptr, "vs", "vs_5_0", 0, 0, &v, nullptr ) );
+    ASSERT_EQ( S_OK, D3DCompile( shader, sizeof(shader)-1, nullptr, nullptr, nullptr, "ps", "ps_5_0", 0, 0, &p, nullptr ) );
+    ComPtr<ID3D11VertexShader> vs;
+    ComPtr<ID3D11PixelShader> ps;
+    ComPtr<ID3D11InputLayout> layout;
+    const D3D11_INPUT_ELEMENT_DESC element{ "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 };
+    ASSERT_EQ( S_OK, device->CreateInputLayout( &element, 1, v->GetBufferPointer(), v->GetBufferSize(), &layout ) );
+    ASSERT_EQ( S_OK, device->CreateVertexShader( v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vs ) );
+    ASSERT_EQ( S_OK, device->CreatePixelShader( p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps ) );
+    context->IASetInputLayout( layout.Get() );
+    context->VSSetShader( vs.Get(), nullptr, 0 );
+    context->PSSetShader( ps.Get(), nullptr, 0 );
+
+    constexpr int count = 65535, groups = 8, width = 256, rows = 86;
+    D3D11_TEXTURE2D_DESC desc{ width, rows * ( groups + 1 ), 1, 1, DXGI_FORMAT_R32_UINT, { 1, 0 },
+                               D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0 };
+    ComPtr<ID3D11Texture2D> target, staging;
+    ComPtr<ID3D11RenderTargetView> view;
+    ASSERT_EQ( S_OK, device->CreateTexture2D( &desc, nullptr, &target ) );
+    ASSERT_EQ( S_OK, device->CreateRenderTargetView( target.Get(), nullptr, &view ) );
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ASSERT_EQ( S_OK, device->CreateTexture2D( &desc, nullptr, &staging ) );
+    context->OMSetRenderTargets( 1, view.GetAddressOf(), nullptr );
+    const float clear[4]{};
+    context->ClearRenderTargetView( view.Get(), clear );
+
+    // Every triangle covers one pixel. Distinct group tags expose stale buffers
+    // after DISCARD, even when all draws finish before the single readback.
+    struct Vertex { float x, y, tag, padding[29]; };
+    static_assert( sizeof(Vertex) == 128 );
+    std::vector<Vertex> vertices( count );
+    std::vector<uint16_t> indices( count );
+    for ( int i = 0; i < count; ++i )
+    {
+        indices[i] = uint16_t( i );
+        const float x = float( i / 3 % width ) + ( i % 3 == 0 ? 0.f : i % 3 == 1 ? 0.5f : 1.f );
+        const float y = float( i / 3 / width ) + ( i % 3 == 1 ? 0.f : 1.f );
+        vertices[i].x = 2.f * x / width - 1.f;
+        vertices[i].y = 1.f - 2.f * y / rows;
+    }
+    DynamicMeshBuffers buffers;
+    DX11::MeshUpload upload{ std::as_bytes( std::span( vertices ) ), indices, sizeof(Vertex) };
+    DX11::SourceMeshDraw draw{ MATERIAL_TRIANGLES, 0, 0, count, count, 1 };
+    for ( int group = 0; group < groups; ++group )
+    {
+        const D3D11_VIEWPORT viewport{ 0, float( group * rows ), float(width), float(rows), 0, 1 };
+        context->RSSetViewports( 1, &viewport );
+        // Tag each triangle in the uploaded data so readback checks its actual source.
+        for ( int i = 0; i < count; ++i ) vertices[i].tag = float( ( group + 1 ) * 65536 + i / 3 );
+        if ( group == groups / 2 )
+        {
+            auto invalid = draw;
+            invalid.indexCount += 3;
+            EXPECT_EQ( E_INVALIDARG, buffers.Submit( context.Get(), invalid, upload ) );
+            invalid = draw;
+            ++invalid.vertexCount;
+            EXPECT_EQ( E_INVALIDARG, buffers.Submit( context.Get(), invalid, upload ) );
+            indices.back() = UINT16_MAX;
+            EXPECT_EQ( E_INVALIDARG, buffers.Submit( context.Get(), draw, upload ) );
+            indices.back() = count - 1;
+        }
+        ASSERT_EQ( S_OK, buffers.Submit( context.Get(), draw, upload ) ) << group;
+    }
+    // A single Source group with 65536 vertices and 65538 indices. Its
+    // last triangle reuses two vertices and overwrites the first pixel.
+    vertices.push_back( vertices[2] );
+    indices.insert( indices.end(), { 0, 1, UINT16_MAX } );
+    const D3D11_VIEWPORT splitViewport{ 0, float( groups * rows ), float(width), float(rows), 0, 1 };
+    context->RSSetViewports( 1, &splitViewport );
+    int submitted = 0, batches = 0;
+    auto emit = [&]( auto remap, auto local ) {
+        std::vector<Vertex> packed;
+        packed.reserve( remap.size() );
+        for ( auto id : remap )
+        {
+            packed.push_back( vertices[id] );
+            packed.back().tag = float( ( groups + 1 ) * 65536 + ( submitted ? count / 3 : id / 3 ) );
+        }
+        for ( size_t i = 0; i < local.size(); ++i )
+            if ( local[i] >= remap.size() || remap[local[i]] != indices[submitted + i] )
+                return false;
+        DX11::MeshUpload part{ std::as_bytes( std::span( packed ) ), local, sizeof(Vertex) };
+        DX11::SourceMeshDraw chunk{ MATERIAL_TRIANGLES, 0, 0, int( packed.size() ), int( local.size() ), 1 };
+        if ( buffers.Submit( context.Get(), chunk, part ) != S_OK )
+            return false;
+        submitted += int( local.size() );
+        ++batches;
+        return true;
+    };
+    ASSERT_TRUE( StudioMesh::BatchTriangles( indices, int( vertices.size() ),
+        DX11::VertexCapacity( DX11::DynamicVertexBytes, sizeof(Vertex) ), DX11::DynamicIndexCount, emit ) );
+    EXPECT_EQ( batches, 2 );
+    EXPECT_EQ( submitted, 65538 );
+    context->OMSetRenderTargets( 0, nullptr, nullptr );
+    context->CopyResource( staging.Get(), target.Get() );
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    ASSERT_EQ( S_OK, context->Map( staging.Get(), 0, D3D11_MAP_READ, 0, &mapped ) );
+    for ( int group = 0; group <= groups; ++group )
+    {
+        for ( int i = 0; i < rows * width; ++i )
+        {
+            const auto row = static_cast<const std::byte *>( mapped.pData ) + ( group * rows + i / width ) * mapped.RowPitch;
+            const uint32_t actual = reinterpret_cast<const uint32_t *>( row )[i % width];
+            const int primitive = group == groups && i == 0 ? count / 3 : i;
+            const uint32_t expected = i < count / 3 ? ( group + 1 ) * 65536 + primitive : 0;
+            if ( actual != expected )
+            {
+                ADD_FAILURE() << "Group " << group << " pixel " << i << " got " << actual << " expected " << expected;
+                break;
+            }
+        }
+    }
+    context->Unmap( staging.Get(), 0 );
+    EXPECT_EQ( S_OK, device->GetDeviceRemovedReason() );
 }
 
 TEST( NativeMesh, ValidatesOnlySelectedIndicesAndAddsVertexBaseOnce )

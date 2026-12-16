@@ -4,6 +4,10 @@
 //
 //=====================================================================================//
 
+#include "triangle_batches.h"
+#ifdef STUDIO_DECAL_TESTS
+#include "tier0/icommandline.h"
+#endif
 #include "studiorender.h"
 #include "studio.h"
 #include "materialsystem/imesh.h"
@@ -1904,6 +1908,18 @@ void CStudioRender::R_StudioProcessFlexedMesh_StreamOffset( mstudiomesh_t* pmesh
 // Input  : pGroup - pointer to a studio mesh group
 // Output : none
 //-----------------------------------------------------------------------------
+static bool CanDrawStudioGroup( IMatRenderContext *context, IMesh *mesh, int count, int perItem = 1, bool lines = false )
+{
+	if ( !mesh || count <= 0 )
+		return false;
+	int vertices = 0, indices = 0;
+	context->GetMaxToRender( mesh, false, &vertices, &indices );
+	// Auto-generated line indices also use CMeshBuilder's 32768 limit.
+	if ( lines )
+		vertices = MIN( vertices, MIN( indices, 32768 ) );
+	return count <= vertices / perItem;
+}
+
 void CStudioRender::R_StudioFlexMeshGroup( studiomeshgroup_t *pGroup )
 {
 	VPROF_BUDGET( "R_StudioFlexMeshGroup", VPROF_BUDGETGROUP_MODEL_RENDERING );
@@ -1912,6 +1928,11 @@ void CStudioRender::R_StudioFlexMeshGroup( studiomeshgroup_t *pGroup )
 	int nVertexOffsetInBytes = 0;
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
 	IMesh *pMesh = pRenderContext->GetFlexMesh();
+	if ( !CanDrawStudioGroup( pRenderContext, pMesh, pGroup->m_NumVertices ) )
+	{
+		pGroup->m_pMesh->DisableFlexMesh();
+		return;
+	}
 	meshBuilder.Begin( pMesh, MATERIAL_HETEROGENOUS, pGroup->m_NumVertices, 0, &nVertexOffsetInBytes );
 
 	// Just pos and norm deltas (tangents use same deltas as normals)
@@ -2223,6 +2244,117 @@ void CStudioRender::ComputeFlexWeights( int nFlexCount, mstudioflex_t *pFlex, Mo
 
 
 //-----------------------------------------------------------------------------
+static int StudioTestBatchLimit()
+{
+#ifdef STUDIO_DECAL_TESTS
+	static const int limit = CommandLine()->FindParm( "-localbaseline" ) && CommandLine()->FindParm( "-testscript" ) &&
+		CommandLine()->FindParm( "-testbatchlimit" ) ? CommandLine()->ParmValue( "-testbatchlimit", 128 ) : 0;
+	return limit >= 3 && limit < 65535 ? limit : 0;
+#else
+	return 0;
+#endif
+}
+
+static bool NeedsTestBatches( const studiomeshgroup_t *group )
+{
+	const int limit = StudioTestBatchLimit();
+	return limit && ( group->m_NumVertices > limit || ( group->m_pMesh && group->m_pMesh->IndexCount() > limit ) );
+}
+
+// Process oversize triangle groups using the original mesh-local bone weights.
+// Software skinning avoids carrying a strip's hardware bone palette across draws.
+int CStudioRender::DrawBatchedStudioTriangles( IMatRenderContext *context, mstudiomesh_t *mesh,
+	studiomeshgroup_t *group, StudioModelLighting_t lighting, bool flex, float blend, IMaterial *material )
+{
+	if ( !mesh || !group || !group->m_pIndices || !group->m_pGroupIndexToMeshIndex || !group->m_pMesh ||
+		 !group->m_pStripData || !group->m_pUniqueFaces || group->m_NumStrips <= 0 ||
+		 group->m_NumVertices <= 0 || group->m_NumVertices > 65536 || mesh->numvertices <= 0 ||
+		 !GetCachedFatVertexData( mesh, m_pStudioHdr ) )
+		return 0;
+
+	// Validate the entire group before submitting its first batch.
+	const int indexCount = group->m_pMesh->IndexCount();
+	if ( indexCount <= 0 || group->m_NumStrips > indexCount / 3 )
+		return 0;
+	int triangles = 0;
+	for ( int j = 0; j < group->m_NumStrips; ++j )
+	{
+		const auto &strip = group->m_pStripData[j];
+		if ( !( strip.flags & OptimizedModel::STRIP_IS_TRILIST ) || ( strip.flags & OptimizedModel::STRIP_IS_QUADLIST ) ||
+			 strip.indexOffset < 0 || strip.numIndices <= 0 || strip.numIndices % 3 ||
+			 strip.indexOffset > indexCount - strip.numIndices || strip.vertOffset < 0 ||
+			 strip.numVerts <= 0 || strip.vertOffset > group->m_NumVertices - strip.numVerts ||
+			 group->m_pUniqueFaces[j] != strip.numIndices / 3 || triangles > indexCount / 3 - strip.numIndices / 3 )
+			return 0;
+		for ( int k = 0; k < strip.numIndices; ++k )
+		{
+			const int index = group->m_pIndices[strip.indexOffset + k];
+			if ( index >= group->m_NumVertices || group->m_pGroupIndexToMeshIndex[index] >= mesh->numvertices )
+				return 0;
+		}
+		triangles += strip.numIndices / 3;
+	}
+
+	context->SetNumBoneWeights( 0 );
+	IMesh *dynamic = context->GetDynamicMeshEx( VERTEX_FORMAT_STANDARD, false, NULL, NULL );
+	if ( !dynamic )
+		return 0;
+	int maxVertices = 0, maxIndices = 0;
+	context->GetMaxToRender( dynamic, false, &maxVertices, &maxIndices );
+	Vector4D modulation;
+	ComputeDiffuseModulation( &modulation );
+	std::vector<unsigned short> mapping;
+	const bool tangents = material && material->NeedsTangentSpace();
+	const int limit = StudioTestBatchLimit();
+	if ( limit )
+	{
+		maxVertices = MIN( maxVertices, limit );
+		maxIndices = MIN( maxIndices, limit );
+	}
+	int batches = 0, faces = 0;
+	for ( int j = 0; j < group->m_NumStrips; ++j )
+	{
+		const auto &strip = group->m_pStripData[j];
+		const std::span<const unsigned short> source( group->m_pIndices + strip.indexOffset, strip.numIndices );
+		if ( StudioMesh::BatchTriangles( source, group->m_NumVertices, maxVertices, maxIndices,
+			[&]( auto vertices, auto indices ) {
+				const int count = int( vertices.size() );
+				mapping.resize( count + PREFETCH_VERT_COUNT );
+				for ( int k = 0; k < count; ++k )
+					mapping[k] = group->m_pGroupIndexToMeshIndex[vertices[k]];
+				for ( int k = count; k < count + PREFETCH_VERT_COUNT; ++k )
+					mapping[k] = mapping[count - 1];
+				if ( !dynamic )
+					dynamic = context->GetDynamicMeshEx( VERTEX_FORMAT_STANDARD, false, NULL, NULL );
+				if ( !dynamic )
+					return false;
+				CMeshBuilder builder;
+				builder.Begin( dynamic, MATERIAL_TRIANGLES, count, int( indices.size() ) );
+				R_StudioSoftwareProcessMesh( mesh, builder, count, mapping.data(), lighting, flex, blend, tangents, material );
+				for ( unsigned short index : indices )
+					builder.FastIndex( index );
+				builder.End();
+				dynamic->DrawModulated( modulation, 0, int( indices.size() ) );
+				++batches;
+				dynamic = NULL;
+				return true;
+			} ) )
+			faces += group->m_pUniqueFaces[j];
+		else
+			return faces;
+	}
+#ifdef STUDIO_DECAL_TESTS
+	if ( limit && batches > 1 && faces == triangles )
+	{
+		static thread_local int reports = 0;
+		if ( reports++ < 32 )
+			Msg( "STUDIO_BATCH model=%s vertices=%d triangles=%d batches=%d limit=%d\n",
+				m_pStudioHdr->pszName(), group->m_NumVertices, triangles, batches, limit );
+	}
+#endif
+	return faces;
+}
+
 // Draws the mesh as tristrips using hardware
 //-----------------------------------------------------------------------------
 int CStudioRender::R_StudioDrawStaticMesh( IMatRenderContext *pRenderContext, mstudiomesh_t* pmesh, 
@@ -2257,9 +2389,7 @@ int CStudioRender::R_StudioDrawStaticMesh( IMatRenderContext *pRenderContext, ms
 
 		CMeshBuilder meshBuilder;
 		IMesh* pMesh = pRenderContext->GetDynamicMeshEx( fmt, false, 0, pGroup->m_pMesh );
-		int nMaxPossibleVerts, nMaxPossibleIndices;
-		pRenderContext->GetMaxToRender( pMesh, false, &nMaxPossibleVerts, &nMaxPossibleIndices );
-		if ( pGroup->m_NumVertices <= nMaxPossibleVerts )
+		if ( !NeedsTestBatches( pGroup ) && CanDrawStudioGroup( pRenderContext, pMesh, pGroup->m_NumVertices ) )
 		{
 			meshBuilder.Begin( pMesh, MATERIAL_HETEROGENOUS, pGroup->m_NumVertices, 0 );
 
@@ -2273,7 +2403,7 @@ int CStudioRender::R_StudioDrawStaticMesh( IMatRenderContext *pRenderContext, ms
 		}
 		else
 		{
-			Error( "model %s has too many verts to draw with a dynamic vertex buffer!\n", m_pStudioHdr->name );
+			numFacesRendered = DrawBatchedStudioTriangles( pRenderContext, pmesh, pGroup, lighting, false, r_blend, pMaterial );
 		}
 		MatSysQueueMark( g_pMaterialSystem, "END R_StudioDrawStaticMesh\n" );
 		return numFacesRendered;
@@ -2351,6 +2481,8 @@ int CStudioRender::R_StudioDrawDynamicMesh( IMatRenderContext *pRenderContext, m
 				float r_blend, IMaterial* pMaterial, int lod )
 {
 	VPROF( "R_StudioDrawDynamicMesh" );
+	if ( !pGroup || !pGroup->m_pStripData || !pGroup->m_pUniqueFaces || pGroup->m_NumStrips <= 0 )
+		return 0;
 
 	bool bDoFlex = ((pGroup->m_Flags & MESHGROUP_IS_DELTA_FLEXED) != 0) && m_pRC->m_Config.bFlex;
 	bool bQuadList = ( pGroup->m_pStripData[0].flags & OptimizedModel::STRIP_IS_QUADLIST ) != 0;
@@ -2410,6 +2542,14 @@ int CStudioRender::R_StudioDrawDynamicMesh( IMatRenderContext *pRenderContext, m
 
 	CMeshBuilder meshBuilder;
 	pMesh = pRenderContext->GetDynamicMeshEx( fmt, false, 0, pGroup->m_pMesh);
+	if ( ( !bQuadList && NeedsTestBatches( pGroup ) ) ||
+		 !CanDrawStudioGroup( pRenderContext, pMesh, bQuadList ? *pGroup->m_pUniqueFaces : pGroup->m_NumVertices, bQuadList ? 4 : 1 ) )
+	{
+		if ( !bQuadList )
+			numFacesRendered = DrawBatchedStudioTriangles( pRenderContext, pmesh, pGroup, lighting, bDoFlex, r_blend, pMaterial );
+		MatSysQueueMark( g_pMaterialSystem, "END R_StudioDrawDynamicMesh\n" );
+		return numFacesRendered;
+	}
 	
 	if ( bQuadList )
 	{
@@ -2461,6 +2601,12 @@ int CStudioRender::R_StudioDrawDynamicMesh( IMatRenderContext *pRenderContext, m
 		if ( m_pRC->m_Config.bDrawTangentFrame )
 		{
 			numPrimitives += 2 * pGroup->m_NumVertices;
+		}
+		if ( !CanDrawStudioGroup( pRenderContext, pMesh, numPrimitives, 2, true ) )
+		{
+			pRenderContext->Bind( pMaterial );
+			MatSysQueueMark( g_pMaterialSystem, "END R_StudioDrawDynamicMesh\n" );
+			return numFacesRendered;
 		}
 		meshBuilder.Begin( pMesh, MATERIAL_LINES, numPrimitives );
 
@@ -2652,8 +2798,44 @@ int CStudioRender::R_StudioDrawEyeball( IMatRenderContext *pRenderContext, mstud
 	{
 		studiomeshgroup_t* pGroup = &pMeshData->m_pMeshGroup[j];
 
+		if ( !pGroup->m_pGroupIndexToMeshIndex || !pGroup->m_pUniqueFaces || pGroup->m_NumStrips <= 0 )
+			continue;
+		if ( !bQuadList )
+		{
+			// The software path emits one vertex per strip entry, in order.
+			// Reject gaps, overlaps and invalid remaps before locking the mesh.
+			if ( !pGroup->m_pStripData || pGroup->m_NumVertices <= 0 || pGroup->m_NumVertices > 65535 )
+				continue;
+			int emitted = 0;
+			bool valid = true;
+			for ( int strip = 0; strip < pGroup->m_NumStrips; ++strip )
+			{
+				const auto &range = pGroup->m_pStripData[strip];
+				if ( range.vertOffset != emitted || range.numVerts < 0 || range.numVerts > pGroup->m_NumVertices - emitted )
+				{
+					valid = false;
+					break;
+				}
+				emitted += range.numVerts;
+			}
+			if ( !valid || emitted != pGroup->m_NumVertices )
+				continue;
+			for ( int v = 0; v < emitted; ++v )
+			{
+				if ( pGroup->m_pGroupIndexToMeshIndex[v] >= pmesh->numvertices )
+				{
+					valid = false;
+					break;
+				}
+			}
+			if ( !valid )
+				continue;
+		}
+
 		IMesh* pMesh = pRenderContext->GetDynamicMeshEx( fmt, false, 0, pGroup->m_pMesh );
 
+		if ( !CanDrawStudioGroup( pRenderContext, pMesh, bQuadList ? *pGroup->m_pUniqueFaces : pGroup->m_NumVertices, bQuadList ? 4 : 1 ) )
+			continue;
 		if ( bQuadList )
 		{
 			// Map quad mesh to Bicubic Bezier Patches
@@ -2667,7 +2849,7 @@ int CStudioRender::R_StudioDrawEyeball( IMatRenderContext *pRenderContext, mstud
 		else
 		{
 			// garymcthack!  need to look at the strip flags to figure out what it is.
-			meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, pmesh->numvertices, 0 );
+			meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, pGroup->m_NumVertices, 0 );
 			//meshBuilder.Begin( pMesh, MATERIAL_TRIANGLE_STRIP, pmesh->numvertices, 0 );
 			//VPROF_INCREMENT_COUNTER( "TransformFlexVerts", pGroup->m_NumVertices );
 #if ( NEW_360_DECALS == 1 )
@@ -2769,7 +2951,13 @@ int CStudioRender::R_StudioDrawEyeball( IMatRenderContext *pRenderContext, mstud
 			
 			CMeshBuilder meshBuilder;
 			pMesh = pRenderContext->GetDynamicMesh( false );
-			meshBuilder.Begin( pMesh, MATERIAL_LINES, pGroup->m_NumVertices );
+			const int lines = pGroup->m_NumVertices * ( ( m_pRC->m_Config.bDrawNormals ? 1 : 0 ) + ( m_pRC->m_Config.bDrawTangentFrame ? 2 : 0 ) );
+			if ( !CanDrawStudioGroup( pRenderContext, pMesh, lines, 2, true ) )
+			{
+				pRenderContext->Bind( pMaterial );
+				continue;
+			}
+			meshBuilder.Begin( pMesh, MATERIAL_LINES, lines );
 
 			bool doFlex = true;
 			bool r_blend = false;

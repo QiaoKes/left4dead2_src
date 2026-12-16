@@ -1177,6 +1177,7 @@ void CMatQueuedRenderContext::Shutdown()
 	m_pQueuedFlexMesh = NULL;
 	m_pQueuedIndexBuffer = NULL;
 
+	FreeQueuedGeometryOverflow();
 	m_Vertices.Term();
 	m_Indices.Term();
 
@@ -1192,6 +1193,7 @@ void CMatQueuedRenderContext::CompactMemory()
 {
 	BaseClass::CompactMemory();
 
+	FreeQueuedGeometryOverflow();
 	m_Vertices.FreeAll();
 	m_Indices.FreeAll();
 }
@@ -1433,6 +1435,7 @@ void CMatQueuedRenderContext::CallQueued( bool bTermAfterCall )
 	}
 #endif
 
+	FreeQueuedGeometryOverflow();
 	m_Vertices.FreeAll( false );
 	m_Indices.FreeAll( false );
 
@@ -1448,6 +1451,7 @@ void CMatQueuedRenderContext::CallQueued( bool bTermAfterCall )
 void CMatQueuedRenderContext::FlushQueued()
 {
 	m_queue.Flush();
+	FreeQueuedGeometryOverflow();
 }
 
 //-----------------------------------------------------------------------------
@@ -1783,7 +1787,7 @@ int CMatQueuedRenderContext::GetMaxIndicesToRender( )
 #ifdef MS_NO_DYNAMIC_BUFFER_COPY
 	return DYNAMIC_INDEX_BUFFER_BLOCK_SIZE / sizeof(uint16);
 #else
-	return INDEX_BUFFER_SIZE;
+	return g_pShaderAPI->GetMaxIndicesToRender();
 #endif
 }
 
@@ -1800,10 +1804,11 @@ void CMatQueuedRenderContext::GetMaxToRender( IMesh *pMesh, bool bMaxUntilFlush,
 	int nDynamicIBSize = DYNAMIC_INDEX_BUFFER_BLOCK_SIZE;
 #else
 	int nDynamicVBSize = g_pShaderAPI->GetCurrentDynamicVBSize();
-	int nDynamicIBSize = INDEX_BUFFER_SIZE * sizeof(uint16);
+	int nDynamicIBSize = GetMaxIndicesToRender() * sizeof(uint16);
 #endif
 
-	*pMaxVerts = nDynamicVBSize / m_pQueuedMesh->GetVertexSize();
+	const int stride = ( pMesh == m_pQueuedFlexMesh ? m_pQueuedFlexMesh : m_pQueuedMesh )->GetVertexSize();
+	*pMaxVerts = stride > 0 ? nDynamicVBSize / stride : 0;
 	if ( *pMaxVerts > 65535 )
 	{
 		*pMaxVerts = 65535;
@@ -2148,13 +2153,37 @@ void CMatQueuedRenderContext::DeferredBeginBatch( )
 //-----------------------------------------------------------------------------
 // Memory allocation calls for queued mesh, et. al.
 //-----------------------------------------------------------------------------
+// Queued draws retain raw pointers until dispatch. Never grow or relocate a
+// full stack while earlier draws still reference it.
+byte *CMatQueuedRenderContext::AllocQueuedGeometry( CMemoryStack &stack, size_t bytes )
+{
+	const size_t aligned = bytes ? AlignValue( bytes, size_t( 16 ) ) : 16;
+	if ( aligned <= size_t( stack.GetMaxSize() - stack.GetUsed() ) )
+	{
+		if ( void *data = stack.Alloc( (unsigned)aligned, false ) )
+			return static_cast<byte *>( data );
+	}
+
+	byte *data = static_cast<byte *>( MemAlloc_AllocAligned( aligned, 16 ) );
+	if ( !data )
+		Error( "Unable to allocate queued geometry (%zu bytes)\n", aligned );
+	m_GeometryOverflow.AddToTail( data );
+	return data;
+}
+
+void CMatQueuedRenderContext::FreeQueuedGeometryOverflow()
+{
+	FOR_EACH_VEC( m_GeometryOverflow, i )
+		MemAlloc_FreeAligned( m_GeometryOverflow[i] );
+	m_GeometryOverflow.RemoveAll();
+}
+
 byte *CMatQueuedRenderContext::AllocVertices( int nVerts, int nVertexSize, bool *pExternalVB )
 {
 	MEM_ALLOC_CREDIT();
-	size_t nSizeInBytes = nVerts * nVertexSize;
-	byte *pMemory = ( byte * )Vertices().Alloc( nSizeInBytes, false );
-
+	size_t nSizeInBytes = size_t( nVerts ) * nVertexSize;
 #ifdef MS_NO_DYNAMIC_BUFFER_COPY
+	byte *pMemory = ( byte * )Vertices().Alloc( nSizeInBytes, false );
 	if ( nSizeInBytes > DYNAMIC_VERTEX_BUFFER_BLOCK_SIZE )
 	{
 		Warning( "AllocVertices: Tried to allocate vertex buffer too large! (%d/%d)\n", nSizeInBytes, DYNAMIC_VERTEX_BUFFER_BLOCK_SIZE );
@@ -2167,10 +2196,11 @@ byte *CMatQueuedRenderContext::AllocVertices( int nVerts, int nVertexSize, bool 
 	else
 	{
 		*pExternalVB = false;
-		pMemory = ( byte * )m_Vertices.Alloc( nSizeInBytes, false );
+		pMemory = AllocQueuedGeometry( m_Vertices, nSizeInBytes );
 	}
 #else
 	*pExternalVB = false;
+	byte *pMemory = AllocQueuedGeometry( m_Vertices, nSizeInBytes );
 #endif
 
 	Assert( pMemory );
@@ -2180,10 +2210,9 @@ byte *CMatQueuedRenderContext::AllocVertices( int nVerts, int nVertexSize, bool 
 byte *CMatQueuedRenderContext::AllocIndices( int nIndices, int nIndexSize, bool *pExternalIB )
 {
 	MEM_ALLOC_CREDIT();
-	size_t nSizeInBytes = nIndices * nIndexSize;
-	byte *pMemory = ( byte * )Indices().Alloc( nSizeInBytes, false );
-
+	size_t nSizeInBytes = size_t( nIndices ) * nIndexSize;
 #ifdef MS_NO_DYNAMIC_BUFFER_COPY
+	byte *pMemory = ( byte * )Indices().Alloc( nSizeInBytes, false );
 	if ( nSizeInBytes > DYNAMIC_INDEX_BUFFER_BLOCK_SIZE )
 	{
 		Warning( "AllocIndices: Tried to allocate index buffer too large! (%d/%d)\n", nSizeInBytes, DYNAMIC_INDEX_BUFFER_BLOCK_SIZE );
@@ -2196,10 +2225,11 @@ byte *CMatQueuedRenderContext::AllocIndices( int nIndices, int nIndexSize, bool 
 	else
 	{
 		*pExternalIB = false;
-		pMemory = ( byte * )m_Indices.Alloc( nSizeInBytes, false );
+		pMemory = AllocQueuedGeometry( m_Indices, nSizeInBytes );
 	}
 #else
 	*pExternalIB = false;
+	byte *pMemory = AllocQueuedGeometry( m_Indices, nSizeInBytes );
 #endif
 
 	Assert( pMemory );
@@ -2218,6 +2248,9 @@ byte *CMatQueuedRenderContext::ReallocVertices( byte *pVerts, int nVertsOld, int
 #else
 		CMemoryStack &stack = Vertices();
 #endif
+		// Overflow blocks remain intact until the queue finishes.
+		if ( uintptr_t( pVerts ) - uintptr_t( stack.GetBase() ) >= size_t( stack.GetUsed() ) )
+			return pVerts;
 		stack.FreeToAllocPoint( stack.GetCurrentAllocPoint() - nBytes, false ); // memstacks 128 bit aligned
 	}
 	return pVerts;
@@ -2234,6 +2267,9 @@ byte *CMatQueuedRenderContext::ReallocIndices( byte *pIndices, int nIndicesOld, 
 #else
 		CMemoryStack &stack = Indices();
 #endif
+		// Overflow blocks remain intact until the queue finishes.
+		if ( uintptr_t( pIndices ) - uintptr_t( stack.GetBase() ) >= size_t( stack.GetUsed() ) )
+			return pIndices;
 		stack.FreeToAllocPoint( stack.GetCurrentAllocPoint() - nBytes, false ); // memstacks 128 bit aligned
 	}
 	return pIndices;

@@ -87,7 +87,7 @@ void NativeDeviceBase::ComputeVertexDescription( unsigned char *data, VertexForm
 
 int NativeDeviceBase::GetCurrentDynamicVBSize()
 {
-    return m_exitingLevel ? DYNAMIC_VERTEX_BUFFER_MEMORY_SMALL : DYNAMIC_VERTEX_BUFFER_MEMORY;
+    return m_exitingLevel ? DYNAMIC_VERTEX_BUFFER_MEMORY_SMALL : DynamicVertexBytes;
 }
 
 int NativeDeviceBase::GetMaxVerticesToRender( IMaterial *material )
@@ -96,7 +96,7 @@ int NativeDeviceBase::GetMaxVerticesToRender( IMaterial *material )
     return stride ? VertexCapacity( GetCurrentDynamicVBSize(), stride ) : 65535;
 }
 
-int NativeDeviceBase::GetMaxIndicesToRender() { return INDEX_BUFFER_SIZE; }
+int NativeDeviceBase::GetMaxIndicesToRender() { return DynamicIndexCount; }
 
 void NativeDeviceBase::GetMaxToRender( IMesh *input, bool untilFlush, int *vertices, int *indices )
 {
@@ -107,7 +107,7 @@ void NativeDeviceBase::GetMaxToRender( IMesh *input, bool untilFlush, int *verti
         return;
     }
     *vertices = input ? 65535 : 0;
-    *indices = input ? 65535 : INDEX_BUFFER_SIZE;
+    *indices = input ? 65535 : DynamicIndexCount;
 }
 
 void DiscardDynamicRanges()

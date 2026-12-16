@@ -14,6 +14,11 @@
 
 namespace DX11
 {
+// Accommodate 65535 vertices at strides up to 128 bytes. Preserve
+// 16-bit batch counts and offsets used by Source callers.
+constexpr int DynamicVertexBytes = 8 * 1024 * 1024;
+constexpr int DynamicIndexCount = 65535;
+
 // Public batching limits are independent of the size of an upload.
 constexpr int VertexCapacity( int bytes, int stride )
 {

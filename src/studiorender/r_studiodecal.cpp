@@ -40,7 +40,14 @@ enum
 };
 
 
-#define MAX_DECAL_INDICES_PER_MODEL 2048
+static bool CanDrawDecalMesh( IMatRenderContext *context, IMesh *mesh, int vertices, int indices )
+{
+	if ( !mesh )
+		return false;
+	int maxVertices = 0, maxIndices = 0;
+	context->GetMaxToRender( mesh, false, &maxVertices, &maxIndices );
+	return StudioDecal::FitsDraw( vertices, indices, maxVertices, maxIndices );
+}
 
 
 //-----------------------------------------------------------------------------
@@ -882,7 +889,7 @@ void CStudioRender::RetireDecal( DecalModelList_t &list, DecalId_t nRetireID, in
 	DecalLRUListIndex_t i;
 	for ( i = m_DecalLRU.Head(); i != m_DecalLRU.InvalidIndex(); i = m_DecalLRU.Next( i ) )
 	{
-		if ( nRetireID == m_DecalLRU[i].m_nDecalId )
+		if ( nRetireID == m_DecalLRU[i].m_nDecalId && &m_DecalList[(int)m_DecalLRU[i].m_hDecalHandle] == &list )
 		{
 			m_DecalLRU.Remove( i );
 			break;
@@ -890,18 +897,10 @@ void CStudioRender::RetireDecal( DecalModelList_t &list, DecalId_t nRetireID, in
 	}
 	Assert( i != m_DecalLRU.InvalidIndex() );
 
-	// Find the id to retire and retire all the decals with this id across all LODs.
-	DecalHistoryList_t *pHistoryList = &list.m_pLod[iLOD].m_DecalHistory;
-	Assert( pHistoryList->Count() );
-	if ( !pHistoryList->Count() )
-		return;
-
-	DecalHistory_t *pDecalHistory = &pHistoryList->Element( pHistoryList->Head() );
-
-	// Retire this decal in all lods.
+	// The root LOD may have no hits. Retire this decal in all lods.
 	for ( int iLod = ( iMaxLOD - 1 ); iLod >= list.m_pHardwareData->m_RootLOD; --iLod )
 	{
-		pHistoryList = &list.m_pLod[iLod].m_DecalHistory;
+		DecalHistoryList_t *pHistoryList = &list.m_pLod[iLod].m_DecalHistory;
 		if ( !pHistoryList )
 			continue;
 	
@@ -912,7 +911,7 @@ void CStudioRender::RetireDecal( DecalModelList_t &list, DecalId_t nRetireID, in
 		{
 			iNext = pHistoryList->Next( iList );
 
-			pDecalHistory = &pHistoryList->Element( iList );
+			DecalHistory_t *pDecalHistory = &pHistoryList->Element( iList );
 			if ( !pDecalHistory || pDecalHistory->m_nId != nRetireID )
 			{
 				iList = iNext;
@@ -1231,6 +1230,143 @@ bool CStudioRender::ProjectDecalsOntoMeshes( DecalBuildInfo_t& build, int nMeshC
 	return true;
 }
 
+void CStudioRender::EnforceDecalBudget( StudioDecalHandle_t hDecal, IMaterial *pDecalMaterial, int iMaxLOD, int maxDecals )
+{
+	DecalModelList_t &list = m_DecalList[(int)hDecal];
+	int nRootLOD = list.m_pHardwareData->m_RootLOD;
+	int nFinalLOD = list.m_pHardwareData->m_NumLODs;
+	// A decal can miss any LOD. Only model-wide insertion order guarantees
+	// the retired geometry is at the head of every affected material.
+	auto retireOldestOnModel = [&]()
+	{
+		for ( auto idx = m_DecalLRU.Head(); idx != m_DecalLRU.InvalidIndex(); idx = m_DecalLRU.Next( idx ) )
+		{
+			if ( m_DecalLRU[idx].m_hDecalHandle != hDecal )
+				continue;
+			const int before = m_DecalLRU.Count();
+			RetireDecal( list, m_DecalLRU[idx].m_nDecalId, nRootLOD, nFinalLOD );
+			return m_DecalLRU.Count() < before;
+		}
+		return false;
+	};
+	if ( m_DecalLRU.Count() >= maxDecals * 1.5 )
+	{
+		DecalId_t nRetireID = m_DecalLRU[ m_DecalLRU.Head() ].m_nDecalId;
+		StudioDecalHandle_t hRetire = m_DecalLRU[ m_DecalLRU.Head() ].m_hDecalHandle;
+		DecalModelList_t &modelList = m_DecalList[(int)hRetire];
+		RetireDecal( modelList, nRetireID, modelList.m_pHardwareData->m_RootLOD, modelList.m_pHardwareData->m_NumLODs );
+	}
+
+	int modelCount = 0;
+	for ( auto idx = m_DecalLRU.Head(); idx != m_DecalLRU.InvalidIndex(); idx = m_DecalLRU.Next( idx ) )
+	{
+		if ( m_DecalLRU[idx].m_hDecalHandle == hDecal )
+			++modelCount;
+	}
+	while ( modelCount >= maxDecals && retireOldestOnModel() )
+		--modelCount;
+
+	// Search all LODs for an overflow condition and retire those also
+	for ( int i = iMaxLOD-1; i >= list.m_pHardwareData->m_RootLOD; i-- )
+	{
+		// Grab the list of all decals using the same material for this lod...
+		int materialIdx = GetDecalMaterial( list.m_pLod[i], pDecalMaterial );
+
+		// Check to see if we should retire the decal
+		DecalMaterial_t *pDecalMaterial = &m_DecalMaterial[materialIdx];
+		while ( StudioDecal::NeedsRetirement( pDecalMaterial->m_Vertices.Count(), pDecalMaterial->m_Indices.Count() ) )
+		{
+			if ( !retireOldestOnModel() )
+				break;
+		}
+	}
+}
+
+#ifdef STUDIO_DECAL_TESTS
+int CStudioRender::TestDecalRetirement( bool vertexBudget )
+{
+	const int baseline = g_nTotalDecalVerts;
+	studiohwdata_t hw = {};
+	hw.m_NumLODs = 2;
+	const StudioDecalHandle_t handle = CreateDecalList( &hw );
+	if ( handle == STUDIORENDER_DECAL_INVALID )
+		return -1;
+	auto &list = m_DecalList[(int)handle];
+	auto append = [&]( int lod, int vertices, int indices )
+	{
+		auto &level = list.m_pLod[lod];
+		const int mat = GetDecalMaterial( level, nullptr );
+		auto &material = m_DecalMaterial[mat];
+		for ( int i = 0; i < vertices; ++i )
+		{
+			auto v = material.m_Vertices.AddToTail();
+			material.m_Vertices[v].m_MeshVertexIndex = m_nDecalId;
+			++g_nTotalDecalVerts;
+		}
+		for ( int i = 0; i < indices; ++i )
+			material.m_Indices.AddToTail( (unsigned short)( i % vertices ) );
+		const int decal = AddDecalToMaterialList( &material );
+		material.m_Decals[decal] = { indices, vertices, 0, 0, 0 };
+		const int entry = level.m_DecalHistory.AddToTail();
+		level.m_DecalHistory[entry] = { (unsigned short)mat, (unsigned short)decal, m_nDecalId, 0 };
+	};
+	auto commit = [&]()
+	{
+		auto index = m_DecalLRU.AddToTail();
+		m_DecalLRU[index].m_hDecalHandle = handle;
+		m_DecalLRU[index].m_nDecalId = m_nDecalId++;
+	};
+	int completed = 0;
+	for ( ; completed < 64; ++completed )
+	{
+		// A misses LOD1. B fills exactly the vertex budget or almost the
+		// index budget. C pushes LOD1 over just one limit.
+		append( 0, 6, 6 );
+		commit();
+		append( 0, 9, 9 );
+		append( 1, vertexBudget ? 2048 : 3, vertexBudget ? 3 : 2046 );
+		commit();
+		EnforceDecalBudget( handle, nullptr, 2, 32 );
+		if ( m_DecalLRU.Count() != 2 )
+			break;
+		const auto survivor = m_nDecalId;
+		append( 0, 3, 3 );
+		append( 1, 3, 3 );
+		commit();
+		EnforceDecalBudget( handle, nullptr, 2, 32 );
+		if ( m_DecalLRU.Count() != 1 || m_DecalLRU[m_DecalLRU.Head()].m_nDecalId != survivor ||
+			 g_nTotalDecalVerts != baseline + 6 )
+			break;
+		bool intact = true;
+		for ( int lod = 0; lod < 2; ++lod )
+		{
+			auto &level = list.m_pLod[lod];
+			auto &material = m_DecalMaterial[level.m_FirstMaterial];
+			auto &history = level.m_DecalHistory;
+			intact = intact && history.Count() == 1 && history[history.Head()].m_nId == survivor &&
+				material.m_Decals.Count() == 1 && material.m_Indices.Count() == 3 &&
+				material.m_Vertices.Count() == 3 &&
+				material.m_Vertices[material.m_Vertices.Head()].m_MeshVertexIndex == survivor;
+		}
+		if ( !intact )
+			break;
+		RetireDecal( list, survivor, 0, 2 );
+		if ( m_DecalLRU.Count() || g_nTotalDecalVerts != baseline )
+			break;
+	}
+	DestroyDecalList( handle );
+	return g_nTotalDecalVerts == baseline ? completed : -2;
+}
+
+extern "C" __declspec(dllexport) int StudioTestDecalRetirement( bool vertexBudget )
+{
+	auto *renderer = new CStudioRender;
+	int result = renderer->TestDecalRetirement( vertexBudget );
+	delete renderer;
+	return result;
+}
+#endif
+
 //-----------------------------------------------------------------------------
 // Add decals to a decal list by doing a planar projection along the ray
 //-----------------------------------------------------------------------------
@@ -1384,42 +1520,13 @@ void CStudioRender::AddDecal( StudioDecalHandle_t hDecal, const StudioRenderCont
 		}
 	}
 
-	// Check to see if we have too many decals on this model
-	// This assumes that every decal is applied to the root lod at least 
-	int nRootLOD = list.m_pHardwareData->m_RootLOD;
-	int nFinalLOD = list.m_pHardwareData->m_NumLODs;
-	DecalHistoryList_t *pHistoryList = &list.m_pLod[list.m_pHardwareData->m_RootLOD].m_DecalHistory;
-	if ( m_DecalLRU.Count() >= m_pRC->m_Config.maxDecalsPerModel * 1.5 )
+	if ( m_pRC->m_Config.maxDecalsPerModel <= 0 )
 	{
-		DecalId_t nRetireID = m_DecalLRU[ m_DecalLRU.Head() ].m_nDecalId;
-		StudioDecalHandle_t hRetire = m_DecalLRU[ m_DecalLRU.Head() ].m_hDecalHandle;
-		DecalModelList_t &modelList = m_DecalList[(int)hRetire];
-		RetireDecal( modelList, nRetireID, modelList.m_pHardwareData->m_RootLOD, modelList.m_pHardwareData->m_NumLODs );
+		resetContext();
+		return;
 	}
 
-	if ( pHistoryList->Count() >= m_pRC->m_Config.maxDecalsPerModel )
-	{
-		DecalHistory_t *pDecalHistory = &pHistoryList->Element( pHistoryList->Head() );
-		DecalId_t nRetireID = pDecalHistory->m_nId;
-		StudioDecalHandle_t hRetire = hDecal;
-		RetireDecal( m_DecalList[(int)hRetire], nRetireID, nRootLOD, nFinalLOD );
-	}
-
-	// Search all LODs for an overflow condition and retire those also
-	for ( int i = iMaxLOD-1; i >= list.m_pHardwareData->m_RootLOD; i-- )
-	{
-		// Grab the list of all decals using the same material for this lod...
-		int materialIdx = GetDecalMaterial( list.m_pLod[i], pDecalMaterial );
-
-		// Check to see if we should retire the decal
-		DecalMaterial_t *pDecalMaterial = &m_DecalMaterial[materialIdx];
-		while ( pDecalMaterial->m_Indices.Count() > MAX_DECAL_INDICES_PER_MODEL )
-		{
-			DecalHistoryList_t *pHistoryList = &list.m_pLod[i].m_DecalHistory;
-			DecalHistory_t *pDecalHistory = &pHistoryList->Element( pHistoryList->Head() );
-			RetireDecal( list, pDecalHistory->m_nId, nRootLOD, nFinalLOD );
-		}
-	}	
+	EnforceDecalBudget( hDecal, pDecalMaterial, iMaxLOD, m_pRC->m_Config.maxDecalsPerModel );
 
 	// Gotta do this for all LODs
 	bool bAddedDecals = false;
@@ -1951,6 +2058,8 @@ void CStudioRender::DrawModelArrayDecals( IMatRenderContext *pRenderContext,
 
 			CMeshBuilder meshBuilder;
 			IMesh* pMesh = pRenderContext->GetDynamicMesh();
+			if ( !CanDrawDecalMesh( pRenderContext, pMesh, nVertexCount, nIndexCount ) )
+				continue;
 			meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, nVertexCount, nIndexCount );
 			DrawSingleBoneDecals( meshBuilder, decalMaterial );
 			BuildDecalIndices( meshBuilder, decalMaterial );
@@ -1991,6 +2100,8 @@ void CStudioRender::DrawModelArrayDecals( IMatRenderContext *pRenderContext,
 
 			CMeshBuilder meshBuilder;
 			IMesh* pMesh = pRenderContext->GetDynamicMesh();
+			if ( !CanDrawDecalMesh( pRenderContext, pMesh, nVertexCount, nIndexCount ) )
+				continue;
 			meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, nVertexCount, nIndexCount );
 			DrawInstancedMultiBoneDecals( meshBuilder, decalMaterial, pStudioHdr, pCurrInstance->m_pPoseToWorld );
 			BuildDecalIndices( meshBuilder, decalMaterial );
@@ -2039,6 +2150,13 @@ void CStudioRender::DrawDecalMaterial( IMatRenderContext *pRenderContext, DecalM
 	IMesh* pMesh = pRenderContext->GetDynamicMesh();
 
 	int vertexCount = decalMaterial.m_Vertices.Count();
+
+	if ( !CanDrawDecalMesh( pRenderContext, pMesh, vertexCount, indexCount ) )
+	{
+		if ( bUseHWMorphing )
+			pRenderContext->BindMorph( NULL );
+		return;
+	}
 
 	CMeshBuilder meshBuilder;
 	meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, vertexCount, indexCount );

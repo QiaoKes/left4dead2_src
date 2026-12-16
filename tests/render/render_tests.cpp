@@ -48,6 +48,21 @@ TEST(VideoAA, MenuFollowsCapabilitiesAndSavedMode)
     EXPECT_EQ( modes.Find( 8, 2 ), 7 );
 }
 
+TEST(StudioDecal, RetireByEitherBudgetAndValidateTriangleDraws)
+{
+    using namespace StudioDecal;
+    EXPECT_FALSE( NeedsRetirement( 2048, 2048 ) );
+    EXPECT_TRUE( NeedsRetirement( 2049, 3 ) );
+    EXPECT_TRUE( NeedsRetirement( 3, 2049 ) );
+    EXPECT_TRUE( FitsDraw( 65535, 65535, 65535, 65535 ) );
+    EXPECT_FALSE( FitsDraw( 65536, 3, 100000, 3 ) );
+    EXPECT_FALSE( FitsDraw( 4, 6, 3, 6 ) );
+    EXPECT_FALSE( FitsDraw( 4, 6, 4, 5 ) );
+    EXPECT_FALSE( FitsDraw( 3, 4, 4, 6 ) );
+    EXPECT_FALSE( FitsDraw( 3, 0, 4, 6 ) );
+    EXPECT_FALSE( FitsDraw( 3, 3, 0, 0 ) );
+}
+
 TEST(StudioDecal, ProjectionBoundsAreMeshLocalAcrossLods)
 {
     using namespace StudioDecal;
@@ -187,6 +202,17 @@ struct RenderModule
 };
 
 using Module = std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)>;
+
+TEST(StudioDecal, RuntimeBudgetRetiresOldestAcrossLods)
+{
+    Module library(LoadLibraryA("studiorender.dll"), FreeLibrary);
+    ASSERT_NE(library, nullptr) << GetLastError();
+    using Probe = int (*)(bool);
+    auto run = reinterpret_cast<Probe>(GetProcAddress(library.get(), "StudioTestDecalRetirement"));
+    ASSERT_NE(run, nullptr);
+    EXPECT_EQ(run(true), 64) << "vertex overflow recovery cycles";
+    EXPECT_EQ(run(false), 64) << "index overflow recovery cycles";
+}
 
 TEST(ShaderFactory, ExposesMaterialSystemConnectInterfacesWithoutPreview)
 {

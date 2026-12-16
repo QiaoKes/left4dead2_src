@@ -207,6 +207,9 @@ class CStudioRender
 public:
 	CStudioRender();
 	~CStudioRender();
+#ifdef STUDIO_DECAL_TESTS
+	int TestDecalRetirement( bool vertexBudget );
+#endif
 
 	// Init, shutdown
 	InitReturnVal_t Init();
@@ -418,6 +421,8 @@ private:
 				float r_blend, IMaterial* pMaterial, int lod );
 	int R_StudioDrawGroupHWSkin( IMatRenderContext *pRenderContext, studiomeshgroup_t* pGroup, IMesh* pMesh, ColorMeshInfo_t *pColorMeshInfo = NULL );
 	int R_StudioDrawGroupSWSkin( studiomeshgroup_t* pGroup, IMesh* pMesh );
+	int DrawBatchedStudioTriangles( IMatRenderContext *context, mstudiomesh_t *mesh, studiomeshgroup_t *group,
+		StudioModelLighting_t lighting, bool flex, float blend, IMaterial *material );
 	void R_StudioDrawHulls( int hitboxset, bool translucent );
 	void R_StudioDrawBones (void);
 	void R_StudioVertBuffer( void );
@@ -534,6 +539,7 @@ private:
 	int ComputeVertexAllocation( int iMaxLOD, int body, studiohwdata_t *pHardwareData, MeshVertexInfo_t *pMeshVertices );
 
 	// Removes a decal and associated vertices + indices from the history list
+	void EnforceDecalBudget( StudioDecalHandle_t hDecal, IMaterial *pDecalMaterial, int iMaxLOD, int maxDecals );
 	void RetireDecal( DecalModelList_t &list, DecalId_t nDecalID, int iLOD, int iMaxLOD );
 
 	// Helper methods related to drawing decals

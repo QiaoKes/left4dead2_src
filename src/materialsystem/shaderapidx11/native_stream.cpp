@@ -271,7 +271,7 @@ IVertexBuffer *NativeDeviceFacade::GetDynamicVertexBuffer( int stream, VertexFor
         return nullptr;
     }
     auto &buffer = dynamicVertices[stream];
-    if ( !buffer ) buffer = std::make_unique<SourceMesh>( true, SourceMesh::Role::Vertex, DYNAMIC_VERTEX_BUFFER_MEMORY );
+    if ( !buffer ) buffer = std::make_unique<SourceMesh>( true, SourceMesh::Role::Vertex, DynamicVertexBytes );
     return buffer.get();
 }
 
@@ -282,7 +282,7 @@ IIndexBuffer *NativeDeviceFacade::GetDynamicIndexBuffer()
         Warning( "DX11: selection index buffers are unavailable.\n" );
         return nullptr;
     }
-    if ( !dynamicIndices ) dynamicIndices = std::make_unique<SourceMesh>( true, SourceMesh::Role::Index, INDEX_BUFFER_SIZE * 2 );
+    if ( !dynamicIndices ) dynamicIndices = std::make_unique<SourceMesh>( true, SourceMesh::Role::Index, DynamicIndexCount * 2 );
     return dynamicIndices.get();
 }
 

@@ -152,7 +152,7 @@ void SourceMesh::Discard()
 void SourceMesh::Limits( bool untilFlush, int &vertices, int &indices ) const
 {
     vertices = VertexCapacity( NativeDeviceBase::Instance()->GetCurrentDynamicVBSize(), m_vb->stride );
-    indices = vertices ? ( m_overrideIB ? IndexCount() : INDEX_BUFFER_SIZE ) : 0;
+    indices = vertices ? ( m_overrideIB ? IndexCount() : DynamicIndexCount ) : 0;
     if ( untilFlush )
     {
         vertices = UntilFlush( vertices, VertexCount() );
@@ -225,7 +225,7 @@ void SourceMesh::LockMesh( int vertices, int indices, MeshDesc_t &desc )
     const int maxVertices = m_dynamic ? VertexCapacity( NativeDeviceBase::Instance()->GetCurrentDynamicVBSize(),
                                                         m_vb->stride ) : INT_MAX / (std::max)( 1, m_vb->stride );
     if ( ( vertices && !m_vb->stride ) || !ValidMeshRange( m_firstVertex, vertices, maxVertices ) ||
-         !ValidMeshRange( m_firstIndex, indices, m_dynamic ? INDEX_BUFFER_SIZE : INT_MAX / 2 ) )
+         !ValidMeshRange( m_firstIndex, indices, m_dynamic ? DynamicIndexCount : INT_MAX / 2 ) )
     {
         Error( "DX11: mesh lock out of range (%d vertices, %d indices).\n", vertices, indices );
         return;
