@@ -4,6 +4,9 @@ set_allowedarchs("windows|x64")
 set_defaultarchs("windows|x64")
 add_rules("mode.debug", "mode.release")
 set_toolchains("msvc")
+if os.getenv("L4D2_CI_CCACHE") == "1" then
+    set_policy("build.ccache", true)
+end
 set_runtimes(is_mode("debug") and "MDd" or "MD")
 
 -- Require the final C++23 mode even when Xmake maps c++23 to a preview flag.

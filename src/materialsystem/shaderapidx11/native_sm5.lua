@@ -5,6 +5,13 @@ rule("dx11.sm5")
         target:add("includedirs", target:autogendir())
     end)
     before_build(function (target)
+        local archive = path.join(target:targetdir(), "shaders", "dx11_sm5.bin")
+        -- Only the release packaging job restores an exact input-key match.
+        -- The package preflight still checks the archive structure and SHA-256.
+        if os.getenv("L4D2_CI_SM5_HIT") == "true" and is_mode("release") and os.isfile(archive) then
+            print("Reusing cached DX11 shader archive")
+            return
+        end
         import("core.project.depend")
         import("core.base.option")
         import("async.runjobs")
@@ -16,7 +23,6 @@ rule("dx11.sm5")
         local outdir = target:autogendir()
         local output = path.join(outdir, "native_sm5_table.h")
         local packer = path.join(os.projectdir(), "scripts", "shader_pack.py")
-        local archive = path.join(target:targetdir(), "shaders", "dx11_sm5.bin")
         local inputs = {packer, output}
         os.mkdir(outdir)
         local jobs, symbols = {}, {}
