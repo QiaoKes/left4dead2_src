@@ -51,6 +51,12 @@ option("perf_background")
     set_description("Enable the isolated performance-build -perfbackground focus hook")
 option_end()
 
+option("simulation_trace")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Include local server simulation in the isolated Tracy build")
+option_end()
+
 option("client_trace")
     set_default(false)
     set_showmenu(true)
@@ -78,6 +84,9 @@ rule("client.trace")
                        ["studiorender.cpp"]=true, ["native_draw.cpp"]=true,
                        ["cdll_client_int.cpp"]=true, ["clientleafsystem.cpp"]=true,
                        ["c_baseanimating.cpp"]=true, ["modelrendersystem.cpp"]=true, ["viewrender.cpp"]=true}
+        if has_config("simulation_trace") then
+            for _, name in ipairs({"sv_main.cpp","sv_packedentities.cpp","gameinterface.cpp","physics.cpp","nextbotpathfollow.cpp","infected.cpp","zombiebotlocomotion.cpp","zombiebotbody.cpp","zombiebotvision.cpp"}) do files[name] = true end
+        end
         for _, file in ipairs(target:sourcefiles()) do
             if files[path.filename(file)] then
                 target:fileconfig_add(file, {defines={"L4D2_CLIENT_TRACE", "TRACY_ENABLE", "TRACY_IMPORTS", "TRACY_ON_DEMAND",

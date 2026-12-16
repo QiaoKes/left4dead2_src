@@ -80,7 +80,7 @@ def identity(folder):
     # Only normalize the generated test ID. Keep all workload and camera commands.
     cmd = re.sub(r'perf_[0-9a-f]+\.txt\b', 'perf_ID.txt', run['Command'])
     script = (folder/'perf.txt').read_text(encoding='utf-8-sig')
-    script = re.sub(r'(?m)^echo [0-9a-f]+ PERF_', 'echo ID PERF_', script)
+    script = re.sub(r'(?m)^echo [0-9a-f]+[ _]PERF_', 'echo ID PERF_', script)
     if not summary.get('Poses') or not script.strip():
         raise ValueError('missing camera or scenario')
     return (run['Map'], run['Scene'], run['Seconds'], run['Warmup'], run.get('Crowd', False),

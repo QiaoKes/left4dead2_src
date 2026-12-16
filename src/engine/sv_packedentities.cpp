@@ -1,3 +1,4 @@
+#include "tier0/client_trace.h"
 //========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
@@ -424,6 +425,7 @@ void SV_ComputeClientPacks(
 	CGameClient **clients,
 	CFrameSnapshot *snapshot )
 {
+	CLIENT_TRACE_ZONE( "Sim.Pack" );
 	VPROF_BUDGET_FLAGS( "SV_ComputeClientPacks", "CheckTransmit", BUDGETFLAG_SERVER );
 	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 

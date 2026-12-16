@@ -14,7 +14,7 @@
 
 ## 百只尸潮诊断
 
-`./scripts/measure-perf.ps1 -Scene horde -Warmup 8 -Seconds 12 -ClientProbe -Crowd -Uncapped` 只在隔离本机测试使用。街道屋顶固定机位，触发时[一次请求生成 144 只普通感染者](../tests/runtime/perf_crowd.nut)，再走原有恐慌事件。使用原版接口，不修改服务端二进制、AI、数量上限或协议。相同机位不保证实体行动一致。前 4 秒用于核对高密度负载，后续会离开视野。
+`./scripts/measure-perf.ps1 -Scene horde -Warmup 8 -Seconds 12 -ClientProbe -Crowd -Uncapped` 只在隔离本机测试使用。街道屋顶固定机位，触发时[一次请求生成 144 只普通感染者](../tests/runtime/perf_crowd.nut)，再走原有恐慌事件。使用原版生成接口，不调整数量上限或协议，记录本次 server.dll 哈希。相同机位不保证实体行动一致。前 4 秒用于核对高密度负载，后续会离开视野。
 
 - 每两秒记录存活和前方区域数量。HundredAlive 只表示每次采样均至少 100 只。PERF_INFECTED 每 120 客户端帧采样主视图普通感染者不透明提交，按实体编号去重，不检查最终遮挡或存活。
 - PERF_MAT_QUEUE 记录主线程等待上一任务和切换、派发下一任务的墙钟。slow=1 是两者合计至少 1 ms 的单次记录，已包含于 slow=0 的 120 帧汇总。队列、Present 和 GPU 可重叠。不要用平均间隔减去本机服务段推算联机帧率。
@@ -47,6 +47,12 @@ xmake build -j 10 launcher_install
 ```
 
 恢复后移走隔离目录 bin 中本次生成的 client_tracy.dll。保留三份 JSON 和原始 trace。按完整区间比较 before、first4s、horde。tracy-zones 按完整 Host.Frame 数归一化，父子区间和并发线程不能相加。queue-audit 对齐同一 QPC 时间轴上的 PERF_MAT_JOB 和 PresentMon，等待拆成派发、接收、回放中 Present、其他回放、回放结束后五段。逐任务日志只覆盖正常交接及 Lock 接管。PERF_DRAW 以 Present 为界，batch_ms 包含 prepare、bind 和 submit，passes 按实例和材质 pass 计数。诊断日志带额外开销，不能代替普通版验收。
+
+### 本地模拟审计
+
+在上述命令中同时启用 `--client_trace=y --simulation_trace=y`，让本地 server.dll 和引擎共用 Tracy 时间线。恢复时两个选项均设为 n。普通游戏不依赖采集库。启动和采集只使用隔离本地基准。
+
+tracy-zones.py 以 Sim.Tick 为边界，仅归入同一线程上完整嵌套的 Sim 区间。inclusiveMsPerTick 对全体 Tick 平均，slowTickInclusiveMs 对耗时最高的 1% Tick 平均，向上取整。父子耗时重叠，Sim.Avoid 包含接触响应，Sim.Nav 只覆盖导航网格更新。模拟慢 Tick 与 Present 慢帧的样本集合不同，不可直接等同。
 
 ### 回放分项
 

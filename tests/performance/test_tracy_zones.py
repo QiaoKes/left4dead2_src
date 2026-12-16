@@ -7,6 +7,16 @@ summarize = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/tr
 
 
 class TracyZones(unittest.TestCase):
+    def test_simulation_groups_complete_ticks_on_same_thread(self):
+        zones = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/tracy-zones.py'))
+        result = zones['simulation']({
+            'main': [(0, 10_000_000, 'Sim.Tick'), (1, 3_000_001, 'Sim.Move'),
+                     (9_000_000, 11_000_000, 'Sim.Send'), (11_000_000, 13_000_000, 'Sim.Tick')],
+            'worker': [(1, 9_000_000, 'Sim.Move')]})
+        self.assertEqual(result['ticks'], 2)
+        self.assertEqual(result['inclusiveMsPerTick'], {'Sim.Tick': 6, 'Sim.Move': 1.5})
+        self.assertEqual(result['slowTickInclusiveMs']['Sim.Move'], 3)
+
     def test_complete_zones_and_markers(self):
         with tempfile.TemporaryDirectory() as root:
             p = Path(root)

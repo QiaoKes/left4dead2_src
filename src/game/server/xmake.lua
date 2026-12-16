@@ -1,4 +1,5 @@
 target("server")
+    if has_config("simulation_trace") then add_rules("client.trace") end
     add_rules("perf.symbols")
     set_kind("shared")
     add_defines("BOTS", "CSTRIKE_DLL", "DLLNAME=server", "GAME_DLL", "L4D2_DEDICATED_CRT",

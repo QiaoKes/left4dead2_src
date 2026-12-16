@@ -1,3 +1,4 @@
+#include "tier0/client_trace.h"
 // ZombieBotVision.cpp
 // Implementation of the common infected vision system
 // Author: Michael Booth, May 2006
@@ -68,6 +69,7 @@ void ZombieBotVision::Reset( void )
  */
 void ZombieBotVision::Update( void )
 {
+	CLIENT_TRACE_ZONE( "Sim.Vision" );
 	VPROF_BUDGET( "ZombieBotVision::Update", "ZOMBIE" );
 
 	bool bIsBlind = NextBotBlind.GetBool();

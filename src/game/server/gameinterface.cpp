@@ -1,3 +1,4 @@
+#include "tier0/client_trace.h"
 //===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: encapsulates and implements all the accessing of the game dll from external
@@ -1374,6 +1375,7 @@ ConVar  trace_report( "trace_report", "0" );
 
 void CServerGameDLL::GameFrame( bool simulating )
 {
+	CLIENT_TRACE_ZONE( "Sim.GameFrame" );
 	VPROF( "CServerGameDLL::GameFrame" );
 
 	// Don't run frames until fully restored
@@ -1418,23 +1420,47 @@ void CServerGameDLL::GameFrame( bool simulating )
 	VProfCode( gEntList.CleanupDeleteList() );
 	HandleFoundryEntitySpawnRecords();
 
-	VProfCode( IGameSystem::FrameUpdatePreEntityThinkAllSystems() );
-	VProfCode( GameStartFrame() );
+	{
+		CLIENT_TRACE_ZONE( "Sim.PreThink" );
+		VProfCode( IGameSystem::FrameUpdatePreEntityThinkAllSystems() );
+	}
+	{
+		CLIENT_TRACE_ZONE( "Sim.GameStart" );
+		VProfCode( GameStartFrame() );
+	}
 
-	VProfCode( TheNavMesh->Update() );
+	{
+		CLIENT_TRACE_ZONE( "Sim.Nav" );
+		VProfCode( TheNavMesh->Update() );
+	}
 
 	gamestatsuploader->UpdateConnection();
 	
 	// TERROR
-	VProfCode( TheDirector->Update() );
-	VProfCode( TheNextBots().Update() );
+	{
+		CLIENT_TRACE_ZONE( "Sim.Director" );
+		VProfCode( TheDirector->Update() );
+	}
+	{
+		CLIENT_TRACE_ZONE( "Sim.Bots" );
+		VProfCode( TheNextBots().Update() );
+	}
 
-	VProfCode( UpdateQueryCache() );
+	{
+		CLIENT_TRACE_ZONE( "Sim.QueryCache" );
+		VProfCode( UpdateQueryCache() );
+	}
 	g_pServerBenchmark->UpdateBenchmark();
 
-	VProfCode( Physics_RunThinkFunctions( simulating ) );
+	{
+		CLIENT_TRACE_ZONE( "Sim.EntityThink" );
+		VProfCode( Physics_RunThinkFunctions( simulating ) );
+	}
 	
-	VProfCode( IGameSystem::FrameUpdatePostEntityThinkAllSystems() );
+	{
+		CLIENT_TRACE_ZONE( "Sim.PostThink" );
+		VProfCode( IGameSystem::FrameUpdatePostEntityThinkAllSystems() );
+	}
 
 	// UNDONE: Make these systems IGameSystems and move these calls into FrameUpdatePostEntityThink()
 	// service event queue, firing off any actions whos time has come
@@ -1444,7 +1470,10 @@ void CServerGameDLL::GameFrame( bool simulating )
 	gEntList.CleanupDeleteList();
 
 	// FIXME:  Should this only occur on the final tick?
-	VProfCode( UpdateAllClientData() );
+	{
+		CLIENT_TRACE_ZONE( "Sim.ClientData" );
+		VProfCode( UpdateAllClientData() );
+	}
 
 	if ( g_pGameRules )
 	{

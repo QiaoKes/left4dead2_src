@@ -1,3 +1,4 @@
+#include "tier0/client_trace.h"
 // Infected.cpp
 // A common infected zombie
 // Author: Michael Booth, April 2005
@@ -833,6 +834,7 @@ Class_T Infected::Classify( void )
 
 void Infected::Upkeep()
 {
+	CLIENT_TRACE_ZONE( "Sim.Upkeep" );
 	BaseClass::Upkeep();
 
 	// When we are standing on a moving elevator, update position on every tick, instead of every 0.1 seconds, this fixes
@@ -851,6 +853,7 @@ void Infected::Upkeep()
 //----------------------------------------------------------------------------------------------------------
 void Infected::Update( void )
 {
+	CLIENT_TRACE_ZONE( "Sim.Infected" );
 	VPROF_BUDGET( "Infected::Update", "NextBot" );
 
 	BaseClass::Update();

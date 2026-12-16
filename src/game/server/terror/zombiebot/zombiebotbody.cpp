@@ -1,3 +1,4 @@
+#include "tier0/client_trace.h"
 // ZombieBotBody.cpp
 // Implementation of the common infected "body" interface
 // Author: Michael Booth, May 2006
@@ -610,6 +611,7 @@ bool ZombieBotBody::StartActivity( Activity act, unsigned int flags )
  */
 void ZombieBotBody::Update( void )
 {
+	CLIENT_TRACE_ZONE( "Sim.Body" );
 	VPROF_BUDGET( "ZombieBotBody::Update", "NextBotExpensive" );
 
 	// fudge in case frametime is zero (during pauses, etc)

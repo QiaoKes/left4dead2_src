@@ -1,3 +1,4 @@
+#include "tier0/client_trace.h"
 //===== Copyright 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose:
@@ -2042,6 +2043,7 @@ bool CGameServer::ShouldSyncClientUpdates()
 
 void CGameServer::SendClientMessages ( bool bSendSnapshots )
 {
+	CLIENT_TRACE_ZONE( "Sim.Snapshots" );
 	VPROF_BUDGET( "SendClientMessages", VPROF_BUDGETGROUP_OTHER_NETWORKING );
 
 	// If we are on xbox, the all the cl_updaterates will be the same. We can save cycles on the server
@@ -3123,6 +3125,7 @@ void SV_FrameExecuteThreadDeferred()
 
 void SV_SendClientUpdates( bool bIsSimulating, bool bSendDuringPause )
 {
+	CLIENT_TRACE_ZONE( "Sim.Send" );
 	bool bForcedSend = s_bForceSend;
 	s_bForceSend = false;
 
@@ -3140,6 +3143,7 @@ void SV_SendClientUpdates( bool bIsSimulating, bool bSendDuringPause )
 
 void SV_Frame( bool finalTick )
 {
+	CLIENT_TRACE_ZONE( "Sim.Tick" );
 	VPROF( "SV_Frame" );
 
 	if ( serverGameDLL && finalTick )

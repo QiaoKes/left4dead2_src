@@ -535,6 +535,12 @@ ZombieEventDesiredResult ChaseVictim::OnCommandAttack( Infected *me, CBaseEntity
 ZombieEventDesiredResult ChaseVictim::OnContact( Infected *me, CBaseEntity *other, CGameTrace *result )
 {
 	VPROF_BUDGET( "InfectedAttack::ChaseVictim::OnContact", "NextBot" );
+	// A common infected in the player collision group cannot match the door
+	// or wall names, pass IsBreakableEntity, or enter the player branch.
+	// Keep the enclosing contact dispatch and other responders intact.
+	if ( other && other->GetCollisionGroup() == COLLISION_GROUP_PLAYER &&
+		 !other->IsPlayer() && !Q_strcmp( other->GetClassname(), "infected" ) )
+		return TryContinue();
 
 	if ( other )
 	{	

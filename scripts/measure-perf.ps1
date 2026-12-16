@@ -295,7 +295,7 @@ if ($ClientProbe) {
     $vStop = 'perf_detail_phase 0'
 }
 $template = $template.Replace('@VPROF_START@',$vStart).Replace('@VPROF_STOP@',$vStop)
-$template.Replace('@MAP@',$map).Replace('@WARMUP@',"$Warmup").Replace('@SETUP@',$setup).Replace('@CAMERA@',$camera).Replace('@ROUTE@',($route -join "`n")).Replace('echo PERF_',"echo $id PERF_") | Set-Content -Encoding ascii -LiteralPath "$out/perf.txt"
+$template.Replace('@MAP@',$map).Replace('@WARMUP@',"$Warmup").Replace('@SETUP@',$setup).Replace('@CAMERA@',$camera).Replace('@ROUTE@',($route -join "`n")).Replace('echo PERF_',"echo ${id}_PERF_") | Set-Content -Encoding ascii -LiteralPath "$out/perf.txt"
 Copy-Item -LiteralPath "$root/tests/runtime/perf_load.nut" -Destination $out
 if ($Crowd) {
     Add-Content -LiteralPath "$out/perf_load.nut" -Encoding ascii -Value ("`n" + (Get-Content "$root/tests/runtime/perf_crowd.nut" -Raw))
@@ -397,7 +397,7 @@ try {
         }
         $tail += $reader.ReadToEnd()
         foreach ($key in 'WARM','BEGIN','END') {
-            if (!$markers.Contains($key) -and $tail.Contains("$id PERF_$key")) {
+            if (!$markers.Contains($key) -and $tail.Contains("${id}_PERF_$key")) {
                 $markers[$key] = [Diagnostics.Stopwatch]::GetTimestamp()
                 Write-Host "PERF_$key $($markers[$key])"
                 if ($key -eq 'WARM') {
@@ -435,7 +435,7 @@ try {
     if ([math]::Abs($span-$Seconds) -gt 1.0) { throw "Unexpected sample length $span s" }
     $result = Get-PerfSummary "$out/frames.csv" $game.Id $markers.BEGIN $markers.END $out
     $observations = @($focus | Where-Object { $_.Qpc -ge $markers.BEGIN -and $_.Qpc -lt $markers.END })
-    $segment = $console.Substring($console.IndexOf("$id PERF_BEGIN")).Split("$id PERF_END")[0]
+    $segment = $console.Substring($console.IndexOf("${id}_PERF_BEGIN")).Split("${id}_PERF_END")[0]
     $result.FocusPolls = $observations.Count
     $result.LostFocusPolls = @($observations | Where-Object { !$_.Foreground }).Count
     $engineFocus = [regex]::Matches($segment, 'PERF_FOCUS [^\r\n]+')

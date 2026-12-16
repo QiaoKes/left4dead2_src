@@ -1,3 +1,4 @@
+#include "tier0/client_trace.h"
 //===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: Interface layer for ipion IVP physics.
@@ -1712,6 +1713,7 @@ void PortalPhysFrame( float deltaTime ) //small wrapper for PhysFrame that simul
 // Advance physics by time (in seconds)
 void PhysFrame( float flDeltaTime )
 {
+	CLIENT_TRACE_ZONE( "Sim.Physics" );
 	static int lastObjectCount = 0;
 	entitem_t *pItem;
 

@@ -1,3 +1,4 @@
+#include "tier0/client_trace.h"
 // ZombieBotLocomotion.cpp
 // Implementation of Zombie Bot locomotion
 // Author: Michael Booth, April 2005
@@ -205,6 +206,7 @@ bool ZombieBotLocomotion::TraverseLadder( void )
  */
 void ZombieBotLocomotion::Update( void )
 {
+	CLIENT_TRACE_ZONE( "Sim.Move" );
 	VPROF_BUDGET( "ZombieBotLocomotion::Update", "NextBot" );
 
 	BaseClass::Update();
@@ -426,6 +428,7 @@ void ZombieBotLocomotion::Approach( const Vector &rawPos, float goalWeight )
 //----------------------------------------------------------------------------------------------------------
 void ZombieBotLocomotion::ApplyAccumulatedApproach( void )
 {
+	CLIENT_TRACE_ZONE( "Sim.Approach" );
 	VPROF_BUDGET( "ZombieBotLocomotion::ApplyAccumulatedApproach", "NextBot" );
 
 	Vector rawPos = GetFeet();
@@ -566,24 +569,14 @@ public:
 
 	virtual bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
 	{
-		if ( CTraceFilterSimple::ShouldHitEntity( pServerEntity, contentsMask ) )
-		{
-			CBaseEntity *entity = EntityFromEntityHandle( pServerEntity );
-			CBasePlayer *player = ToBasePlayer( entity );
-			if ( player && player->IsGhost() )
-				return false;
-
-			// Skip zombie players - they're not solid to us, and we'll avoid them
-			if ( player && player->GetTeamNumber() == TEAM_ZOMBIE )
-				return false;
-
-			// Don't collide with other zombie horde			
-			if ( entity && entity->MyNextBotPointer() && entity->GetTeamNumber() == TEAM_ZOMBIE )
-				return false;
-
-			return true;
-		}
-		return false;
+		// Dense crowds reject most candidates. Apply the existing actor
+		// exclusions before querying model contents and collision groups.
+		CBaseEntity *entity = EntityFromEntityHandle( pServerEntity );
+		if ( !entity ) return false;
+		CBasePlayer *player = ToBasePlayer( entity );
+		if ( player && ( player->IsGhost() || player->GetTeamNumber() == TEAM_ZOMBIE ) ) return false;
+		if ( entity->MyNextBotPointer() && entity->GetTeamNumber() == TEAM_ZOMBIE ) return false;
+		return CTraceFilterSimple::ShouldHitEntity( pServerEntity, contentsMask );
 	}
 };
 
@@ -662,6 +655,7 @@ bool ZombieBotLocomotion::DetectCollision( trace_t *pTrace, int &nDestructionAll
 
 Vector ZombieBotLocomotion::ResolveCollision( const Vector &from, const Vector &to, int recursionLimit )
 {
+	CLIENT_TRACE_ZONE( "Sim.Collision" );
 	VPROF_BUDGET( "ZombieBotLocomotion::ResolveCollision", "NextBotExpensive" );
 
 	IBody *body = GetBot()->GetBodyInterface();
@@ -957,6 +951,7 @@ public:
  */
 Vector ZombieBotLocomotion::ResolveZombieCollisions( const Vector &pos )
 {
+	CLIENT_TRACE_ZONE( "Sim.Avoid" );
 	Vector adjustedNewPos = pos;
 
 	Infected *me = m_nextBot->MyInfectedPointer();
@@ -970,6 +965,7 @@ Vector ZombieBotLocomotion::ResolveZombieCollisions( const Vector &pos )
 		const CUtlVector< CHandle< Infected > > &neighbors = me->GetNeighbors();
 		Vector avoid = vec3_origin;
 		float avoidWeight = 0.0f;
+		const float widthSq = hullWidth * hullWidth;
 
 		FOR_EACH_VEC( neighbors, it )
 		{
@@ -980,6 +976,9 @@ Vector ZombieBotLocomotion::ResolveZombieCollisions( const Vector &pos )
 				Vector toThem = them->GetAbsOrigin() - me->GetAbsOrigin();
 				toThem.z = 0.0f;
 
+				// Keep the original normalization and strict contact comparison
+				// at the boundary, including the coincident-center case.
+				if ( toThem.LengthSqr() > widthSq ) continue;
 				float range = toThem.NormalizeInPlace();
 
 				if ( range < hullWidth )
@@ -1038,6 +1037,7 @@ void ZombieBotLocomotion::UpdatePosition( const Vector &newPos )
  */
 void ZombieBotLocomotion::UpdateGroundConstraint( void )
 {
+	CLIENT_TRACE_ZONE( "Sim.Ground" );
 	VPROF_BUDGET( "ZombieBotLocomotion::UpdateGroundConstraint", "NextBotExpensive" );
 
 	// if we're up on the upward arc of our jump, don't interfere by snapping to ground
@@ -1065,7 +1065,19 @@ void ZombieBotLocomotion::UpdateGroundConstraint( void )
 	const float stickToGroundTolerance = GetStepHeight() + 0.01f;
 
 	trace_t ground;
-	NextBotTraceFilterIgnoreActors filter( m_nextBot, COLLISION_GROUP_NONE );
+	// Same actor predicate as NextBotTraceFilterIgnoreActors, before the
+	// general filter. Keep traversal and contact callbacks in engine order.
+	class GroundFilter final : public CTraceFilterSimple
+	{
+	public:
+		explicit GroundFilter( const IHandleEntity *self ) : CTraceFilterSimple( self, COLLISION_GROUP_NONE ) {}
+		bool ShouldHitEntity( IHandleEntity *handle, int mask ) override
+		{
+			CBaseEntity *entity = EntityFromEntityHandle( handle );
+			return entity && !entity->MyNextBotPointer() && !entity->IsPlayer() &&
+				CTraceFilterSimple::ShouldHitEntity( handle, mask );
+		}
+	} filter( m_nextBot );
 
 	TraceHull( m_nextBot->GetPosition() + Vector( 0, 0, GetStepHeight() + 0.001f ),
 					m_nextBot->GetPosition() + Vector( 0, 0, -stickToGroundTolerance ), 
