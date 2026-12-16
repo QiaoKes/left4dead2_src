@@ -82,7 +82,7 @@ MaterialSystem、ShaderSystem 和 `stdshader_dx9` 继续负责材质决策、快
 
 ### 启动与兼容策略
 
-- Windows x64 默认使用 DX11 进入[原版主菜单](build.md#dx11-主菜单)。独立的 [DX9 基线提交](https://github.com/QiaoKes/left4dead2_src/commit/0a1f91fc2f6550f1fbbc759adf7364dcaaffc7af) 保留原来的启动行为。
+- Windows x64 默认使用 DX11 进入[原版主菜单](build.md#dx11-主菜单)。独立的 [DX9 基线提交](https://github.com/QiaoKes/left4dead2_src/commit/e88acb52427ff33c70627e3d90bd103e4418fb4a) 保留原来的启动行为。
 - **迁移期对照**使用 `-shaderapi shaderapidx9.dll` 显式启动已装配的 DX9 后端，便于定位黑屏、缺材质、Mod 差异及性能回退。保留已有的显式后端选择和无渲染模式，不新增自动重试、运行中热切换或 DX9 画质功能。
 - **故障处理**缺少 DX11 模块、设备创建失败或功能级别不足时，报告请求的后端、失败阶段及可用的错误信息，停止启动。已装配 DX9 时可提示手动重启。禁止将 DX9 或软件设备的结果计为 DX11 硬件验收通过。
 - **本地装配**　5.9 根据实际兼容问题决定是否在本地构建保留 DX9。若不再需要，保留独立基线构建用于排查。移除 `shaderapidx9` 前单独核对 D3DX9、装配清单和测试依赖。旧材质逻辑仍可能依赖 `stdshader_dx9`，不能按名称一并删除。
@@ -104,7 +104,7 @@ MaterialSystem、ShaderSystem 和 `stdshader_dx9` 继续负责材质决策、快
 | 2.3 最小闭环 | `UnlitGeneric` 从原版材质助手经静态和动态组合走到 SM5 提交，完成第二个材质切换、Present 和退出 |
 | 2.4 基础场景 | 冻结前验证原版 MSAA 档位、设置持久化和实际画面效果。同机位核对原版世界、模型、光照、透明、特效和后处理。共享代码改动须与冻结的 DX9 独立对照，修复行为偏差和画质回退 |
 | 2.5 对照与诊断 | 保留 WARP 离屏、手动 DX9、全战役路线、GPU 计时和 PresentMon。自动截图不代表正常通关 |
-| 2.6～2.8 原增强实验 | 冻结在 `dd02170`。重新接入前先建立独立的基础验收记录 |
+| 2.6～2.8 原增强实验 | 冻结在 `a2468fb`。重新接入前先建立独立的基础验收记录 |
 
 ### 组合迁移与双端验证
 

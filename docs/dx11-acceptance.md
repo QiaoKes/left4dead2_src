@@ -1,6 +1,6 @@
 # DX11 增强实验验收摘录
 
-以下为旧增强版的实测记录，仅适用于当时的代码和资产。原始报告与旧脚本分别见 `git show eaf014e:docs/dx11-acceptance.md` 和 `dd02170`。证据目录相对于本机 `build/perf/`。
+以下为旧增强版的实测记录，仅适用于当时的代码和资产。原始报告与旧脚本分别见 `git show 44e1d97:docs/dx11-acceptance.md` 和 `a2468fb`。证据目录相对于本机 `build/perf/`。
 
 ## 只跑一个场景
 
@@ -84,7 +84,7 @@
 
 #### 自制三档与恢复
 
-旧版用原版画面作为首尾对照，中间依次切换六个变体。完整步骤见 `git show eaf014e:docs/dx11-acceptance.md`。
+旧版用原版画面作为首尾对照，中间依次切换六个变体。完整步骤见 `git show 44e1d97:docs/dx11-acceptance.md`。
 
 测试参数 -testfullmip 只对指定贴图忽略全局 mip 跳级，仍遵循硬件和资源限制。-dx11tracetexture 记录申请尺寸与层数。正常启动不启用这两个参数。若未固定最高层，本机 skipMipLevels=1 会将 4096 降至 2048。场景脚本仅在隔离测试中移除游走的普通感染者，避免遮挡。
 

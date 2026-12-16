@@ -40,7 +40,7 @@
 
 脚本自动生成两个普通样例。用新编号依次执行 `./scripts/package-runtime.ps1 -Run c1swap2 -PrepareGame`、`./scripts/check-c1-addon-cycle.ps1 -Run c1swap2`。[切换脚本](../scripts/check-c1-addon-cycle.ps1)只在断开后改私有清单，再刷新挂载。街道经酒店返回时保持手动包优先。[日志检查](../scripts/c1-addon-evidence.cjs)逐段核对地图、挂载顺序、庭院同镜位截图、显式重载后 VTF 的实际胜出包。源包摘要由驱动独立核对。
 
-迁移前的 `c1swap1` 和 Patch 额外贴图样例见 `git show dd02170:docs/official-compatibility.md`。基础版需重新核对换序、跨图、禁用和恢复时实际生效的 VMT、VTF，并单独验证 Patch 引用的贴图被替换后是否刷新。
+迁移前的 `c1swap1` 和 Patch 额外贴图样例见 `git show a2468fb:docs/official-compatibility.md`。基础版需重新核对换序、跨图、禁用和恢复时实际生效的 VMT、VTF，并单独验证 Patch 引用的贴图被替换后是否刷新。
 
 **编码边界。** 迁移前的样例只覆盖 ASCII 路径。[样例打包器](../tests/runtime/new-fixture-vpk.ps1)只接受 ASCII 材质路径。只读插件清单预检可去掉 UTF-8 BOM，并为带 BOM 的 UTF-16LE 走宽字符检查。原生 KeyValues 解析 UTF-16LE 时还要转成 UTF-8，令牌上限按字节计算。外部包仍经 Win32 窄字符路径打开，未验证不同系统代码页、非 ASCII 插件名或超长多字节键。中文安装目录的[入口及重启测试](runtime-paths.md#zip-装配与验收)不覆盖这些情况。
 
@@ -86,7 +86,7 @@
 
 ## 来源和取舍
 
-对照共同基线 `c6e36f8`、[WOA 1f95502](https://github.com/stephen-cusi/left4dead2_src/commit/1f95502c9fff172142a6ab2b7be8c6f8131df305)、[Mac-Port f09f0c2](https://github.com/smounives/l4d2_mac-port/commit/f09f0c2bb764faf9fbd0f3baa508720c8812ed84) 和本仓库 `78e3977`。仅复用适合 Windows x64 的实现，沿用 Xmake、IVP 及 Steamworks，当前默认 DX11，手动选择 DX9 作对照。无需手动检出两个参考仓库。IVP 和 VPhysics 仍由[准备脚本](../src/ivp/prepare-physics.ps1)从固定的 WOA 提交取得。1.4 随相关改动验证，[第四阶段](roadmap.md#第四阶段--兼容性与稳定性)汇总兼容性结果。以下离线步骤只覆盖本地脚本和场景，真实订阅和自建非 VAC 服需单独验证。
+对照共同基线 `c6e36f8`、[WOA 1f95502](https://github.com/stephen-cusi/left4dead2_src/commit/1f95502c9fff172142a6ab2b7be8c6f8131df305)、[Mac-Port f09f0c2](https://github.com/smounives/l4d2_mac-port/commit/f09f0c2bb764faf9fbd0f3baa508720c8812ed84) 和本仓库 `bfac1f5`。仅复用适合 Windows x64 的实现，沿用 Xmake、IVP 及 Steamworks，当前默认 DX11，手动选择 DX9 作对照。无需手动检出两个参考仓库。IVP 和 VPhysics 仍由[准备脚本](../src/ivp/prepare-physics.ps1)从固定的 WOA 提交取得。1.4 随相关改动验证，[第四阶段](roadmap.md#第四阶段--兼容性与稳定性)汇总兼容性结果。以下离线步骤只覆盖本地脚本和场景，真实订阅和自建非 VAC 服需单独验证。
 
 | 来源 | 已接入 | 尚需验证或暂缓 |
 | --- | --- | --- |
@@ -97,7 +97,7 @@
 
 ## 注册名核对
 
-在 Mac-Port 相对共同基线变动的 `src/game/**/*.cpp` 中，按文件提取直接调用的 `DEFINE_SCRIPTFUNC`、`ScriptRegisterFunction` 及其命名变体，以脚本可见名去重。相对本仓库 `78e3977`，下列 12 个文件多出 270 项，工作区均找到同名注册。条件编译、同文件不同类的同名方法、参数及执行结果需另行核对。
+在 Mac-Port 相对共同基线变动的 `src/game/**/*.cpp` 中，按文件提取直接调用的 `DEFINE_SCRIPTFUNC`、`ScriptRegisterFunction` 及其命名变体，以脚本可见名去重。相对本仓库 `bfac1f5`，下列 12 个文件多出 270 项，工作区均找到同名注册。条件编译、同文件不同类的同名方法、参数及执行结果需另行核对。
 
 | 文件（省略 .cpp） | 新增注册名 |
 | --- | ---: |
@@ -126,7 +126,7 @@
 
 三份标准输出各出现一次 `running out of space: block size 16`。在样板 `bin64/vphysics.dll` 及本机 IVP 依赖 `havana/havok/hk_base/memory/memory.cpp` 中定位到该字符串。`hk_Memory::allocate_real` 在小块池剩余空间不足时先打印，再申请 8192 字节的额外池。默认构造时可用长度为零，首次分配也会进入这里，单条日志无法证明分配失败。
 
-增强版与原版材质分别跳过 5097 和 5248 次 `Sprite_DX9` 绘制，首条均在街道的 `sprites/glow_test02_rendermode_5`。[原着色器](../src/materialsystem/stdshaders/sprite_dx9.cpp)将 Sprite 映射为 Sprite_DX9，该样板的 DX11 提交路径（历史文件 `dd02170:src/materialsystem/shaderapidx11/ui_submit.inl`）只将 Sprite 和 Spritecard 归入粒子分支。后续 c1preview04 接入 TransAdd，仍跳过 592 次。c1preview06 补上 Glow 与 WorldGlow，增强组实测街道和商场两类光晕均提交，四图未报告跳绘。仅验证本次经过的材质，实际亮度与遮挡仍需对照。
+增强版与原版材质分别跳过 5097 和 5248 次 `Sprite_DX9` 绘制，首条均在街道的 `sprites/glow_test02_rendermode_5`。[原着色器](../src/materialsystem/stdshaders/sprite_dx9.cpp)将 Sprite 映射为 Sprite_DX9，该样板的 DX11 提交路径（历史文件 `a2468fb:src/materialsystem/shaderapidx11/ui_submit.inl`）只将 Sprite 和 Spritecard 归入粒子分支。后续 c1preview04 接入 TransAdd，仍跳过 592 次。c1preview06 补上 Glow 与 WorldGlow，增强组实测街道和商场两类光晕均提交，四图未报告跳绘。仅验证本次经过的材质，实际亮度与遮挡仍需对照。
 
 ## 独立目录双地图复测
 

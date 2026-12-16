@@ -90,11 +90,11 @@ Select-String -Path build/dx11-window.log -Pattern 'ShaderAPI:|DX11:'
 ./scripts/check-visual.ps1 -Scene street_lighting -Dx9
 ```
 
-[单入口装配与升级](runtime-paths.md#zip-装配与验收)使用独立隔离目录。`check-addon-refresh.ps1` 和 `check-c1-addon-cycle.ps1` 使用 PowerShell 7 和支持 `node:zlib.crc32` 的 Node.js，分别在新安装样板执行。完整增强预览和画质档位操作见 `git show dd02170:docs/build.md`。
+[单入口装配与升级](runtime-paths.md#zip-装配与验收)使用独立隔离目录。`check-addon-refresh.ps1` 和 `check-c1-addon-cycle.ps1` 使用 PowerShell 7 和支持 `node:zlib.crc32` 的 Node.js，分别在新安装样板执行。完整增强预览和画质档位操作见 `git show a2468fb:docs/build.md`。
 
 ## DX11 材质预览
 
-历史步骤见 `git show 491f7e1:docs/build.md`。原生分支已删除 `-dx11preview` 和 `-dx11snapshot` 专用循环。材质对照使用上方固定视角及 [Render Lab](render-lab.md)。
+历史步骤见 `git show 3b18b7c:docs/build.md`。原生分支已删除 `-dx11preview` 和 `-dx11snapshot` 专用循环。材质对照使用上方固定视角及 [Render Lab](render-lab.md)。
 
 手动对照 DX9 时将上述 `-ArgumentList $argsGame` 改为 `-ArgumentList "$argsGame -shaderapi shaderapidx9.dll"`。指定错误的模块或无效硬件适配器应返回非零退出码，不会自动切到 DX9。复测地图时使用[带脚本的 DX9 命令](official-compatibility.md#独立目录双地图复测)。
 

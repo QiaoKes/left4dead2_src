@@ -1,6 +1,6 @@
 # RTX Base Mod 离线对齐
 
-> 增强版历史资料。以下内容对应冻结前的实现，源码与命令请在 `dd02170` 或所述提交查阅。当前入口见[基础版索引](README.md)。
+> 增强版历史资料。以下内容对应冻结前的实现，源码与命令请在 `a2468fb` 或所述提交查阅。当前入口见[基础版索引](README.md)。
 
 本文归档可选包的来源审计与历史试验。RTX Remix 仅供视觉参考或获准素材的离线导入。表中候选、机位和复核建议不构成引擎开发任务，C1 范围按[预览签收](visual-upgrade.md#c1-预览版并行计划)执行。
 
@@ -326,7 +326,7 @@ node scripts/remix-evidence.cjs "$dir/Game Root/enhanced/packs/local" "$dir/enha
 
 [LoadCubeMap](../src/materialsystem/shadersystem.cpp)按 HDR 模式选择同名 .hdr.vtf。只校验 LDR 会漏掉独立覆盖 HDR 的情况。对具体 maps/ 探针，纹理依赖遍历（`../src/materialsystem/pbr_pack.h`）在原 LDR 后追加 HDR。两者均需匹配。商场 hall 的 3734_-707_8 使用 HDR dbb1a61a，六项摘要 `crc32:f84f490f`。中庭两机位对应 -4462_-3711_65，HDR 21bd9ae1，摘要 `crc32:22ca9cb3`。
 
-离线法线提取（`../scripts/c1-tile-normal.py`）按 ShadeWorld（历史文件 `dd02170:src/materialsystem/shaderapidx11/world.hlsl`） 把原版 SSBump 的 RGB 权重乘以三个基向量并归一化，只将切线方向 XY 编码为 BC5。保留 512² 到 1² 的全部 10 级，逐级反解 BC5，与该级原始权重得到的单位方向比较。顶级角度 RMS 为 0.28044°，最差级为 0.55723°，最大单像素误差 1.558593°。这只衡量方向编码误差，不能证明滤波或实机观感一致。原 alpha 顶级取值覆盖 0 至 255，继续作为反射遮罩乘原 tint 0.125。包仅声明 original_albedo 和 normal，保留原主色，不提供外部探针、推测粗糙度图或金属度图。粗糙度 0.5 和金属度 0 为引擎默认值，未做物理标定。
+离线法线提取（`../scripts/c1-tile-normal.py`）按 ShadeWorld（历史文件 `a2468fb:src/materialsystem/shaderapidx11/world.hlsl`） 把原版 SSBump 的 RGB 权重乘以三个基向量并归一化，只将切线方向 XY 编码为 BC5。保留 512² 到 1² 的全部 10 级，逐级反解 BC5，与该级原始权重得到的单位方向比较。顶级角度 RMS 为 0.28044°，最差级为 0.55723°，最大单像素误差 1.558593°。这只衡量方向编码误差，不能证明滤波或实机观感一致。原 alpha 顶级取值覆盖 0 至 255，继续作为反射遮罩乘原 tint 0.125。包仅声明 original_albedo 和 normal，保留原主色，不提供外部探针、推测粗糙度图或金属度图。粗糙度 0.5 和金属度 0 为引擎默认值，未做物理标定。
 
 沿用上文的 Node、Python、xxhash、Pillow、NumPy 和 ispc_texcomp 环境。每次指定新名称。hdr01 与 hdr02 分别重建，audit.json 字节相同。独立挂载根为 build/perf/c1-tile-hdr01，清单 SHA-256 为 `d727afa66d6501f716a122514e5ff103fabf23de14d25e546bd9ed8495f4e0e3`，唯一一张 DDS 为 `280d9072101d88e9e1d3c06680c37babea2af7487e21798dbf9c1ca0a0caa2e7`。早期 pilot01 只含五项依赖，留作不匹配对照。
 

@@ -13,6 +13,13 @@
 - 最终按[单入口 ZIP](docs/architecture.md#目录与写入边界)替换 `left4dead2.exe`。自带模块只从各自的 `bin64/` 和 `left4dead2/bin64/` 加载，旧 x86 DLL 留在原处。配置、EMS、存档与插件选择沿用原路径。增强和挂载只读源包，Workshop 由 x64 客户端沿用 Steamworks 同步。开发与测试只在隔离目录，禁止直接覆盖 Steam 安装。保留真实认证和安全检查，只在指定自建非 VAC 服验证联机。离线样例、真实订阅和真实联机分别记录。
 - 画质优先。同步处理影响游玩的崩溃、泄漏、Mod 兼容和重复加载。3.7 与 4.5 冻结后再集中优化 CPU、GPU 和内存，保留 `fps_max 300`。日常不重复跑性能长测。
 
+## Git 提交规范
+
+- 提交标题、正文、页脚和带注释标签的说明统一使用英文。项目文档继续使用中文。
+- 遵循 Conventional Commits 1.0.0。标题写成 `type(scope): description`，例如 `feat(dx11): add native MSAA support`。类型和范围小写，描述用动词原形开头，末尾不加句号，标题尽量控制在 72 个字符以内。
+- 类型使用 `feat`、`fix`、`perf`、`refactor`、`build`、`test`、`docs`、`ci`、`chore`、`revert`。范围优先沿用模块名，如 `dx11`、`dx9`、`shader`、`material`、`engine`、`client`、`server`、`gameui`、`animation`、`physics`、`nextbot`、`workshop`、`renderlab`、`xmake`。
+- 一次提交解决一个逻辑问题。避免 `update`、`misc changes`、`wip` 等含糊标题。复杂改动在标题后空一行，用正文说明动机、关键改动和实际验证结果。破坏性变更用 `type(scope)!:` 标记，并在 `BREAKING CHANGE:` 页脚说明影响与迁移方式。
+
 ## 开发与交接
 
 - `main` 是唯一长期主线。高风险改造可用短期分支，里程碑使用带注释的标签。VPC、参考工程 CMake 和相邻 WOA 仓库只供核对。采用参考实现时注明来源提交、依赖及适用架构，不能假定本机有相邻仓库。

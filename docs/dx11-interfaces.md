@@ -1,6 +1,6 @@
 # 冻结 DX9 接口与调用链
 
-参照 `snapshot/dx11-foundation-20261215`（`491f7e1a7492f640fcde473b502b622b7d778cad`）。下列行号指冻结树，使用 `git show 491f7e1:src/materialsystem/shaderapidx9/shaderapidx8.cpp` 等命令复查。右栏记录原生后端须承接的行为。静态清单不代表双端验收状态。公共文件相对 `src/materialsystem/`，DX9 文件相对其 `shaderapidx9/` 子目录。
+参照 `snapshot/dx11-foundation-20261215`（`3b18b7ca3546506be5d06322a9dc4d0a61bf8000`）。下列行号指冻结树，使用 `git show 3b18b7c:src/materialsystem/shaderapidx9/shaderapidx8.cpp` 等命令复查。右栏记录原生后端须承接的行为。静态清单不代表双端验收状态。公共文件相对 `src/materialsystem/`，DX9 文件相对其 `shaderapidx9/` 子目录。
 
 ## 后端分层映射
 

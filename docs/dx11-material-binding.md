@@ -1,6 +1,6 @@
 # DX11 模型材质绑定实验归档
 
-> 增强版历史资料。以下内容对应冻结前的实现，源码与命令请在 `dd02170` 或所述提交查阅。当前入口见[基础版索引](README.md)。
+> 增强版历史资料。以下内容对应冻结前的实现，源码与命令请在 `a2468fb` 或所述提交查阅。当前入口见[基础版索引](README.md)。
 
 不透明刚体与符合条件的[普通蒙皮](pbr-materials.md#普通蒙皮样板)在旧版已接入 PBR。实际接线见 InitPbr（`../src/materialsystem/stdshaders/pbr_init.inl`）、ScenePbrMaterial（`../src/materialsystem/shaderapidx11/pbr_material.inl`） 和 BindPbr（`../src/materialsystem/shaderapidx11/pbr_binding.inl`）。旧材质的 Phong、法线和专用遮罩按原语义参与[通用光照](architecture.md#通用材质与光照)，无需 PBR 声明。
 
@@ -10,9 +10,9 @@
 | --- | --- |
 | [`CMaterial::PrecacheVars`、`InitializeShader`](../src/materialsystem/cmaterial.cpp) | 通过已有文件系统和 Patch 规则取得生效的材质，建立参数并调用 `InitShaderParameters`。材质代理也由 MaterialSystem 管理 |
 | [`VertexLitGeneric`](../src/materialsystem/stdshaders/vertexlitgeneric_dx9.cpp) | `SHADER_INIT_PARAMS` 处理参数默认值。`CMaterial::Precache` 调用 `InitShaderInstance`，进入 `SHADER_INIT` 加载纹理。DX11 复用这份材质定义 |
-| `MaterialLayout`（历史文件 `dd02170:src/materialsystem/shaderapidx11/ui_mesh.inl`）、`UISubmitModel`（历史文件 `dd02170:src/materialsystem/shaderapidx11/scene_submit.inl`） | 识别模型网格，读取当前生效材质、姿态、顶点光照、调制与光源。`SceneModelSurface` 处理法线、高光及感染者参数 |
-| `UITextureParameter`（历史文件 `dd02170:src/materialsystem/shaderapidx11/ui_submit.inl`）、`UITexture`（历史文件 `dd02170:src/materialsystem/shaderapidx11/ui_texture.inl`） | 通过 `ITextureInternal::GetTextureHandle` 取得当前帧的 ShaderAPI 句柄，解析成设备资源。`UIWriteTexture` 对普通上传传 `srgb=true`，具体视图格式由 `GetLayout`（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_texture.cpp`） 决定 |
-| `DrawModel`（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_model.cpp`）、`ModelPS`（历史文件 `dd02170:src/materialsystem/shaderapidx11/model.hlsl`） | 提交纹理、常量和骨骼矩阵，计算烘焙光、环境光、局部光、Phong 和雾。手电使用额外的投影光通道 |
+| `MaterialLayout`（历史文件 `a2468fb:src/materialsystem/shaderapidx11/ui_mesh.inl`）、`UISubmitModel`（历史文件 `a2468fb:src/materialsystem/shaderapidx11/scene_submit.inl`） | 识别模型网格，读取当前生效材质、姿态、顶点光照、调制与光源。`SceneModelSurface` 处理法线、高光及感染者参数 |
+| `UITextureParameter`（历史文件 `a2468fb:src/materialsystem/shaderapidx11/ui_submit.inl`）、`UITexture`（历史文件 `a2468fb:src/materialsystem/shaderapidx11/ui_texture.inl`） | 通过 `ITextureInternal::GetTextureHandle` 取得当前帧的 ShaderAPI 句柄，解析成设备资源。`UIWriteTexture` 对普通上传传 `srgb=true`，具体视图格式由 `GetLayout`（历史文件 `a2468fb:src/materialsystem/shaderapidx11/dx11_texture.cpp`） 决定 |
+| `DrawModel`（历史文件 `a2468fb:src/materialsystem/shaderapidx11/dx11_model.cpp`）、`ModelPS`（历史文件 `a2468fb:src/materialsystem/shaderapidx11/model.hlsl`） | 提交纹理、常量和骨骼矩阵，计算烘焙光、环境光、局部光、Phong 和雾。手电使用额外的投影光通道 |
 
 旧版模型槽位如下。纹理通常使用同编号采样器，深度比较使用 `Load`。
 
@@ -39,7 +39,7 @@
 
 ### 独立 DDS 输入的目标
 
-旧版 3.1A 与 3.1C 复用纹理管理器和已有 PBR 绘制接口。[纹理管理器](../src/materialsystem/texturemanager.cpp)接收已选择的 DDS，交给 CTexture 上传各级压缩块。DX11 纹理映射（历史文件 `dd02170:src/materialsystem/shaderapidx11/dx11_texture.cpp`）按通道区分 BC7 sRGB 主色和线性数据。共用解码（`../src/materialsystem/shaderapidx11/pbr_channels.hlsli`）保留 RGB 法线与 ORM，BC5 法线重建正 Z，BC4 粗糙度与 ORM 复用同一槽位。
+旧版 3.1A 与 3.1C 复用纹理管理器和已有 PBR 绘制接口。[纹理管理器](../src/materialsystem/texturemanager.cpp)接收已选择的 DDS，交给 CTexture 上传各级压缩块。DX11 纹理映射（历史文件 `a2468fb:src/materialsystem/shaderapidx11/dx11_texture.cpp`）按通道区分 BC7 sRGB 主色和线性数据。共用解码（`../src/materialsystem/shaderapidx11/pbr_channels.hlsli`）保留 RGB 法线与 ORM，BC5 法线重建正 Z，BC4 粗糙度与 ORM 复用同一槽位。
 
 新增 DDS 入口先支持普通二维 BC4、BC5、BC7，按[通道语义](pbr-materials.md#独立增强包格式)选择视图和解码。保留各级压缩块，分开验证文件内容、驻留 mip 与着色结果。纹理对象的缓存、重载、释放沿用现有生命周期。下文槽位表描述旧版实现，新增编码不得改变旧材质含义。
 
