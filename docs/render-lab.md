@@ -54,6 +54,12 @@ xmake build launcher_install
 
 ## 连续帧输入回放
 
+[双端日志对照](../scripts/compare-render-captures.py)可追加 `--material brickwall --shader bump`。先对齐完整序列，再按同一侧材质与 VS 或 PS 名称筛选，忽略大小写。无命中返回 1。JSON 的 firstDifference 记录首个状态或顺序差异。同帧唯一未配对键的 reorderCandidate 只提示可能换序，仍计差异。日志差异和首个颜色差异分别报告。
+
+[Unlit 连续帧](../scripts/sequence_replay.py)追加 `--per-draw` 会在每次提交后额外读回，不改变帧内清除时机。按提交顺序查找首个颜色超差，即便后来被覆盖也会返回 2。report.json 的 firstDrawError 提供帧、绘制、材质、包和读回序号，failed 仍表示帧末空间或帧间超差。report.html 内嵌参考、候选、误差图和局部放大。每次绘制约需宽 × 高 × 12 字节读回文件，仅对选定序列使用。
+
+[图像对照](../scripts/render-diff.py)可追加 `--html build/attachments.html`，配合 `--output` 使用新路径。D24S8 在 planes 下分列深度和模板的空间、帧间误差，firstDifference 是从零开始的输入对序号。仅当两端均有对应附件才能对比。原版 DX9 HAL 回放只读回颜色，DX11 的 D24S8 另按样例预期校验，不能据此判定双端深度一致。
+
 使用上面的采集构建和隔离目录。增加 `-Inputs` 只启动手动 DX9，将几何、纹理和状态写到同一行，支持 2 到 120 帧。每次换新目录。普通双端捕获仍限 8 帧。离线回放先构建 render_tests，默认 WARP，加 `--hardware` 使用原生硬件 DX11。
 
 ```powershell
@@ -72,6 +78,55 @@ python -B scripts/infected_sequence.py build/test-results/pair-bodies/dx9/render
 两个回放器每帧从清空的附件开始，未复原完整场景、跨帧历史、实景手电阴影贴图或其他未捕获的 Pass。包内原版纹理和字节码仅供本机测试。结束后按下文恢复普通构建。
 
 ## 离线回放与图像对照
+
+### 材质事件回放
+
+使用上文双端采集构建和本机 RenderDoc 1.47。普通双端脚本遇到状态差异会报错并保留输出，先确认进程正常退出、未超预算且帧数正确。单绘制回放从帧起点重放前序命令，并保存该绘制绑定的 PS 二维纹理。下例目录须为新目录。
+
+```powershell
+./scripts/build-render-replay.ps1
+./scripts/capture-render-pair.ps1 -Run water02 -Scene effects_water -Shot effects_water_shore -High -Gpu -Material water -Frames 3 -Dx11Only
+./scripts/replay-render-frames.ps1 build/test-results/pair-water02/dx11 build/water02-replay
+python -B scripts/replay_material.py build/test-results/pair-water02/dx11 build/water02-replay --material liquids/water_swamp_m2 --shader water_ps20b --slots 0 1 7 --out build/events-water
+python -B scripts/replay_material.py build/test-results/pair-water02/dx11 build/water02-replay --material particle/water_splash/water_splash --shader spritecard_ps20b --slots 0 --out build/events-splash
+./scripts/capture-render-pair.ps1 -Run light04 -Scene installed_world -Shot installed_world_floor -High -Gpu -Frames 3
+./scripts/replay-render-frames.ps1 build/test-results/pair-light04/dx11 build/light04-replay
+python -B scripts/replay_material.py build/test-results/pair-light04/dx11 build/light04-replay --material concrete/concrete_floor_02 --shader flashlight_ps30 --slots 7 --out build/events-shadow
+```
+
+[事件工具](../scripts/replay_material.py)核对连续帧、RDC 摘要、唯一绘制标记和输入尺寸。每帧须有对应提交。report.json 单列 RGB 无变化的帧，全部无变化返回 2。visibleFrames 表示绘制当时改变 RGB，后续绘制仍可能覆盖。绑定纹理不保证每个像素都采样该纹理。原始纹理和采集仅留本机。
+
+### 动态对照
+
+按上文启用采集构建。转角限定两个机位，逐帧增加 1°，支持 3～8 帧。烟火场景保留爆发前截图，要求三次实体创建成功且日志无未知粒子。固定 30 步、曝光和颗粒不保证两次运行中的粒子、角色或贴花相同。每组运行后检查 diff.json 和帧数。
+
+```powershell
+./scripts/capture-render-pair.ps1 -Run sweepwater1 -Scene effects_water -Shot effects_water_shore -High -Gpu -Material water -Frames 6 -Sweep
+./scripts/capture-render-pair.ps1 -Run sweeplight1 -Scene installed_world -Shot installed_world_floor -High -Gpu -Frames 6 -Sweep
+./scripts/capture-render-pair.ps1 -Run fx03 -Scene dynamic_fx -Shot dynamic_fx -High -Gpu -Frames 8
+foreach ($run in 'sweepwater1','sweeplight1','fx03') {
+    ./scripts/replay-render-frames.ps1 "build/test-results/pair-$run/dx11" "build/$run-replay"
+}
+$water='build/test-results/pair-sweepwater1/dx11'
+$light='build/test-results/pair-sweeplight1/dx11'
+$fx='build/test-results/pair-fx03/dx11'
+python -B scripts/replay_material.py $water build/sweepwater1-replay --material liquids/water_swamp_m2 --shader water_ps20b --slots 0 1 7 --out build/sweep-water
+python -B scripts/replay_material.py $light build/sweeplight1-replay --material concrete/concrete_floor_02 --shader flashlight_ps30 --slots 7 --out build/sweep-shadow
+python -B scripts/material_temporal.py build/sweep-water --trace "$water/render-dx11.jsonl" --out build/sweep-water/reprojected.json
+python -B scripts/material_temporal.py build/sweep-shadow --trace "$light/render-dx11.jsonl" --out build/sweep-shadow/reprojected.json
+python -B scripts/replay_material.py $fx build/fx03-replay --material particle/smoke1/smoke1 --shader spritecard_ps20b --slots 0 --out build/events-smoke1
+python -B scripts/replay_material.py $fx build/fx03-replay --material particle/fire_burning_character/fire_env_fire --shader spritecard_ps20b --slots 0 --out build/events-fire_burning_character
+python -B scripts/replay_material.py $water build/sweepwater1-replay --material particle/water_splash/water_splash_streak --shader vertexlit_and_unlit_generic_ps30 --slots 0 --coverage --out build/streak-review
+python -B scripts/replay_material.py $fx build/fx03-replay --material particle/pebble1/particle_pebble_1 --shader spritecard_ps20b --slots 0 --coverage --frames 7135 7140 --out build/burst-review
+```
+
+单点复核用 `build/tools/render-replay/replay.exe build/test-results/pair-sweepwater1/dx11/renderlab_capture.rdc build/streak-pixel1 9315 --pixel 591 260`。按本次事件号和目标坐标调整，查看 draws.tsv 的 pixel 行。空记录表示没有该事件的像素历史。仅用于单采样颜色目标。
+
+短时特效的 `--frames` 使用本次 frames.json 中的实际起止帧号，含两端，区间内仍要求每帧都有提交。`--coverage` 需重建 replay.exe，结合顶点着色后的裁剪坐标、绘制前 D24 和 GPU 计数器分类。零通过样本且存在像素着色调用时保留 unresolved。
+
+[时序分析](../scripts/material_temporal.py)用相机矩阵和深度重投影，筛选前后亮度增量差不超过 1、中间与两侧均相差至少 8 的点。仅用作定位线索，水纹、光源和遮挡变化均可能触发。对照截图须另行排除 HUD、角色和贴花。
+
+### 离线工具构建
 
 [构建脚本](../scripts/build-render-replay.ps1)首次使用加 `-FetchHeaders`，下载并校验 [RenderDoc v1.47 回放头文件](https://github.com/baldurk/renderdoc/tree/v1.47/renderdoc/api/replay)。独立工具按该版本头文件用 MSVC C++17 编译，游戏继续用 C++23。只打开本地生成的 RDC。回放不启动游戏。
 

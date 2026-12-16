@@ -91,6 +91,20 @@ function main(emit)
 
         -- These two terms only change the per-light diffuse loop.
         local function noLights(c) return c.NUM_LIGHTS == 0 end
+        if sm3 then
+            -- The Witch also uses warped detail in the water-fog pass.
+            -- Keep both alpha outputs across the PC light-count range.
+            emit(phong, false, {"phong_ps30"},
+                 {{"DETAILTEXTURE", 1, 1}, {"DETAIL_BLEND_MODE", 2, 2},
+                  {"LIGHTWARPTEXTURE", alias=noLights}, {"NUM_LIGHTS", 4},
+                  {"WRITEWATERFOGTODESTALPHA"}}, nil, kind)
+            -- VCS static 24000 aliases 23360. Flashlight shading uses
+            -- Lambert for both and never samples the diffuse warp.
+            emit(phong, false, {"phong_ps30"},
+                 {{"DETAILTEXTURE", 1, 1}, {"DETAIL_BLEND_MODE", 2, 2},
+                  {"LIGHTWARPTEXTURE", alias=true}, {"FLASHLIGHT", 1, 1},
+                  {"FLASHLIGHTSHADOWS", 1, 1}}, nil, kind)
+        end
         local features = {{"NUM_LIGHTS", 4}, {"WRITEWATERFOGTODESTALPHA"}, {"HALFLAMBERT", alias=noLights},
                           {"WRINKLEMAP"}, {"LIGHTWARPTEXTURE", alias=noLights}, {"SHINYBLOOD"}, {"CUBEMAP"},
                           {"BLENDTINTBYBASEALPHA"}, {"SELFILLUM"}, {"DETAILTEXTURE"}}
@@ -103,7 +117,10 @@ function main(emit)
                  -- phong_ps20b.fxc applies detail to the base color before
                  -- reflective or shiny-blood shading. Keep the regular light/alpha
                  -- dimensions for this pair without enabling unrelated triples.
-                 return extra == 0 or (skin == 0 and
+                 -- Legacy SM3 models can tint the base by alpha while
+                 -- retaining an environment reflection (static 215080).
+                 local tintedCube = sm3 and c.CUBEMAP == 1 and c.BLENDTINTBYBASEALPHA == 1
+                 return extra == 0 or (skin == 0 and extra == 2 and tintedCube) or (skin == 0 and
                      (extra == 1 or (extra == 2 and c.CUBEMAP + c.SHINYBLOOD == 1 and c.DETAILTEXTURE == 1)))
              end, kind)
     end

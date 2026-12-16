@@ -37,6 +37,8 @@ void LoadGpuCapture()
         return;
     }
     api->SetCaptureKeys(nullptr, 0);
+    // The blitter reuses deferred contexts across frame boundaries.
+    api->SetCaptureOptionU32(eRENDERDOC_Option_CaptureAllCmdLists, 1);
     api->MaskOverlayBits(0, 0);
     api->SetCaptureFilePathTemplate("renderlab");
     first = start;

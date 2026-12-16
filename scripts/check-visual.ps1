@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([ValidateSet('street_lighting','installed_world')][string]$Scene='street_lighting', [switch]$Dx9,
+param([ValidateSet('street_lighting','installed_world','flashlight_occlusion','specials_review')][string]$Scene='street_lighting', [switch]$Dx9,
       [switch]$ConflictFixture, [switch]$PrecacheTrace, [switch]$NoSoundPrecache,
       [ValidateSet(1280,2560)][int]$Width=1280, [ValidateSet(720,1440)][int]$Height=720)
 $ErrorActionPreference='Stop'
@@ -51,6 +51,15 @@ try {
     if (!(Select-String -LiteralPath $log -SimpleMatch $end -Quiet)) { throw "Missing $end" }
     $backend=if ($Dx9) { 'shaderapidx9.dll' } else { 'shaderapidx11.dll' }
     if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch "ShaderAPI: connected $backend" -Quiet)) { throw 'Unexpected backend' }
+    if ($Scene -eq 'specials_review') {
+        $types=Select-String -LiteralPath $log -Pattern '^SPECIAL_LIVE ([1-6])\s*$' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique
+        if (($types -join '') -ne '123456') { throw "Incomplete special infected lineup: $types" }
+    }
+    if ($Scene -eq 'flashlight_occlusion' -and
+        !(Select-String -LiteralPath $log -SimpleMatch 'SCREEN_READY models/props/cs_office/vending_machine.mdl' -Quiet)) {
+        throw 'Missing shadow occluder'
+    }
     if ($Scene -eq 'street_lighting') {
         $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ')
         if ($poses.Count -ne $expected.Count -or (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |^Unknown command: ' -Quiet)) {
@@ -60,6 +69,14 @@ try {
         foreach ($i in 0..($poses.Count-1)) {
             $xyz=[double[]](($poses[$i].Line -split ' ')[1..3] -replace ';setang','')
             if (($xyz -join ' ') -ne $expectedPoses[$i]) { throw "Unexpected street camera at capture $i" }
+        }
+    }
+    if ($Scene -eq 'flashlight_occlusion') {
+        $poses=@(Select-String -LiteralPath $log -Pattern '^setpos .*;setang ' | ForEach-Object Line)
+        if ($poses.Count -ne $expected.Count -or ($poses | Sort-Object -Unique).Count -ne 1 -or
+            !(Select-String -LiteralPath $log -SimpleMatch 'SCREEN_READY models/props/cs_office/vending_machine.mdl' -Quiet) -or
+            (Select-String -LiteralPath $log -Pattern 'AN ERROR HAS OCCURR?ED|^Unknown command: r_flashlight' -Quiet)) {
+            throw 'Incomplete flashlight occlusion evidence'
         }
     }
     if ($ConflictFixture) {

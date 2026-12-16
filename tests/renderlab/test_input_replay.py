@@ -13,6 +13,19 @@ import infected_sequence
 
 
 class InputReplay(unittest.TestCase):
+    def test_intermediate_error_survives_final_overwrite(self):
+        folder = self.trace.parent/'0'
+        for api, red in [('dx9', 12), ('dx11', 14)]:
+            (folder/api).mkdir(parents=True)
+            pixel = [red, 1, 3, 255] if api == 'dx11' else [3, 1, red, 255]
+            (folder/api/'0-color.raw').write_bytes(bytes(pixel))
+            (folder/api/'1-color.raw').write_bytes(bytes(4))
+        outputs = [(14, folder, 1)]
+        rows = {14: [self.row, dict(self.row, draw=3)]}
+        found = sequence.first_draw_error(outputs, rows, (1, 1), 1)
+        self.assertEqual((found['draw'], found['spatial']['peak']), (2, 2))
+        self.assertIsNone(sequence.first_draw_error(outputs, rows, (1, 1), 2))
+
     def test_sequence_rejects_missing_or_reordered_draws(self):
         for frame in (14, 16):
             with self.subTest(frame=frame):

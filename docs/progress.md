@@ -2,6 +2,14 @@
 
 ## 当前状态
 
+- 单入口 ZIP deliver16 已通过隔离安装、覆盖升级和重启读回。六个真实社区包混合测试发现的 Phong 组合缺失已修复，复测通过。第三方战役三张地图可加载。手电测试移出截图回调后正常退出，特感阵列和全员死亡探针仍未通过。
+- 渲染细节专项收尾。14 个战役 57 张图完成分批出生和移动检查。首轮 53 张通过，第三战役 Witch 缺失着色器已修复，换包后单独复测 4 张通过。尚未达到 3.7 冻结条件。
+
+- 沼泽水面和街道手电各完成双端 6 帧转角对照，烟火爆炸完成 8 帧对照。普通水花首帧在视锥外。移动水花拖尾零通过样本、粒子演化和阴影穿透仍待核实，严格日志对照未通过。
+- 灯塔固定机位未见墙体退化。Infected 的 624 个登记键已核实常量绑定，严格指令对照仍未通过。
+
+- 已补齐 9 个特殊感染者 Phong 组合。24 份历史日志的 237 个请求键全部登记。Render Lab 支持定位首个状态差异和 Unlit 序列首个颜色超差。字体硬件回放通过独立参考，零容差与 WARP 仍存在差异。
+
 - `v0.3.0-dx11-native` 标记原生 DX11 主体移植完成。[3.7 基础画面冻结](dx11-rebuild.md#37-基础画面冻结)另行验收。
 
 - 原生 DX11 默认启用。DX9 仅用于手动对照。原版 MSAA 2×、4×、8× 已按硬件能力接入，离屏与隔离实机脚本通过，专项已收尾。基础画面未冻结。
@@ -9,10 +17,50 @@
 
 ## 下一步
 
-1. 复核[材质审计](shader-migration.md)剩余异常的原版引用。逐项记录实际影响，只有原版绘制请求和 VCS 都支持时才补兼容键。保留原始越界诊断。
-2. 补齐水面反射与折射、粒子和手电阴影的[连续帧回放](render-lab.md#连续帧输入回放)，核对前序附件和可见差异。日常只复测受影响路径，冻结前再用同一构建和着色器包验收全战役。
+1. 优先确认重复进图的资源增长及实际游玩影响。特感阵列和团灭探针保留失败证据，复现时记录实际角色状态。无可见退化证据时暂停逐像素追踪，保留[动态对照](render-lab.md#动态对照)工具。
+2. 冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
 
 ## 开发记录
+
+### 2026-12-16 · 单入口安装与社区资源
+
+- `./scripts/check-local-stability.ps1 -Reloads 3`（stability_288459de6f）完成换图、任务失败后重开、三次退菜单重进和正常退出。首次街道私有内存 1435 MiB，三次重进 2004/2012/2014 MiB，显存 664/652/652 MiB，句柄 3005/3018/3018。首次重进占用抬升，之后两次合计增加 10 MiB，未证明持续泄漏。mission_lost 后采样仍为四人站立，严格团灭判定未通过。
+- `xmake build -j 6 runtime_tests` 刷新 game_runtime，构建 launcher_install。运行时 35 项、渲染 154 项通过，3 项渲染用例默认禁用。`./scripts/check-renderlab.ps1 -Run deliver16warp` 通过。入口探针补入唯一允许的着色器包路径。
+- `./scripts/package-runtime.ps1 -Run deliver16 -PrepareGame -ChineseRoot -LegacyRoot <本机原版根目录>` 生成 build/perf/install-deliver16/runtime.zip，32 项校验通过。原版 x86 DLL 共存，缺失或损坏的客户端被拒绝。`./scripts/check-install-entry.ps1 -Run deliver16` 返回 126、126、0。`./scripts/check-installed-runtime.ps1 -Run deliver16 -Persistence` 两次进程各核对 30 个模块，覆盖升级后配置和 EMS 读回通过。仅在中文路径隔离样板验证。
+- `./scripts/check-campaign-visual.ps1 -Run realmods16fix -Smoke -High -Fixture build/test-results/realmods16/mount`。人物、第一人称模型、医疗包、粒子、天空、载入界面六个真实社区包使用隔离副本。realmods16 首轮缺 phong_ps30[215080,2]，补齐基础色 alpha 染色与环境反射组合并检查 s8。复测两图 824696 次提交零失败，未逐资产确认显示。另用 `-Run realmaps16 -Smoke -High -Fixture build/test-results/realmods16/campaign -AddonMaps confused_1,confused_2,confused_3` 验证《困惑3遗憾》三图，823618 次提交零失败。77 个原包及 addonlist.txt 哈希不变。
+- `./scripts/check-visual.ps1 -Scene flashlight_occlusion` 复现 0xC0000409。等截图回调返回后再断开，复测进程退出 0，458474 次提交零失败。只修正脚本，无转储证明生产根因。specials_review 分批生成后退出正常，仍仅确认类型 1～3，保留未通过。
+
+### 2026-12-16 · 战役、旧 Mod 与稳定性回归
+
+- `./scripts/check-local-stability.ps1` 两轮证据在 build/test-results/stability_c86043b15d 与 stability_62bc1cea29。街道→酒店→街道、mission_lost 后重开、退离线主菜单和重进街道均完成，客户端退出 0。两次 DEAD 均报 4 人存活，改为最后一命和同帧采样后仍未确认全员死亡，保留严格失败。第二轮重开、菜单、重进显存 664/148/654 MiB，私有内存 1521/965/2005 MiB，重载较首进高 579 MiB，未确定是否持续增长。未验证在线大厅。
+- `./scripts/run-campaign-review.ps1 -Run broad16 -Full -High`，第二战役后穿插独立测试，再加 `-Resume`。室内外、沼泽、暴雨战役均已加载，覆盖出生与移动转向，未全程通关或专门触发风暴。c12m5 有移动告警。水面、烟火沿用前轮实机证据，水纹候选、拖尾丢弃、爆炸尾段差异暂未确认玩家可见缺陷。
+- c3m3 的 Witch 缺少 phong_ps30 静态 23680、动态 3/5/7，首轮第三战役共 1377 次失败。在原有细节混合模式 2 中覆盖 0～4 灯和水雾目标 alpha，测试检查纹理槽。`xmake build -j 8 render_tests`、`xmake run render_tests` 通过 153 项，3 项默认禁用。`xmake build -j 8 shaderapidx11` 和 `./scripts/check-renderlab.ps1 -Run broad16warp` 通过。备份旧包至 build/broad16-original.bin，仅同步新包至隔离 game/bin/shaders。`./scripts/check-campaign-visual.ps1 -Run witch16-c3 -High -Quick -Maps c3m1_plankcountry,c3m2_swamp,c3m3_shantytown,c3m4_plantation` 提交 5277290 次，零失败。随机生成未保证相同 Witch 在场。build/test-results 下 campaign-broad16 和 campaign-witch16 报告分别覆盖 53 和 4 图，均保留全套未通过状态。
+- `./scripts/check-visual.ps1 -Scene flashlight_occlusion` 固定机位，售货机后地毯和柜脚光斑消失，与关灯接近。原阴影开关命令无效，已移除。手电和首次 `-Scene specials_review` 均在结束标记后异常退出 0xC0000409。特感脚本修正后正常退出，只确认类型 1～3，缺少阵列截图，未通过。证据在 build/perf 下 flashlight_occlusion-vis_bdbf4368d7、specials_review-vis_525a35ec92 和 specials_review-vis_a8947471c1。
+- `./tests/runtime/new-legacy-mix.ps1 -Run mods16mix` 与 `./scripts/check-campaign-visual.ps1 -Run mods16mix -Smoke -Fixture build/test-results/legacy-mods16mix/mount -High` 通过。3 包刷新均复用，酒店到街道换图退出正常，源包摘要一致。材质贴图有替换，人物、武器、地图、导航、粒子、UI 使用原版资源重封，未证明各项命中或真实社区包兼容。离线 Node 14 项和运行时 GoogleTest 13 项通过。ZIP 预检发现 gameui.dll、materialsystem.dll、shaderapidx11.dll、dx11_sm5.bin 与装配清单不一致，未打包。
+
+### 2026-12-16 · 转角和烟火连续帧
+
+- 按[动态对照命令](render-lab.md#动态对照)采集 sweepwater1、sweeplight1、fx03，DX11 的 20 帧 RDC 均可回放。三组双端状态对照均报差异，固定步长未同步随机模拟。JPEG 统计见本机 build/dynamic-pairs.json。
+- 水面 12 次绘制，反射和折射背景输入每帧更新。五次过渡中水面退出覆盖的像素仅 4 个未伴随更近深度。重投影后三帧亮度脉冲候选依次 77、112、94、95，约占有效点 0.05%～0.08%。全图 RGB 平均绝对差 1.46～1.90。未逐点确认水岸闪烁。
+- water02 普通水花 8472/8878 在视锥外，8473/8748 超远裁剪面，8474/8748 被前景深度遮挡。后两帧各有一次绘制通过 167、173 个样本。移动场景 DX9 只有一次普通水花提交，DX11 有六次拖尾提交，均执行像素着色但通过样本为零。提交数不能替代粒子数，逐帧抽取首组六个索引投影中心，前两帧有深度失败，后四帧仅见着色器丢弃。首帧另一点 (591,260) 也仅见丢弃。详见 build/streak-pixels.json，不能外推全部片元。
+- 手电地板阴影深度逐帧更新。四个窗口重投影脉冲 0、1、0、1，均在屏幕 (505,288)，周围 9×9 双端 RGB 均值差小于 0.13。地板区域 [350,600)×[210,360) 在 ±3 像素整数搜索中六帧均以零偏移最接近，平均绝对差 0.72～1.15。全图受角色、血迹和轮廓差异影响，不能据此排除局部漏光。
+- fx01 爆发证据不足，fx02 出现未知粒子，均排除。fx03 使用 explosion_huge。爆发前双端 RGB 均值 25.89 / 25.86，第 4 帧峰值 179.82 / 181.04，第 7、8 帧平均绝对差 20.54、18.93。DX11 烟雾、火焰每帧分别改变 24983～25697、17938～20263 个 RGB 像素，均未改深度或模板。碎屑只在 7135～7140 出现，8 次提交中 6 次在视锥外，另 2 次未归因，全部零贡献。碎屑和拖尾报告保留退出码 2。
+- 重建回放工具，恢复隔离目录两个普通 DLL 并核对 SHA256。关闭 render_capture 后 `xmake build -j 8 render_tests`、`xmake run render_tests` 通过 153 项，3 项默认禁用。`python -B -m unittest discover -s tests/renderlab` 通过 107 项。仅修改诊断和场景，未改生产渲染。
+
+### 2026-12-16 · 材质复核与动态附件
+
+- `capture-render-pair.ps1 -Run brick03 -Scene lighthouse_brick -Shot brick -Frames 1 -Material urban_a_brickwall_03a` 关闭颗粒并锁曝光。双端各 3 次绘制顺序一致，日志仍报告采样器、常量和裁剪变化。`python -B scripts/material_pair.py build/test-results/pair-brick03 --material models/lighthouse/props/urban_a_brickwall_03a --shot brick --roi 350 140 635 398 --out build/parity-draws/brick03.json` 测得墙体 RGB 平均绝对差 0.458，复拍 0.650，均低于同端复拍 0.970 和 1.275。裁剪差异未覆盖该区域，单级 cubemap 不涉及层间过滤。只适用于本机位。
+- `shader_infected.py --table build/.gens/dx11_sm5/windows/x64/release/native_sm5_table.h --strict --out build/parity-shader/infected-full.json` 追加 history.txt 中 24 个 --log。624 个登记键的 DX9 重编与原版常量绑定一致，617 个声明一致，48 个指令摘要一致。另 7 个手电眼部发光组合的额外 TEXCOORD5 经常量条件选择 c6.x，保留严格退出码 1。未批量添加别名。字体 `font_reference.py` 逐字形分析确认硬件独立参考通过，WARP 1127～1129 帧双字形叠加峰值 2，1100、1153、1154 帧总误差高于 DX9。未调整阈值。
+- 按[材质事件回放](render-lab.md#材质事件回放)运行。water01 首次只录到一个 RDC，调整诊断构建的命令列表捕获和截图时序后，water02、shadow03、light04 均录到并重放 3 帧。water01 的 DX9 与 water02 的 DX11 各有 6 次 water_ps20b[1272,1]。发布版不识别 r_waterforceexpensive，以实际输入为准。DX11 帧 8472～8474 的 t0、t1、t7 每帧内容均变化。水花 5 次提交中两次分别改变 71、76 个 RGB 像素，其余零贡献。DX9 另有 nodepth 粒子，跨次采集无法判断是否漏绘。
+- 街道 light04 在 impulse 100 之前已开启手电，shadow03 切换后无手电 Pass。双端地面均有 3 次 flashlight_ps30[6912,1]，DX11 帧 6834～6836 的阴影 t7 内容逐帧变化，地面分别改变 48466、48452、48451 个 RGB 像素，深度模板不变。黑色路面另一个 Pass 三帧零贡献，保留作对照。双端全量日志仍有差异，附件变化只证明该次绘制的影响。
+- `./scripts/check-renderlab.ps1` 通过。隔离测试后恢复两端原 DLL 并核对哈希，`xmake f -y --game=y --tests=y --perf_symbols=y --sdk_checks=n --render_capture=n`、`xmake build -j 8 render_tests`、`xmake run render_tests` 通过 153 项，另有 3 项默认禁用。`python -B -m unittest discover -s tests/renderlab` 通过 95 项。
+
+### 2026-12-16 · 特殊感染者材质与逐绘制回放
+
+- 按[组合审计](shader-migration.md#组合审计)对 `build/parity-shader/history.txt` 内 24 份历史日志逐个传 `--log`。原先 9 个缺失键有实际失败与原版 VCS 依据，补入 phong_ps30 的细节纹理、光照和手电组合。注册键 15267→15276，原有映射不变。237 个历史请求中 220 个同布局，17 个仅数值吻合。注册表中另需核实的 Infected 静态空间涉及 624 个键，严格审计仍未通过。
+- 按材质来源复核流程扫描 57 张地图及 15 份非空采集的 2588 次绘制。23 项来源异常包括 15 项线框回退、3 项接口、3 项索引拒绝、2 项缺 VTF，含本地松散文件。仅灯塔破损墙体命中地图及采集。对 `pair-brick01` 的 DX9 与 `pair-brick02` 的 DX11 运行 `compare-render-captures.py --material brickwall --shader bump` 返回 2。三次绘制均有对应键，首个差异是 DX11 帧 1618 绘制 422，候选 DX9 帧 2013 绘制 312。跨次取样不能证明像素一致。碎玻璃仅复查注册和 VCS。
+- `./scripts/check-renderlab.ps1` 通过。初次打包命中 WindowsApps 的 Python 占位程序，修正本机 Xmake 解释器缓存后 `xmake build -j 8 render_tests` 成功，`xmake run render_tests` 通过 153 项，另有 3 项默认禁用。`python -B -m unittest discover -s tests/renderlab` 通过 85 项。隔离目录使用新 DLL 和包执行临时 `./build/parity-special.ps1`，街道场景调用 perf_specials.nut，结果在 `build/test-results/special_64c27336`。新增 9 键实机命中 6 个，121 个请求无缺失，提交 726043 次，失败和拒批均为 0，退出码 0。未覆盖 23040 的动态 0、2、6，未重跑全战役。
+- `python -B scripts/input_replay.py --out build/parity-input` 五个 Pass 通过。按[连续帧回放](render-lab.md#连续帧输入回放)使用 pair-iseq03 的感染者 60 帧，硬件容差 1 通过。pair-seq03 字体使用 `--frames 60 --require-motion --per-draw`，分别输出到 `build/parity-fonts` 和加 `--hardware` 的 `build/parity-fonts-hw`。534 次绘制，零容差均返回 2，首次超差分别为帧 1100 绘制 16 和帧 1101 绘制 12。两次 DX9 帧末颜色及两次 DX11 深度模板摘要分别一致。`font_reference.py` 独立 RGB 参考下硬件通过，WARP 在 1100、1127～1129、1153、1154 不通过。保留差异，未放宽阈值。
 
 ### 2026-12-16 · 统一提交记录
 

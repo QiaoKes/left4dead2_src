@@ -1,0 +1,71 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 5
+script_execute SCRIPT_NAME
+script StabilityCheck("FIRST")
+jpeg first 95
+Test_WaitForCheckPoint screenshot
+Test_Wait 1
+changelevel c1m1_hotel
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 5
+script_execute SCRIPT_NAME
+script StabilityCheck("HOTEL")
+jpeg hotel 95
+Test_WaitForCheckPoint screenshot
+Test_Wait 1
+changelevel c1m2_streets
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 5
+script_execute SCRIPT_NAME
+script StabilityCheck("RETURN")
+jpeg returned 95
+Test_WaitForCheckPoint screenshot
+Test_Wait 1
+script StabilityCheck("WIPE", true)
+Test_Wait 3
+script StabilityCheck("DEAD")
+Test_Wait 12
+unpause
+Test_Wait 3
+script_execute SCRIPT_NAME
+script StabilityCheck("RESTART")
+jpeg restarted 95
+Test_WaitForCheckPoint screenshot
+Test_Wait 1
+disconnect
+Test_Wait 6
+// BEGIN_RELOAD
+echo STABILITY_MENU_INDEX
+jpeg menu_INDEX 95
+Test_WaitForCheckPoint screenshot
+Test_Wait 1
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 5
+script_execute SCRIPT_NAME
+script StabilityCheck("RELOAD_INDEX")
+jpeg reload_INDEX 95
+Test_WaitForCheckPoint screenshot
+Test_Wait 1
+disconnect
+Test_Wait 6
+// END_RELOAD
+echo STABILITY_DONE
+Test_Wait 1
+quit

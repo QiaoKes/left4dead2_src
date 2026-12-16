@@ -9,6 +9,7 @@ param(
     [switch]$PlanOnly,
     [switch]$High,
     [Parameter(ParameterSetName='Smoke')][ValidateNotNullOrEmpty()][string]$Fixture,
+    [Parameter(ParameterSetName='Smoke')][ValidateNotNullOrEmpty()][string[]]$AddonMaps,
     [Parameter(ParameterSetName='Smoke',Mandatory)][switch]$Smoke
 )
 $ErrorActionPreference='Stop'
@@ -18,7 +19,10 @@ if ($Quick -and $Run -match '^(.+)-c[0-9]+$' -and (Test-Path -LiteralPath "$root
 }
 $driver="$PSScriptRoot/campaign-visual.cjs"
 $id='cv_'+[guid]::NewGuid().ToString('N').Substring(0,10)
-if ($Fixture) {
+if ($AddonMaps) {
+    if (!$Fixture) { throw 'Addon maps require -Fixture' }
+    $json=& node $driver addon $id @AddonMaps
+} elseif ($Fixture) {
     if (!$Smoke) { throw 'Fixture runs require -Smoke.' }
     $json=& node $driver fixture $id
 } elseif ($Smoke) {
@@ -79,6 +83,7 @@ foreach ($path in $modules + @("$stage/left4dead2.exe","$mod/gameinfo.txt")) {
 }
 foreach ($path in $out,$cfg,$log,$scriptPath,$video,"$mod/screenshots") { Assert-IsolatedPath $path }
 foreach ($map in $Maps) {
+    if ($AddonMaps) { continue }
     foreach ($ext in 'bsp','nav') {
         $found=$false
         foreach ($folder in 'update','left4dead2_dlc3','left4dead2_dlc2','left4dead2_dlc1','left4dead2') {
@@ -93,6 +98,18 @@ if ($High) {
     if (!(Test-Path -LiteralPath $video -PathType Leaf)) { throw 'Missing isolated cfg/video.txt' }
     $preset=& node $driver highVideo $video
     if ($LASTEXITCODE) { throw 'Invalid isolated video settings' }
+}
+if ($AddonMaps) {
+    $audit=& node "$PSScriptRoot/audit-addon-state.cjs" --root $Fixture
+    if ($LASTEXITCODE) { throw 'Invalid addon map inventory' }
+    $audit=$audit | ConvertFrom-Json
+    $enabled=@($audit.entries | Where-Object enabled | Select-Object -ExpandProperty name)
+    $content=$audit.files | Where-Object { $_.name -in $enabled -and $_.directory.status -eq 'ok' }
+    foreach ($map in $Maps) {
+        foreach ($ext in 'bsp','nav') {
+            if ("maps/$map.$ext" -notin $content.directory.names) { throw "Missing enabled addon map resource: $map.$ext" }
+        }
+    }
 }
 if ($PlanOnly) { Write-Output $batch.scenario; return }
 if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
@@ -170,7 +187,9 @@ try {
 }
 Get-FileHash -LiteralPath $modules | Export-Csv "$out/after.csv"
 if (Compare-Object (Get-Content "$out/hashes.csv") (Get-Content "$out/after.csv")) { throw 'Modules changed during capture.' }
-$report=if ($Fixture) {
+$report=if ($AddonMaps) {
+    & node $driver verifyAddon $out $id $quality "${width}x$Height" $Fixture @Maps 2> "$out/validation.log"
+} elseif ($Fixture) {
     & node $driver verifyFixture $out $id $quality "${width}x$Height" $Fixture 2> "$out/validation.log"
 } elseif ($Smoke) {
     & node $driver verifySmoke $out $id $quality "${width}x$Height" 2> "$out/validation.log"

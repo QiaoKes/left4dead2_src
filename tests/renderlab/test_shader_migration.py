@@ -16,6 +16,26 @@ import shader_vcs as vcs
 
 
 class ComboTests(unittest.TestCase):
+    def test_missing_projection_checks_dynamic_id_on_aliased_vcs_block(self):
+        program = 'phong_ps30'
+        dims = audit.dimensions(audit.STD/'fxctmp9'/f'{program}.inc')
+        keys = dict(aliases={24000: 23360}, groups={23360: [10]})
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp)/'console.log'
+            log.write_text('DX11: failed boomer pass 0/1, VS phong_vs30[16,-1] PS phong_ps30[24000,10]\n')
+            observed, missing, failed = audit.read_traces([log], {'phong_vs30': {(16, 0)}})
+        key = program, 24000, 10
+        self.assertEqual(set(missing), {key})
+        self.assertEqual(observed, set(failed))
+        self.assertEqual(len(observed), 2)
+        item = audit.explain({program: dict(dimensions=dims)}, key, missing[key],
+                             {key: audit.trace_evidence(keys, True, *key[1:])})
+        self.assertEqual(item['vcs'], dict(canonical_static=23360, present=True, same_layout_size=True))
+        self.assertEqual(item['parameters']['DETAIL_BLEND_MODE'], 2)
+        self.assertEqual(item['parameters']['LIGHTWARPTEXTURE'], 1)
+        self.assertFalse(audit.trace_evidence(keys, True, 24000, 0)['present'])
+        self.assertFalse(audit.trace_evidence(keys, False, 24000, 10)['same_layout_size'])
+
     def test_original_offsets(self):
         dims = audit.dimensions(audit.STD/'fxctmp9/lightmappedgeneric_ps20b.inc')
         values = audit.decode(dims, 9437952, 2)
@@ -81,6 +101,32 @@ class ComboTests(unittest.TestCase):
 
 
 class InfectedTests(unittest.TestCase):
+    def test_registered_infected_keys_use_manifest_stage_and_indices(self):
+        row = '{false, "infected_ps30", 2970, 5, {sm5_a0, sizeof(sm5_a0), false}},'
+        ignored = row.replace('infected_ps30', 'infected_vs20').replace('false', 'true', 1)
+        self.assertEqual(infected.registered_keys(ignored+'\n'+row),
+                         {('infected_ps30', 2970, 5): 'sm5_a0'})
+        for bad in (ignored, row+'\n'+row, row.replace('false', 'true', 1), row[:-2]):
+            with self.assertRaises(ValueError):
+                infected.registered_keys(bad)
+
+    def test_eye_glow_input_only_discarded_by_literal_cmp(self):
+        asm = """ps_3_0
+        def c7, 0.5, 2, -1, -3
+        dcl_texcoord5 v3.xyz
+        mov r2.xyz, c7
+        dp3 r3.z, v3, c22.w
+        add r3.z, r3.z, r3.z
+        cmp r3.z, r2.z, r3.z, c6.x"""
+        old = asm.replace('dcl_texcoord5 v3', 'dcl t5').replace('v3', 't5')
+        for profile in (asm, old):
+            result = infected.eye_glow_selection(profile)
+            self.assertEqual((result['literal'], result['selected']), ('c7.z', 'c6.x'))
+        for bad in (asm.replace('-1', '1'), asm.replace('c6.x', 'c6.y'),
+                    asm.replace('dp3', 'mov r2.z, c9.x\n dp3'), asm+'\n mov r0, v3',
+                    asm.replace('mov', 'if b1\n mov'), asm.replace('r2.xyz', 'r2.xy')):
+            self.assertIsNone(infected.eye_glow_selection(bad))
+
     def test_dx9_binding_and_instruction_comparison(self):
         version = 0xffff0300
         header = struct.pack('<7I', 28, 0, version, 1, 28, 0, 0)

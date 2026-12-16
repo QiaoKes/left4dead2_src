@@ -1,9 +1,11 @@
 """Independent checks for the narrowly scoped sRGB glyph reference."""
 import json
+import struct
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -27,6 +29,26 @@ class FontTests(unittest.TestCase):
         for bad in (self.quad[::-1], [self.quad[0], self.quad[2], *self.quad[2:]]):
             with self.assertRaisesRegex(ValueError, 'unsupported font quad'):
                 font.composite(image, None, bad)
+
+    def test_peak_probe_tracks_overlapping_quads_and_rounding(self):
+        # Alpha values from two glyphs overlapping on the same menu pixel.
+        vertices = b''.join(struct.pack('<3f4B2f', x+1, y, 0, 255, 255, 255, 80, (u+i)/2, v)
+                            for i in range(2) for x, y, *_, u, v in self.quad)
+        inputs = dict(vb=vertices.hex(), ib=struct.pack('<12H', 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7).hex(),
+                      rgba=bytes([255,255,255,41, 255,255,255,2]).hex())
+        row = dict(draw=21, vertices=8, indices=12, inputs=inputs, textures={'0': ['__font_page_0', 2, 1]})
+        with patch.object(font, 'validate_state'):
+            reference = font.render([row], 2, 1)
+            dx9, dx11 = reference.copy(), reference.copy()
+            dx9[0, 1] += 1
+            dx11[0, 1] += 2
+            probe = font.peak_probe([row], dx9, dx11, reference)
+        self.assertEqual(probe['xy'], [1, 0])
+        self.assertEqual(probe['reference'], [64]*3)
+        self.assertEqual(probe['dx11'], [66]*3)
+        self.assertEqual([s['texelXY'] for s in probe['layers']], [[0, 0], [1, 0]])
+        self.assertEqual([s['quantizedRGB'] for s in probe['layers']], [[63]*3, [64]*3])
+        self.assertEqual([s['quad'] for s in probe['layers']], [0, 1])
 
     def test_no_worse_is_independent_of_peak_limit(self):
         exact = np.zeros((1, 1, 3), np.uint8)

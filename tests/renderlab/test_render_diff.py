@@ -29,6 +29,20 @@ class RenderDiff(unittest.TestCase):
         frame = compare([self.a], [self.b])['frames'][0]
         self.assertEqual(frame['spatial']['maxAbs'], [1, 254])
 
+    def test_independent_attachment_errors_and_embedded_previews(self):
+        self.dds(self.a, 45, struct.pack('<I', 0x01800000))
+        self.dds(self.b, 45, struct.pack('<I', 0x02800000))
+        html = self.a.with_suffix('.html')
+        result = compare([self.a, self.a], [self.a, self.b], html)
+        self.assertEqual(result['firstDifference'], 1)
+        planes = result['frames'][1]['planes']
+        self.assertEqual(planes['depth']['spatial']['changedPixels'], 0)
+        self.assertEqual(planes['stencil']['temporal']['maxAbs'], [1])
+        text = html.read_text(encoding='utf8')
+        self.assertEqual(text.count('data:image/png;base64,'), 6)
+        self.assertIn('stencil ·', text)
+        self.assertNotIn('depth ·', text)
+
     def test_temporal_signed_delta(self):
         self.dds(self.a, 10, struct.pack('<4e', 1, 0, 2, 1))
         self.dds(self.b, 10, struct.pack('<4e', 4, 0, 1, 1))

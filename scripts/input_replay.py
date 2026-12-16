@@ -279,11 +279,14 @@ def main():
     return verify(out, fixture, args.tolerance)
 
 
-def run_packet(out, exe, hardware=False):
+def run_packet(out, exe, hardware=False, *, per_draw=False):
     for api in ('dx9', 'dx11'):
         (out/api).mkdir()
     env = dict(os.environ, L4D2_INPUT_REPLAY=str(out))
     env.pop('L4D2_INPUT_HARDWARE', None)
+    env.pop('L4D2_INPUT_PER_DRAW', None)
+    if per_draw:
+        env['L4D2_INPUT_PER_DRAW'] = '1'
     if hardware:
         env['L4D2_INPUT_HARDWARE'] = '1'
     env['PATH'] = str(ROOT/'src/lib/win64/bin')+os.pathsep+env.get('PATH', '')

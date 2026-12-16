@@ -15,9 +15,15 @@ noclip
 Test_Wait 1
 ent_fire brick_broken2 Enable
 r_novis 1
+mat_grain_scale_override 0
+mat_force_tonemap_scale 1
 setpos_exact -3888 3610 800
 setang_exact 5 90 0
 Test_Wait 2
+getpos
+jpeg brick_repeat 100
+Test_WaitForCheckPoint screenshot
+Test_Wait 0.3
 jpeg brick 100
 Test_WaitForCheckPoint screenshot
 quit

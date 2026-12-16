@@ -123,6 +123,50 @@ TEST( NativeSM5, InfectedDepthOnlyReadsWoundMask )
     EXPECT_EQ( textures, 1u << 6 );
 }
 
+TEST( NativeSM5, SpecialInfectedPhongDetailUsesTheOriginalLightAndShadowSlots )
+{
+    CheckShader( FindSM5( true, "phong_vs30", 16, 3 ), true );
+    for ( int warp : { 0, 640 } )
+    {
+        SCOPED_TRACE( warp );
+        for ( int dynamicIndex = 0; dynamicIndex < 10; ++dynamicIndex )
+        {
+            SCOPED_TRACE( dynamicIndex );
+            const int lights = dynamicIndex / 2;
+            const auto code = FindSM5( false, "phong_ps30", 23040 + warp, dynamicIndex );
+            ASSERT_NE( code.data, nullptr );
+            UINT comparison = 0, textures = 0;
+            ASSERT_TRUE( DX11::PixelBindings( code, comparison, textures ) );
+            EXPECT_EQ( comparison, 0u );
+            EXPECT_NE( textures & ( 1u << 13 ), 0u );
+            EXPECT_EQ( textures & ( 1u << 2 ), warp && lights ? 1u << 2 : 0u );
+        }
+        const auto projected = FindSM5( false, "phong_ps30", 23360 + warp, 10 );
+        ASSERT_NE( projected.data, nullptr );
+        UINT comparison = 0, textures = 0;
+        ASSERT_TRUE( DX11::PixelBindings( projected, comparison, textures ) );
+        EXPECT_EQ( comparison, 1u << 4 );
+        EXPECT_NE( textures & ( 1u << 13 ), 0u );
+        EXPECT_EQ( textures & ( 1u << 2 ), 0u );
+    }
+    EXPECT_EQ( FindSM5( false, "phong_ps30", 23360, 10 ).data,
+               FindSM5( false, "phong_ps30", 24000, 10 ).data );
+}
+
+TEST( NativeSM5, LegacyPhongTintKeepsEnvironmentReflection )
+{
+    for ( int dynamicIndex = 0; dynamicIndex < 10; ++dynamicIndex )
+    {
+        SCOPED_TRACE( dynamicIndex );
+        const auto code = FindSM5( false, "phong_ps30", 215080, dynamicIndex );
+        ASSERT_NE( code.data, nullptr );
+        UINT comparison = 0, textures = 0;
+        ASSERT_TRUE( DX11::PixelBindings( code, comparison, textures ) );
+        EXPECT_EQ( comparison, 0u );
+        EXPECT_NE( textures & ( 1u << 8 ), 0u );
+    }
+}
+
 TEST( NativeSM5, ShatteredGlassBindsMaskDetailAndBothCubemaps )
 {
     CheckShader( FindSM5( true, "shatteredglass_vs20", 5, 0 ), true );

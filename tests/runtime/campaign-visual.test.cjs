@@ -10,6 +10,16 @@ const id = 'cv_0123456789';
 const route = ['c1m2_streets','c3m2_swamp'];
 const batch = plan(id, route);
 const size = '1280x720';
+test('addon smoke routes need an explicit fixture and plain, non-stock map names',()=>{
+    const custom=['community_1','community_2'];
+    const scenario=plan(id,custom,true,true,false,true).scenario;
+    assert.match(scenario,/map community_1 coop\n/);
+    assert.match(scenario,/changelevel community_2\n/);
+    assert.throws(()=>plan(id,custom,true,false,false,true));
+    assert.throws(()=>plan(id,custom,true,true));
+    for (const invalid of ['../map','x;quit','c1m1_hotel','x\nquit','-game'])
+        assert.throws(()=>plan(id,[invalid],true,true,false,true));
+});
 const refresh = ['FIXTURE_REFRESH_1 ','Addons: read-only list C:\\fixture\\addonlist.txt, accepted=2 skipped=0',
     'FIXTURE_REFRESH_2 ','Addons: read-only refresh reused=2','FIXTURE_REFRESH_END ',''].join('\r\n');
 

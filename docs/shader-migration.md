@@ -4,6 +4,24 @@
 
 ## 组合审计
 
+有 `--log` 和 `--vcs` 时，`summary.observed_vcs` 分开列出同布局命中、仅数字存在、缺失、无法核实。失败和缺失项记录原始静态索引与 VCS 别名目标。保留历史失败样本，修复后用新表重新判定缺失数。数字存在不能证明采样器和参数含义正确。
+
+### 材质来源复核
+
+[material_review.py](../scripts/material_review.py) 将[扫描](shader-scan.md)与材质分析得到的来源异常关联到地图、模型、VMT 依赖、双端采集和注册键。使用同一批 inventory、exec 和 keys。每个 `--trace` 指向一个非空 JSONL。地图局部覆盖无法消歧时只记 ambiguous_scope。脚本对已采集但未登记的 DX9 组合返回失败，另查 dx9_unverified 和每项原始诊断。未采集到的动态引用不能据此排除。
+
+```powershell
+$o='build/parity-audit'
+New-Item -ItemType Directory -Force $o | Out-Null
+python -B scripts/shader_scan.py --out $o/inventory.json
+python -B scripts/shader_audit.py --vcs build/windows/x64/release/game/hl2/shaders/fxc --keys $o/keys.json --out $o/audit.json
+python -B scripts/material_exec.py --inventory $o/inventory.json --audit build/campaign-audit.json --vcs $o/keys.json --output $o/exec.json --candidates $o/candidates.txt
+$traces=Get-ChildItem build/test-results/pair-*/dx*/render-*.jsonl -File | Where-Object Length -gt 0 | Sort-Object FullName | ForEach-Object { '--trace'; $_.FullName }
+python -B scripts/material_review.py --inventory $o/inventory.json --modeled $o/exec.json --vcs $o/keys.json --out $o/review.json @traces
+```
+
+### 注册表与日志
+
 构建 `dx11_sm5` 后在仓库根目录运行。可用 `--table` 指定其他配置的 `native_sm5_table.h`。无原版内容时省去 `--vcs`、`--keys`、`--approved`，仍可核对源码和注册表。
 
 ```powershell

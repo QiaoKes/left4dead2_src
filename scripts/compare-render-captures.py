@@ -145,22 +145,49 @@ def paired_draws(reference, candidate):
             yield x, y
 
 
-def compare(reference, candidate):
+def compare(reference, candidate, *, material=None, shader=None):
+    filters = {"material": material, "shader": shader}
+    if any(value is not None and not value.strip() for value in filters.values()):
+        raise ValueError("empty material or shader filter")
+    material = (material or "").casefold()
+    shader = (shader or "").casefold()
+
+    def selected(row):
+        return (row is not None and material in row["material"].casefold()
+                and any(shader in row[stage][0].casefold() for stage in ("vs", "ps")))
+
     counts = Counter()
     sizes = set()
     first = {}
+    first_difference = None
+    unmatched = {}
+    first_unmatched = None
     pairs = 0
     totals = [0, 0]
     origins = [None, None]
     for a, b in paired_draws(reference, candidate):
+        # Preserve frame zero and the alignment anchors of the full capture.
+        # A replacement may match on just one side. Keep both draws as evidence.
+        for i, row in enumerate((a, b)):
+            if row and origins[i] is None:
+                origins[i] = row["frame"]
+        if not selected(a) and not selected(b):
+            continue
         for i, row in enumerate((a, b)):
             if row:
                 totals[i] += 1
-                if origins[i] is None:
-                    origins[i] = row["frame"]
         changes = {}
         if not a or not b:
             changes["missingDraw"] = {"missing": "dx9" if not a else "dx11"}
+            # Only suggest a reorder for a unique unmatched key on each
+            # side of this relative frame. Never suppress the order mismatch.
+            side = 0 if a else 1
+            row = a or b
+            key = row["frame"] - origins[side], draw_key(row)
+            if first_difference is None:
+                first_unmatched = side, key
+            if first_unmatched and key == first_unmatched[1]:
+                unmatched[side] = location(row) if side not in unmatched else None
         else:
             pairs += 1
             times = [a["frame"] - origins[0], b["frame"] - origins[1]]
@@ -172,11 +199,18 @@ def compare(reference, candidate):
                 change = delta(k, a[k], b[k])
                 if change is not None:
                     changes[k] = change
+        if changes and first_difference is None:
+            first_difference = {"dx9": location(a), "dx11": location(b), "changes": changes}
         for k, details in changes.items():
             counts[k] += 1
             if k not in first:
                 first[k] = {"dx9": location(a), "dx11": location(b), "difference": details}
+    if not any(totals):
+        raise ValueError("no matching draws in either capture")
+    if first_unmatched and unmatched.get(0) and unmatched.get(1):
+        first_difference["reorderCandidate"] = unmatched[1 - first_unmatched[0]]
     return {"records": totals, "pairs": pairs, "firstField": next(iter(first), None),
+            "firstDifference": first_difference, "filters": filters,
             "differences": dict(counts), "firstByField": first,
             "registerCounts": sorted(sizes),
             "scope": "ordered selected draws aligned by relative frame, material, pass, geometry and texture names, common register ranges only"}
@@ -186,10 +220,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dx9", type=Path)
     parser.add_argument("dx11", type=Path)
+    parser.add_argument("--material", help="case-insensitive material substring on either side of a pair")
+    parser.add_argument("--shader", help="case-insensitive VS or PS substring on the same draw")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     try:
-        result = compare(args.dx9, args.dx11)
+        result = compare(args.dx9, args.dx11, material=args.material, shader=args.shader)
         content = json.dumps(result, ensure_ascii=True, indent=2)
         if args.output:
             with args.output.open("x", encoding="utf8") as report:

@@ -243,53 +243,26 @@ def analyze(inc, source, entries):
     return item
 
 
-def explain(programs, identity, sample):
+def explain(programs, identity, sample, vcs_evidence=None):
     key, fixed, dynamic = identity
     result = dict(program=key, fixed=fixed, dynamic=dynamic, first=sample)
     try:
         result['parameters'] = decode(programs[key]['dimensions'], fixed, dynamic)
     except (KeyError, ValueError) as exc:
         result['unresolved'] = str(exc)
+    if vcs_evidence and identity in vcs_evidence:
+        result['vcs'] = vcs_evidence[identity]
     return result
 
 
-def audit(table, logs, vcs=None, catalog=None, approved=None):
-    registered = defaultdict(set)
-    rows = re.findall(r'^\s*\{(true|false), "(\w+)", (\d+), (\d+), \{(\w+),', table.read_text(), re.M)
-    for stage, name, fixed, dynamic, _ in rows:
-        if (stage == 'true') != ('_vs' in name[-6:]):
-            raise ValueError('wrong stage: ' + name)
-        registered[name.lower()].add((int(fixed), int(dynamic)))
-    if not rows or len(rows) != sum(map(len, registered.values())):
-        raise ValueError('empty table or duplicate keys')
-    sources = source_map()
-    programs = {}
-    for inc in sorted((STD / 'fxctmp9').glob('*.inc')):
-        key = inc.stem.lower()
-        programs[key] = analyze(inc, sources.get(key), registered.get(key, set()))
-    if vcs is not None:
-        from shader_vcs import catalog as lookup
-        if not vcs.is_dir():
-            raise ValueError('expected PC hl2/shaders/fxc directory')
-        for name, item in programs.items():
-            path = vcs / (name + '.vcs')
-            if not path.is_file():
-                item['vcs_error'] = 'missing VCS'
-                continue
-            try:
-                info, keys = lookup(path, item['dimensions'], registered.get(name, set()))
-            except (KeyError, ValueError, OSError) as e:
-                item['vcs_error'] = str(e)
-                continue
-            item['vcs'] = info
-            if not info['same_layout_size']:
-                item['vcs_warning'] = 'larger VCS static space; numeric match only'
-            else:
-                if catalog is not None:
-                    catalog[name] = keys
-                if approved is not None:
-                    blocked = {tuple(e[:2]) for e in item['invalid'] + item['excluded'] + info['not_in_vcs']}
-                    approved.extend((name, *pair) for pair in sorted(registered.get(name, set()) - blocked))
+def trace_evidence(keys, same_layout, fixed, dynamic):
+    # The retail alias applies to the static block, never to the dynamic ID.
+    canonical = keys['aliases'].get(fixed, fixed)
+    return dict(canonical_static=canonical, same_layout_size=same_layout,
+                present=dynamic in keys['groups'].get(canonical, ()))
+
+
+def read_traces(logs, registered):
     observed, missing, failures = set(), {}, {}
     for log in logs:
         with log.open(encoding='utf8', errors='replace') as f:
@@ -309,6 +282,53 @@ def audit(table, logs, vcs=None, catalog=None, approved=None):
                         failures.setdefault((key, *pair), sample)
     if logs and not observed:
         raise ValueError('no DX11 pass trace in logs')
+    return observed, missing, failures
+
+
+def audit(table, logs, vcs=None, catalog=None, approved=None):
+    registered = defaultdict(set)
+    rows = re.findall(r'^\s*\{(true|false), "(\w+)", (\d+), (\d+), \{(\w+),', table.read_text(), re.M)
+    for stage, name, fixed, dynamic, _ in rows:
+        if (stage == 'true') != ('_vs' in name[-6:]):
+            raise ValueError('wrong stage: ' + name)
+        registered[name.lower()].add((int(fixed), int(dynamic)))
+    if not rows or len(rows) != sum(map(len, registered.values())):
+        raise ValueError('empty table or duplicate keys')
+    observed, missing, failures = read_traces(logs, registered)
+    evidence = {}
+    sources = source_map()
+    programs = {}
+    for inc in sorted((STD / 'fxctmp9').glob('*.inc')):
+        key = inc.stem.lower()
+        programs[key] = analyze(inc, sources.get(key), registered.get(key, set()))
+    if vcs is not None:
+        from shader_vcs import catalog as lookup
+        if not vcs.is_dir():
+            raise ValueError('expected PC hl2/shaders/fxc directory')
+        requested = defaultdict(set)
+        for name, fixed, dynamic in observed:
+            requested[name].add((fixed, dynamic))
+        for name, item in programs.items():
+            path = vcs / (name + '.vcs')
+            if not path.is_file():
+                item['vcs_error'] = 'missing VCS'
+                continue
+            try:
+                info, keys = lookup(path, item['dimensions'], registered.get(name, set()))
+            except (KeyError, ValueError, OSError) as e:
+                item['vcs_error'] = str(e)
+                continue
+            item['vcs'] = info
+            for fixed, dynamic in requested[name]:
+                evidence[name, fixed, dynamic] = trace_evidence(keys, info['same_layout_size'], fixed, dynamic)
+            if not info['same_layout_size']:
+                item['vcs_warning'] = 'larger VCS static space; numeric match only'
+            else:
+                if catalog is not None:
+                    catalog[name] = keys
+                if approved is not None:
+                    blocked = {tuple(e[:2]) for e in item['invalid'] + item['excluded'] + info['not_in_vcs']}
+                    approved.extend((name, *pair) for pair in sorted(registered.get(name, set()) - blocked))
     conflicts = {(k, *pair) for k, v in programs.items() for pair in v['excluded']}
     summary = dict(projected=sum('projected_if_absent_zero' in v for v in programs.values()),
                    observed_conflicts=len(observed & conflicts), programs=len(programs), known=sum(v['allowed'] is not None for v in programs.values()),
@@ -323,13 +343,18 @@ def audit(table, logs, vcs=None, catalog=None, approved=None):
                               not_in_vcs=sum(len(v['not_in_vcs']) for v in proven))
         for k, program in programs.items():
             conflicts.update((k, *pair) for pair in program.get('vcs', {}).get('not_in_vcs', []))
+        conflicts.update(k for k, v in evidence.items() if not v['present'])
         summary['observed_conflicts'] = len(observed & conflicts)
+        summary['observed_vcs'] = dict(
+            verified=sum(v['present'] and v['same_layout_size'] for v in evidence.values()),
+            numeric_only=sum(v['present'] and not v['same_layout_size'] for v in evidence.values()),
+            absent=sum(not v['present'] for v in evidence.values()), unavailable=len(observed)-len(evidence))
         if approved is not None:
             summary['approved'] = len(approved)
     return dict(summary=summary, programs=programs, unknown_programs=sorted(registered.keys()-programs.keys()),
                 unmapped_sources=sorted(sources.keys()-programs.keys()),
-                missing_details=[explain(programs, k, missing[k]) for k in sorted(missing)],
-                failed_pass_keys=[explain(programs, k, failures[k]) for k in sorted(failures)],
+                missing_details=[explain(programs, k, missing[k], evidence) for k in sorted(missing)],
+                failed_pass_keys=[explain(programs, k, failures[k], evidence) for k in sorted(failures)],
                 observed=sorted(observed), missing=sorted(missing), observed_conflicts=sorted(observed & conflicts))
 
 

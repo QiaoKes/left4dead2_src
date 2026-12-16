@@ -24,11 +24,12 @@ const smokeRoute = ['c1m1_hotel','c1m2_streets'];
 function campaigns() {
     return Array.from({length:14}, (_,i)=>[...maps].filter(m=>m.startsWith('c'+(i+1)+'m')));
 }
-function plan(id, route, smoke=false, fixture=false, quick=false) {
+function plan(id, route, smoke=false, fixture=false, quick=false, addon=false) {
     assert(!quick || (!smoke && !fixture), 'Incompatible capture modes');
     assert(/^cv_[a-f0-9]{10}$/.test(id), 'Invalid test ID');
     assert(route.length && new Set(route).size === route.length, 'Empty or duplicate maps');
-    if (smoke) assert.deepEqual(route,smokeRoute,'Invalid smoke route');
+    if (addon) assert(fixture && smoke, 'Addon maps need an isolated fixture');
+    else if (smoke) assert.deepEqual(route,smokeRoute,'Invalid smoke route');
     const script = ['Test_Wait 6','Test_SendKey \\r','Test_Wait 2'];
     if (fixture) {
         assert(smoke, 'Fixture runs require the two-map smoke route');
@@ -37,7 +38,8 @@ function plan(id, route, smoke=false, fixture=false, quick=false) {
             'echo FIXTURE_REFRESH_2','update_addon_paths','Test_RunFrame','echo FIXTURE_REFRESH_END');
     }
     route.forEach((map,i) => {
-        assert(maps.has(map), 'Unknown campaign map: '+map);
+        if (addon) assert(/^[a-z0-9][a-z0-9_-]{0,47}$/.test(map) && !maps.has(map), 'Invalid addon map: '+map);
+        else assert(maps.has(map), 'Unknown campaign map: '+map);
         script.push(i ? 'changelevel '+map : 'map '+map+' coop',
             'Test_WaitForCheckPoint FinishedMapLoad'+(i ? '' : ' once'),
             'Test_Wait 4','unpause','Test_Wait '+(smoke ? 1 : map.includes('m1_') ? 19 : quick ? 2 : 6),
@@ -147,8 +149,8 @@ function verifyLog(log, batch, size) {
     return results;
 }
 
-function verify(root, id, quality, size, route, smoke=false, fixture=null, quick=false) {
-    const batch = plan(id, route, smoke, !!fixture, quick);
+function verify(root, id, quality, size, route, smoke=false, fixture=null, quick=false, addon=false) {
+    const batch = plan(id, route, smoke, !!fixture, quick, addon);
     if (quality==='3') {
         batch.scenario=batch.scenario.replaceAll('echo CAMPAIGN_BEGIN_', 'mat_info\nmat_configcurrent\necho CAMPAIGN_BEGIN_');
         const preset=fs.readFileSync(path.join(root,'requested-video.txt'));
@@ -232,6 +234,8 @@ if (require.main === module) {
     else if (command === 'verifyQuick') console.log(JSON.stringify(verify(...args.slice(0,4),args.slice(4),false,null,true),null,2));
     else if (command === 'plan') console.log(JSON.stringify(plan(args[0],args.slice(1))));
     else if (command === 'smoke') console.log(JSON.stringify(smokePlan(args[0])));
+    else if (command === 'addon') console.log(JSON.stringify(plan(args[0],args.slice(1),true,true,false,true)));
+    else if (command === 'verifyAddon') console.log(JSON.stringify(verify(...args.slice(0,4),args.slice(5),true,args[4],false,true),null,2));
     else if (command === 'fixture') console.log(JSON.stringify(fixturePlan(args[0])));
     else if (command === 'verify') console.log(JSON.stringify(verify(...args.slice(0,4),args.slice(4)),null,2));
     else if (command === 'verifySmoke') console.log(JSON.stringify(verifySmoke(...args.slice(0,4)),null,2));

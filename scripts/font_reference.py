@@ -44,7 +44,7 @@ def validate_state(row, width, height):
             pc[12, 3] == pc[20, 3] == pc[30, 0] == 1, 'unsupported font modulation')
 
 
-def composite(image, texture, quad):
+def composite(image, texture, quad, probe=None):
     # Pixel-aligned rectangles, uniform BGRA vertex color, UVs in atlas bounds.
     a, b, c, d = quad
     x, y, z, blue, green, red, alpha, u, v = a
@@ -63,10 +63,16 @@ def composite(image, texture, quad):
     color = linear(pixels[:, :, :3]) * (np.array([red, green, blue])/255.)**2.2
     opacity = pixels[:, :, 3:] * (alpha/255.)
     dst = image[y:bottom, x:right]
-    dst[:] = np.rint(255*srgb(linear(dst/255.)*(1-opacity) + color*opacity))
+    encoded = 255*srgb(linear(dst/255.)*(1-opacity) + color*opacity)
+    dst[:] = np.rint(encoded)
+    if probe is not None and x <= probe[0] < right and y <= probe[1] < bottom:
+        i, j = probe[1]-y, probe[0]-x
+        return dict(texelXY=[int(tx[j]), int(ty[i])], texelRGBA=texture[ty[i], tx[j]].tolist(),
+                    vertexRGBA=[red, green, blue, alpha], encodedRGB=encoded[i, j].tolist(),
+                    quantizedRGB=dst[i, j].tolist())
 
 
-def render(rows, width, height):
+def render(rows, width, height, *, probe=None):
     image = np.zeros((height, width, 3), np.uint8)
     for row in rows:
         validate_state(row, width, height)
@@ -82,7 +88,9 @@ def render(rows, width, height):
                 len(indices) == row['indices'] and np.array_equal(indices, expected.ravel()),
                 'unsupported font geometry')
         for i in range(0, len(vertices), 4):
-            composite(image, texture, vertices[i:i+4])
+            sample = composite(image, texture, vertices[i:i+4], probe['xy'] if probe else None)
+            if sample is not None:
+                probe['layers'].append(dict(draw=row['draw'], quad=i//4, atlas=name, **sample))
     return image
 
 
@@ -97,6 +105,17 @@ def errors(dx9, dx11, reference):
     a, b = [stats(np.abs(img-ref)) for img in (dx9, dx11)]
     return dict(raw=stats(raw), dx9=a, dx11=b, withinOne=b['peak'] <= 1,
                 noWorse=all(b[k] <= a[k] for k in a))
+
+
+def peak_probe(rows, dx9, dx11, reference):
+    # The reference rounds after every glyph. Show each layer, including
+    # transparent samples, without inferring intermediate GPU values.
+    error = np.abs(dx11.astype(np.int16) - reference)
+    y, x, _ = np.unravel_index(error.argmax(), error.shape)
+    probe = dict(xy=[int(x), int(y)], dx9=dx9[y, x].tolist(), dx11=dx11[y, x].tolist(),
+                 reference=reference[y, x].tolist(), layers=[])
+    render(rows, *reference.shape[1::-1], probe=probe)
+    return probe
 
 
 def evaluate(trace, directory):
@@ -129,7 +148,11 @@ def evaluate(trace, directory):
                     'readback SHA256 mismatch')
             require(not rgba[:, :, 3].any(), 'unexpected alpha write')
             colors.append(rgba[:, :, :3])
-        results.append(dict(frame=frame, **errors(*colors, reference)))
+        result = dict(frame=frame, **errors(*colors, reference))
+        if not (result['withinOne'] and result['noWorse']):
+            result['peakProbe'] = peak_probe(rows, *colors, reference)
+            result['worseMetrics'] = [k for k in result['dx11'] if result['dx11'][k] > result['dx9'][k]]
+        results.append(result)
     summary = {k: dict(peak=max(r[k]['peak'] for r in results), total=sum(r[k]['total'] for r in results),
                        disputed=sum(r[k]['disputed'] for r in results)) for k in ('raw', 'dx9', 'dx11')}
     require(any(r['visible'] for r in report['frames']), 'empty sequence')

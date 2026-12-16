@@ -1,0 +1,39 @@
+// Isolated street camera shared with smoke_fire.txt. Visual effects only.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 2
+director_stop
+sb_stop 1
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+r_drawparticles 1
+mat_force_tonemap_scale 1
+mat_grain_scale_override 0
+noclip
+Test_Wait 1
+setpos_exact 2270.051514 5111.726562 448.03125
+setang_exact 5 0 0
+Test_Wait 2
+getpos
+script printl("PLUME_READY "+(SpawnEntityFromTable("info_particle_system",{targetname="fx_plume",effect_name="smoke_medium_01",origin=Vector(2435,5155,452),start_active=1})!=null))
+script printl("FLAME_READY "+(SpawnEntityFromTable("info_particle_system",{targetname="fx_flame",effect_name="env_fire_medium",origin=Vector(2435,5070,452),start_active=1})!=null))
+Test_Wait 3
+// The short burst starts after the plume and flame have settled.
+jpeg before_burst 100
+Test_WaitForCheckPoint screenshot
+script printl("BURST_READY "+(SpawnEntityFromTable("info_particle_system",{targetname="fx_burst",effect_name="explosion_huge",origin=Vector(2400,5112,492),start_active=1})!=null))
+Test_RunFrame
+jpeg dynamic_fx 100
+Test_WaitForCheckPoint screenshot
+Test_Wait 0.5
+disconnect
+Test_Wait 1
+quit

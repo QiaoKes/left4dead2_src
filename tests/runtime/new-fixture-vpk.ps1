@@ -6,7 +6,8 @@
 param(
     [Parameter(Mandatory, ParameterSetName = 'Custom')]
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Name = 'logo',
-    [Parameter(Mandatory, ParameterSetName = 'Custom')][string]$Source
+    [Parameter(Mandatory, ParameterSetName = 'Custom')][string]$Source,
+    [Parameter(ParameterSetName = 'Custom')][switch]$LegacyAssets
 )
 $ErrorActionPreference = 'Stop'
 if (-not ('FixtureVpkCrc' -as [type])) {
@@ -33,8 +34,12 @@ UnlitGeneric
     $root = (Get-Item -LiteralPath $Source).FullName
     $files = @(foreach ($file in Get-ChildItem -LiteralPath $root -File -Recurse) {
         $path = [IO.Path]::GetRelativePath($root, $file.FullName).Replace('\', '/').ToLowerInvariant()
-        if ($path -cmatch '[^\x20-\x7e]' -or $path -notmatch '^(materials(?:/[^/]+)*)/([^/]+)\.(vmt|vtf)$') {
-            throw "Expected ASCII materials/**/*.vmt or .vtf path, got $path"
+        if ($path -cmatch '[^\x20-\x7e]') { throw "Expected ASCII resource path, got $path" }
+        if ($path -notmatch '^(materials(?:/[^/]+)*)/([^/]+)\.(vmt|vtf)$' -and !($LegacyAssets -and (
+            $path -match '^(models(?:/[^/]+)*)/([^/]+)\.(mdl|vvd|vtx|phy)$' -or
+            $path -match '^(particles)/([^/]+)\.(pcf)$' -or
+            $path -match '^(maps)/([^/]+)\.(bsp|nav)$'))) {
+            throw "Unexpected fixture resource path: $path"
         }
         [pscustomobject]@{ Extension = $Matches[3]; Directory = $Matches[1]; Stem = $Matches[2];
             Data = [IO.File]::ReadAllBytes($file.FullName) }

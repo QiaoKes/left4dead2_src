@@ -1,0 +1,41 @@
+// Fixed street camera, local visual review only.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 2
+director_stop
+sb_stop 1
+sb_dont_shoot 1
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+noclip
+Test_Wait 1
+setpos_exact 2270.051514 5111.726562 448.03125
+setang_exact 9 0 0
+Test_Wait 1
+jpeg street_control 97
+Test_WaitForCheckPoint screenshot
+Test_Wait 0.5
+nb_stop 1
+script foreach(i in [1,2,3]) printl("SPECIAL_REQUEST "+i+" "+ZSpawn({type=i,pos=Vector(2490,4935+50*i,452),ang=QAngle(0,180,0)}))
+Test_Wait 0.5
+script foreach(i in [4,5,6]) printl("SPECIAL_REQUEST "+i+" "+ZSpawn({type=i,pos=Vector(2490,4935+50*i,452),ang=QAngle(0,180,0)}))
+Test_Wait 1
+script foreach(i in [1,2,3,4,5,6,7,8,9,10,11,12]) if(PlayerInstanceFromIndex(i)!=null && NetProps.GetPropInt(PlayerInstanceFromIndex(i),"m_iTeamNum")==3) printl("SPECIAL_LIVE "+PlayerInstanceFromIndex(i).GetZombieType())
+jpeg specials_lineup 97
+Test_WaitForCheckPoint screenshot
+Test_Wait 0.5
+nb_stop 0
+Test_Wait 0.75
+jpeg specials_moving 97
+Test_WaitForCheckPoint screenshot
+echo SPECIALS_REVIEW_END
+Test_Wait 0.5
+quit

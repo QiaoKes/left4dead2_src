@@ -1,0 +1,48 @@
+// Reuse the smoke_occlusion room and prop. Lock the light, then observe from the side.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 3
+sv_cheats 1
+unpause
+Test_Wait 1
+director_stop
+sb_stop 1
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+mat_grain_scale_override 0
+noclip
+Test_Wait 1
+setpos_exact 2270 5092 448
+setang_exact 20 0 0
+Test_Wait 1
+r_flashlightlockposition 1
+setpos_exact 2358 5182 481
+setang_exact 35 -48 0
+Test_Wait 1
+getpos
+jpeg clear 100
+Test_WaitForCheckPoint screenshot
+script SpawnEntityFromTable("prop_dynamic_override",{targetname="shadow_screen",model="models/props/cs_office/vending_machine.mdl",origin=Vector(2360,5092,448),angles="0 90 0",solid=0})
+Test_Wait 1
+script printl("SCREEN_READY "+Entities.FindByName(null,"shadow_screen").GetModelName())
+getpos
+jpeg shadow 100
+Test_WaitForCheckPoint screenshot
+impulse 100
+Test_Wait 1
+getpos
+jpeg light_off 100
+Test_WaitForCheckPoint screenshot
+// Defer teardown until the screenshot frame has finished rendering.
+Test_Wait 0.5
+r_flashlightlockposition 0
+echo FLASHLIGHT_OCCLUSION_END
+disconnect
+Test_Wait 1
+quit

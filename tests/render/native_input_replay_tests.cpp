@@ -401,6 +401,10 @@ TEST( NativeInputReplay, DISABLED_ExternalFixture )
     }
     ASSERT_TRUE( passes.back().readback );
     ASSERT_EQ( input.stream.peek(), EOF );
+    // Preserve packet frame boundaries. Intermediate snapshots must not
+    // clear the accumulated color, depth or stencil before the next draw.
+    if ( sequence && GetEnvironmentVariableW( L"L4D2_INPUT_PER_DRAW", nullptr, 0 ) )
+        for ( auto &pass : passes ) pass.readback = true;
     ASSERT_NO_FATAL_FAILURE( Original( w, h, passes, root/"dx9" ) );
     ASSERT_NO_FATAL_FAILURE( Native( w, h, passes, root/"dx11" ) );
 }
