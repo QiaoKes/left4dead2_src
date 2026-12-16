@@ -4,6 +4,7 @@
 #include <cstring>
 #include "tier0/platform.h"
 #include "mathlib/ssemath.h"
+#include "../../src/game/server/terror/zombiebot/crowdcontacts.h"
 #include "tier1/bitbuf.h"
 #include "tier1/datamanager.h"
 #include "tier1/keyvalues.h"
@@ -280,3 +281,77 @@ TEST(Tier2, LegacyParticleMaterialsKeepTheFullPointer)
 }
 
 } // namespace
+
+TEST(CrowdContacts, MatchesSequentialContactsAndPosition)
+{
+    MathLib_Init();
+    struct Actor {
+        Vector origin;
+        const Vector &GetAbsOrigin() { return origin; }
+    };
+    struct List {
+        std::array<Actor *, 64> actors{};
+        int count;
+        int Count() const { return count; }
+        Actor *operator[](int i) const { return actors[i]; }
+    };
+
+    unsigned seed = 42;
+    auto coord = [&]() {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 16) / 512.0f - 64.0f;
+    };
+    for (int sample = 0; sample < 4096; ++sample) {
+        std::array<Actor, 64> bots;
+        List list;
+        list.count = sample % 65;
+        const float width = 16.0f + (sample % 17);
+        for (int i = 0; i < list.count; ++i) {
+            bots[i].origin.Init(coord(), coord(), coord());
+            list.actors[i] = &bots[i];
+        }
+        bots[0].origin.Init(width, 0, 0);
+        bots[1].origin.Init(std::nextafter(width, 100.f), 0, 0);
+        bots[2].origin.Init(std::nextafter(width, 0.f), 0, 0);
+        bots[3].origin.Init(0, 0, 1000);
+        list.actors[4] = nullptr;
+        list.actors[5] = &bots[3];
+        std::array<int, 64> expected{}, actual{};
+        auto run = [&](bool optimized, auto &events) {
+            List live = list;
+            Actor me{Vector(0, 0, 0)};
+            Vector pos(1, 2, 3), avoid(0, 0, 0);
+            int n = 0;
+            auto touch = [&](Actor *other) {
+                events[n++] = int(other - bots.data()) + 1;
+                if (sample % 2) {
+                    me.origin.x += 12;
+                    live.actors[5] = nullptr;
+                }
+            };
+            if (optimized) {
+                return ResolveCrowdContacts(pos, width, live, me, touch);
+            }
+            float total = 0;
+            for (int i = 0; i < live.Count(); ++i) {
+                if (!live[i]) continue;
+                Vector delta = live[i]->GetAbsOrigin() - me.GetAbsOrigin();
+                delta.z = 0;
+                const float range = delta.NormalizeInPlace();
+                if (range < width) {
+                    touch(live[i]);
+                    float penetration = width - range;
+                    float weight = 1.0f + (2.0f * penetration / width);
+                    avoid += -weight * delta;
+                    total += weight;
+                }
+            }
+            if (total > 0) pos += 3.0f * (avoid / total);
+            return pos;
+        };
+        Vector before = run(false, expected);
+        Vector after = run(true, actual);
+        ASSERT_EQ(expected, actual) << sample;
+        ASSERT_EQ(0, std::memcmp(&before.x, &after.x, 3 * sizeof(float))) << sample;
+    }
+}

@@ -30,6 +30,8 @@
 #endif
 
 #include "bone_utils.h"
+#include "bone_frame_decode.h"
+#include "bone_blend.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -214,7 +216,7 @@ void CalcBoneQuaternion( int frame, float s,
 			qsimd = QuaternionBlendSIMD( q1simd, q2simd, s );
 			StoreUnalignedSIMD( q.Base(), qsimd );
 	#else
-			QuaternionBlend( q1, q2, s, q );
+			BoneFrame::BlendRotation( q1, q2, s, q );
 	#endif
 		}
 		else
@@ -366,7 +368,7 @@ void CalcDecompressedAnimation( const mstudiocompressedikerror_t *pCompressed, i
 		{
 			AngleQuaternion( angle1, q1 );
 			AngleQuaternion( angle2, q2 );
-			QuaternionBlend( q1, q2, fraq, q );
+			BoneFrame::BlendRotation( q1, q2, fraq, q );
 		}
 		else
 		{
@@ -532,7 +534,7 @@ static void CalcZeroframeData( const CStudioHdr *pStudioHdr, const studiohdr_t *
 				if ((i >= 0) && (pStudioHdr->boneFlags(i) & boneMask))
 				{
 					Quaternion q0 = *(Quaternion64 *)pData;
-					QuaternionBlend( q[i], q0, flWeight, q[i] );
+					BoneFrame::BlendRotation( q[i], q0, flWeight, q[i] );
 					Assert( q[i].IsValid() );
 				}
 				pData += sizeof( Quaternion64 );
@@ -542,7 +544,7 @@ static void CalcZeroframeData( const CStudioHdr *pStudioHdr, const studiohdr_t *
 				if ((i >= 0) && (pStudioHdr->boneFlags(i) & boneMask))
 				{
 					Quaternion q0 = *(Quaternion32 *)pData;
-					QuaternionBlend( q[i], q0, flWeight, q[i] );
+					BoneFrame::BlendRotation( q[i], q0, flWeight, q[i] );
 					Assert( q[i].IsValid() );
 				}
 				pData += sizeof( Quaternion32 );
@@ -611,7 +613,7 @@ static void CalcZeroframeData( const CStudioHdr *pStudioHdr, const studiohdr_t *
 					{
 						Quaternion q3;
 						Hermite_Spline( q0, q1, q2, s1, q3 );
-						QuaternionBlend( q[i], q3, flWeight, q[i] );
+						BoneFrame::BlendRotation( q[i], q3, flWeight, q[i] );
 					}
 					Assert( q[i].IsValid() );
 				}
@@ -633,7 +635,7 @@ static void CalcZeroframeData( const CStudioHdr *pStudioHdr, const studiohdr_t *
 					{
 						Quaternion q3;
 						Hermite_Spline( q0, q1, q2, s1, q3 );
-						QuaternionBlend( q[i], q3, flWeight, q[i] );
+						BoneFrame::BlendRotation( q[i], q3, flWeight, q[i] );
 					}
 					Assert( q[i].IsValid() );
 				}
@@ -644,39 +646,12 @@ static void CalcZeroframeData( const CStudioHdr *pStudioHdr, const studiohdr_t *
 }
 
 //-----------------------------------------------------------------------------
-// Unpack L4D2 48-bit smallest-three quaternion (Quaternion48S) used by
-// STUDIO_FRAME_ANIM_ROT2 (0x80) and STUDIO_FRAME_CONST_ROT2 (0x40).
-//-----------------------------------------------------------------------------
-inline Quaternion UnpackQuaternion48S( const byte *pData )
-{
-	uint16 w0, w1, w2;
-	memcpy( &w0, pData + 0, 2 );
-	memcpy( &w1, pData + 2, 2 );
-	memcpy( &w2, pData + 4, 2 );
-
-	const float flScale = 0.000043162983f; // 1 / 23168.0 (matches shipped L4D2)
-	int idx = ( ( w0 >> 15 ) << 1 ) | ( w1 >> 15 );
-	int i0 = idx;
-	int i1 = ( idx + 1 ) & 3;
-	int i2 = ( idx + 2 ) & 3;
-	int i3 = ( idx + 3 ) & 3;
-
-	float c0 = ( (int)( w0 & 0x7FFF ) - 16384 ) * flScale;
-	float c1 = ( (int)( w1 & 0x7FFF ) - 16384 ) * flScale;
-	float c2 = ( (int)( w2 & 0x7FFF ) - 16384 ) * flScale;
-
-	float rem = 1.0f - ( c0 * c0 + c1 * c1 + c2 * c2 );
-	float c3 = ( rem > 0.0f ) ? sqrtf( rem ) : 0.0f;
-	if ( w2 & 0x8000 )
-		c3 = -c3;
-
-	float comps[4];
-	comps[i0] = c0;
-	comps[i1] = c1;
-	comps[i2] = c2;
-	comps[i3] = c3;
-	return Quaternion( comps[0], comps[1], comps[2], comps[3] );
-}
+using BoneFrame::UnpackQuaternion48S;
+static_assert( STUDIO_FRAME_RAWPOS == 0x01 && STUDIO_FRAME_RAWROT == 0x02 &&
+               STUDIO_FRAME_ANIMPOS == 0x04 && STUDIO_FRAME_ANIMROT == 0x08 &&
+               STUDIO_FRAME_FULLANIMPOS == 0x10 && STUDIO_FRAME_CONST_POS2 == 0x20 &&
+               STUDIO_FRAME_CONST_ROT2 == 0x40 && STUDIO_FRAME_ANIM_ROT2 == 0x80 );
+static_assert( sizeof( Quaternion48 ) == 6 && sizeof( Vector48 ) == 6 && sizeof( Vector ) == 12 );
 
 //-----------------------------------------------------------------------------
 // Purpose: Extract and blend two frames from a mstudio_frame_anim_t block of data
@@ -771,7 +746,7 @@ inline byte *ExtractTwoFrames( byte flags, float s, byte *RESTRICT pFrameData, b
 	{
 		q1 = *((Quaternion48 *)(pFrameData));
 		q2 = *((Quaternion48 *)(pFrameData + framelength));
-		QuaternionBlend( q1, q2, s, q );
+		BoneFrame::BlendRotation( q1, q2, s, q );
 		Assert( q.IsValid() );
 		pFrameData += sizeof( Quaternion48 );
 	}
@@ -779,7 +754,7 @@ inline byte *ExtractTwoFrames( byte flags, float s, byte *RESTRICT pFrameData, b
 	{
 		q1 = UnpackQuaternion48S( pFrameData );
 		q2 = UnpackQuaternion48S( pFrameData + framelength );
-		QuaternionBlend( q1, q2, s, q );
+		BoneFrame::BlendRotation( q1, q2, s, q );
 		Assert( q.IsValid() );
 		pFrameData += 6;
 	}
@@ -1009,39 +984,9 @@ inline byte *ExtractSingleFrame( byte flags, byte *pFrameData, byte *&pConstantD
 inline byte *SkipBoneFrame( byte flags, byte * RESTRICT pFrameData, byte *&pConstantData )
 {
 	BONE_PROFILE_FUNC();
-	if (flags & STUDIO_FRAME_ANIMROT)
-	{
-		pFrameData += sizeof( Quaternion48 );
-	}
-	else if (flags & STUDIO_FRAME_ANIM_ROT2)
-	{
-		pFrameData += 6;
-	}
-	else if (flags & STUDIO_FRAME_RAWROT)
-	{
-		pConstantData += sizeof( Quaternion48 );
-	}
-	else if (flags & STUDIO_FRAME_CONST_ROT2)
-	{
-		pConstantData += 6;
-	}
-	if (flags & STUDIO_FRAME_ANIMPOS)
-	{
-		pFrameData += sizeof( Vector48 );
-	}
-	else if (flags & STUDIO_FRAME_RAWPOS)
-	{
-		pConstantData += sizeof( Vector48 );
-	}
-	else if (flags & STUDIO_FRAME_FULLANIMPOS)
-	{
-		pFrameData += sizeof( Vector );
-	}
-	else if (flags & STUDIO_FRAME_CONST_POS2)
-	{
-		pConstantData += sizeof( Vector );
-	}
-	return pFrameData;
+	const auto stride = BoneFrame::strides[flags];
+	if ( stride.constant ) pConstantData += stride.constant;
+	return stride.frame ? pFrameData + stride.frame : pFrameData;
 }
 
 

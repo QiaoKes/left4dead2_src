@@ -71,6 +71,9 @@ void IndexStorage::Resize( int count )
 
 void IndexStorage::Describe( int first, IndexDesc_t &desc )
 {
+    // Writable aliases must not keep the previous static scan or upload live.
+    // Unlock/ModifyEnd publishes a new revision once the write is complete.
+    revision = 0;
     desc.m_nIndexSize = Size() / 2;
     desc.m_nFirstIndex = first;
     desc.m_nOffset = 0;

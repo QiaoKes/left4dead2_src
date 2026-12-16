@@ -10,6 +10,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "bone_probe_source.h"
 #include "tier0/client_trace.h"
 #include "vstdlib/jobthread.h"
 #include "modelrendersystem.h"
@@ -1604,7 +1605,11 @@ void CModelRenderSystem::DrawModels( ModelRenderSystemData_t *pEntities, int nCo
 	SortModels( pSortedModelListNode, nModelTypeCount, pModelList, pModelListNode );
 
 	// Setup bones
-	SetupBones( nModelTypeCount, pModelList );
+	{
+		BoneProbeSource::Scope boneProbe( renderMode == MODEL_RENDER_MODE_RTT_SHADOWS ? "shadow" :
+			renderMode == MODEL_RENDER_MODE_SHADOW_DEPTH ? "shadow_depth" : "model" );
+		SetupBones( nModelTypeCount, pModelList );
+	}
 
 	// Setup flexes
 	if ( renderMode != MODEL_RENDER_MODE_RTT_SHADOWS )
@@ -1701,7 +1706,11 @@ void CModelRenderSystem::ComputeTranslucentRenderData( ModelRenderSystemData_t *
 	SortModels( pSortedModelListNode, nModelTypeCount, pModelList, pModelListNode );
 
 	// Setup bones
-	SetupBones( nModelTypeCount, pModelList );
+	{
+		BoneProbeSource::Scope boneProbe( renderMode == MODEL_RENDER_MODE_RTT_SHADOWS ? "shadow" :
+			renderMode == MODEL_RENDER_MODE_SHADOW_DEPTH ? "shadow_depth" : "model" );
+		SetupBones( nModelTypeCount, pModelList );
+	}
 
 	// Setup flexes
 	SetupFlexes( nModelTypeCount, pModelList );

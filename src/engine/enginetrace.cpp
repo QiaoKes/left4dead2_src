@@ -14,6 +14,7 @@
 #include "cmodel_engine.h"
 #include "dispcoll_common.h"
 #include "staticpropmgr.h"
+#include "trace_candidate.h"
 #include "server.h"
 #include "edict.h"
 #include "gl_model_private.h"
@@ -111,7 +112,18 @@ public:
 	virtual void	EnumerateEntities( const Vector &vecAbsMins, const Vector &vecAbsMaxs, IEntityEnumerator *pEnumerator );
 
 	// FIXME: Different versions for client + server. Eventually we need to make these go away
-	virtual void HandleEntityToCollideable( IHandleEntity *pHandleEntity, ICollideable **ppCollide, const char **ppDebugName ) = 0;
+	virtual void DynamicEntityToCollideable( IHandleEntity *pHandleEntity, ICollideable **ppCollide, const char **ppDebugName ) = 0;
+
+	// Keep this result local to one candidate. A filter callback may mutate
+	// entities, so no classification or collision object survives the iteration.
+	bool HandleEntityToCollideable( IHandleEntity *handle, ICollideable **out, const char **name )
+	{
+		return TraceCandidate::Resolve( *StaticPropMgr(), handle, out, name,
+			[this]( IHandleEntity *entity, ICollideable **collide, const char **debugName )
+			{
+				DynamicEntityToCollideable( entity, collide, debugName );
+			} );
+	}
 	virtual ICollideable *GetWorldCollideable() = 0;
 
 	// Traces a ray against a particular edict
@@ -184,7 +196,7 @@ private:
 class CEngineTraceServer : public CEngineTrace
 {
 private:
-	virtual void HandleEntityToCollideable( IHandleEntity *pEnt, ICollideable **ppCollide, const char **ppDebugName );
+	virtual void DynamicEntityToCollideable( IHandleEntity *pEnt, ICollideable **ppCollide, const char **ppDebugName );
 	virtual void SetTraceEntity( ICollideable *pCollideable, trace_t *pTrace );
 	virtual int SpatialPartitionMask() const;
 	virtual int SpatialPartitionTriggerMask() const;
@@ -200,7 +212,7 @@ public:
 class CEngineTraceClient : public CEngineTrace
 {
 private:
-	virtual void HandleEntityToCollideable( IHandleEntity *pEnt, ICollideable **ppCollide, const char **ppDebugName );
+	virtual void DynamicEntityToCollideable( IHandleEntity *pEnt, ICollideable **ppCollide, const char **ppDebugName );
 	virtual void SetTraceEntity( ICollideable *pCollideable, trace_t *pTrace );
 	virtual int SpatialPartitionMask() const;
 	virtual int SpatialPartitionTriggerMask() const;
@@ -1422,46 +1434,33 @@ bool CEngineTrace::ClipTraceToTrace( trace_t &clipTrace, trace_t *pFinalTrace )
 //-----------------------------------------------------------------------------
 // Converts a user id to a collideable + username
 //-----------------------------------------------------------------------------
-void CEngineTraceServer::HandleEntityToCollideable( IHandleEntity *pHandleEntity, ICollideable **ppCollide, const char **ppDebugName )
+void CEngineTraceServer::DynamicEntityToCollideable( IHandleEntity *pHandleEntity, ICollideable **ppCollide, const char **ppDebugName )
 {
-	*ppCollide = StaticPropMgr()->GetStaticProp( pHandleEntity );
-	if ( *ppCollide	)
-	{
-		*ppDebugName = "static prop";
-		return;
-	}
-
 	IServerUnknown *pServerUnknown = static_cast<IServerUnknown*>(pHandleEntity);
 	if ( !pServerUnknown || ! pServerUnknown->GetNetworkable())
 	{
 		*ppCollide = NULL;
-		*ppDebugName = "<null>";
+		if ( ppDebugName ) *ppDebugName = "<null>";
 		return;
 	}
 
 	*ppCollide = pServerUnknown->GetCollideable();
-	*ppDebugName = pServerUnknown->GetNetworkable()->GetClassName();
+	if ( ppDebugName ) *ppDebugName = pServerUnknown->GetNetworkable()->GetClassName();
 }
 
 #ifndef DEDICATED
-void CEngineTraceClient::HandleEntityToCollideable( IHandleEntity *pHandleEntity, ICollideable **ppCollide, const char **ppDebugName )
+void CEngineTraceClient::DynamicEntityToCollideable( IHandleEntity *pHandleEntity, ICollideable **ppCollide, const char **ppDebugName )
 {
-	*ppCollide = StaticPropMgr()->GetStaticProp( pHandleEntity );
-	if ( *ppCollide	)
-	{
-		*ppDebugName = "static prop";
-		return;
-	}
-
 	IClientUnknown *pUnk = static_cast<IClientUnknown*>(pHandleEntity);
 	if ( !pUnk )
 	{
 		*ppCollide = NULL;
-		*ppDebugName = "<null>";
+		if ( ppDebugName ) *ppDebugName = "<null>";
 		return;
 	}
 	
 	*ppCollide = pUnk->GetCollideable();
+	if ( !ppDebugName ) return;
 	*ppDebugName = "client entity";
 	IClientNetworkable *pNetwork = pUnk->GetClientNetworkable();
 	if (pNetwork)
@@ -2430,7 +2429,7 @@ void CEngineTrace::TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter 
 
 	trace_t tr;
 	ICollideable *pCollideable;
-	const char *pDebugName;
+	const char *pDebugName = nullptr;
 	int nCount = enumerator.Count();
 	for ( int i = 0; i < nCount; ++i )
 	{
@@ -2442,7 +2441,8 @@ void CEngineTrace::TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter 
 			DevMsg("TraceRay: entity is %p\n", g_pHandleEntityTraceRayStop);
 		}
 #endif
-		HandleEntityToCollideable( pHandleEntity, &pCollideable, &pDebugName );
+		const bool isStaticProp = HandleEntityToCollideable( pHandleEntity, &pCollideable,
+			IsPC() && IsDebug() ? &pDebugName : nullptr );
 
 		// Check for error condition
 		if ( IsPC() && IsDebug() && !IsSolid( pCollideable->GetSolid(), pCollideable->GetSolidFlags() ) )
@@ -2452,7 +2452,7 @@ void CEngineTrace::TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter 
 			continue;
 		}
 
-		if ( !StaticPropMgr()->IsStaticProp( pHandleEntity ) )
+		if ( !isStaticProp )
 		{
 			if ( !pTraceFilter->ShouldHitEntity( pHandleEntity, fMask ) )
 				continue;

@@ -12,7 +12,7 @@
 #include "mathlib/vector.h"
 #include "utlhash.h"
 #include "utllinkedlist.h"
-#include "utllinkedlist.h"
+#include "spatialquery.h"
 #include "ispatialpartitioninternal.h"
 #include "bsptreedata.h"
 #include "worldsize.h"
@@ -210,7 +210,7 @@ private:
 	Vector											m_vecVoxelOrigin;	// Voxel space (hash) origin.
 	CHashTable										m_aVoxelHash;		// Voxel tree (hash) - data = entity list head handle (m_aEntityList)
 	int												m_nVoxelDelta[3];	// Voxel world - width(Dx), height(Dy), depth(Dz)
-	CUtlFixedLinkedList<SpatialPartitionHandle_t>	m_aEntityList;	// Pool - Linked list(multilist) of entities per leaf.
+	SpatialQuery::EntityList<SpatialPartitionHandle_t>	m_aEntityList;	// Pool - Linked list(multilist) of entities per leaf.
 	CVoxelTree										*m_pTree;
 	int												m_nLevel;
 };
@@ -855,11 +855,9 @@ private:
 class CIntersectRay : public CPartitionVisitor
 {
 public:
-	CIntersectRay( CVoxelTree *pPartition, const Ray_t &ray, const Vector &vecInvDelta ) : CPartitionVisitor( pPartition )
+	CIntersectRay( CVoxelTree *pPartition, const Ray_t &ray, const Vector &vecInvDelta ) : CPartitionVisitor( pPartition ),
+		m_bounds( LoadUnaligned3SIMD( ray.m_Start.Base() ), LoadUnaligned3SIMD( ray.m_Delta.Base() ), LoadUnaligned3SIMD( vecInvDelta.Base() ) )
 	{
-		m_f4Start = LoadUnaligned3SIMD( ray.m_Start.Base() );
-		m_f4Delta = LoadUnaligned3SIMD( ray.m_Delta.Base() );
-		m_f4InvDelta = LoadUnaligned3SIMD( vecInvDelta.Base() );
 	}
 
 	bool Intersects( const float *pMins, const float *pMaxs ) const
@@ -871,24 +869,20 @@ public:
 
 		fltx4 f4Mins = LoadUnaligned3SIMD( pMins );
 		fltx4 f4Maxs = LoadUnaligned3SIMD( pMaxs );
-		return IsBoxIntersectingRay( f4Mins, f4Maxs, m_f4Start, m_f4Delta, m_f4InvDelta );
+		return m_bounds.Intersects( f4Mins, f4Maxs );
 	}
 	 
 private:
-	fltx4 m_f4Start;
-	fltx4 m_f4Delta;
-	fltx4 m_f4InvDelta;
+	SpatialQuery::RayBounds m_bounds;
 };
 
 
 class CIntersectSweptBox : public CPartitionVisitor
 {
 public:
-	CIntersectSweptBox( CVoxelTree *pPartition, const Ray_t &ray, const Vector &vecInvDelta ) : CPartitionVisitor( pPartition )
+	CIntersectSweptBox( CVoxelTree *pPartition, const Ray_t &ray, const Vector &vecInvDelta ) : CPartitionVisitor( pPartition ),
+		m_bounds( LoadUnaligned3SIMD( ray.m_Start.Base() ), LoadUnaligned3SIMD( ray.m_Delta.Base() ), LoadUnaligned3SIMD( vecInvDelta.Base() ) )
 	{
-		m_f4Start = LoadUnaligned3SIMD( ray.m_Start.Base() );
-		m_f4Delta = LoadUnaligned3SIMD( ray.m_Delta.Base() );
-		m_f4InvDelta = LoadUnaligned3SIMD( vecInvDelta.Base() );
 		m_f4Extents = LoadUnaligned3SIMD( ray.m_Extents.Base() );
 	}
 
@@ -903,13 +897,11 @@ public:
 		fltx4 f4Maxs = LoadUnaligned3SIMD( pMaxs );
 
 		// Does the ray intersect the box?
-		return IsBoxIntersectingRay( SubSIMD(f4Mins, m_f4Extents), AddSIMD(f4Maxs, m_f4Extents), m_f4Start, m_f4Delta, m_f4InvDelta );
+		return m_bounds.Intersects( SubSIMD(f4Mins, m_f4Extents), AddSIMD(f4Maxs, m_f4Extents) );
 	}
 	 
 private:
-	fltx4 m_f4Start;
-	fltx4 m_f4Delta;
-	fltx4 m_f4InvDelta;
+	SpatialQuery::RayBounds m_bounds;
 	fltx4 m_f4Extents;
 };
 

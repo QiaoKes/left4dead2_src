@@ -9,6 +9,24 @@ probe = runpy.run_path(str(Path(__file__).resolve().parents[2]/'scripts/client-p
 
 
 class ClientProbeTests(unittest.TestCase):
+    def test_overlap_resorts_tail_and_excludes_async_hosts(self):
+        data = [dict(qpc=t,frame=i,server_ms=s,render_ms=r,join_ms=0)
+                for i,(t,s,r) in enumerate([(0,0,0),(15,8,6),(27,1,10)])]
+        out = probe['overlap_estimate'](data,1000)
+        self.assertEqual(out['observed']['slow1Ms'],15)
+        self.assertEqual(out['fullOverlap'],dict(meanMs=10,slow1Ms=11))
+        data[1]['join_ms'] = 1
+        self.assertIsNone(probe['overlap_estimate'](data,1000))
+
+    def test_slow_host_skips_missing_frames_and_uses_ending_segments(self):
+        rows = [dict(frame=i, qpc=i*10, server_ms=i) for i in range(102)]
+        rows[-1]['qpc'] += 20
+        rows[-2]['qpc'] += 5
+        rows.append(dict(frame=105, qpc=3000, server_ms=999))
+        self.assertEqual(probe['slow_host_segments'](rows, 1000),
+                         dict(count=2, interval_ms=20, server_ms=100.5))
+        self.assertIsNone(probe['slow_host_segments'](rows[-2:], 1000))
+
     def test_queue_only_counts_bounded_blocks(self):
         def block(t, waits=12):
             return dict(qpc=t, samples=120, slow=0, waits=waits, acquires=0,

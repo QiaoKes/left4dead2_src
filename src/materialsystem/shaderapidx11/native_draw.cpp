@@ -54,9 +54,10 @@ void NativeDeviceBase::DrawMeshBatch( const MeshSubmission *batch, int count, bo
         Warning( "DX11: DrawMesh requires one bound material and no active mesh.\n" );
         return;
     }
+    auto &validated = MeshBuffers().m_validated;
     for ( int i = 0; i < count; ++i )
     {
-        const HRESULT hr = DynamicMeshBuffers::Validate( batch[i].draw, batch[i].upload );
+        const HRESULT hr = DynamicMeshBuffers::Validate( batch[i].draw, batch[i].upload, &validated );
         if ( FAILED( hr ) || !batch[i].instance || CompressionType( batch[i].format ) != CompressionType( batch->format ) )
         {
             // A rejected batch never reaches RenderPass. Count every occurrence,
@@ -274,7 +275,7 @@ void NativeDeviceBase::RenderPass( const unsigned char *commands, int pass, int 
             HRESULT hr = bindings.views ? BindViews( state, *snapshot ) : S_OK;
             const MatrixClipPlanes disabled{};
             const auto *planes = Pipeline().clearingQuad ? &disabled : &MatrixPlanes();
-            if ( SUCCEEDED( hr ) ) hr = MeshBuffers().BindConstants( Context(), state, planes );
+            if ( SUCCEEDED( hr ) ) hr = MeshBuffers().BindConstants( Context(), state, planes, !bindings.first );
             if ( SUCCEEDED( hr ) && bindings.first && !BindExtraConstants() ) hr = E_FAIL;
 #ifdef L4D2_CLIENT_TRACE
             timing.Next( PerfDetail::Submit );

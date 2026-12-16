@@ -1,4 +1,5 @@
 target("vphysics")
+    add_rules("perf.symbols")
     set_kind("shared")
     add_defines("_USRDLL", "DLLNAME=vphysics", "MEMOVERRIDE_MODULE=vphysics", "VPHYSICS_EXPORTS")
     add_deps("ivp_physics", "tier0", "tier1", "vstdlib", "mathlib", "tier2")

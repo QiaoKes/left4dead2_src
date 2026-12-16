@@ -2,6 +2,12 @@ target("engine")
     add_rules("client.trace")
     add_rules("perf.symbols")
     set_kind("shared")
+    if has_config("perf_symbols") and is_mode("release") then
+        add_files("perf_stacks.cpp")
+        add_files("host.cpp", {defines = "L4D2_PERF_STACKS"})
+    else
+        add_files("host.cpp")
+    end
     if has_config("perf_background") then
         add_files("sys_engine.cpp", {defines = "L4D2_PERF_BACKGROUND_BUILD=1"})
     else
@@ -58,7 +64,7 @@ target("engine")
               "../public/filesystem_helpers.cpp", "../public/filesystem_init.cpp", "filetransfermgr.cpp",
               "gameeventmanager.cpp", "gameeventmanagerold.cpp", "gameeventtransmitter.cpp",
               "gametrace_engine.cpp", "hltvclient.cpp", "hltvclientstate.cpp", "hltvdemo.cpp",
-              "hltvserver.cpp", "hltvtest.cpp", "host.cpp", "host_cmd.cpp", "host_listmaps.cpp",
+              "hltvserver.cpp", "hltvtest.cpp", "host_cmd.cpp", "host_listmaps.cpp",
               "host_phonehome.cpp", "host_state.cpp", "initmathlib.cpp", "../common/language.cpp",
               "localnetworkbackdoor.cpp", "loadscreenupdate.cpp", "../public/lumpfiles.cpp",
               "mapreslistgenerator.cpp", "materialproxyfactory.cpp", "mem_fgets.cpp", "mod_vis.cpp",

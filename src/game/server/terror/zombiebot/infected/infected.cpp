@@ -1085,6 +1085,7 @@ void Infected::UpdateNeighbors( void )
 	m_neighborSearchTimer.Start( RandomFloat( 0.5f, 1.0f ) );
 
 	// build set of nearby Infected
+	CLIENT_TRACE_ZONE( "Sim.Neighbors" );
 	CollectNeighbors neighbors( this );
 	TheNextBots().ForEachCombatCharacter( neighbors );
 }

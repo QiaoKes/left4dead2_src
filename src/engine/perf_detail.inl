@@ -1,5 +1,8 @@
 // Included by host.cpp in desktop client builds. Defer output until after
 // PERF_END. QPC is shared with PresentMon. Cycles are not elapsed CPU time.
+#ifdef L4D2_PERF_STACKS
+void PerfStacksPhase(int phase);
+#endif
 namespace PerfDetail
 {
 struct Stamp
@@ -68,5 +71,8 @@ CON_COMMAND_F(perf_detail_phase, "Local performance scenario phase", FCVAR_RELEA
     if (phase == 2) { CLIENT_TRACE_MESSAGE("Probe.Horde"); }
     if (phase == 0) { CLIENT_TRACE_MESSAGE("Probe.End"); }
     Msg("PERF_PHASE phase=%d qpc=%lld frame=%d tick=%d\n", phase, now.QuadPart, host_framecount, host_tickcount);
+#ifdef L4D2_PERF_STACKS
+    if (cmd->FindParm("-perfstacks")) PerfStacksPhase(phase);
+#endif
     if (phase == 0) Flush();
 }

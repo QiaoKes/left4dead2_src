@@ -1,5 +1,7 @@
 target("client")
     add_rules("client.trace")
+    local bone_flags = has_config("bone_probe") and {defines = "L4D2_BONE_PROBE"} or {}
+    add_files("c_baseanimating.cpp", "modelrendersystem.cpp", "bone_merge_cache.cpp", "clientshadowmgr.cpp", bone_flags)
     add_rules("perf.symbols")
     set_kind("shared")
     add_shflags("/MAP", {force = true})
@@ -28,7 +30,7 @@ target("client")
               "../shared/baseparticleentity.cpp", "../shared/baseplayer_shared.cpp",
               "../shared/baseviewmodel_shared.cpp", "beamdraw.cpp", "../shared/beam_shared.cpp",
               "../../common/blackbox_helper.cpp", "../../public/bone_accessor.cpp",
-              "bone_merge_cache.cpp", "c_ai_basehumanoid.cpp", "c_ai_basenpc.cpp", "c_baseanimating.cpp",
+              "c_ai_basehumanoid.cpp", "c_ai_basenpc.cpp",
               "c_baseanimatingoverlay.cpp", "c_basecombatcharacter.cpp", "c_basecombatweapon.cpp",
               "c_basedoor.cpp", "c_baseentity.cpp", "c_baseflex.cpp", "c_baselesson.cpp",
               "c_baseplayer.cpp", "c_baseviewmodel.cpp", "c_beamspotlight.cpp", "c_breakableprop.cpp",
@@ -54,7 +56,7 @@ target("client")
               "camomaterialproxy.cpp", "cdll_client_int.cpp", "cdll_bounded_cvars.cpp", "cdll_util.cpp",
               "cl_mat_stub.cpp", "classmap.cpp", "clientalphaproperty.cpp", "client_factorylist.cpp",
               "client_thinklist.cpp", "cliententitylist.cpp")
-    add_files("clientleafsystem.cpp", "clientmode_shared.cpp", "clientshadowmgr.cpp",
+    add_files("clientleafsystem.cpp", "clientmode_shared.cpp",
               "clientsideeffects.cpp", "clientsideeffects_test.cpp", "colorcorrectionmgr.cpp",
               "commentary_modelviewer.cpp", "../shared/collisionproperty.cpp", "convarproxy.cpp",
               "cycleproxy.cpp", "../shared/death_pose.cpp", "../shared/debugoverlay_shared.cpp",
@@ -80,7 +82,7 @@ target("client")
               "in_camera.cpp", "in_joystick.cpp", "in_main.cpp", "initializer.cpp",
               "../shared/interpolatedvar.cpp", "isnpcproxy.cpp", "lampbeamproxy.cpp",
               "lamphaloproxy.cpp", "../shared/mapentities_shared.cpp", "materialproxydict.cpp",
-              "mathproxy.cpp", "matrixproxy.cpp", "menu.cpp", "message.cpp", "modelrendersystem.cpp",
+              "mathproxy.cpp", "matrixproxy.cpp", "menu.cpp", "message.cpp",
               "movehelper_client.cpp", "../shared/movevars_shared.cpp",
               "../shared/multiplay_gamerules.cpp", "../shared/obstacle_pushaway.cpp",
               "panelmetaclassmgr.cpp", "particle_collision.cpp", "particle_litsmokeemitter.cpp",

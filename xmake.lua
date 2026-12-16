@@ -51,6 +51,12 @@ option("perf_background")
     set_description("Enable the isolated performance-build -perfbackground focus hook")
 option_end()
 
+option("bone_probe")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable isolated client bone diagnostics")
+option_end()
+
 option("simulation_trace")
     set_default(false)
     set_showmenu(true)
@@ -85,7 +91,7 @@ rule("client.trace")
                        ["cdll_client_int.cpp"]=true, ["clientleafsystem.cpp"]=true,
                        ["c_baseanimating.cpp"]=true, ["modelrendersystem.cpp"]=true, ["viewrender.cpp"]=true}
         if has_config("simulation_trace") then
-            for _, name in ipairs({"sv_main.cpp","sv_packedentities.cpp","gameinterface.cpp","physics.cpp","nextbotpathfollow.cpp","infected.cpp","zombiebotlocomotion.cpp","zombiebotbody.cpp","zombiebotvision.cpp"}) do files[name] = true end
+            for _, name in ipairs({"sv_main.cpp","sv_packedentities.cpp","gameinterface.cpp","physics.cpp","nextbotpathfollow.cpp","nextbot.cpp","infected.cpp","zombiebotlocomotion.cpp","zombiebotbody.cpp","zombiebotvision.cpp"}) do files[name] = true end
         end
         for _, file in ipairs(target:sourcefiles()) do
             if files[path.filename(file)] then

@@ -62,7 +62,10 @@ END_DEFINE_LOGGING_CHANNEL();
 #ifdef OSX
 CONSTRUCT_EARLY 
 #endif
-CTHREADLOCALINT g_nThreadLocalStateIndex;
+// Local shader draws need a fresh listener set on every push. Keep the
+// outermost scope private. Nested and global entries use the existing pool.
+static constexpr int PrivateLogState = -1;
+static thread_local int g_nThreadLocalStateIndex;
 bool g_bEnforceLoggingSystemSingleton = false;
 
 //////////////////////////////////////////////////////////////////////////
@@ -227,6 +230,14 @@ void CLoggingSystem::SetChannelSpewLevelByTag( const char *pTag, LoggingSeverity
 
 void CLoggingSystem::PushLoggingState( bool bThreadLocal )
 {
+	if ( bThreadLocal && !g_nThreadLocalStateIndex )
+	{
+		g_nThreadLocalStateIndex = PrivateLogState;
+		LoggingState_t *state = GetCurrentState();
+		state->m_nListenerCount = 0;
+		state->m_pLoggingResponse = &m_DefaultLoggingResponse;
+		return;
+	}
 	m_pStateMutex->Lock();
 	
 	int nNewState = FindUnusedStateIndex();
@@ -253,6 +264,11 @@ void CLoggingSystem::PushLoggingState( bool bThreadLocal )
 
 void CLoggingSystem::PopLoggingState( bool bThreadLocal )
 {
+	if ( bThreadLocal && g_nThreadLocalStateIndex == PrivateLogState )
+	{
+		g_nThreadLocalStateIndex = 0;
+		return;
+	}
 	m_pStateMutex->Lock();
 
 	int nCurrentState = bThreadLocal ? g_nThreadLocalStateIndex : m_nGlobalStateIndex;
@@ -277,7 +293,8 @@ void CLoggingSystem::PopLoggingState( bool bThreadLocal )
 
 void CLoggingSystem::RegisterLoggingListener( ILoggingListener *pListener )
 {
-	m_pStateMutex->Lock();
+	const bool shared = g_nThreadLocalStateIndex != PrivateLogState;
+	if ( shared ) m_pStateMutex->Lock();
 	LoggingState_t *pState = GetCurrentState();
 	if ( pState->m_nListenerCount > MAX_LOGGING_CHANNEL_COUNT )
 	{
@@ -289,7 +306,7 @@ void CLoggingSystem::RegisterLoggingListener( ILoggingListener *pListener )
 		pState->m_RegisteredListeners[pState->m_nListenerCount] = pListener;
 		++ pState->m_nListenerCount;
 	}
-	m_pStateMutex->Unlock();
+	if ( shared ) m_pStateMutex->Unlock();
 }
 
 bool CLoggingSystem::IsListenerRegistered( ILoggingListener *pListener ) const
@@ -320,7 +337,8 @@ void CLoggingSystem::ResetCurrentLoggingState()
 
 void CLoggingSystem::SetLoggingResponsePolicy( ILoggingResponsePolicy *pLoggingResponse )
 {
-	m_pStateMutex->Lock();
+	const bool shared = g_nThreadLocalStateIndex != PrivateLogState;
+	if ( shared ) m_pStateMutex->Lock();
 	LoggingState_t *pState = GetCurrentState();
 	if ( pLoggingResponse == NULL )
 	{
@@ -330,7 +348,7 @@ void CLoggingSystem::SetLoggingResponsePolicy( ILoggingResponsePolicy *pLoggingR
 	{
 		pState->m_pLoggingResponse = pLoggingResponse;
 	}
-	m_pStateMutex->Unlock();
+	if ( shared ) m_pStateMutex->Unlock();
 }
 
 LoggingResponse_t CLoggingSystem::LogDirect( LoggingChannelID_t channelID, LoggingSeverity_t severity, Color color, const tchar *pMessage )
@@ -392,7 +410,12 @@ const CLoggingSystem::LoggingChannel_t *CLoggingSystem::GetChannel( LoggingChann
 
 CLoggingSystem::LoggingState_t *CLoggingSystem::GetCurrentState()
 {
-	// Assume the caller grabbed the mutex.
+	// Shared and nested states are accessed under m_pStateMutex.
+	if ( g_nThreadLocalStateIndex == PrivateLogState )
+	{
+		static thread_local LoggingState_t state{};
+		return &state;
+	}
 	int nState = g_nThreadLocalStateIndex;
 	if ( nState != 0 )
 	{
@@ -408,18 +431,7 @@ CLoggingSystem::LoggingState_t *CLoggingSystem::GetCurrentState()
 
 const CLoggingSystem::LoggingState_t *CLoggingSystem::GetCurrentState() const
 {
-	// Assume the caller grabbed the mutex.
-	int nState = g_nThreadLocalStateIndex;
-	if ( nState != 0 )
-	{
-		Assert( nState > 0 && nState < MAX_LOGGING_STATE_COUNT );
-		return &m_LoggingStates[nState];
-	}
-	else
-	{
-		Assert( m_nGlobalStateIndex >= 0 && m_nGlobalStateIndex < MAX_LOGGING_STATE_COUNT );
-		return &m_LoggingStates[m_nGlobalStateIndex];
-	}
+	return const_cast<CLoggingSystem *>( this )->GetCurrentState();
 }
 
 int CLoggingSystem::FindUnusedStateIndex()

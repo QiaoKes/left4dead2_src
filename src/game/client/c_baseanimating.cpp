@@ -4,6 +4,11 @@
 //
 // $NoKeywords: $
 //===========================================================================//
+#ifdef L4D2_BONE_PROBE
+#include <atomic>
+#include <unordered_set>
+#include <windows.h>
+#endif
 #include "cbase.h"
 #include "tier0/client_trace.h"
 #include "c_baseanimating.h"
@@ -64,6 +69,10 @@
 #ifdef TERROR
 #include "clientterrorplayer.h"
 #include "terrorgamerules.h"
+#endif
+#ifdef L4D2_BONE_PROBE
+
+#include "bone_probe.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -2160,6 +2169,9 @@ bool C_BaseAnimating::CalcAttachments()
 
 
 	// Make sure m_CachedBones is valid.
+#ifdef L4D2_BONE_PROBE
+	BoneProbeSource::Scope boneProbe( "attachment" );
+#endif
 	return SetupBones( NULL, -1, BONE_USED_BY_ATTACHMENT, gpGlobals->curtime );
 }
 
@@ -2927,6 +2939,9 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 
 	//boneMask = BONE_USED_BY_ANYTHING; // HACK HACK - this is a temp fix until we have accessors for bones to find out where problems are.
 
+#ifdef L4D2_BONE_PROBE
+	BoneProbe::Request sample( this, boneMask );
+#endif
 	if ( GetSequence() == -1 )
 		return false;
 
@@ -2955,6 +2970,9 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 
 		if ( !m_BoneSetupLock.TryLock() )
 		{
+#ifdef L4D2_BONE_PROBE
+			if ( sample.r ) sample.r->result = "contended";
+#endif
 			// someone else is handling
 			return false;
 		}
@@ -3001,6 +3019,9 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 		currentTime = prediction->GetSavedTime();
 	}
 
+#ifdef L4D2_BONE_PROBE
+	if ( sample.r ) sample.r->mask = unsigned( boneMask );
+#endif
 	if ( m_iMostRecentModelBoneCounter != g_iModelBoneCounter )
 	{
 		// Clear out which bones we've touched this frame if this is
@@ -3008,6 +3029,11 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 		// BUGBUG: Time can go backward due to prediction, catch that here until a better solution is found
 		if ( LastBoneChangedTime() >= m_flLastBoneSetupTime || currentTime < m_flLastBoneSetupTime )
 		{
+#ifdef L4D2_BONE_PROBE
+			if ( sample.r )
+				sample.r->reset = m_flLastBoneSetupTime == -FLT_MAX ? "invalid_or_initial" :
+					currentTime < m_flLastBoneSetupTime ? "rewind" : "changed";
+#endif
 			m_BoneAccessor.SetReadableBones( 0 );
 			m_BoneAccessor.SetWritableBones( 0 );
 			m_flLastBoneSetupTime = currentTime;
@@ -3036,6 +3062,13 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 	// Make sure that we know that we've already calculated some bone stuff this time around.
 	m_iMostRecentModelBoneCounter = g_iModelBoneCounter;
 
+#ifdef L4D2_BONE_PROBE
+	if ( sample.r )
+	{
+		sample.r->readable = unsigned( m_BoneAccessor.GetReadableBones() );
+		sample.r->result = "hit";
+	}
+#endif
 	// Have we cached off all bones meeting the flag set?
 	if ( ( m_BoneAccessor.GetReadableBones() & boneMask ) != boneMask )
 	{
@@ -3044,6 +3077,9 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 		CStudioHdr *hdr = GetModelPtr();
 		if ( !hdr || !hdr->SequencesAvailable() )
 		{
+#ifdef L4D2_BONE_PROBE
+			if ( sample.r ) sample.r->result = "no_model";
+#endif
 			m_BoneSetupLock.Unlock();
 			return false;
 		}
@@ -3062,6 +3098,9 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 
 		if ( hdr->flags() & STUDIOHDR_FLAGS_STATIC_PROP )
 		{
+#ifdef L4D2_BONE_PROBE
+			if ( sample.r ) sample.r->result = "static";
+#endif
 			MatrixCopy(	parentTransform, GetBoneForWrite( 0 ) );
 		}
 		else
@@ -3117,22 +3156,44 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 			// Let pose debugger know that we are blending
 			g_pPoseDebugger->StartBlending( this, hdr );
 
+#ifdef L4D2_BONE_PROBE
+			long long start = sample.r ? BoneProbe::Now() : 0;
+#endif
 			StandardBlendingRules( hdr, parentTransform, pos, q, currentTime, bonesMaskNeedRecalc );
+#ifdef L4D2_BONE_PROBE
+			if ( sample.r )
+			{
+				sample.r->result = "rebuild";
+				sample.r->blend = unsigned( BoneProbe::Now() - start );
+			}
+#endif
 
 			CBoneBitList boneComputed;
 
 			// don't calculate IK on ragdolls
 			if ( m_pIk && !IsRagdoll() )
 			{
+#ifdef L4D2_BONE_PROBE
+				if ( sample.r ) start = BoneProbe::Now();
+#endif
 				UpdateIKLocks( currentTime );
 
 				m_pIk->UpdateTargets( pos, q, m_BoneAccessor.GetBoneArrayForWrite(), boneComputed );
 
 				CalculateIKLocks( currentTime );
 				m_pIk->SolveDependencies( pos, q, m_BoneAccessor.GetBoneArrayForWrite(), boneComputed );
+#ifdef L4D2_BONE_PROBE
+				if ( sample.r ) sample.r->ik = unsigned( BoneProbe::Now() - start );
+#endif
 			}
 
+#ifdef L4D2_BONE_PROBE
+			if ( sample.r ) start = BoneProbe::Now();
+#endif
 			BuildTransformations( hdr, pos, q, parentTransform, bonesMaskNeedRecalc, boneComputed );
+#ifdef L4D2_BONE_PROBE
+			if ( sample.r ) sample.r->matrix = unsigned( BoneProbe::Now() - start );
+#endif
 
 			// Draw skeleton?
 			if ( enable_skeleton_draw.GetBool() )

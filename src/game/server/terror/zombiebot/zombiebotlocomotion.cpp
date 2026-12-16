@@ -1,4 +1,5 @@
 #include "tier0/client_trace.h"
+#include "crowdcontacts.h"
 // ZombieBotLocomotion.cpp
 // Implementation of Zombie Bot locomotion
 // Author: Michael Booth, April 2005
@@ -963,43 +964,12 @@ Vector ZombieBotLocomotion::ResolveZombieCollisions( const Vector &pos )
 		VPROF_BUDGET( "ZombieBotLocomotion::ResolveZombieCollisions", "NextBot" );
 
 		const CUtlVector< CHandle< Infected > > &neighbors = me->GetNeighbors();
-		Vector avoid = vec3_origin;
-		float avoidWeight = 0.0f;
-		const float widthSq = hullWidth * hullWidth;
-
-		FOR_EACH_VEC( neighbors, it )
-		{
-			Infected *them = neighbors[ it ];
-
-			if ( them )
+		adjustedNewPos = ResolveCrowdContacts( pos, hullWidth, neighbors, *me,
+			[me]( Infected *them )
 			{
-				Vector toThem = them->GetAbsOrigin() - me->GetAbsOrigin();
-				toThem.z = 0.0f;
-
-				// Keep the original normalization and strict contact comparison
-				// at the boundary, including the coincident-center case.
-				if ( toThem.LengthSqr() > widthSq ) continue;
-				float range = toThem.NormalizeInPlace();
-
-				if ( range < hullWidth )
-				{
-					// these two infected are in contact
-					me->Touch( them );
-
-					// move out of contact
-					float penetration = hullWidth - range;
-
-					float weight = 1.0f + ( 2.0f * penetration/hullWidth );
-					avoid += -weight * toThem;
-					avoidWeight += weight;
-				}
-			}
-		}
-
-		if ( avoidWeight > 0.0f )
-		{
-			adjustedNewPos += 3.0f * ( avoid / avoidWeight );
-		}
+				CLIENT_TRACE_ZONE( "Sim.Touch" );
+				me->Touch( them );
+			} );
 	}
 
 	return adjustedNewPos;

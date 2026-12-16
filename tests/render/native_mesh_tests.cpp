@@ -160,6 +160,43 @@ TEST( NativeMesh, BindsSeparateConstantBanksAndRestoresAfterRelease )
     }
 }
 
+TEST( NativeMesh, PassConstantsSurviveStageChangesAndRestoreAtBoundary )
+{
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ASSERT_EQ( S_OK, D3D11CreateDevice( nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1,
+                                      D3D11_SDK_VERSION, &device, nullptr, &context ) );
+    DX11::SourceRenderContext state;
+    DX11::MatrixClipPlanes planes{};
+    DynamicMeshBuffers buffers;
+    auto check = [&]( bool continuation ) {
+        ASSERT_EQ( S_OK, buffers.BindConstants( context.Get(), state, &planes, continuation ) );
+        ComPtr<ID3D11Buffer> vs, ps, clip;
+        context->VSGetConstantBuffers( 0, 1, &vs );
+        context->PSGetConstantBuffers( 0, 1, &ps );
+        context->VSGetConstantBuffers( 3, 1, &clip );
+        ASSERT_NE( vs.Get(), nullptr );
+        ASSERT_NE( ps.Get(), nullptr );
+        ASSERT_NE( clip.Get(), nullptr );
+        EXPECT_FALSE( state.VertexConstantsDirty() );
+        EXPECT_FALSE( state.PixelConstantsDirty() );
+    };
+    check( false );
+    check( true );
+    const float changed[]{ 4, 2, 1, 3 };
+    ASSERT_TRUE( state.SetVertexConstants( 0, changed, 1 ) );
+    check( true );
+    ASSERT_TRUE( state.SetPixelConstants( 0, changed, 1 ) );
+    planes.mask = 1;
+    check( true );
+    context->ClearState();
+    check( false );
+    buffers.ReleaseBindings( context.Get() );
+    check( false );
+}
+
 TEST( NativeMesh, StaticSlicesSurviveAlternationAndDynamicWrites )
 {
     using Microsoft::WRL::ComPtr;
@@ -239,6 +276,89 @@ TEST( NativeMesh, ValidatesOnlySelectedIndicesAndAddsVertexBaseOnce )
     indices[1] = 2;
     draw.vertexBase++;
     EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
+}
+
+TEST( NativeMesh, CachedIndexScanStillValidatesEveryDraw )
+{
+    std::array<std::byte, 8 * 12> vertices{};
+    std::array<uint16_t, 5> indices{ 999, 2, 3, 4, 999 };
+    DX11::MeshUpload upload{ vertices, indices, 12, 2 };
+    DX11::SourceMeshDraw draw{ MATERIAL_TRIANGLES, 3, 1, 3, 3, 1 };
+    DX11::IndexValidationCache cache;
+    auto check = [&]( HRESULT expected ) {
+        EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), expected );
+        EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload, &cache ), expected );
+    };
+    upload.indexRevision = 1;
+    check( S_OK );
+    check( S_OK );
+    ASSERT_EQ( cache.Hits(), 1u );
+    draw.vertexBase = 4;
+    check( E_INVALIDARG );
+    draw.vertexBase = 0;
+    upload.color = { std::span( vertices ).first( 4 ), 4 };
+    check( E_INVALIDARG );
+    upload.color = {};
+    upload.minVertex = 3;
+    check( E_INVALIDARG );
+    upload.minVertex = 2;
+    draw.vertexCount = 2;
+    check( E_INVALIDARG );
+    draw.vertexCount = 3;
+    draw.primitiveFirstIndex = 0;
+    check( E_INVALIDARG );
+    draw.primitiveFirstIndex = 1;
+    upload.indices = std::span( indices ).first( 3 );
+    check( E_INVALIDARG );
+    upload.indices = indices;
+    draw.primitiveType = MATERIAL_LINES;
+    check( E_INVALIDARG );
+    draw.primitiveType = MATERIAL_TRIANGLES;
+    EXPECT_EQ( cache.Hits(), 1u );
+    check( S_OK );
+    EXPECT_EQ( cache.Hits(), 2u );
+
+    // Same storage, fresh revision. Also force a direct-map collision.
+    indices[1] = 1;
+    upload.indexRevision += 1024;
+    check( E_INVALIDARG );
+    upload.indexRevision = 0;
+    indices[1] = 2;
+    check( S_OK );
+    indices[1] = 1;
+    check( E_INVALIDARG );
+    EXPECT_EQ( cache.Hits(), 2u );
+}
+
+TEST( NativeMesh, CachedSlicesMatchFullScanForBothIndexWidths )
+{
+    DX11::IndexValidationCache cache;
+    std::array<std::byte, 256> vertices{};
+    std::array<uint16_t, 64> narrow{};
+    std::array<uint32_t, 64> wide{};
+    for ( unsigned i = 0; i < narrow.size(); ++i )
+        wide[i] = narrow[i] = uint16_t( i % 17 );
+    narrow[31] = UINT16_MAX;
+    wide[31] = UINT32_MAX;
+    for ( bool useWide : { false, true } )
+    {
+        DX11::MeshUpload upload{ vertices, {}, 1 };
+        if ( useWide ) upload.indices32 = wide;
+        else upload.indices = narrow;
+        upload.indexRevision = useWide ? 2 : 1;
+        for ( int start = 0; start < 48; ++start )
+        {
+            for ( int count = 1; count <= 21; ++count )
+            {
+                DX11::SourceMeshDraw draw{ MATERIAL_POINTS, 0, start, 17, count, 1 };
+                const auto expected = DynamicMeshBuffers::Validate( draw, upload );
+                const auto hits = cache.Hits();
+                ASSERT_EQ( DynamicMeshBuffers::Validate( draw, upload, &cache ), expected );
+                ASSERT_EQ( DynamicMeshBuffers::Validate( draw, upload, &cache ), expected );
+                ASSERT_EQ( cache.Hits() - hits, expected == S_OK ? 1u : 0u );
+            }
+        }
+    }
 }
 
 TEST( NativeMesh, ChecksUnsignedIndicesInUnalignedBlocksAndTail )

@@ -663,7 +663,7 @@ private:
 															\
 			while( _action )								\
 			{												\
-				if ( m_actor && (m_actor->IsDebugging(NEXTBOT_EVENTS) || NextBotDebugHistory.GetBool()))	\
+				if ( m_actor && m_actor->IsDebugging(NEXTBOT_EVENTS))	\
 				{															\
 					m_actor->DebugConColorMsg( NEXTBOT_EVENTS, Color( 100, 100, 100, 255 ), "%3.2f: %s:%s: %s received EVENT %s\n", gpGlobals->curtime, m_actor->GetDebugIdentifier(), m_behavior->GetName(), _action->GetFullName(), #METHOD );	\
 				}											\
@@ -701,7 +701,7 @@ private:
 															\
 			while( _action )								\
 			{												\
-				if ( m_actor && (m_actor->IsDebugging(NEXTBOT_EVENTS) || NextBotDebugHistory.GetBool()) )	\
+				if ( m_actor && m_actor->IsDebugging(NEXTBOT_EVENTS) )	\
 				{															\
 					m_actor->DebugConColorMsg( NEXTBOT_EVENTS, Color( 100, 100, 100, 255 ), "%3.2f: %s:%s: %s received EVENT %s\n", gpGlobals->curtime, m_actor->GetDebugIdentifier(), m_behavior->GetName(), _action->GetFullName(), #METHOD );	\
 				}											\
@@ -739,7 +739,7 @@ private:
 															\
 			while( _action )								\
 			{												\
-				if ( m_actor && (m_actor->IsDebugging(NEXTBOT_EVENTS) || NextBotDebugHistory.GetBool()) )	\
+				if ( m_actor && m_actor->IsDebugging(NEXTBOT_EVENTS) )	\
 				{															\
 					m_actor->DebugConColorMsg( NEXTBOT_EVENTS, Color( 100, 100, 100, 255 ), "%3.2f: %s:%s: %s received EVENT %s\n", gpGlobals->curtime, m_actor->GetDebugIdentifier(), m_behavior->GetName(), _action->GetFullName(), #METHOD );	\
 				}											\
@@ -777,7 +777,7 @@ private:
 															\
 			while( _action )								\
 			{												\
-				if ( m_actor && (m_actor->IsDebugging(NEXTBOT_EVENTS) || NextBotDebugHistory.GetBool()) )	\
+				if ( m_actor && m_actor->IsDebugging(NEXTBOT_EVENTS) )	\
 				{															\
 					m_actor->DebugConColorMsg( NEXTBOT_EVENTS, Color( 100, 100, 100, 255 ), "%3.2f: %s:%s: %s received EVENT %s\n", gpGlobals->curtime, m_actor->GetDebugIdentifier(), m_behavior->GetName(), _action->GetFullName(), #METHOD );	\
 				}											\

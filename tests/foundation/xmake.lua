@@ -3,7 +3,7 @@ target("foundation_tests")
     add_deps("tier0", "tier1", "vstdlib", "mathlib", "tier2", "tier3")
     add_packages("gtest")
     add_ldflags("/SUBSYSTEM:CONSOLE", {force = true})
-    add_files("foundation_tests.cpp")
+    add_files("foundation_tests.cpp", "spatial_tests.cpp", "pose_tests.cpp", "mod_pose_tests.cpp", "blend_tests.cpp")
     add_tests("default")
 target_end()
 

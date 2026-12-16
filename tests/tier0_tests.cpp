@@ -75,3 +75,44 @@ TEST(Tier0, MathHelpersPreserveX86Rounding)
     EXPECT_EQ(Float2Int(-1.75f), -1);
     EXPECT_EQ(RoundFloatToUnsignedLong(3.0e9f), 3000000000UL);
 }
+
+#include <thread>
+#include "tier0/logging.h"
+
+TEST(Tier0, ThreadLocalLoggingRestoresNestedAndGlobalListeners)
+{
+    struct Listener : ILoggingListener {
+        int calls = 0;
+        void Log(const LoggingContext_t *, const tchar *) override { ++calls; }
+    } global, outer, nested, other;
+    auto channel = LoggingSystem_RegisterLoggingChannel("ScopeTest", nullptr);
+    auto log = [&] { LoggingSystem_Log(channel, LS_MESSAGE, "probe"); };
+    LoggingSystem_PushLoggingState(false);
+    LoggingSystem_RegisterLoggingListener(&global);
+    LoggingSystem_PushLoggingState(true);
+    LoggingSystem_RegisterLoggingListener(&outer);
+    log();
+    std::thread worker([&] {
+        LoggingSystem_PushLoggingState(true);
+        LoggingSystem_RegisterLoggingListener(&other);
+        for (int i=0; i<100; ++i) log();
+        LoggingSystem_PopLoggingState(true);
+        log();
+    });
+    LoggingSystem_PushLoggingState(true);
+    LoggingSystem_RegisterLoggingListener(&nested);
+    log();
+    LoggingSystem_PopLoggingState(true);
+    log();
+    worker.join();
+    LoggingSystem_PopLoggingState(true);
+    log();
+    LoggingSystem_PushLoggingState(true);
+    log();
+    LoggingSystem_PopLoggingState(true);
+    LoggingSystem_PopLoggingState(false);
+    EXPECT_EQ(global.calls, 2);
+    EXPECT_EQ(outer.calls, 2);
+    EXPECT_EQ(nested.calls, 1);
+    EXPECT_EQ(other.calls, 100);
+}

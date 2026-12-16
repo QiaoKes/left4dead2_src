@@ -57,6 +57,7 @@
 
 
 #include "cbase.h"
+#include "bone_probe_source.h"
 #include "engine/ishadowmgr.h"
 #include "model_types.h"
 #include "bitmap/imageformat.h"
@@ -4977,6 +4978,7 @@ bool CClientShadowMgr::DrawShadowHierarchy( IClientRenderable *pRenderable, cons
 				CMatRenderContextPtr pRenderContext( materials );
 				CMatRenderDataReference lock( pRenderContext );
 				DrawModelInfo_t info;
+				BoneProbeSource::Scope boneProbe( "shadow" );
 				matrix3x4_t *pBoneToWorld = modelrender->DrawModelShadowSetup( pRenderable, pRenderable->GetBody(), pRenderable->GetSkin(), &info );
 				if ( pBoneToWorld )
 				{

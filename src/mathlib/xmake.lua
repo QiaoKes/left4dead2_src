@@ -1,4 +1,5 @@
 target("mathlib")
+    add_rules("perf.symbols")
     set_kind("static")
     add_defines("_LIB", "LIBNAME=mathlib", "MATHLIB_LIB=1")
     add_includedirs("../public/mathlib")

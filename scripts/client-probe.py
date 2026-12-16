@@ -65,6 +65,39 @@ def aggregate_queue(queue, start, stop):
                               for k in ('waits', 'acquires', 'wait_ms', 'handoff_ms')})
 
 
+def overlap_estimate(data, freq):
+    # Optimistic arithmetic bound for a serial host. No scheduling cost,
+    # queue backpressure or change of input timing is modeled.
+    if any(float(r.get('join_ms', 0)) > 0 for r in data):
+        return None
+    gaps = []
+    for a,b in zip(data,data[1:]):
+        if int(b['frame']) != int(a['frame']) + 1:
+            continue
+        dt = (int(b['qpc']) - int(a['qpc'])) * 1000 / freq
+        shorter = min(float(b['server_ms']), float(b['render_ms']))
+        if dt > 0:
+            gaps.append((dt,max(0,dt-shorter)))
+    if not gaps:
+        return None
+    def rate(values):
+        tail = sorted(values,reverse=True)[:math.ceil(len(values)*.01)]
+        return dict(meanMs=mean(values),slow1Ms=mean(tail))
+    return dict(observed=rate([x for x,_ in gaps]), fullOverlap=rate([y for _,y in gaps]))
+
+
+def slow_host_segments(data, freq):
+    # Host boundaries and Present boundaries differ. Do not sum overlapping jobs.
+    intervals = [(int(b['qpc']) - int(a['qpc']), b) for a, b in zip(data, data[1:])
+                 if int(b['frame']) == int(a['frame']) + 1 and int(b['qpc']) > int(a['qpc'])]
+    if not intervals:
+        return None
+    slow = sorted(intervals, key=lambda item: -item[0])[:math.ceil(len(intervals) * .01)]
+    return dict(count=len(slow), interval_ms=mean(dt for dt, _ in slow)*1000/freq,
+                **{key: mean(float(row[key]) for _, row in slow)
+                   for key in data[0] if key.endswith('_ms')})
+
+
 def rate(frames, start, stop):
     gaps = [float(b['msBetweenPresents']) for a, b in zip(frames, frames[1:])
             if start <= int(a['QPCTime']) < int(b['QPCTime']) < stop]
@@ -83,9 +116,31 @@ def identity(folder):
     script = re.sub(r'(?m)^echo [0-9a-f]+[ _]PERF_', 'echo ID PERF_', script)
     if not summary.get('Poses') or not script.strip():
         raise ValueError('missing camera or scenario')
+    route = run.get('CrowdRoute','fixed')
+    # End position depends on contacts. Match starting camera and exact replay
+    # inputs instead, then show measured movement and combat in both columns.
     return (run['Map'], run['Scene'], run['Seconds'], run['Warmup'], run.get('Crowd', False),
-            cmd, script, summary['Poses'],
+            cmd, script, route, summary['Poses'] if route == 'fixed' else summary['Poses'][:1],
             (folder/'perf_load.nut').read_bytes() if run.get('Crowd') else None)
+
+
+def route_summary(points, seconds, mode):
+    if len(points) != seconds + 1:
+        raise ValueError('incomplete route samples')
+    distances = []
+    for a,b in zip(points,points[1:]):
+        if int(b['Tick']) <= int(a['Tick']):
+            raise ValueError('route tick did not advance')
+        distances.append(math.hypot(float(b['X'])-float(a['X']), float(b['Y'])-float(a['Y'])))
+    distance = sum(distances)
+    if not math.isfinite(distance) or distance < 64:
+        raise ValueError('insufficient player movement')
+    shots = int(points[-1]['Shots'])
+    if mode == 'combat' and not shots:
+        raise ValueError('missing host combat events')
+    return dict(DistanceXY=distance, MovingIntervals=sum(d >= 16 for d in distances),
+                Intervals=len(distances), Shots=shots, Hits=int(points[-1]['Hits']),
+                LightSamples=sum(int(row['Light']) for row in points))
 
 
 def analyze(folder, baseline=None):
@@ -111,7 +166,13 @@ def analyze(folder, baseline=None):
     dx = records(text, 'PERF_DX11_DETAIL')
     queue = records(text, 'PERF_MAT_QUEUE')
     infected = records(text, 'PERF_INFECTED')
-    result = dict(diagnostic=True, focusLosses=summary['LostFocusPolls']+summary['EngineFocusLosses'])
+    route = run.get('CrowdRoute','fixed')
+    if route not in ('fixed','moving','combat') or summary.get('CrowdRoute','fixed') != route:
+        raise ValueError('unknown or inconsistent crowd route')
+    if route != 'fixed' and (not summary.get('Route') or not (folder/'route.csv').is_file()):
+        raise ValueError('missing route observations')
+    motion = route_summary(rows(folder/'route.csv'), run['Seconds']-8, route) if route != 'fixed' else None
+    result = dict(diagnostic=True, route=route, focusLosses=summary['LostFocusPolls']+summary['EngineFocusLosses'])
     if result['focusLosses'] or not summary['CameraAligned']:
         raise ValueError('invalid camera or focus')
     for i, phase in enumerate(['before', 'horde']):
@@ -135,10 +196,13 @@ def analyze(folder, baseline=None):
                              ('begin_ms','setup_ms','view_ms','swap_ms','finish_ms')},
                      present={k:stats([float(v[k]) for v in window]) for k in
                               ('msGPUActive','msInPresentAPI','msUntilRenderComplete')})
+        block['hostSlow1'] = slow_host_segments(data, freq)
+        block['serialHostEstimate'] = overlap_estimate(data, freq)
         block['dx'] = aggregate_dx(dx, start, stop, freq)
         block['queue'] = aggregate_queue(queue, start, stop)
         block['first4s'] = rate(frames, start, min(stop, start + 4*freq))
         block['crowdFront'] = summary.get('CrowdFront') if i else None
+        block['motion'] = motion if i else None
         # The sampled main-view count is printed one frame later.
         counts = [r['opaque_unique'] for r in infected
                   if phases[i]['frame'] <= r['frame'] < phases[i+1]['frame']]
@@ -177,7 +241,7 @@ def analyze(folder, baseline=None):
 
 
 def diagnostic_table(data):
-    result = ['<section><h2>同机位分阶段诊断</h2><table><tr><th>指标</th>']
+    result = ['<section><h2>分阶段诊断</h2><table><tr><th>指标</th>']
     columns = []
     for phase, label in [('before','触发前'), ('horde','触发后')]:
         if 'baseline' in data:
@@ -192,6 +256,13 @@ def diagnostic_table(data):
         ('主视图采样数','infected.samples'), ('主视图不透明感染者均值','infected.mean'),
         ('主视图不透明感染者峰值','infected.peak'), ('主机渲染 ms','host.render_ms.mean'),
         ('主视图绘制 ms','screen.view_ms.mean'), ('帧结束 ms','screen.finish_ms.mean'),
+        ('主机最慢 1% 帧间隔 ms','hostSlow1.interval_ms'),
+        ('主机最慢 1% 服务端 ms','hostSlow1.server_ms'),
+        ('主机最慢 1% 渲染 ms','hostSlow1.render_ms'),
+        ('主机最慢 1% 汇合等待 ms','hostSlow1.join_ms'),
+        ('水平采样路径长度','motion.DistanceXY'), ('水平位移 ≥16 单位的采样段','motion.MovingIntervals'),
+        ('总采样段','motion.Intervals'), ('主机玩家开火事件','motion.Shots'),
+        ('主机玩家命中事件','motion.Hits'), ('手电开启采样数','motion.LightSamples'),
         ('服务端 ms','host.server_ms.mean'), ('GPU 活跃 ms','present.msGPUActive.mean'),
         ('完整队列样本','queue.samples'), ('队列等待占比','queue.waits'),
         ('队列等待 ms','queue.wait_ms'), ('交接 ms','queue.handoff_ms'),
@@ -231,6 +302,9 @@ svg{width:100%;font-size:13px}circle:hover{stroke:black;stroke-width:2}
 </style><h1>DX11 客户端慢帧分析</h1>
 <p>固定机位 · 本地诊断 · 同一进程 · 已开启额外计时。事件前也可能存在感染者。</p>
 <section><table><tr><th>阶段</th><th>活体采样</th><th>平均 FPS</th><th>1% Low</th><th>P99 毫秒</th><th>≥8 毫秒</th><th>最长毫秒</th></tr>"""]
+    if data.get('route','fixed') != 'fixed':
+        label = '移动战斗' if data['route']=='combat' else '移动尸潮'
+        out[0] = out[0].replace('固定机位', label+' · 重放相同输入，接触可能改变实际轨迹')
     phases = [('触发前', data['before']), ('触发后', data['horde'])]
     for name, x in phases:
         alive = ' / '.join(str(int(s['Alive'])) for s in x['load'])

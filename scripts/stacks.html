@@ -1,0 +1,89 @@
+<!doctype html><meta charset="utf-8"><title>Source 1 · CPU 调用栈</title>
+<style>
+body{background:#101724;color:#e9eff7;font:15px system-ui;margin:32px auto;width:94%;max-width:1600px}
+small,p{color:#aabccf} h1{margin:8px 0}button,select,input{border:1px solid #41526a;background:#1c2c41;color:white;border-radius:6px;padding:8px 14px;margin-right:10px}
+canvas{width:100%;display:block;background:#172235;margin:12px 0}#hint{position:sticky;top:0;background:#263851;padding:10px;overflow-wrap:anywhere}td{padding:5px 16px 5px 0;border-bottom:1px solid #293b51;overflow-wrap:anywhere}table{width:100%;table-layout:fixed}td+td{width:96px;text-align:right}tr:first-child{color:#89dceb}
+</style>
+<small>SOURCE 1　/　DX11　 ·　CPU 采样</small><h1>尸潮调用栈</h1>
+<p>图块宽度表示样本数。由上往下展开调用，点击放大分支。系统与驱动仅显示模块。采样可能命中等待，不能按宽度换算 CPU 时间。</p>
+<select id="group"></select><button id="reset">重置视图</button><input id="filter" placeholder="查找函数或模块"><span id="total"></span><p id="legend">主线程视图对照尸潮前。红色表示该路径占比增加，蓝色表示减少，灰色表示变化小于 0.5 个百分点。</p>
+<div id="hint">移动鼠标查看完整函数名</div><canvas id="flame"></canvas>
+<h3>尸潮线程采样时间线</h3><p>按样本量显示前八个线程。粉色表示主机慢帧内的样本，空白表示没有采到。横轴为相对测试起点的秒数。</p>
+<canvas id="timeline"></canvas><h3>函数排名</h3><p>栈内命中按每条栈去重，末端命中只统计采样点。各层占比有重叠。</p>
+<table id="ranking"></table>
+<script>
+const d=/*DATA*/;
+const get=id=>document.getElementById(id), group=get('group'), search=get('filter'), hint=get('hint');
+const labels={main:'主线程',beforeMain:'尸潮前主线程',playback:'材质回放任务',horde:'尸潮全线程',before:'尸潮前',workers:'工作线程',tick:'有模拟的主线程帧',noTick:'无模拟的主线程帧',slow:'最慢 1% 全线程',slowMain:'最慢 1% 主线程',server:'含服务端模块',render:'含渲染模块'};
+for(const [k,label] of Object.entries(labels)) if(d.groups[k]) group.add(new Option(label,k));
+function init(id,h){
+ const c=get(id);c.width=c.clientWidth*2;c.height=h*2;c.style.height=h+'px';
+ const g=c.getContext('2d');g.scale(2,2);g.font='12px monospace';return g;
+}
+function color(n){let k=0;for(let c of n.split('!')[0])k=(k*31+c.charCodeAt(0))%360;return 'hsl('+k+' 68% 67%)'}
+let zoom=[];
+function draw(){
+ const diff=group.value==='main';
+ get('legend').hidden=!diff;
+ const base=new Map();let denom=0;
+ if(diff)for(const [path,n] of d.groups.beforeMain){
+  denom+=n;
+  let key='';
+  for(const fn of path){key+='|'+fn;base.set(key,(base.get(key)||0)+n)}
+ }
+ const all=d.groups[group.value].reduce((sum,x)=>sum+x[1],0);
+ const query=search.value.toLowerCase(),root={n:0,children:new Map()},rows=new Map(),boxes=[];
+ let depth=1;
+ for(const [path,n] of d.groups[group.value]){
+  if(!zoom.every((x,i)=>x===path[i]))continue;
+  let node=root;root.n+=n;
+  const names=path.slice(Math.max(0,zoom.length-1));
+  depth=Math.max(depth,names.length);
+  for(const fn of names){
+   if(!node.children.has(fn))node.children.set(fn,{n:0,children:new Map()});
+   node=node.children.get(fn);node.n+=n;
+  }
+  for(const fn of new Set(names)){
+   if(!rows.has(fn))rows.set(fn,[0,0]);
+   const r=rows.get(fn);r[0]+=n;if(fn===path.at(-1))r[1]+=n;
+  }
+ }
+ get('total').textContent=root.n+' 条采样';
+ const g=init('flame',depth*21+4),w=g.canvas.clientWidth;
+ function visit(node,x,y,path){
+  for(const [fn,child] of [...node.children].sort((a,b)=>b[1].n-a[1].n)){
+   let width=w*child.n/root.n;
+   if(width>=.6){
+    const p=path.concat(fn);
+    const delta=100*(child.n/all-(base.get('|'+p.join('|'))||0)/denom);
+    const shade=diff?(delta>.5?'#ff947a':delta<-.5?'#7fc1ff':'#a6b1c5'):color(fn);
+    g.fillStyle=query&&fn.toLowerCase().includes(query)?'#fff':shade;
+    g.fillRect(x,y,Math.max(.6,width-.8),20);
+    g.fillStyle='#101724';
+    if(width>28)g.fillText(fn.slice(0,Math.floor((width-8)/7.3)),x+3,y+14);
+    boxes.push([x,x+width,y,p,child.n,delta]);visit(child,x,y+21,p);
+   }x+=width;
+  }
+ }
+ visit(root,0,2,zoom.slice(0,-1));
+ g.canvas.onmousemove=g.canvas.onclick=e=>{
+  const box=boxes.find(([l,r,y])=>e.offsetX>=l&&e.offsetX<r&&e.offsetY>=y&&e.offsetY<y+21);
+  if(!box)return;
+  hint.textContent=box[3].at(-1)+' · '+box[4]+' / '+root.n+'  ('+(box[4]*100/root.n).toFixed(2)+'%)'+(diff?' · 相对尸潮前 '+box[5].toFixed(2)+' 个百分点':'');
+  if(e.type==='click'){zoom=box[3];draw()}
+ };
+ const table=get('ranking');table.replaceChildren();
+ const add=values=>{let r=table.insertRow();for(const v of values)r.insertCell().textContent=v};
+ add(['函数或模块','栈内','末端','栈内占比']);
+ for(const [fn,[a,b]] of [...rows].filter(([f])=>f.toLowerCase().includes(query)).sort((a,b)=>b[1][0]-a[1][0]).slice(0,100))add([fn,a,b,(a*100/root.n).toFixed(2)+'%']);
+}
+function timeline(){
+ const ids=Object.keys(d.threads).sort((a,b)=>d.threads[b]-d.threads[a]).slice(0,8);
+ const g=init('timeline',ids.length*24+28),width=g.canvas.clientWidth-120,start=d.events[0][0],end=d.events.at(-1)[0];
+ const x=t=>110+width*(t-start)/(end-start);
+ g.fillStyle='#e9eff7';ids.forEach((id,i)=>g.fillText((id===d.main?'主线程 ':'T ')+id,6,17+i*24));
+ for(let t=Math.ceil(start/1000);t*1000<end;t++)g.fillText(t+'s',x(t*1000),ids.length*24+18);
+ for(const [t,id,fn,slow] of d.events){let i=ids.indexOf(id);if(i>=0){g.fillStyle=slow?'#ff5985':color(fn);g.fillRect(x(t),5+i*24,1.4,16)}}
+}
+group.onchange=get('reset').onclick=()=>{zoom=[];draw()};search.oninput=draw;window.onresize=()=>{draw();timeline()};draw();timeline();
+</script>

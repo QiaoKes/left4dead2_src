@@ -1,4 +1,5 @@
 target("studiorender")
+    add_rules("perf.symbols")
     add_rules("client.trace")
     set_kind("shared")
     add_defines("_USRDLL", "DLLNAME=studiorender", "MEMOVERRIDE_MODULE=studiorender")

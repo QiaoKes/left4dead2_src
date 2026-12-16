@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -59,20 +60,40 @@ struct MeshSubmission
 
 void DiscardDynamicRanges();
 
+// Only a successful index-value scan can be reused. Addresses identify
+// slices within a revision and are never dereferenced by the cache.
+class IndexValidationCache
+{
+    friend class DynamicMeshBuffers;
+    struct Slice
+    {
+        uint64_t revision;
+        uintptr_t address;
+        uint32_t width, count, minVertex, vertexCount;
+        bool operator==( const Slice & ) const = default;
+    };
+    std::array<Slice, 1024> m_slices{};
+    uint64_t m_hits = 0;
+public:
+    uint64_t Hits() const { return m_hits; }
+};
+
 class DynamicMeshBuffers final
 {
 public:
-    static HRESULT Validate( const SourceMeshDraw &draw, const MeshUpload &upload );
+    static HRESULT Validate( const SourceMeshDraw &draw, const MeshUpload &upload, IndexValidationCache *cache = nullptr );
     // Caller has selected the pass, shaders and matching stream layout.
     HRESULT Submit( ID3D11DeviceContext *context, const SourceMeshDraw &draw, const MeshUpload &upload );
-    HRESULT BindConstants( ID3D11DeviceContext *context, SourceRenderContext &state, const MatrixClipPlanes *planes = nullptr );
+    HRESULT BindConstants( ID3D11DeviceContext *context, SourceRenderContext &state, const MatrixClipPlanes *planes = nullptr,
+                           bool continuePass = false );
     void ReleaseBindings( ID3D11DeviceContext *context );
     void Reset();
 
 private:
     friend class NativeDeviceBase;
+    IndexValidationCache m_validated;
     HRESULT SubmitValidated( ID3D11DeviceContext *context, const SourceMeshDraw &draw, const MeshUpload &upload );
-    void SelectDevice( ID3D11Device *device );
+    bool SelectContext( ID3D11DeviceContext *context );
     struct StreamKey
     {
         uint64_t revision = 0;
@@ -100,11 +121,12 @@ private:
     struct Page
     {
         UINT end = 0, offset = 0;
-        UINT size = 0;
+        UINT size = 0, capacity = 0;
     };
     static HRESULT Upload( ID3D11Device *device, ID3D11DeviceContext *context, UINT bind,
                            std::span<const std::byte> data, Microsoft::WRL::ComPtr<ID3D11Buffer> &buffer,
                            Page *page = nullptr );
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_immediate;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext1> m_ranges;
     Page m_pages[6]{};
     // Rotate the active 64 KiB bank through 127 lazily allocated spares.

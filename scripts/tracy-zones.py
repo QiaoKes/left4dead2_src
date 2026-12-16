@@ -11,6 +11,7 @@ def simulation(rows):
     # Frames and simulation steps are not 1:1. Associate only nested zones
     # on the tick's own thread. Events on workers are not CPU time on it.
     ticks = []
+    calls = defaultdict(int)
     for thread in rows.values():
         current = None
         for start, end, name in sorted(thread, key=lambda x: (x[0], -x[1], x[2] != 'Sim.Tick')):
@@ -20,13 +21,17 @@ def simulation(rows):
                 limit = end
             if current is not None and end <= limit and start < limit:
                 current[name] += end - start
+                calls[name] += 1
     if not ticks:
         return {}
     slow = sorted(ticks, key=lambda t: t['Sim.Tick'], reverse=True)[:ceil(len(ticks) * .01)]
     keys = sorted(set().union(*ticks))
     def average(group):
         return {k: round(sum(t.get(k, 0) for t in group) / len(group) / 1e6, 5) for k in keys}
-    return dict(ticks=len(ticks), inclusiveMsPerTick=average(ticks), slowTickCount=len(slow),
+    means = average(ticks)
+    return dict(ticks=len(ticks), inclusiveMsPerTick=means, calls=dict(calls),
+                inclusiveNsPerCall={k: round(sum(t.get(k, 0) for t in ticks) / calls[k], 2) for k in keys},
+                slowTickCount=len(slow),
                 slowTickInclusiveMs=average(slow))
 
 

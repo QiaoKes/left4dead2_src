@@ -14,6 +14,8 @@ class TracyZones(unittest.TestCase):
                      (9_000_000, 11_000_000, 'Sim.Send'), (11_000_000, 13_000_000, 'Sim.Tick')],
             'worker': [(1, 9_000_000, 'Sim.Move')]})
         self.assertEqual(result['ticks'], 2)
+        self.assertEqual(result['calls'], {'Sim.Tick': 2, 'Sim.Move': 1})
+        self.assertEqual(result['inclusiveNsPerCall'], {'Sim.Tick': 6000000, 'Sim.Move': 3000000})
         self.assertEqual(result['inclusiveMsPerTick'], {'Sim.Tick': 6, 'Sim.Move': 1.5})
         self.assertEqual(result['slowTickInclusiveMs']['Sim.Move'], 3)
 

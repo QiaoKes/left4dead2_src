@@ -15,7 +15,9 @@ HRESULT DynamicMeshBuffers::Upload( ID3D11Device *device, ID3D11DeviceContext *c
                                     std::span<const std::byte> data, ComPtr<ID3D11Buffer> &buffer, Page *page )
 {
     D3D11_BUFFER_DESC desc{};
-    if ( buffer ) buffer->GetDesc( &desc );
+    // Each stream owns its page. All rotated constant banks are the same
+    // size. Standalone constant buffers have a fixed register/plane layout.
+    if ( buffer ) desc.ByteWidth = page ? page->capacity : UINT( data.size() );
     if ( desc.ByteWidth < data.size() )
     {
         // One independent append page per stream. Never wrap a sibling's
@@ -29,7 +31,11 @@ HRESULT DynamicMeshBuffers::Upload( ID3D11Device *device, ID3D11DeviceContext *c
         const HRESULT hr = PerfDetail::Measure<PerfDetail::Buffer>( [&] { return device->CreateBuffer( &desc, nullptr, &replacement ); } );
         if ( FAILED( hr ) ) return hr;
         buffer.Swap( replacement );
-        if ( page ) page->end = 0;
+        if ( page )
+        {
+            page->end = 0;
+            page->capacity = desc.ByteWidth;
+        }
     }
 
     // Constant buffer ranges require 256-byte alignment. IA offsets are bytes.
@@ -79,7 +85,7 @@ bool ValidStream( const MeshStream &stream, uint64_t end )
 }
 }
 
-HRESULT DynamicMeshBuffers::Validate( const SourceMeshDraw &draw, const MeshUpload &upload )
+HRESULT DynamicMeshBuffers::Validate( const SourceMeshDraw &draw, const MeshUpload &upload, IndexValidationCache *cache )
 {
     if ( !Topology( draw.primitiveType ) || draw.instanceCount != 1 ) return E_NOTIMPL;
     if ( !upload.stride || upload.stride > D3D11_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES ||
@@ -104,6 +110,21 @@ HRESULT DynamicMeshBuffers::Validate( const SourceMeshDraw &draw, const MeshUplo
     auto validate = [&]( auto indices ) {
         if ( uint64_t( draw.primitiveFirstIndex ) + draw.indexCount > indices.size() ) return E_INVALIDARG;
         indices = indices.subspan( draw.primitiveFirstIndex, draw.indexCount );
+        // Every draw still checks its own streams, vertex base, topology and
+        // initialized lengths. Only static writes have unique revision IDs.
+        IndexValidationCache::Slice *slot = nullptr;
+        const IndexValidationCache::Slice key{ upload.indexRevision, reinterpret_cast<uintptr_t>( indices.data() ),
+            sizeof( indices[0] ), uint32_t( draw.indexCount ), upload.minVertex, uint32_t( draw.vertexCount ) };
+        if ( cache && key.revision )
+        {
+            const uint64_t hash = key.revision * 0x9e3779b97f4a7c15ull ^ ( key.address >> 1 ) ^ key.count;
+            slot = &cache->m_slices[hash % cache->m_slices.size()];
+            if ( *slot == key )
+            {
+                ++cache->m_hits;
+                return S_OK;
+            }
+        }
         if constexpr ( sizeof( indices[0] ) == 2 )
         {
             if ( upload.minVertex > UINT16_MAX ) return E_INVALIDARG;
@@ -122,6 +143,7 @@ HRESULT DynamicMeshBuffers::Validate( const SourceMeshDraw &draw, const MeshUplo
         }
         for ( auto index : indices )
             if ( index < upload.minVertex || index >= endVertex ) return E_INVALIDARG;
+        if ( slot ) *slot = key;
         return S_OK;
     };
     return upload.indices.empty() ? validate( upload.indices32 ) : validate( upload.indices );
@@ -133,6 +155,7 @@ HRESULT DynamicMeshBuffers::Submit( ID3D11DeviceContext *context, const SourceMe
     if ( !context || context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ) return E_INVALIDARG;
     HRESULT hr = Validate( draw, upload );
     if ( FAILED( hr ) ) return hr;
+    if ( !SelectContext( context ) ) return E_INVALIDARG;
     return SubmitValidated( context, draw, upload );
 }
 
@@ -140,9 +163,7 @@ HRESULT DynamicMeshBuffers::SubmitValidated( ID3D11DeviceContext *context, const
                                             const MeshUpload &upload )
 {
     HRESULT hr;
-    ComPtr<ID3D11Device> device;
-    context->GetDevice( &device );
-    SelectDevice( device.Get() );
+    // Submit and RenderPass::BindConstants have already selected this context.
     UINT starts[4]{};
     auto stream = [&]( UINT type, std::span<const std::byte> bytes, uint64_t revision, unsigned slot,
                        ComPtr<ID3D11Buffer> &buffer ) -> HRESULT {
@@ -171,7 +192,7 @@ HRESULT DynamicMeshBuffers::SubmitValidated( ID3D11DeviceContext *context, const
             desc.Usage = D3D11_USAGE_IMMUTABLE;
             D3D11_SUBRESOURCE_DATA initial{ bytes.data() };
             ComPtr<ID3D11Buffer> created;
-            if ( SUCCEEDED( PerfDetail::Measure<PerfDetail::Cache>( [&] { return device->CreateBuffer( &desc, &initial, &created ); } ) ) )
+            if ( SUCCEEDED( PerfDetail::Measure<PerfDetail::Cache>( [&] { return m_device->CreateBuffer( &desc, &initial, &created ); } ) ) )
             {
                 m_recent.push_front( { key, created } );
                 m_resident.emplace( key, m_recent.begin() );
@@ -182,7 +203,7 @@ HRESULT DynamicMeshBuffers::SubmitValidated( ID3D11DeviceContext *context, const
         }
         auto &page = m_pages[slot];
         page.size = slot == 0 ? 512u << 10 : 128u << 10;
-        const HRESULT result = Upload( device.Get(), context, type, bytes, m_dynamic[slot], &page );
+        const HRESULT result = Upload( m_device.Get(), context, type, bytes, m_dynamic[slot], &page );
         if ( SUCCEEDED( result ) )
         {
             buffer = m_dynamic[slot];
@@ -228,27 +249,31 @@ HRESULT DynamicMeshBuffers::SubmitValidated( ID3D11DeviceContext *context, const
     return S_OK;
 }
 
-void DynamicMeshBuffers::SelectDevice( ID3D11Device *device )
+bool DynamicMeshBuffers::SelectContext( ID3D11DeviceContext *context )
 {
-    if ( m_device.Get() == device ) return;
+    if ( !context ) return false;
+    if ( m_immediate.Get() == context ) return true;
+    if ( context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ) return false;
     Reset();
-    m_device = device;
+    m_immediate = context;
+    context->GetDevice( &m_device );
     D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
-    if ( SUCCEEDED( device->CheckFeatureSupport( D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof( options ) ) ) &&
+    if ( SUCCEEDED( m_device->CheckFeatureSupport( D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof( options ) ) ) &&
          options.ConstantBufferOffsetting && options.MapNoOverwriteOnDynamicConstantBuffer )
     {
-        ComPtr<ID3D11DeviceContext> immediate;
-        device->GetImmediateContext( &immediate );
-        immediate.As( &m_ranges );
+        m_immediate.As( &m_ranges );
     }
+    return true;
 }
 
-HRESULT DynamicMeshBuffers::BindConstants( ID3D11DeviceContext *context, SourceRenderContext &state, const MatrixClipPlanes *planes )
+HRESULT DynamicMeshBuffers::BindConstants( ID3D11DeviceContext *context, SourceRenderContext &state,
+                                           const MatrixClipPlanes *planes, bool continuePass )
 {
-    if ( !context || context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ) return E_INVALIDARG;
-    ComPtr<ID3D11Device> device;
-    context->GetDevice( &device );
-    SelectDevice( device.Get() );
+    if ( !SelectContext( context ) ) return E_INVALIDARG;
+    // Within one RenderPass only this function writes b0 and VS b3. Rebind
+    // unconditionally at every pass boundary (including after an external blit).
+    const bool setVS = !continuePass || !m_vsConstants || state.VertexConstantsDirty();
+    const bool setPS = !continuePass || !m_psConstants || state.PixelConstantsDirty();
     // The offline shader binding contract reserves b0 independently per stage.
     auto bind = [&]( const auto &registers, bool dirty, ComPtr<ID3D11Buffer> &buffer, Page &page, BankPool &pool ) -> HRESULT {
         if ( buffer && !dirty ) return S_OK;
@@ -259,7 +284,7 @@ HRESULT DynamicMeshBuffers::BindConstants( ID3D11DeviceContext *context, SourceR
             pool.next = ( pool.next + 1 ) % std::size( pool.spare );
             page.end = 0;
         }
-        const HRESULT hr = Upload( device.Get(), context, D3D11_BIND_CONSTANT_BUFFER,
+        const HRESULT hr = Upload( m_device.Get(), context, D3D11_BIND_CONSTANT_BUFFER,
                                    std::as_bytes( std::span( registers ) ), buffer, m_ranges ? &page : nullptr );
         if ( FAILED( hr ) ) buffer.Reset();
         return hr;
@@ -271,27 +296,28 @@ HRESULT DynamicMeshBuffers::BindConstants( ID3D11DeviceContext *context, SourceR
     if ( planes )
     {
         static_assert( sizeof( MatrixClipPlanes ) % 16 == 0 );
-        if ( !m_planes || std::memcmp( &m_lastPlanes, planes, sizeof( *planes ) ) )
+        const bool changed = !m_planes || std::memcmp( &m_lastPlanes, planes, sizeof( *planes ) );
+        if ( changed )
         {
-            hr = Upload( device.Get(), context, D3D11_BIND_CONSTANT_BUFFER,
+            hr = Upload( m_device.Get(), context, D3D11_BIND_CONSTANT_BUFFER,
                          std::as_bytes( std::span( planes, 1 ) ), m_planes );
             if ( FAILED( hr ) ) { m_planes.Reset(); return hr; }
             m_lastPlanes = *planes;
         }
-        context->VSSetConstantBuffers( 3, 1, m_planes.GetAddressOf() );
+        if ( changed || !continuePass ) context->VSSetConstantBuffers( 3, 1, m_planes.GetAddressOf() );
     }
     if ( m_ranges )
     {
         constexpr UINT bank = SourceRenderContext::MaxConstantRegisters;
         static_assert( bank % 16 == 0 && bank <= 4096 );
         const UINT vs = m_pages[4].offset / 16, ps = m_pages[5].offset / 16;
-        m_ranges->VSSetConstantBuffers1( 0, 1, m_vsConstants.GetAddressOf(), &vs, &bank );
-        m_ranges->PSSetConstantBuffers1( 0, 1, m_psConstants.GetAddressOf(), &ps, &bank );
+        if ( setVS ) m_ranges->VSSetConstantBuffers1( 0, 1, m_vsConstants.GetAddressOf(), &vs, &bank );
+        if ( setPS ) m_ranges->PSSetConstantBuffers1( 0, 1, m_psConstants.GetAddressOf(), &ps, &bank );
     }
     else
     {
-        context->VSSetConstantBuffers( 0, 1, m_vsConstants.GetAddressOf() );
-        context->PSSetConstantBuffers( 0, 1, m_psConstants.GetAddressOf() );
+        if ( setVS ) context->VSSetConstantBuffers( 0, 1, m_vsConstants.GetAddressOf() );
+        if ( setPS ) context->PSSetConstantBuffers( 0, 1, m_psConstants.GetAddressOf() );
     }
     state.ClearConstantDirtyFlags();
     return S_OK;
@@ -329,6 +355,7 @@ void DynamicMeshBuffers::ReleaseBindings( ID3D11DeviceContext *context )
 
 void DynamicMeshBuffers::Reset()
 {
+    m_validated = {};
     m_resident.clear();
     m_recent.clear();
     m_residentBytes = 0;
@@ -343,6 +370,7 @@ void DynamicMeshBuffers::Reset()
     for ( auto &page : m_pages ) page = {};
     for ( auto &pool : m_banks ) pool = {};
     m_ranges.Reset();
+    m_immediate.Reset();
     m_device.Reset();
 }
 }

@@ -1,4 +1,5 @@
 target("stdshader_dx9")
+    add_rules("perf.symbols")
     set_kind("shared")
     add_defines("_USRDLL", "DLLNAME=stdshader_dx9", "MEMOVERRIDE_MODULE=stdshader_dx9")
     add_deps("tier0", "tier1", "vstdlib", "mathlib", "shaderlib")

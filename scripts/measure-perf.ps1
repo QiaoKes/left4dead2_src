@@ -12,6 +12,8 @@ param(
     [Parameter(ParameterSetName='Capture')][switch]$VProf,
     [Parameter(ParameterSetName='Capture')][switch]$ClientProbe,
     [Parameter(ParameterSetName='Capture')][switch]$Crowd,
+    [Parameter(ParameterSetName='Capture')][switch]$LocalSpecials,
+    [Parameter(ParameterSetName='Capture')][ValidateSet('fixed','moving','combat')][string]$CrowdRoute='fixed',
     [Parameter(Mandatory,ParameterSetName='Compare')][string]$Baseline,
     [Parameter(Mandatory,ParameterSetName='Compare')][string]$Candidate,
     [Parameter(Mandatory,ParameterSetName='Summary')][string]$Summarize,
@@ -22,8 +24,17 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot
+if ($LocalSpecials -and (!$Crowd -or !$ClientProbe -or $CrowdRoute -ne 'combat')) {
+    throw 'LocalSpecials requires -Crowd -ClientProbe -CrowdRoute combat'
+}
 if ($ExtraArgs -match '(?i)(^|\s)-perfdetail(\s|$)') { throw 'Use -ClientProbe for detailed local timing.' }
-if ($Crowd -and !$ClientProbe) { throw 'Crowd requires the isolated ClientProbe' }
+if ($Crowd -and ($Scene -ne 'horde' -or $Seconds -lt 8 -or $Seconds -gt 20 -or $VProf)) {
+    throw 'Crowd requires horde, 8 to 20 seconds and no VProf'
+}
+$boneProbe = $ExtraArgs -match '(?:^|\s)-perfbones(?:$|\s)'
+if ($boneProbe -and !$ClientProbe) { throw '-perfbones requires -ClientProbe' }
+$moving = $CrowdRoute -ne 'fixed'
+if ($moving -and (!$Crowd -or !$ClientProbe)) { throw 'Moving routes require -Crowd -ClientProbe' }
 if ($ClientProbe) {
     if ($Scene -ne 'horde' -or $Seconds -lt 8 -or $Seconds -gt 20 -or $VProf) {
         throw 'ClientProbe requires horde, 8 to 20 seconds after the trigger and no VProf'
@@ -208,6 +219,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Compare') {
     })
     $a,$b = $runs
     if ([bool]$a.Data['Uncapped'] -ne [bool]$b.Data['Uncapped']) { throw 'Mismatch in FPS limit' }
+    if ([bool]$a.Run['Crowd'] -ne [bool]$b.Run['Crowd']) { throw 'Mismatch in crowd load' }
     if ($a.Run.Scene -ne $b.Run.Scene -or $a.Run.Seconds -ne $b.Run.Seconds -or $a.Run.Warmup -ne $b.Run.Warmup -or
         $a.Data.SwapChain -ne $b.Data.SwapChain -or ($a.Data.ThreadModes -join ',') -ne ($b.Data.ThreadModes -join ',')) {
         throw 'Mismatch in scene, duration, warmup, swap chain or material thread mode'
@@ -257,16 +269,40 @@ if ($map -eq 'c1m1_hotel' -and $Warmup -lt 20) {
 }
 $setup = "god 1`nnoclip`nTest_Wait 1`n$camera"
 $route = [Collections.Generic.List[string]]::new()
+if ($boneProbe) { $route.Add('perf_bones_phase 1') }
 if ($ClientProbe) {
     $route.Add("perf_detail_phase 1`nscript PerfLoad()`nTest_Wait 4`nscript PerfLoad()`nTest_Wait 4`nperf_detail_phase 2")
 }
 if ($Crowd) { $route.Add('script PerfCrowd()') }
+if ($moving) {
+    # Return from the camera fixture to ordinary player movement and collision.
+    $route.Add("noclip`nscript PerfRouteBegin()")
+}
 $step = if ($Crowd) { 2 } else { 5 }
 for ($i=0; $i -lt $Seconds; $i+=$step) {
     $phase = [int](($i / 5) % 6)
     $delay = [math]::Min($step,$Seconds-$i)
     if ($Crowd) {
         if (!$i) { $route.Add('director_force_panic_event') }
+        if ($moving) {
+            $route.Add('script PerfMovingSample()')
+            # Replay the same input pattern. Contacts can alter the actual path.
+            for ($j=0; $j -lt $delay; ++$j) {
+                $index = ($i + $j) % 6
+                if ($LocalSpecials) { $route.Add('script PerfSpecials()') }
+                $key = @('forward','moveright','back','moveleft','forward','back')[$index]
+                $yaw = @(0,18,-12,-20,8,0)[$index]
+                $route.Add("setang_exact 5 $yaw 0`n+$key")
+                if ($CrowdRoute -eq 'combat') {
+                    if ($index -eq 0 -or $index -eq 3) { $route.Add('impulse 100') }
+                    $route.Add("+attack`nTest_Wait 0.4`n-attack`nTest_Wait 0.6")
+                } else {
+                    $route.Add('Test_Wait 1')
+                }
+                $route.Add("-$key`nscript PerfRoutePoint()")
+            }
+            continue
+        }
         $route.Add('script PerfCrowdSample()')
     } elseif ($Scene -eq 'horde') {
         if (!$i) { $route.Add('director_force_panic_event') }
@@ -293,6 +329,7 @@ $vStop = if ($VProf) { "vprof_generate_report`nTest_RunFrame`nTest_RunFrame`nvpr
 if ($ClientProbe) {
     $Seconds += 8
     $vStop = 'perf_detail_phase 0'
+    if ($boneProbe) { $vStop += "`nperf_bones_phase 0" }
 }
 $template = $template.Replace('@VPROF_START@',$vStart).Replace('@VPROF_STOP@',$vStop)
 $template.Replace('@MAP@',$map).Replace('@WARMUP@',"$Warmup").Replace('@SETUP@',$setup).Replace('@CAMERA@',$camera).Replace('@ROUTE@',($route -join "`n")).Replace('echo PERF_',"echo ${id}_PERF_") | Set-Content -Encoding ascii -LiteralPath "$out/perf.txt"
@@ -300,7 +337,13 @@ Copy-Item -LiteralPath "$root/tests/runtime/perf_load.nut" -Destination $out
 if ($Crowd) {
     Add-Content -LiteralPath "$out/perf_load.nut" -Encoding ascii -Value ("`n" + (Get-Content "$root/tests/runtime/perf_crowd.nut" -Raw))
 }
+if ($moving) {
+    Add-Content -LiteralPath "$out/perf_load.nut" -Encoding ascii -Value ("`n" + (Get-Content "$root/tests/runtime/perf_moving.nut" -Raw))
+}
 if ($PrepareOnly) { return $out }
+if ($LocalSpecials) {
+    Add-Content -LiteralPath "$out/perf_load.nut" -Encoding ascii -Value ("`n" + (Get-Content "$root/tests/runtime/perf_specials.nut" -Raw))
+}
 if (!$PresentMon) { $PresentMon = "$root/build/tools/PresentMon.exe" }
 $PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path
 if ($ExtraArgs -match '(?i)(^|\s)-perfbackground(\s|$)') { throw 'Use -AllowBackgroundDiagnostic to mark background runs' }
@@ -329,6 +372,9 @@ if (Test-Path -LiteralPath "$gameDir/steam.inf") { Copy-Item -LiteralPath "$game
 git -C $root status --short | Set-Content "$out/worktree.txt"
 $artifacts = @($exe,"$stage/bin/engine.dll","$stage/bin/shaderapidx11.dll",$PresentMon)
 if ($Crowd) { $artifacts += @("$stage/bin/materialsystem.dll","$stage/left4dead2/bin/client.dll","$stage/left4dead2/bin/server.dll") }
+if ($ExtraArgs -match '(?:^|\s)-perfstacks(?:$|\s)') {
+    $artifacts += @("$stage/bin/studiorender.dll","$stage/bin/tier0.dll","$stage/bin/vphysics.dll","$stage/bin/stdshader_dx9.dll")
+}
 Get-FileHash -LiteralPath $artifacts | Export-Csv "$out/hashes.csv"
 $log = "$gameDir/console.log"; $cfg = "$gameDir/cfg/config.cfg"; $scriptPath = "$gameDir/testscripts/perf_$id.txt"
 $nut = "$gameDir/scripts/vscripts/perf_load.nut"
@@ -344,6 +390,8 @@ $meta.BackgroundDiagnostic = [bool]$AllowBackgroundDiagnostic
 $meta.VProf = [bool]$VProf
 $meta.ClientProbe = [bool]$ClientProbe
 $meta.Crowd = [bool]$Crowd
+$meta.CrowdRoute = $CrowdRoute.ToLowerInvariant()
+$meta.LocalSpecials = [bool]$LocalSpecials
 $meta.Valid = $false
 try {
     # -conclearlog can target the update search path instead of this log.
@@ -415,6 +463,12 @@ try {
         $detailFile = "$stage/perf_detail_$($game.Id).csv"
         if (!(Test-Path -LiteralPath $detailFile)) { throw 'Missing host probe. Check the staged engine build.' }
         Move-Item -LiteralPath $detailFile -Destination "$out/host-detail.csv"
+        if ($boneProbe) {
+            Move-Item -LiteralPath "$stage/perf_bones_$($game.Id).csv" -Destination "$out/bones.csv"
+        }
+        if ($ExtraArgs -match '(?:^|\s)-perfstacks(?:$|\s)') {
+            Move-Item -LiteralPath "$stage/perf_stacks_$($game.Id).csv" -Destination "$out/stacks.csv"
+        }
     }
     $console = [IO.File]::ReadAllText($log)
     if ($markers.Contains('BEGIN') -and $markers.Contains('END')) {
@@ -445,6 +499,28 @@ try {
     $result.FpsLimit300 = @($engineFocus | Where-Object { $_.Value -match '\bfps_max=300(?:\.0+)?(?:\s|$)' }).Count
     $result.BackgroundDiagnostic = [bool]$AllowBackgroundDiagnostic
     $result.ClientProbe = [bool]$ClientProbe
+    $result.CrowdRoute = $meta.CrowdRoute
+    if ($moving) {
+        $points = @([regex]::Matches($segment,'(?m)^PERF_ROUTE tick=(\d+) x=(\S+) y=(\S+) z=(\S+) fx=(\S+) fy=(\S+) shots=(\d+) hits=(\d+) light=([01])') | ForEach-Object {
+            [pscustomobject]@{
+                Tick=[int]$_.Groups[1].Value; X=[double]$_.Groups[2].Value; Y=[double]$_.Groups[3].Value
+                Z=[double]$_.Groups[4].Value; ForwardX=[double]$_.Groups[5].Value; ForwardY=[double]$_.Groups[6].Value
+                Shots=[int]$_.Groups[7].Value; Hits=[int]$_.Groups[8].Value; Light=[int]$_.Groups[9].Value
+            }
+        })
+        $points | Export-Csv "$out/route.csv"
+        if ($points.Count -ne ($Seconds - 8 + 1)) { throw 'Incomplete PERF_ROUTE points' }
+        $distance = 0.0
+        for ($j=1; $j -lt $points.Count; ++$j) {
+            $a=$points[$j-1]; $b=$points[$j]
+            if ($a.Tick -ge $b.Tick) { throw 'Route tick did not advance' }
+            $distance += [math]::Sqrt([math]::Pow($b.X-$a.X,2)+[math]::Pow($b.Y-$a.Y,2))
+        }
+        if ($distance -lt 64) { throw 'Missing player movement' }
+        if ($CrowdRoute -eq 'combat' -and !$points[-1].Shots) { throw 'Missing host combat events' }
+        $result.Route = [ordered]@{ Points=$points.Count; DistanceXY=$distance; Shots=$points[-1].Shots
+            Hits=$points[-1].Hits; LightSamples=@($points | Where-Object Light).Count }
+    }
     $result.VProf = [bool]$VProf
     $result.Diagnostics = $meta.Diagnostics
     $result.Valid = $false
@@ -499,6 +575,11 @@ try {
     }
     $focused = $observations.Count -gt 0 -and !$result.LostFocusPolls -and !$result.EngineFocusLosses
     $meta.Valid = $result.Valid = $focused -and !$ClientProbe -and !$AllowBackgroundDiagnostic -and !$VProf -and !$meta.Diagnostics.Contains('GpuFailure')
+    if ($Crowd -and !$ClientProbe) {
+        $meta.Valid = $result.Valid = $result.Valid -and $result.HundredAlive
+        $result.Meets300And120 = $result.Valid -and $Uncapped -and $Width -eq 2560 -and $Height -eq 1440 -and
+            $result.AverageFps -ge 300 -and $result.Low1Fps -ge 120
+    }
     if ($Uncapped) { $result.Meets600And300 = $result.Valid -and $result.AverageFps -ge 600 -and $result.Low1Fps -ge 300 }
     Write-JsonFile $result "$out/summary.json"
     if (!$focused -and !$AllowBackgroundDiagnostic) { throw 'Focus lost during sampling. Raw capture retained, invalid for comparison.' }

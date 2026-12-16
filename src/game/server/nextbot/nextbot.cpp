@@ -4,6 +4,7 @@
 // Copyright (c) 2005 Turtle Rock Studios, Inc. - All Rights Reserved
 
 #include "cbase.h"
+#include "tier0/client_trace.h"
 
 #include "team.h"
 #include "cragdollmagnet.h"
@@ -353,6 +354,7 @@ void NextBotCombatCharacter::Touch( CBaseEntity *other )
 		// OnContact refers to *physical* contact, not triggers or other non-physical entities
 		if ( result.DidHit() || other->MyCombatCharacterPointer() != NULL )
 		{
+			CLIENT_TRACE_ZONE( "Sim.ContactDispatch" );
 			OnContact( other, &result );
 		}
 	}

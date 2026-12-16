@@ -7,6 +7,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "bone_probe_source.h"
 #include "bone_merge_cache.h"
 #include "bone_setup.h"
 
@@ -130,7 +131,10 @@ void CBoneMergeCache::MergeMatchingBones( int boneMask )
 		return;
 
 	// Have the entity we're following setup its bones.
-	m_pFollow->SetupBones( NULL, -1, m_nFollowBoneSetupMask, gpGlobals->curtime );
+	{
+		BoneProbeSource::Scope boneProbe( "merge" );
+		m_pFollow->SetupBones( NULL, -1, m_nFollowBoneSetupMask, gpGlobals->curtime );
+	}
 
 	// Now copy the bone matrices.
 	for ( int i=0; i < m_MergedBones.Count(); i++ )
@@ -166,7 +170,10 @@ bool CBoneMergeCache::GetAimEntOrigin( Vector *pAbsOrigin, QAngle *pAbsAngles )
 	
 	// Get mFollowBone.
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD( 0 );
-	m_pFollow->SetupBones( NULL, -1, m_nFollowBoneSetupMask, gpGlobals->curtime );
+	{
+		BoneProbeSource::Scope boneProbe( "merge" );
+		m_pFollow->SetupBones( NULL, -1, m_nFollowBoneSetupMask, gpGlobals->curtime );
+	}
 	const matrix3x4_t &mFollowBone = m_pFollow->GetBone( m_MergedBones[0].m_iParentBone );
 
 	// Get Inverse( mBoneLocal )

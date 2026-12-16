@@ -1,4 +1,5 @@
 target("tier0")
+    add_rules("perf.symbols")
     set_kind("shared")
     add_defines("TIER0_DLL_EXPORT")
     add_includedirs(".")
