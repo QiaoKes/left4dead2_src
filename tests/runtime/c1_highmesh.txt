@@ -1,0 +1,47 @@
+Test_WaitForCheckPoint FinishedMapLoad
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 3
+director_stop
+sb_stop 1
+// Keep the animated teammate outlines out of the model-removal comparison.
+cl_glow_survivor_r 0
+cl_glow_survivor_g 0
+cl_glow_survivor_b 0
+ent_remove_all infected
+god 1
+cl_drawhud 0
+r_drawviewmodel 0
+mat_force_tonemap_scale 1
+noclip
+Test_Wait 1
+setpos_exact 2280 4696 464
+setang_exact 26 100 0
+r_lod 0
+script_execute SCRIPT_NAME
+r_cleardecals
+Test_Wait 2
+echo DENSITY_BEGIN_VISIT
+script DensityCount()
+r_printdecalinfo
+getpos
+jpeg VISIT_empty 100
+Test_Wait 0.5
+script DensitySpawn()
+Test_Wait 2
+script DensityCount()
+r_printdecalinfo
+getpos
+jpeg VISIT_dense 100
+Test_Wait 0.5
+Test_Wait 4
+script DensityCount()
+ent_fire stress_mesh Kill
+Test_Wait 2
+script DensityCount()
+getpos
+jpeg VISIT_removed 100
+Test_Wait 1
+r_lod -1
+echo DENSITY_END_VISIT

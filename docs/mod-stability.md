@@ -70,9 +70,13 @@ node --test tests/runtime/inspect-vpk.test.cjs
 
 ### 动态网格容量
 
-[MaterialSystem](../src/materialsystem/cmaterialsystem.cpp) 检测到 `SHADER_PREVIEW_VERSION` 后强制使用立即模式。当前 DX11 继承[空后端的容量查询](../src/materialsystem/shaderapiempty/shaderapiempty.cpp)，向上游报告每批 32,768 个顶点和 32,768 个索引条目。这个值供调用方分批使用，不能据此推断实际分配容量或单个模型的面数上限。
+原生 DX11 的[动态网格](../src/materialsystem/shaderapidx11/native_dynamic_mesh.cpp)按步长计算单批容量。常规顶点预算 8 MiB，换图小缓冲 384 KiB，顶点和索引各最多 65,535。排队绘制的临时栈满后按需分配独立块，执行或丢弃队列后释放。仍使用 16 位索引。普通动态和软件光照三角形组按[三角形顺序分批](../src/studiorender/triangle_batches.h)，重映射局部索引。源组最多可寻址 65,536 个顶点。眼球、四边形和曲面细分专用路径仍可能跳过。测试构建用 scripts/check-c1-highmesh.ps1 -Run <编号> -ForceBatch 降低限制以检查生产分派。
 
-按[网格容量风险](foundation.md#网格容量风险)核对各布局的步长、锁定范围、换图和贴花追加。增强快照的按字节分批逻辑已回退，高密度模型仍待验证。
+[内存策略](../src/public/mod_memory_budget.h)在启动和地图释放时依据物理与提交余量调整默认客户端缓存，自动目标最高 512 MiB，锁定条目可能超过目标。显式配置优先。DX11 每秒查询本地预算，达到 90% 时请求驱动 Trim，降至 80% 后重新允许触发。不会主动移除活动纹理或降低画质。
+
+[资源异常日志](../src/public/resource_failure.h)用 RESOURCE_FAILURE 记录文件、来源、原因与回退方式，最近 512 条去重。VTF 优先使用打开时来源，VMT 和 VVD 失败后重新解析，异步期间切换挂载可能导致记录与原始来源不同。
+
+按[网格容量风险](foundation.md#网格容量风险)核对各布局的步长、锁定范围、换图和贴花追加。模型贴花按材质检查 2,048 顶点或索引的回收阈值，按模型最旧记录跨细节层级回收，并在三个绘制入口核对实际可用容量。尚未实机验证单个超密模型和贴花持续超限。
 
 ## C1 密集模型与地面贴花
 

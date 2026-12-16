@@ -2,6 +2,8 @@
 
 ## 当前状态
 
+- 已实现[动态三角形分批、纹理预热修复、预算和异常定位](mod-stability.md#动态网格容量)。modfour1 实机确认分批，DX11 提交失败与拒绝批次均为 0。
+
 - [共存版 CI](build.md#github-actions-打包) 已触发，新增编译、SM5 和依赖三类缓存。云端热缓存耗时及标签发布待验。
 
 - 共存包 coexist17 已通过中文路径隔离安装、覆盖升级和重启读回。旧 deliver16 会替换原版入口，请勿混用。六个真实社区包混合测试发现的 Phong 组合缺失已修复，复测通过。第三方战役三张地图可加载。手电测试移出截图回调后正常退出，特感阵列和全员死亡探针仍未通过。
@@ -19,12 +21,24 @@
 
 ## 下一步
 
+- 使用真实 Workshop 高模和高清纹理验证自然超限与显存压力，记录连续贴花、缓存回收和异常资源降级。眼球及曲面细分专用路径仍单独验收。
 - 核对 Windows 构建及下载包，再比较同一镜像上首次构建和后续缓存命中耗时。下次正式打标签时比对 Release 附件和构建产物摘要。
 
 1. 优先确认重复进图的资源增长及实际游玩影响。特感阵列和团灭探针保留失败证据，复现时记录实际角色状态。无可见退化证据时暂停逐像素追踪，保留[动态对照](render-lab.md#动态对照)工具。
 2. 共存版需补测 Steam 启动与双端切换，确认共享按键和 Mod 状态。冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
 
 ## 开发记录
+
+### 2026-12-16 · 分批、预热、内存与异常来源
+
+- 交叉审查后补齐分批前的映射范围检查、显式缓存参数优先、缓存取整、模型错误重置及材质循环回退保护。保留 DX9 原有预热，DX11 只跳过旧托管纹理预热，正常上传和绑定错误检查继续执行。
+- scripts/check-renderlab.ps1、xmake build -j 12 game_runtime 通过。xmake run render_tests、resource_tests、runtime_tests 分别通过 164、11、45 项。首次分批读回发现测试给整批写了同一标签，修正为按图元写入后通过。WARP 检查单组 65,536 顶点、65,538 索引的拆分及覆盖顺序。
+- scripts/package-runtime.ps1 -Run modfour1 -PrepareGame 与 scripts/check-c1-highmesh.ps1 -Run modfour1 -ForceBatch 通过。density_4036f48be4 使用 512 测试上限，记录 6,564 顶点、10,138 三角形拆成 60 批。模型计数 0→96→96→0，4,178 帧提交 1,617,154 次，失败及拒绝均为零。未实测显存耗尽、真实损坏订阅包或跨挂载异步切换。
+
+### 2026-12-16 · 高模与贴花边界压测
+
+- scripts/check-c1-highmesh.ps1 -Run modstable17 运行 density_05414f2ec4。LOD0 原版模型 VVD 33,418 个源顶点，实例 0→96→96→0，退出码 0，拒绝批次 0，仍有 4 次预加载绘制失败。实例总量不等于单批提交量。
+- xmake build -j 12 render_tests 后 xmake run render_tests --gtest_filter=NativeMesh.WarpFullDynamicGroupsRejectOverrunsAndRecover:StudioDecal.* 通过 4 项。WARP 首次读回图元编号不符，改为在顶点内直接写入唯一图元标签，8 批 65,535 顶点和索引逐像素通过，中途三种越界被拒并恢复。测试 DLL 使用合成几何走生产回收逻辑，双 LOD 的顶点和索引各超限 64 轮。未验证实际 Mod 的连续投射。
 
 ### 2026-12-16 · Windows CI 缓存
 
