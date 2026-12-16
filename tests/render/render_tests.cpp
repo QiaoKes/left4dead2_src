@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "mod_memory_budget.h"
 #include <array>
 #include <memory>
 #include <windows.h>
@@ -286,4 +287,23 @@ TEST(VGui, LocalizedStringUsesPositionalArgumentsAndHonorsBufferSize)
     localize->ConstructString(limited, 4 * sizeof(wchar_t), L"%s1", 1, L"abcdef");
     EXPECT_STREQ(limited, L"abc");
     EXPECT_EQ(limited[4], L'!');
+}
+
+TEST(ModMemory, RespectsCommitAndAvoidsRepeatedTrimming)
+{
+    using namespace ModMemory;
+    const Bytes gb = 1024ULL * MiB;
+    EXPECT_EQ(CacheTarget(256 * MiB, 20 * gb, 9 * gb), 512 * MiB);
+    EXPECT_EQ(CacheTarget(256 * MiB, 20 * gb, gb / 2), 64 * MiB);
+    EXPECT_EQ(CacheTarget(256 * MiB, gb, 20 * gb), 128 * MiB);
+    EXPECT_EQ(CacheTarget(48 * MiB, 20 * gb, 20 * gb), 48 * MiB);
+    Pressure state;
+    EXPECT_FALSE(state.Enter(gb, 0));
+    EXPECT_FALSE(state.Enter(89 * gb, 100 * gb));
+    EXPECT_TRUE(state.Enter(90 * gb, 100 * gb));
+    EXPECT_FALSE(state.Enter(105 * gb, 100 * gb));
+    EXPECT_FALSE(state.Enter(81 * gb, 100 * gb));
+    EXPECT_FALSE(state.Enter(91 * gb, 100 * gb));
+    EXPECT_FALSE(state.Enter(80 * gb, 100 * gb));
+    EXPECT_TRUE(state.Enter(91 * gb, 100 * gb));
 }

@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "native_perf_detail.h"
+#include "mod_memory_budget.h"
 #include "tier0/client_trace.h"
 #include "tier0/replay_trace.h"
 #include <windows.h>
@@ -41,6 +42,8 @@ struct DeviceState
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<IDXGISwapChain1> chain;
     ComPtr<IDXGIAdapter3> statsAdapter;
+    ModMemory::Pressure pressure;
+    ULONGLONG nextBudgetCheck = 0;
     ComPtr<IDXGIOutput> output;
     DXGI_GAMMA_CONTROL originalGamma{};
     bool gammaChanged = false;
@@ -656,9 +659,9 @@ bool Init( void *hwnd, int adapter, const ShaderDeviceInfo_t &mode )
         Shutdown();
         return false;
     }
+    selected->QueryInterface( IID_PPV_ARGS( &renderer.statsAdapter ) );
     if ( CommandLine()->FindParm( "-dx11stats" ) )
     {
-        selected->QueryInterface( IID_PPV_ARGS( &renderer.statsAdapter ) );
         QueryPerformanceFrequency( &renderer.frequency );
     }
     renderer.window = window;
@@ -733,6 +736,23 @@ static void RecordInterval()
     renderer.samples = 0;
 }
 
+static void CheckLocalBudget()
+{
+    const auto now = GetTickCount64();
+    if ( !renderer.statsAdapter || now < renderer.nextBudgetCheck ) return;
+    renderer.nextBudgetCheck = now + 1000;
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if ( FAILED( renderer.statsAdapter->QueryVideoMemoryInfo( 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info ) ) ||
+         !renderer.pressure.Enter( info.CurrentUsage, info.Budget ) ) return;
+    ComPtr<IDXGIDevice3> dxgi;
+    if ( SUCCEEDED( renderer.device.As( &dxgi ) ) )
+    {
+        dxgi->Trim();
+        DevMsg( "DX11: trimmed idle allocations at %llu/%llu MiB local usage\n",
+                info.CurrentUsage >> 20, info.Budget >> 20 );
+    }
+}
+
 bool Present()
 {
     if ( !Ready() ) return Failure( "Present without valid views", E_UNEXPECTED );
@@ -764,6 +784,7 @@ bool Present()
                 return Failure( "rebind after Present", bind );
             }
         }
+        CheckLocalBudget();
         if ( renderer.frequency.QuadPart ) RecordInterval();
         if ( renderer.firstFrame ) Msg( "DX11: first Present succeeded (%dx%d)\n", Width(), Height() );
         renderer.firstFrame = false;

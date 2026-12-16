@@ -15,6 +15,10 @@
 
 #include "basetypes.h"
 #include "zone.h"
+#include "mod_memory_budget.h"
+#ifdef _WIN64
+#include "windows.h"
+#endif
 #include "host.h"
 #include "tier1/strtools.h"
 #include "tier0/icommandline.h"
@@ -59,6 +63,44 @@ static int GetTargetCacheSize()
 		nMemLimit = 0x100000;
 	}
 	return nMemLimit;
+}
+
+static int s_autoCacheBytes;
+static void UpdateCacheBudget( bool initialize )
+{
+	int target = GetTargetCacheSize();
+#ifdef _WIN64
+	if ( !initialize )
+	{
+		DataCacheLimits_t limits;
+		g_pDataCache->GetStatus( nullptr, &limits );
+		if ( !s_autoCacheBytes || limits.nMaxBytes != (unsigned)s_autoCacheBytes )
+		{
+			s_autoCacheBytes = 0; // explicit datacachesize takes precedence
+			return;
+		}
+	}
+	if ( CommandLine()->FindParm( "-heapsize" ) || CommandLine()->FindParm( "-dedicated" ) ||
+		 CommandLine()->FindParm( "-minmemory" ) || CommandLine()->FindParm( "+mem_max_heapsize" ) ||
+		 CommandLine()->FindParm( "+datacachesize" ) )
+	{
+		g_pDataCache->SetSize( target );
+		s_autoCacheBytes = 0;
+		return;
+	}
+	MEMORYSTATUSEX status = { sizeof(status) };
+	if ( GlobalMemoryStatusEx( &status ) )
+		target = ModMemory::CacheTarget( target, status.ullAvailPhys, status.ullAvailPageFile );
+	target -= target % ModMemory::MiB;
+#endif
+	if ( initialize || target != s_autoCacheBytes )
+	{
+		g_pDataCache->SetSize( target );
+		DataCacheLimits_t current;
+		g_pDataCache->GetStatus( nullptr, &current );
+		s_autoCacheBytes = current.nMaxBytes;
+		DevMsg( "Data cache target: %d MiB\n", target / ModMemory::MiB );
+	}
 }
 
 /*
@@ -129,6 +171,9 @@ void Hunk_FreeToLowMark(int mark)
 	g_bWarnedOverflow = false;
 #endif
 	g_HunkMemoryStack.FreeToAllocPoint( mark, false );
+#ifdef _WIN64
+	if ( g_pDataCache && s_autoCacheBytes ) UpdateCacheBudget( false );
+#endif
 	g_HunkAllocationsByName.RemoveAll();
 }
 
@@ -208,7 +253,7 @@ void Memory_Init( void )
 	}
 
 #endif
-	g_pDataCache->SetSize( GetTargetCacheSize() );
+	UpdateCacheBudget( true );
 }
 
 
@@ -220,5 +265,6 @@ void Memory_Shutdown( void )
 	g_HunkMemoryStack.FreeAll();
 
 	// This disconnects the engine data cache
+	s_autoCacheBytes = 0;
 	g_pDataCache->SetSize( 0 );
 }
