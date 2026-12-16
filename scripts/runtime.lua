@@ -7,7 +7,8 @@ local runtime_dirs = {
 -- The development tree is selected at build time, never by probing old DLLs.
 local stage_dirs = {EngineBin = "bin", GameBin = "left4dead2/bin"}
 local game_modules = {client = true, server = true, matchmaking = true}
-local redist_files = {"steam_api64.dll", "D3DX9_43.dll"}
+local redist_files = {"steam_api64.dll", "D3DX9_43.dll", "avformat-62.dll", "avcodec-62.dll",
+                      "avutil-60.dll", "swscale-9.dll", "swresample-6.dll"}
 
 rule("runtime.layout")
     on_load(function (target)
@@ -57,7 +58,7 @@ target("win64_redist")
         for _, file in ipairs(redist_files) do
             local source = path.join(sdk, "bin", file)
             if not os.isfile(source) then
-                raise("Missing " .. source .. ". Run src/lib/prepare-win64.ps1 first.")
+                raise("Missing " .. source .. ". Run src/lib/prepare-win64.ps1 and scripts/prepare-video.ps1 first.")
             end
             os.cp(source, target:targetdir(), {copy_if_different = true})
         end
@@ -72,7 +73,7 @@ target("game_runtime")
              "shaderapidx11", "shaderapidx9", "stdshader_dx9", "stdshader_dbg", "studiorender", "datacache",
              "vscript", "vgui2", "vguimatsurface", "gameui", "unicode", "soundsystem",
              "soundemittersystem", "vaudio_minimp3", "vaudio_speex", "scenefilecache",
-             "matchmaking", "client", "server", "serverbrowser", {inherit = false})
+             "matchmaking", "client", "server", "serverbrowser", "valve_avi", {inherit = false})
     if os.isfile(path.join(os.projectdir(), "src/ivp/vendor/ivp/LICENSE")) then
         add_deps("vphysics", {inherit = false})
     else
@@ -115,6 +116,9 @@ target("game_runtime")
             os.cp(source, bin)
             record(source, runtime_dirs.EngineBin)
         end
+        local notice = path.join(os.projectdir(), "src/lib/win64/licenses/FFmpeg-LGPL.txt")
+        os.cp(notice, bin)
+        record(notice, runtime_dirs.EngineBin)
         table.sort(files, function (a, b) return a.path < b.path end)
         local output = path.join(launcher:targetdir(), "runtime-layout.json")
         io.writefile(output, json.encode({version = 1, directories = runtime_dirs,

@@ -60,7 +60,9 @@ $env:Path = "$env:LOCALAPPDATA\l4d2-build\xmake\xmake;$env:Path"
 | `game/left4dead2/bin/` | `client.dll`、`server.dll`、`matchmaking.dll` |
 | 配置目录本身 | 编译输出、导入库及启用的测试程序 |
 
-[装配规则](../scripts/runtime.lua)只复制二进制文件。目录不含地图、VPK、gameinfo.txt 或原版预编译着色器。脚本不写入 Steam 安装目录，也不启动游戏。不要将生成的 DLL 与原版 x86 DLL 混用。
+[装配规则](../scripts/runtime.lua)复制二进制文件和 FFmpeg 许可说明。目录不含地图、VPK、gameinfo.txt 或原版预编译着色器。脚本不写入 Steam 安装目录，也不启动游戏。不要将生成的 DLL 与原版 x86 DLL 混用。
+
+完整构建会执行[视频依赖准备](../scripts/prepare-video.ps1)，已有环境直接运行 Xmake 前也要先执行一次。使用固定 SHA-256 的 x64 LGPL 共享库解码原始 BIK，依赖与许可文件随 valve_avi 装入 bin64。将 `L4D2_TEST_MEDIA` 设为隔离目录的 left4dead2/media，执行 `xmake build video_tests` 和 `xmake run video_tests` 检查背景循环、片头混音与非法输入。用 `-localbaseline -profile` 在 timestamped.log 查看控制台初始化前的播放进度。
 
 ## DX11 主菜单
 

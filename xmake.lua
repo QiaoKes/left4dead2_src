@@ -142,7 +142,7 @@ if has_config("game") then
     includes("src/vguimatsurface", "src/inputsystem", "src/soundsystem", "src/gameui", "src/serverbrowser")
     includes("src/launcher", "src/launcher_main", "src/unicode", "src/engine", "src/matchmaking")
     includes("src/gcsdk", "src/engine/voice_codecs/minimp3", "src/game/client", "src/game/server")
-    includes("src/engine/voice_codecs/speex")
+    includes("src/engine/voice_codecs/speex", "src/valve_avi")
     includes("scripts/runtime.lua")
 end
 

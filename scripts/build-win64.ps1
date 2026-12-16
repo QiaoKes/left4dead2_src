@@ -39,6 +39,7 @@ try {
         }
     }
     & ./src/lib/prepare-win64.ps1
+    & ./scripts/prepare-video.ps1
     & ./src/ivp/prepare-physics.ps1 -Repository $PhysicsRepository
     $modes = if ($Mode -eq 'both') { 'release', 'debug' } else { $Mode }
     $enabled = if ($Tests) { 'y' } else { 'n' }

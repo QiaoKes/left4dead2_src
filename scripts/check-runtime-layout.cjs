@@ -32,7 +32,8 @@ function checkLayout(manifest, read) {
         directories?.GameBin !== 'left4dead2/bin64' || staging?.EngineBin !== 'bin' ||
         staging?.GameBin !== 'left4dead2/bin') throw Error('Unexpected runtime layout');
     const gameModules = new Set(['client.dll', 'server.dll', 'matchmaking.dll']);
-    const required = new Set(['left4dead2.exe', 'launcher.dll', 'engine.dll', 'tier0.dll',
+    const video = ['avformat-62.dll', 'avcodec-62.dll', 'avutil-60.dll', 'swscale-9.dll', 'swresample-6.dll'];
+    const required = new Set([...video, 'valve_avi.dll', 'ffmpeg-lgpl.txt', 'left4dead2.exe', 'launcher.dll', 'engine.dll', 'tier0.dll',
         'vstdlib.dll', 'steam_api64.dll', 'filesystem_stdio.dll', 'shaderapidx11.dll', 'dx11_sm5.bin', ...gameModules]);
     const seen = new Set();
     let bytes = 0;
@@ -42,7 +43,9 @@ function checkLayout(manifest, read) {
         const role = gameModules.has(key) ? 'GameBin' : 'EngineBin';
         const entry = row.path === 'left4dead2.exe';
         const pack = row.path === 'bin64/shaders/dx11_sm5.bin';
-        if (!pack && !entry && (!/^[a-z0-9_]+\.dll$/i.test(name) || row.path !== directories[role] + '/' + name))
+        const notice = row.path === 'bin64/FFmpeg-LGPL.txt';
+        const dll = video.includes(name) || /^[a-z0-9_]+\.dll$/i.test(name);
+        if (!pack && !entry && !notice && (!dll || row.path !== directories[role] + '/' + name))
             throw Error('Unexpected runtime destination: ' + row.path);
         if (seen.has(key)) throw Error('Duplicate runtime module: ' + name);
         seen.add(key);
@@ -51,7 +54,9 @@ function checkLayout(manifest, read) {
         if (data.length !== row.bytes || createHash('sha256').update(data).digest('hex') !== row.sha256)
             throw Error('Staged bytes differ: ' + row.path);
         if (pack) checkShaderPack(data);
-        else checkPE(data, key);
+        else if (notice) {
+            if (!data.includes('GNU LESSER GENERAL PUBLIC LICENSE')) throw Error('Missing LGPL text');
+        } else checkPE(data, key);
         bytes += data.length;
     }
     if (required.size) throw Error('Missing runtime modules: ' + [...required].join(', '));

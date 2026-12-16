@@ -15,6 +15,8 @@ function Get-RuntimeFixtureRoot([string]$OutputDirectory) {
 
 function Assert-RuntimeDestination([string]$Relative) {
     if ($Relative -ceq 'bin64/shaders/dx11_sm5.bin') { return }
+    if ($Relative -ceq 'bin64/FFmpeg-LGPL.txt') { return }
+    if ($Relative -cmatch '\Abin64/(avformat-62|avcodec-62|avutil-60|swscale-9|swresample-6)[.]dll\z') { return }
     if ($Relative -cnotmatch '\A(left4dead2_x64[.]exe|(?:left4dead2/)?bin64/[a-zA-Z0-9_]+[.]dll)\z') {
         throw "Unexpected runtime destination: $Relative"
     }

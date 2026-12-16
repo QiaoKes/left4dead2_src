@@ -48,7 +48,7 @@ jobs:
             build/ci-downloads
             src/lib/win64
             src/ivp/vendor
-          key: deps-v1-${{ steps.keys.outputs.tools }}-${{ steps.keys.outputs.libs }}-${{ hashFiles('xmake.lua', 'src/ivp/prepare-physics.ps1') }}
+          key: deps-v1-${{ steps.keys.outputs.tools }}-${{ steps.keys.outputs.libs }}-${{ hashFiles('xmake.lua', 'src/ivp/prepare-physics.ps1', 'scripts/prepare-video.ps1') }}
 
       - name: Cache MSVC compilation results
         uses: actions/cache@v4

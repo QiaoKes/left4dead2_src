@@ -11,6 +11,8 @@ function fixture() {
     const digest = image => createHash('sha256').update(image).digest('hex');
     for (const file of ['left4dead2.exe', 'bin64/launcher.dll', 'bin64/engine.dll', 'bin64/tier0.dll',
         'bin64/vstdlib.dll', 'bin64/steam_api64.dll', 'bin64/filesystem_stdio.dll', 'bin64/shaderapidx11.dll',
+        'bin64/valve_avi.dll', 'bin64/avformat-62.dll', 'bin64/avcodec-62.dll', 'bin64/avutil-60.dll',
+        'bin64/swscale-9.dll', 'bin64/swresample-6.dll',
         'left4dead2/bin64/client.dll', 'left4dead2/bin64/server.dll', 'left4dead2/bin64/matchmaking.dll']) {
         const image = Buffer.alloc(512);
         image.write('MZ');
@@ -23,6 +25,9 @@ function fixture() {
         data.set(file.replace('bin64/', 'bin/'), image);
         manifest.files.push({path: file, bytes: image.length, sha256: digest(image)});
     }
+    const notice = Buffer.from('GNU LESSER GENERAL PUBLIC LICENSE');
+    data.set('bin/FFmpeg-LGPL.txt', notice);
+    manifest.files.push({path:'bin64/FFmpeg-LGPL.txt', bytes:notice.length, sha256:digest(notice)});
     const pack = Buffer.alloc(104);
     pack.write('L4D2SM5\0');
     [1, 2, 1, 1, 1, 2].forEach((v,i) => pack.writeUInt32LE(v,8+i*4));
@@ -34,9 +39,17 @@ function fixture() {
 
 test('checks the isolated tree against the intended shipping destinations', () => {
     const {manifest, read} = fixture();
-    assert.deepEqual(checkLayout(manifest, read), {files: 12, bytes: 5736});
+    assert.deepEqual(checkLayout(manifest, read), {files: 19, bytes: 8841});
     manifest.files.pop();
     assert.throws(() => checkLayout(manifest, read), /Missing runtime modules/);
+});
+
+test('requires the video backend and redistribution notice', () => {
+    for (const name of ['FFmpeg-LGPL.txt', 'valve_avi.dll', 'avcodec-62.dll']) {
+        const {manifest, read} = fixture();
+        manifest.files = manifest.files.filter(row => row.path !== 'bin64/' + name);
+        assert.throws(() => checkLayout(manifest, read), /Missing runtime modules/);
+    }
 });
 
 test('rejects corrupt SM5 even with a new manifest digest', () => {
