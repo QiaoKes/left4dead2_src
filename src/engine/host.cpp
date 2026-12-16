@@ -2372,6 +2372,11 @@ Host_Speeds
 
 ==============================
 */
+#include "perf_detail.h"
+#if defined(_WIN32) && !defined(_X360) && !defined(DEDICATED)
+#include "perf_detail.inl"
+#endif
+
 void CFrameTimer::ResetDeltas()
 {
 	for ( int i = 0; i < NUM_FRAME_SEGMENTS; i++ )
@@ -2396,6 +2401,23 @@ void CFrameTimer::MarkFrame()
 	float fs_exec = (deltas[FRAME_SEGMENT_CMD_EXECUTE])*1000.0;
 
 #if defined( _WIN32 ) && !defined( _X360 ) && !defined( DEDICATED )
+	if ( PerfDetail::phase )
+	{
+		auto &row = PerfDetail::current;
+		QueryPerformanceCounter( &row.qpc );
+		row.phase = PerfDetail::phase;
+		row.frame = host_framecount;
+		row.tick = host_tickcount;
+		row.client = fs_client;
+		row.server = fs_server;
+		row.render = fs_render;
+		row.join = deltas[FRAME_SEGMENT_SERVER_JOIN] * 1000;
+		row.input = fs_input;
+		row.cldll = fs_cldll;
+		row.sound = fs_sound;
+		if ( PerfDetail::rows.Count() < 32768 ) PerfDetail::rows.AddToTail( row );
+		row = {};
+	}
 	// Reuse Source's existing segment timers. Server work can overlap rendering.
 	static const bool reportCpu = CommandLine()->FindParm( "-perfcpu" ) != 0;
 	if ( reportCpu && !sv.IsDedicated() )

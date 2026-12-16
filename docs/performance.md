@@ -12,6 +12,22 @@
 
 5.8 使用 3.7 冻结的基础画面和原版资源。固定镜头、分辨率、阴影、纹理和感染者负载，记录实际绘制路径。普通路线、本地尸潮和重 Mod 分开报告。旧四档目标只适用于 `dd02170`，不作为基础版的通过条件。
 
+## 客户端单次诊断
+
+使用当前 Release x64 隔离构建。保留原版服务端、常规帧率上限与网络协议。此测试只在本地启动原版酒店脚本，不能代表真实联机。采样时保持游戏在前台。PowerShell 7 从仓库根运行，分析脚本仅需 Python 标准库。
+
+```powershell
+./scripts/measure-perf.ps1 -Scene horde -Warmup 25 -Seconds 15 -Uncapped -ClientProbe
+python -B scripts/client-probe.py build/perf/20261216-092529-595-horde
+```
+
+第二行将末尾目录换成第一行打印的 Evidence 路径。只执行第二行就能重复分析旧样本。输出 client-analysis.html 时间线和 client-analysis.json 数据。诊断启用额外计时，标记 Valid=false，不与正式跑分混用。Seconds 为触发后时长，允许 8～20 秒，另外固定记录触发前 8 秒。相同机位，不修改服务端 AI 或实体数量限制。复用原有 PerfLoad，每次确认触发前也有多少感染者。使用 `-PrepareOnly` 可离线检查路线。
+
+- 引擎在测试脚本的两个阶段和结束时记录 PERF_PHASE。host-detail.csv 由主机线程在采样结束后一次写出，最多 32,768 帧。记录现有 Host 各段时长及 [SCR_UpdateScreen](../src/engine/gl_screen.cpp) 内的 QPC 和线程周期。begin 含 BeginFrame 到 VGUI 模拟，setup 含 FRAME_RENDER_START 到视图绘制前，view 包含 V_RenderView，swap 为 CL_TakeSnapshotAndSwap，finish 含 FRAME_RENDER_END 到材质 EndFrame。周期数用于判断线程是否持续执行，不能直接换算成 CPU 时间。服务端墙钟沿用现有引擎段计时。
+- [DX11 计时](../src/materialsystem/shaderapidx11/native_device.cpp)在 Present 后记录 PERF_DX11_DETAIL。slow=1 是 ≥8 ms 单区间，slow=0 汇总 120 次并包含慢帧，不能重复求和。只对完整位于同一阶段的块算均值。map_ms 是[上传函数](../src/materialsystem/shaderapidx11/native_mesh.cpp)内 WRITE_DISCARD 的累计调用墙钟，不含 memcpy 或 Unmap。后续输出的 vb、ib、cb 为其顶点、索引、常量缓冲子项，不能重复相加。cache 为静态切片创建，buffer 为动态缓冲创建，tex、upload 为纹理分配和上传，vs、ps、layout 为程序和输入布局创建，present 为提交调用。
+- PresentMon 以 Present 入口计时，DX11 以调用返回后计时。按 QPC 时间重叠匹配，不能按帧号相等关联。GPU 查询当前只能可靠解释整帧，阴影和后处理没有独立阶段标记。报告保留最大重叠 ≥50% 的相邻慢区间。所有分段可能重叠。正式优化前按需使用系统调度追踪确认等待来源。
+- 日常先复用既有日志。遇到新热点再单次采集，调整上传后用相同场景、关闭诊断复核。普通游戏保持 `fps_max 300`。
+
 ## 前台基准与后台诊断
 
 `build/perf/stop-capture.flag` 存在时，采集脚本会在启动游戏前停止。`perf_symbols` 默认检查 engine、client、server 和 materialsystem 四个模块。

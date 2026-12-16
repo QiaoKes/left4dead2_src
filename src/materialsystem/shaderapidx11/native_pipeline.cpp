@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "native_perf_detail.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <algorithm>
@@ -113,14 +114,14 @@ bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &st
 
     auto &vs = resources.vs[v.data];
     vs.used = true;
-    if ( !vs.shader && FAILED( Device()->CreateVertexShader( v.data, v.size, nullptr, &vs.shader ) ) ) return false;
+    if ( !vs.shader && FAILED( PerfDetail::Measure<PerfDetail::VS>( [&] { return Device()->CreateVertexShader( v.data, v.size, nullptr, &vs.shader ); } ) ) ) return false;
     LayoutKey key{ format, upload.flex.format, upload.stride, upload.color.stride, upload.flex.stride };
     auto it = vs.layouts.find( key );
     if ( it == vs.layouts.end() )
     {
         if ( vs.invalidLayouts.contains( key ) ) return false;
         ComPtr<ID3D11InputLayout> layout;
-        const HRESULT hr = InputLayout( Device(), v, key, layout );
+        const HRESULT hr = PerfDetail::Measure<PerfDetail::Layout>( [&] { return InputLayout( Device(), v, key, layout ); } );
         if ( FAILED( hr ) )
         {
             if ( hr == DXGI_ERROR_UNSUPPORTED || hr == E_INVALIDARG ) vs.invalidLayouts.insert( key );
@@ -135,7 +136,7 @@ bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &st
         auto &ps = resources.ps[p.data];
         ps.used = true;
         if ( !ps.shader && ( !PixelBindings( p, ps.comparisonMask, ps.textureMask ) ||
-             FAILED( Device()->CreatePixelShader( p.data, p.size, nullptr, &ps.shader ) ) ) ) return false;
+             FAILED( PerfDetail::Measure<PerfDetail::PS>( [&] { return Device()->CreatePixelShader( p.data, p.size, nullptr, &ps.shader ); } ) ) ) ) return false;
         comparisonMask = ps.comparisonMask;
         textureMask = ps.textureMask;
         psObject = ps.shader.Get();

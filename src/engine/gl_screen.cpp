@@ -5,6 +5,7 @@
 //=====================================================================================//
 
 #include "render_pch.h"
+#include "perf_detail.h"
 #include "client.h"
 #include "console.h"
 #include "screen.h"
@@ -281,6 +282,7 @@ void SCR_UpdateScreen( void )
 		demoplayer->InterpolateViewpoint();
 	}
 
+	PERF_SCREEN_MARK(Begin);
 	materials->BeginFrame( host_frametime );
 
 	CMatRenderContextPtr pRenderContext;
@@ -297,6 +299,7 @@ void SCR_UpdateScreen( void )
         EngineVGui()->Simulate();
     }
 
+	PERF_SCREEN_MARK(Setup);
 	ClientDLL_FrameStageNotify( FRAME_RENDER_START );
 
 	Host_BeginThreadedSound();
@@ -316,10 +319,13 @@ void SCR_UpdateScreen( void )
 	Shader_BeginRendering();
 				
 	// Draw world, etc.
+	PERF_SCREEN_MARK(View);
 	V_RenderView();
 
+	PERF_SCREEN_MARK(Swap);
 	CL_TakeSnapshotAndSwap();	   
 	
+	PERF_SCREEN_MARK(Finish);
 	ClientDLL_FrameStageNotify( FRAME_RENDER_END );
 
     {
@@ -342,6 +348,7 @@ void SCR_UpdateScreen( void )
         tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "materials_EndFrame" );
 
         materials->EndFrame();
+        PERF_SCREEN_MARK(End);
     }
 
 #if !defined( _CERT )

@@ -10,6 +10,7 @@ param(
     [Parameter(ParameterSetName='Capture')][switch]$Uncapped,
     [Parameter(ParameterSetName='Capture')][switch]$AllowBackgroundDiagnostic,
     [Parameter(ParameterSetName='Capture')][switch]$VProf,
+    [Parameter(ParameterSetName='Capture')][switch]$ClientProbe,
     [Parameter(Mandatory,ParameterSetName='Compare')][string]$Baseline,
     [Parameter(Mandatory,ParameterSetName='Compare')][string]$Candidate,
     [Parameter(Mandatory,ParameterSetName='Summary')][string]$Summarize,
@@ -20,6 +21,13 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot
+if ($ExtraArgs -match '(?i)(^|\s)-perfdetail(\s|$)') { throw 'Use -ClientProbe for detailed local timing.' }
+if ($ClientProbe) {
+    if ($Scene -ne 'horde' -or $Seconds -lt 8 -or $Seconds -gt 20 -or $VProf) {
+        throw 'ClientProbe requires horde, 8 to 20 seconds after the trigger and no VProf'
+    }
+    $ExtraArgs += ' -perfdetail -perfcpu -dx11gputime -dx11stats'
+}
 if ($Uncapped) { $ExtraArgs += ' -perfuncapped' }
 if ($PSCmdlet.ParameterSetName -eq 'Capture' -and !$PrepareOnly -and
     (Test-Path -LiteralPath "$root/build/perf/stop-capture.flag")) {
@@ -242,6 +250,9 @@ if ($map -eq 'c1m1_hotel' -and $Warmup -lt 20) {
 }
 $setup = "god 1`nnoclip`nTest_Wait 1`n$camera"
 $route = [Collections.Generic.List[string]]::new()
+if ($ClientProbe) {
+    $route.Add("perf_detail_phase 1`nscript PerfLoad()`nTest_Wait 4`nscript PerfLoad()`nTest_Wait 4`nperf_detail_phase 2")
+}
 for ($i=0; $i -lt $Seconds; $i+=5) {
     $phase = [int](($i / 5) % 6)
     $delay = [math]::Min(5,$Seconds-$i)
@@ -267,6 +278,10 @@ $session = "L4D2_$id"
 $template = Get-Content -Raw -LiteralPath "$root/tests/runtime/perf_route.txt"
 $vStart = if ($VProf) { "vprof_on`nTest_RunFrame`nTest_RunFrame`nvprof_reset`nTest_RunFrame`nTest_RunFrame" } else { '' }
 $vStop = if ($VProf) { "vprof_generate_report`nTest_RunFrame`nTest_RunFrame`nvprof_off`nTest_RunFrame`nTest_RunFrame" } else { '' }
+if ($ClientProbe) {
+    $Seconds += 8
+    $vStop = 'perf_detail_phase 0'
+}
 $template = $template.Replace('@VPROF_START@',$vStart).Replace('@VPROF_STOP@',$vStop)
 $template.Replace('@MAP@',$map).Replace('@WARMUP@',"$Warmup").Replace('@SETUP@',$setup).Replace('@CAMERA@',$camera).Replace('@ROUTE@',($route -join "`n")).Replace('echo PERF_',"echo $id PERF_") | Set-Content -Encoding ascii -LiteralPath "$out/perf.txt"
 Copy-Item -LiteralPath "$root/tests/runtime/perf_load.nut" -Destination $out
@@ -310,6 +325,7 @@ $nextPoll = 0L
 $reader = $null; $tail = ''
 $meta.BackgroundDiagnostic = [bool]$AllowBackgroundDiagnostic
 $meta.VProf = [bool]$VProf
+$meta.ClientProbe = [bool]$ClientProbe
 $meta.Valid = $false
 try {
     # -conclearlog can target the update search path instead of this log.
@@ -377,6 +393,11 @@ try {
         if ($tail.Length -gt 128) { $tail = $tail.Substring($tail.Length-128) }
     }
     $meta.GameExit = $game.ExitCode
+    if ($ClientProbe) {
+        $detailFile = "$stage/perf_detail_$($game.Id).csv"
+        if (!(Test-Path -LiteralPath $detailFile)) { throw 'Missing host probe. Check the staged engine build.' }
+        Move-Item -LiteralPath $detailFile -Destination "$out/host-detail.csv"
+    }
     $console = [IO.File]::ReadAllText($log)
     if ($markers.Contains('BEGIN') -and $markers.Contains('END')) {
         $meta.Diagnostics = Get-GameDiagnostics $console $memory $markers $out
@@ -405,6 +426,7 @@ try {
     $result.BackgroundEnabled = @($engineFocus | Where-Object { $_.Value -match '\bbackground=1\b' }).Count
     $result.FpsLimit300 = @($engineFocus | Where-Object { $_.Value -match '\bfps_max=300(?:\.0+)?(?:\s|$)' }).Count
     $result.BackgroundDiagnostic = [bool]$AllowBackgroundDiagnostic
+    $result.ClientProbe = [bool]$ClientProbe
     $result.VProf = [bool]$VProf
     $result.Diagnostics = $meta.Diagnostics
     $result.Valid = $false
@@ -443,11 +465,16 @@ try {
             [pscustomobject]@{ Frame=[int]$_.Groups[1].Value; PlayerTick=[int]$_.Groups[2].Value; ServerSeconds=[double]$_.Groups[3].Value; Alive=[int]$_.Groups[4].Value; Entities=[int]$_.Groups[5].Value; Survivors=[int]$_.Groups[6].Value }
         })
         $loads | Export-Csv "$out/load.csv"
-        if ($loads.Count -lt [math]::Ceiling($Seconds/5.0) -or ($loads | Measure-Object Alive -Maximum).Maximum -lt 10) { throw 'Missing or insufficient live horde load' }
+        $loadDuration=$Seconds
+        if ($ClientProbe) {
+            $loads = @($loads | Select-Object -Skip 2)
+            $loadDuration -= 8
+        }
+        if ($loads.Count -lt [math]::Ceiling($loadDuration/5.0) -or ($loads | Measure-Object Alive -Maximum).Maximum -lt 10) { throw 'Missing or insufficient live horde load' }
         $result.HordeAlive = $loads | Measure-Object Alive -Minimum -Maximum -Average | Select-Object Minimum,Maximum,Average
     }
     $focused = $observations.Count -gt 0 -and !$result.LostFocusPolls -and !$result.EngineFocusLosses
-    $meta.Valid = $result.Valid = $focused -and !$AllowBackgroundDiagnostic -and !$VProf -and !$meta.Diagnostics.Contains('GpuFailure')
+    $meta.Valid = $result.Valid = $focused -and !$ClientProbe -and !$AllowBackgroundDiagnostic -and !$VProf -and !$meta.Diagnostics.Contains('GpuFailure')
     if ($Uncapped) { $result.Meets600And300 = $result.Valid -and $result.AverageFps -ge 600 -and $result.Low1Fps -ge 300 }
     Write-JsonFile $result "$out/summary.json"
     if (!$focused -and !$AllowBackgroundDiagnostic) { throw 'Focus lost during sampling. Raw capture retained, invalid for comparison.' }

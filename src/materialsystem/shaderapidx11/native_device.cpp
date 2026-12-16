@@ -1,6 +1,7 @@
 // Hardware selection and Present statistics retained from 491f7e1 (Windows x64).
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "native_perf_detail.h"
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_5.h>
@@ -485,11 +486,100 @@ bool RestoreDefaultTargetsAndSync()
     return true;
 }
 
+namespace PerfDetail
+{
+struct Block
+{
+    double ms[Count]{};
+    unsigned calls[Count]{};
+    double interval = 0;
+    unsigned samples = 0;
+};
+static Block total;
+static unsigned frame;
+static long long previous;
+static double scale;
+
+static void Begin()
+{
+    auto *cmd = CommandLine();
+    if ( !cmd->FindParm( "-perfdetail" ) || !cmd->FindParm( "-perfmonitor" ) ||
+         !cmd->FindParm( "-localbaseline" ) || !cmd->FindParm( "-insecure" ) || !cmd->FindParm( "-testscript" ) ) return;
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency( &frequency );
+    scale = 1000.0 / frequency.QuadPart;
+    total = {};
+    previous = 0;
+    frame = 0;
+    for ( auto &v : pending ) v.store( 0, std::memory_order_relaxed );
+    enabled.store( true, std::memory_order_relaxed );
+}
+
+static void Log( const Block &b, bool slow )
+{
+    Msg( "PERF_DX11_DETAIL frame=%u qpc=%lld interval_ms=%.4f samples=%u slow=%d "
+         "tex_ms=%.4f tex_n=%u "
+         "upload_ms=%.4f upload_n=%u "
+         "cache_ms=%.4f cache_n=%u "
+         "buffer_ms=%.4f buffer_n=%u "
+         "map_ms=%.4f map_n=%u vb_ms=%.4f vb_n=%u ib_ms=%.4f ib_n=%u cb_ms=%.4f cb_n=%u "
+         "vs_ms=%.4f vs_n=%u "
+         "ps_ms=%.4f ps_n=%u "
+         "layout_ms=%.4f layout_n=%u "
+         "present_ms=%.4f present_n=%u\n",
+         frame, previous, b.interval, b.samples, int( slow ),
+         b.ms[Texture], b.calls[Texture],
+         b.ms[Upload], b.calls[Upload],
+         b.ms[Cache], b.calls[Cache],
+         b.ms[Buffer], b.calls[Buffer],
+         b.ms[VertexMap] + b.ms[IndexMap] + b.ms[ConstantMap],
+         b.calls[VertexMap] + b.calls[IndexMap] + b.calls[ConstantMap],
+         b.ms[VertexMap], b.calls[VertexMap], b.ms[IndexMap], b.calls[IndexMap],
+         b.ms[ConstantMap], b.calls[ConstantMap],
+         b.ms[VS], b.calls[VS],
+         b.ms[PS], b.calls[PS],
+         b.ms[Layout], b.calls[Layout],
+         b.ms[Flip], b.calls[Flip] );
+}
+
+static void EndFrame()
+{
+    if ( !enabled.load( std::memory_order_relaxed ) ) return;
+    ++frame;
+    const long long now = Now();
+    Block one;
+    one.samples = 1;
+    one.interval = (now - previous) * scale;
+    for ( int i = 0; i < Count; ++i )
+    {
+        const auto value = pending[i].exchange( 0, std::memory_order_relaxed );
+        one.ms[i] = (value & TickMask) * scale;
+        one.calls[i] = unsigned( value >> TickBits );
+    }
+    if ( !previous ) { previous = now; return; }
+    previous = now;
+    for ( int i = 0; i < Count; ++i )
+    {
+        total.ms[i] += one.ms[i];
+        total.calls[i] += one.calls[i];
+    }
+    total.interval += one.interval;
+    if ( one.interval >= 8.0 ) Log( one, true );
+    if ( ++total.samples == 120 )
+    {
+        // Block totals include slow frames. Divide by samples for a frame mean.
+        Log( total, false );
+        total = {};
+    }
+}
+}
+
 void Shutdown()
 {
     if ( Context() )
     {
         DrainFrameSync();
+        PerfDetail::enabled.store( false, std::memory_order_relaxed );
         ReleaseGpuTiming();
         Context()->ClearState();
     }
@@ -612,6 +702,7 @@ bool Init( void *hwnd, int adapter, const ShaderDeviceInfo_t &mode )
         return false;
     }
     Backend().PublishDevice( adapter, Width(), Height(), IMAGE_FORMAT_BGRA8888 );
+    PerfDetail::Begin();
     StartGpuTiming();
     return true;
 }
@@ -639,7 +730,7 @@ bool Present()
     const auto targets = textures.CurrentTargets( Context() );
     EndGpuTiming();
     const UINT flags = !renderer.output && !renderer.vsync && ( renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
-    const HRESULT hr = renderer.chain->Present( renderer.vsync ? 1 : 0, flags );
+    const HRESULT hr = PerfDetail::Measure<PerfDetail::Flip>( [&] { return renderer.chain->Present( renderer.vsync ? 1 : 0, flags ); } );
     if ( FAILED( hr ) )
     {
         DeviceLost();
@@ -663,6 +754,7 @@ bool Present()
         if ( renderer.firstFrame ) Msg( "DX11: first Present succeeded (%dx%d)\n", Width(), Height() );
         renderer.firstFrame = false;
     }
+    PerfDetail::EndFrame();
     BeginGpuTiming();
     return true;
 }

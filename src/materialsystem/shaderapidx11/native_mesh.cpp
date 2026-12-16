@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "native_perf_detail.h"
 #include "native_mesh.h"
 #include "native_matrix.h"
 #include <cstring>
@@ -24,13 +25,18 @@ HRESULT Upload( ID3D11Device *device, ID3D11DeviceContext *context, UINT bind,
         desc.BindFlags = bind;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         ComPtr<ID3D11Buffer> replacement;
-        const HRESULT hr = device->CreateBuffer( &desc, nullptr, &replacement );
+        const HRESULT hr = PerfDetail::Measure<PerfDetail::Buffer>( [&] { return device->CreateBuffer( &desc, nullptr, &replacement ); } );
         if ( FAILED( hr ) ) return hr;
         buffer.Swap( replacement );
     }
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
-    const HRESULT hr = context->Map( buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped );
+    HRESULT hr;
+    {
+        PerfDetail::Scope sample( bind == D3D11_BIND_CONSTANT_BUFFER ? PerfDetail::ConstantMap :
+                                  bind == D3D11_BIND_INDEX_BUFFER ? PerfDetail::IndexMap : PerfDetail::VertexMap );
+        hr = context->Map( buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped );
+    }
     if ( FAILED( hr ) ) return hr;
     std::memcpy( mapped.pData, data.data(), data.size() );
     context->Unmap( buffer.Get(), 0 );
@@ -152,7 +158,7 @@ HRESULT DynamicMeshBuffers::SubmitValidated( ID3D11DeviceContext *context, const
             desc.Usage = D3D11_USAGE_IMMUTABLE;
             D3D11_SUBRESOURCE_DATA initial{ bytes.data() };
             ComPtr<ID3D11Buffer> created;
-            if ( SUCCEEDED( device->CreateBuffer( &desc, &initial, &created ) ) )
+            if ( SUCCEEDED( PerfDetail::Measure<PerfDetail::Cache>( [&] { return device->CreateBuffer( &desc, &initial, &created ); } ) ) )
             {
                 m_recent.push_front( { key, created } );
                 m_resident.emplace( key, m_recent.begin() );

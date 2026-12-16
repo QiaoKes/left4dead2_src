@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "native_perf_detail.h"
 #include "native_textures.h"
 #include "shaderapi/ishaderapi.h"
 #include "texture_group_names.h"
@@ -627,6 +628,7 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested
 
 HRESULT TextureStore::Allocate( ID3D11Device *device, const TextureDesc &desc, Storage &storage )
 {
+    PerfDetail::Scope measured( PerfDetail::Texture );
     const bool volume = desc.depth > 1;
     const auto layout = Layout( VolumeSwizzle( desc ) ? IMAGE_FORMAT_RGBA8888 : desc.format );
     const UINT levels = desc.levels;
@@ -774,6 +776,7 @@ HRESULT ConvertBlockImage( const TextureUpload &src, ImageFormat dstFormat,
 
 HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const TextureUpload &data )
 {
+    PerfDetail::Scope measured( PerfDetail::Upload );
     auto *entry = Find( handle );
     if ( !entry || !Owns( context ) ) return E_INVALIDARG;
     if ( m_lock.handle == handle || entry->systemLocked ) return DXGI_ERROR_INVALID_CALL;
