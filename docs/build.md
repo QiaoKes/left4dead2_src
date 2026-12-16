@@ -4,6 +4,12 @@
 
 > 构建和启动均不依赖本地增强包、OpenUSD 或外部材质制作工具。安装边界见[一键构建](#一键构建)。
 
+## GitHub Actions 打包
+
+[Windows x64 package](../.github/workflows/windows-release.yml) 在推送 main、推送标签或手动运行时构建共存版。Windows 2025 使用 Xmake 3.1.3，复用下方一键构建和 [ZIP 装配](runtime-paths.md#zip-装配与验收)。无需安装游戏。Actions 产物 `left4dead2-x64` 中包含 `left4dead2-x64.zip` 和 `left4dead2-x64.zip.sha256`。安装使用内层程序 ZIP。
+
+只有新标签的推送会发布 GitHub Release。标签须指向包含工作流和共存改造的提交。发布任务使用内置令牌的 contents 写权限，复核 SHA-256 后上传同一份产物。新建 Release 时自动生成说明，已有 Release 保留原说明并替换同名附件。手动运行仅打包，发布失败可重跑原标签任务。CI 不执行实机验收。
+
 ## 工具链
 
 - Xmake 3.1.3，使用近期的 xmake-repo。首次启用测试时需联网获取 GoogleTest。
@@ -26,7 +32,7 @@ $env:Path = "$env:LOCALAPPDATA\l4d2-build\xmake\xmake;$env:Path"
 
 ## 一键构建
 
-下方命令仅生成当前隔离开发目录。最终[单入口 ZIP](architecture.md#压缩包里有什么)将替换 `left4dead2.exe`，自带模块改用两处 `bin64/`。当前装配与加载仍使用下表中的 `bin/`，尚未完成[路径迁移和验收](runtime-paths.md#41-实施与通过条件)。禁止把现有输出直接覆盖到 Steam 目录。
+下方命令仅生成当前隔离开发目录。最终[共存 ZIP](architecture.md#压缩包里有什么)新增 `left4dead2_x64.exe`，自带模块改用两处 `bin64/`。当前装配与加载仍使用下表中的 `bin/`，尚未完成[路径迁移和验收](runtime-paths.md#41-实施与通过条件)。禁止把现有输出直接覆盖到 Steam 目录。
 
 在仓库根目录使用 PowerShell 7、Git for Windows 和 Windows 自带的 tar.exe。首次运行需要联网获取依赖。脚本会初始化缺失的 `src/lib`，准备 SDK 和物理源码，然后调用 Xmake。若 Xmake 不在 PATH 中，可传 `-Xmake <xmake.exe 的完整路径>`。
 
@@ -90,7 +96,7 @@ Select-String -Path build/dx11-window.log -Pattern 'ShaderAPI:|DX11:'
 ./scripts/check-visual.ps1 -Scene street_lighting -Dx9
 ```
 
-[单入口装配与升级](runtime-paths.md#zip-装配与验收)使用独立隔离目录。`check-addon-refresh.ps1` 和 `check-c1-addon-cycle.ps1` 使用 PowerShell 7 和支持 `node:zlib.crc32` 的 Node.js，分别在新安装样板执行。完整增强预览和画质档位操作见 `git show a2468fb:docs/build.md`。
+[共存装配与升级](runtime-paths.md#zip-装配与验收)使用独立隔离目录。`check-addon-refresh.ps1` 和 `check-c1-addon-cycle.ps1` 使用 PowerShell 7 和支持 `node:zlib.crc32` 的 Node.js，分别在新安装样板执行。完整增强预览和画质档位操作见 `git show a2468fb:docs/build.md`。
 
 ## DX11 材质预览
 

@@ -10,7 +10,7 @@
 
 - 在原生 L4D2 Source 1 分支上开发本地增强版。保留玩法、AI Director、VPhysics / IVP、VScript、存档、原资源格式、Mod 顺序与网络协议。工作范围见[架构总览](docs/architecture.md)。
 - Windows x64、MSVC、C++23、Xmake。DX11 默认启用，DX9 仅手动对照，禁止自动回退。引擎负责渲染，外部工具离线升级资源。禁止启动、加载、绘制或后台自动转换材质。旧 Mod 缺少增强数据时沿用自身有效材质。
-- 最终按[单入口 ZIP](docs/architecture.md#目录与写入边界)替换 `left4dead2.exe`。自带模块只从各自的 `bin64/` 和 `left4dead2/bin64/` 加载，旧 x86 DLL 留在原处。配置、EMS、存档与插件选择沿用原路径。增强和挂载只读源包，Workshop 由 x64 客户端沿用 Steamworks 同步。开发与测试只在隔离目录，禁止直接覆盖 Steam 安装。保留真实认证和安全检查，只在指定自建非 VAC 服验证联机。离线样例、真实订阅和真实联机分别记录。
+- 最终按[共存 ZIP](docs/architecture.md#目录与写入边界)新增 `left4dead2_x64.exe`，保留原版 `left4dead2.exe`。自带模块只从各自的 `bin64/` 和 `left4dead2/bin64/` 加载，旧 x86 DLL 留在原处。安装版视频设置独立使用 cfg/video_x64.txt，其余配置、EMS、存档与插件选择沿用原路径。增强和挂载只读源包，Workshop 由 x64 客户端沿用 Steamworks 同步。开发与测试只在隔离目录，禁止直接覆盖 Steam 安装。保留真实认证和安全检查，只在指定自建非 VAC 服验证联机。离线样例、真实订阅和真实联机分别记录。
 - 画质优先。同步处理影响游玩的崩溃、泄漏、Mod 兼容和重复加载。3.7 与 4.5 冻结后再集中优化 CPU、GPU 和内存，保留 `fps_max 300`。日常不重复跑性能长测。
 
 ## Git 提交规范

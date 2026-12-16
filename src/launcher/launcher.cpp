@@ -1533,6 +1533,11 @@ extern "C" DLL_EXPORT int LauncherMain( int argc, char **argv )
 
 	// check for a named executable
 	const char *exeFilename = GetExecutableFilename();
+#if defined(_WIN64) && !defined(_X360)
+	// The side-by-side entry shares the stock game directory.
+	if ( RuntimeHost::Resolver() )
+		exeFilename = "left4dead2";
+#endif
 	if ( !IsX360() && exeFilename[0] && Q_strcmp( exeFilename, "hl2" ) )
 	{
 		CommandLine()->RemoveParm( "-game" );

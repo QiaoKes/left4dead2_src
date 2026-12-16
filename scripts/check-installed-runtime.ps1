@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run, [switch]$Persistence)
 $ErrorActionPreference = 'Stop'
 if (![Environment]::Is64BitProcess) { throw 'Use x64 PowerShell' }
-if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
+if (Get-Process left4dead2,left4dead2_x64 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
 $out = [IO.Path]::GetFullPath("$PSScriptRoot/../build/perf/install-$Run")
 . "$PSScriptRoot/runtime-files.ps1"
 $root = Get-RuntimeFixtureRoot $out
@@ -18,8 +18,8 @@ foreach ($file in $files) {
 foreach ($name in 'dxgi.dll','d3d11.dll') { $expected.Add($name, [IO.Path]::Combine([Environment]::SystemDirectory, $name)) }
 function Invoke-InstalledMap([string]$Scenario, [string]$Prefix) {
     $seen = @{}
-    $command = "-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $Scenario.txt -condebug -perfbackground -dx11stats +sv_lan 1"
-    $p = Start-Process "$root/left4dead2.exe" -WindowStyle Hidden -WorkingDirectory $out -ArgumentList $command -PassThru -RedirectStandardOutput "$out/${Prefix}game.log" -RedirectStandardError "$out/${Prefix}game.err"
+    $command = "-localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $Scenario.txt -condebug -perfbackground -dx11stats +sv_lan 1"
+    $p = Start-Process "$root/left4dead2_x64.exe" -WindowStyle Hidden -WorkingDirectory $out -ArgumentList $command -PassThru -RedirectStandardOutput "$out/${Prefix}game.log" -RedirectStandardError "$out/${Prefix}game.err"
     try {
         # Windows PowerShell 5 loses ExitCode after redirected processes exit
         # unless the native process handle was opened while still running.
@@ -78,7 +78,8 @@ if ($Persistence) {
     }
     [IO.File]::Move("$mod/console.log", "$out/first-console.log")
     $preserved = @{}
-    foreach ($path in $ems,"$mod/cfg/installed_persistence.cfg","$mod/cfg/config.cfg") {
+    if (!(Test-Path "$mod/cfg/video_x64.txt")) { throw 'Missing isolated x64 video settings' }
+    foreach ($path in $ems,"$mod/cfg/installed_persistence.cfg","$mod/cfg/config.cfg","$mod/cfg/video_x64.txt","$mod/cfg/videodefaults_x64.txt") {
         if (Test-Path -LiteralPath $path) { $preserved[$path] = (Get-FileHash -LiteralPath $path).Hash }
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem

@@ -32,14 +32,14 @@ Windows x64、MSVC、C++23 和 Xmake。游戏逻辑、AI Director、VPhysics / I
 
 ## 目录与写入边界
 
-**最终只启动一个 x64 客户端。** 关闭游戏，将一个 ZIP 解压到 Steam 的 Left 4 Dead 2 根目录，覆盖 left4dead2.exe，沿用原启动路径。无需安装器、配置路径、迁移存档或复制 Mod。目前仅验证[隔离 ZIP 样板](runtime-paths.md#zip-装配与验收)，不得覆盖 Steam 安装。
+**原版与 x64 客户端共存，分别启动。** 关闭游戏，将一个 ZIP 解压到 Steam 的 Left 4 Dead 2 根目录，保留原版 left4dead2.exe，另用 left4dead2_x64.exe 启动增强版。无需安装器、配置路径、迁移存档或复制 Mod。目前仅验证[隔离 ZIP 样板](runtime-paths.md#zip-装配与验收)，不得覆盖 Steam 安装。
 
 ### 压缩包里有什么
 
 ZIP 根目录直接放入口和两处模块目录，无额外外壳。基础版不附带增强资源目录。
 
 ~~~text
-left4dead2.exe                 替换原入口
+left4dead2_x64.exe             新增增强版入口
 bin64/                         launcher、engine、DX11 和配套 x64 运行库
 left4dead2/bin64/              x64 client、server、matchmaking
 ~~~
@@ -50,7 +50,8 @@ left4dead2/bin64/              x64 client、server、matchmaking
 
 ~~~text
 Left 4 Dead 2/
-├── left4dead2.exe             唯一客户端入口，x64
+├── left4dead2.exe             原版入口
+├── left4dead2_x64.exe         增强版入口
 ├── bin64/                     引擎模块
 ├── bin/                       旧 x86 文件留在原处，不加载
 ├── update/、left4dead2_dlc*/  继续读取原有资源
@@ -64,11 +65,11 @@ Left 4 Dead 2/
 └── enhanced/                  仅在已有旧数据时保留，基础版不加载增强包
 ~~~
 
-### 单入口安装与验收
+### 共存安装与验收
 
-- **程序**　同名替换只涉及原版入口。两处旧 bin 和根目录残留 DLL 不清理、不作为备用来源。按[统一路径设计](runtime-paths.md)核对实际加载的模块及其依赖。
-- **数据**　安装与升级保留已有用户文件。运行时配置、存档、[脚本数据](runtime-paths.md#脚本与-mod-写入兼容)及插件选择沿用原路径读写。挂载和索引只读源包，订阅同步独立处理。
-- **升级**　按[ZIP 验收](runtime-paths.md#zip-装配与验收)核对覆盖升级。Steam 更新或验证完整性可能覆盖入口。项目不监控官方版本，不自动修复入口，也不提供原版备份或恢复流程。
+- **程序**　首次安装不替换原版文件，升级只更新增强版程序。两处旧 bin 和根目录残留 DLL 不清理、不作为备用来源。按[统一路径设计](runtime-paths.md)核对实际加载的模块及其依赖。
+- **数据**　安装与升级保留已有用户文件。安装版视频设置、默认值、备份分别使用 cfg/video_x64.txt、cfg/videodefaults_x64.txt、cfg/video_x64.bak。其他配置、存档、[脚本数据](runtime-paths.md#脚本与-mod-写入兼容)及插件选择沿用原路径读写。挂载和索引只读源包，订阅同步独立处理。
+- **升级**　按[ZIP 验收](runtime-paths.md#zip-装配与验收)核对覆盖升级。若曾安装旧替换包，须先恢复原版入口。共存包不含原版 EXE。
 
 ### 资源生命周期
 

@@ -2,7 +2,9 @@
 
 ## 当前状态
 
-- 单入口 ZIP deliver16 已通过隔离安装、覆盖升级和重启读回。六个真实社区包混合测试发现的 Phong 组合缺失已修复，复测通过。第三方战役三张地图可加载。手电测试移出截图回调后正常退出，特感阵列和全员死亡探针仍未通过。
+- 已新增[共存版 CI](build.md#github-actions-打包)，新标签推送时发布 ZIP 和 SHA-256。当前仅在本地检查，尚未验证 GitHub 托管构建和 Release 上传。
+
+- 共存包 coexist17 已通过中文路径隔离安装、覆盖升级和重启读回。旧 deliver16 会替换原版入口，请勿混用。六个真实社区包混合测试发现的 Phong 组合缺失已修复，复测通过。第三方战役三张地图可加载。手电测试移出截图回调后正常退出，特感阵列和全员死亡探针仍未通过。
 - 渲染细节专项收尾。14 个战役 57 张图完成分批出生和移动检查。首轮 53 张通过，第三战役 Witch 缺失着色器已修复，换包后单独复测 4 张通过。尚未达到 3.7 冻结条件。
 
 - 沼泽水面和街道手电各完成双端 6 帧转角对照，烟火爆炸完成 8 帧对照。普通水花首帧在视锥外。移动水花拖尾零通过样本、粒子演化和阴影穿透仍待核实，严格日志对照未通过。
@@ -17,10 +19,22 @@
 
 ## 下一步
 
+- 工作流推送后核对首次 Windows 构建及下载包。下次正式打标签时比对 Release 附件和构建产物摘要。
+
 1. 优先确认重复进图的资源增长及实际游玩影响。特感阵列和团灭探针保留失败证据，复现时记录实际角色状态。无可见退化证据时暂停逐像素追踪，保留[动态对照](render-lab.md#动态对照)工具。
-2. 冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
+2. 共存版需补测 Steam 启动与双端切换，确认共享按键和 Mod 状态。冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
 
 ## 开发记录
+
+### 2026-12-16 · 共存版自动打包
+
+- 新增 Windows 构建与独立标签发布任务。`actionlint .github/workflows/windows-release.yml` 通过，`node --test tests/runtime/check-runtime-layout.test.cjs` 通过 8 项。`xmake build launcher_install` 和 `./scripts/package-runtime.ps1 -Run ci16verify` 在本地已有依赖下通过，ZIP 校验 32 项。用模拟 gh 验证新建、已有 Release 分支和损坏包阻断。未推送或创建标签。
+
+### 2026-12-16 · 双入口共存
+
+- 改造前基线 ae57127。安装包新增 left4dead2_x64.exe，安装版固定使用 left4dead2 内容目录，避免按 EXE 名查找不存在的目录。开发入口不变。安装版独立保存 video_x64.txt、videodefaults_x64.txt 和 video_x64.bak，其他用户数据路径保留。
+- `xmake build -j 8 launcher_install`、`xmake build -j 8 runtime_tests`、`xmake run runtime_tests` 通过 35 项，`node --test tests/runtime/check-runtime-layout.test.cjs` 通过 8 项。
+- `./scripts/package-runtime.ps1 -Run coexist17 -PrepareGame -ChineseRoot -LegacyRoot <原版根目录>` 生成 32 项，本机原安装同路径文件 0 项。运行 `./scripts/check-install-entry.ps1 -Run coexist17` 和 `./scripts/check-installed-runtime.ps1 -Run coexist17 -Persistence`。缺引擎、缺客户端及完整入口分别返回 126、126、0。无 -game 参数两次各观察 30 个模块，配置与 EMS 读回成功。原版 EXE 和隔离样板的三个原视频文件哈希保持不变。未修改 Steam 安装，未验证线上功能。
 
 ### 2026-12-16 · 单入口安装与社区资源
 

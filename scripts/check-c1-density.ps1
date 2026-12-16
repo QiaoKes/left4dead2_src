@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/runtime-files.ps1"
-if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'Client already running' }
+if (Get-Process left4dead2,left4dead2_x64 -ErrorAction SilentlyContinue) { throw 'Client already running' }
 $out=[IO.Path]::GetFullPath("$PSScriptRoot/../build/perf/install-$Run")
 $root=Get-RuntimeFixtureRoot $out
 $mod="$root/left4dead2"
@@ -42,7 +42,7 @@ try {
         Get-FileHash "$out/runtime.zip",$nut | Export-Csv "$pass/hashes.csv"
         $p=$null
         try {
-            $p=Start-Process "$root/left4dead2.exe" -WorkingDirectory $root -WindowStyle Hidden -ArgumentList $command -PassThru -RedirectStandardOutput "$pass/game.log" -RedirectStandardError "$pass/game.err"
+            $p=Start-Process "$root/left4dead2_x64.exe" -WorkingDirectory $root -WindowStyle Hidden -ArgumentList $command -PassThru -RedirectStandardOutput "$pass/game.log" -RedirectStandardError "$pass/game.err"
             $null=$p.Handle
             $p.Id | Set-Content "$pass/pid.txt"
             if (!$p.WaitForExit(300000)) { throw 'Density test timed out' }

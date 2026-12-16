@@ -25,7 +25,7 @@ function Get-StagedSource([string]$RelativePath) {
     # defensive if a hand-edited install.json is supplied.  A path escape
     # must never make an arbitrary file part of the shipping ZIP.
     Assert-RuntimeDestination $RelativePath
-    $relative = if ($RelativePath -ceq 'left4dead2.exe') { 'launcher_install.exe' }
+    $relative = if ($RelativePath -ceq 'left4dead2_x64.exe') { 'launcher_install.exe' }
                 else { Join-Path 'game' ($RelativePath.Replace('bin64/', 'bin/')) }
     $source = [IO.Path]::GetFullPath((Join-Path $stageRoot $relative))
     $prefix = $stageRoot.TrimEnd('\') + '\'
@@ -64,7 +64,6 @@ try {
         $sentinels = Get-Content -Raw -LiteralPath "$out/sentinels.json" | ConvertFrom-Json
         $config = "$root/left4dead2/cfg/config.cfg"
         $configHash = if (Test-Path -LiteralPath $config) { (Get-FileHash -LiteralPath $config).Hash }
-        [IO.File]::WriteAllText("$root/left4dead2.exe", 'Inert original entry')
         foreach ($pass in 'install','upgrade') {
             foreach ($entry in $archive.Entries) {
                 $target = "$root/$($entry.FullName)"

@@ -81,7 +81,7 @@ test('substitutes only the registered installation entry and checks all bundled 
     assert.throws(() => installManifest(manifest, read, missing), /Unregistered DLL: launcher.dll/);
     const exe = Buffer.concat([prefix, ...modules]);
     const installed = installManifest(manifest, read, exe);
-    assert.deepEqual(installed.files[0], {path: 'left4dead2.exe', bytes: exe.length, sha256: digest(exe)});
+    assert.deepEqual(installed.files[0], {path: 'left4dead2_x64.exe', bytes: exe.length, sha256: digest(exe)});
     assert.equal(manifest.files[0].sha256, digest(stage));
     assert.deepEqual(installed.files.slice(1), manifest.files.slice(1));
     exe.writeUInt16LE(0x14c, 68);
@@ -119,10 +119,10 @@ test('PowerShell installation gate accepts only program destinations and one fix
                 [void][IO.Directory]::CreateDirectory("$env:TEST_INSTALL_ROOT/Game Root")
                 try { Get-RuntimeFixtureRoot $env:TEST_INSTALL_ROOT; throw 'Accepted ambiguous root' }
                 catch { if ($_.Exception.Message -notlike 'Expected exactly one*') { throw } }
-                foreach ($file in 'left4dead2.exe','bin64/D3DX9_43.dll','left4dead2/bin64/client.dll') {
+                foreach ($file in 'left4dead2_x64.exe','bin64/D3DX9_43.dll','left4dead2/bin64/client.dll') {
                     Assert-RuntimeDestination $file
                 }
-                foreach ($file in 'bin64/../../other.dll','cfg/config.cfg','bin64/a:b.dll',
+                foreach ($file in 'left4dead2.exe','bin64/../../other.dll','cfg/config.cfg','bin64/a:b.dll',
                     'left4dead2/bin64/../server.dll',('bin64/a.dll' + [char]10)) {
                     try { Assert-RuntimeDestination $file; throw 'Accepted invalid destination' }
                     catch { if ($_.Exception.Message -notlike 'Unexpected runtime destination*') { throw } }

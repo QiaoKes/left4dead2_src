@@ -10,13 +10,13 @@ Assert-RuntimeFiles $root $files $sentinels
 # fixture so even an interrupted check leaves the game installation intact.
 $probe = Join-Path $out (([string][char]0x6e38) + [char]0x620f + ' Root')
 if (Test-Path -LiteralPath $probe) { $probe += '-' + [Guid]::NewGuid().ToString('N') }
-$entry = "$probe/left4dead2.exe"
-if (![Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$root/left4dead2.exe")).Contains("-checkinstall")) {
+$entry = "$probe/left4dead2_x64.exe"
+if (![Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$root/left4dead2_x64.exe")).Contains("-checkinstall")) {
     throw 'Rebuild launcher_install with -checkinstall support'
 }
 function Copy-EntryFixture([string]$Relative) {
     if ($Relative -cne 'bin64/shaders/dx11_sm5.bin' -and
-        $Relative -cnotmatch '^(left4dead2[.]exe|(?:left4dead2/)?bin(?:64)?/[a-zA-Z0-9_]+[.]dll|dxgi[.]dll)$') {
+        $Relative -cnotmatch '^(left4dead2_x64[.]exe|(?:left4dead2/)?bin(?:64)?/[a-zA-Z0-9_]+[.]dll|dxgi[.]dll)$') {
         throw "Unexpected fixture path $Relative"
     }
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$probe/$Relative"))

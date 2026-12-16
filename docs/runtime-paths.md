@@ -2,7 +2,7 @@
 
 > 基础分支保留工程机制。涉及增强画质、旧样例及旧测量数据的段落仅作历史参考，当前执行范围见[迁移清单](foundation.md)。
 
-[单入口 ZIP](architecture.md#压缩包里有什么)是目标。当前[开发构建](build.md#一键构建)仍用 `game/bin/` 和 `game/left4dead2/bin/`，不可直接安装。迁移后开发、测试和装配共享同一套相对路径，只改变根目录。开发根始终在仓库隔离目录。
+[共存 ZIP](architecture.md#压缩包里有什么)是目标。当前[开发构建](build.md#一键构建)仍用 `game/bin/` 和 `game/left4dead2/bin/`，不可直接安装。迁移后开发、测试和装配共享同一套相对路径，只改变根目录。开发根始终在仓库隔离目录。
 
 已接入[路径解析](../src/public/runtime_paths.h)和 [Windows 入口](../src/public/runtime_paths_win.h)。构建 `game_runtime` 时在 game 同级生成 `runtime-layout.json`，记录目标相对路径、当前隔离目录、文件长度和 SHA-256。入口、启动器和 runtime_tests 使用同一份 Lua 表生成头文件。另建 `launcher_install` 从同一套源码生成隔离 ZIP 入口。仅此入口导出[自带模块解析函数](../src/public/runtime_host.h)，供 Tier1 和文件系统识别安装布局。两种入口均从自身路径定位，不能通过改名或放入旧目录切换布局。
 
@@ -60,7 +60,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-install-entry.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-installed-runtime.ps1 -Run sample01 -Persistence
 ~~~
 
-[打包脚本](../scripts/package-runtime.ps1)在 `build/perf/install-sample01/` 新建 `install.json`、`runtime.zip` 和摘要。ZIP 包含安装版 `left4dead2.exe`、两处 bin64 的 30 个 DLL 和 `bin64/shaders/dx11_sm5.bin`，共 32 项。逐项回读 ZIP 并核对名称、大小和 SHA-256。省略 `-PrepareGame` 时只制作样包。使用该参数时，[隔离样板](../scripts/prepare-runtime.cjs)从本仓库开发树准备 `Game Root/`，仅 VPK、WAV、VCD 共享只读资源硬链接。配置和缓存单独复制。安装、模拟缺失及损坏 client.dll、覆盖升级均在这个新目录内完成。[启动前校验](../scripts/runtime-files.ps1)拒绝两种残缺样板，不启动坏包。检查覆盖后文件摘要及配置、存档、EMS、本地增强与旧 DLL 保留情况。实测旧 DLL 时在打包命令末尾加 `-LegacyRoot 'D:\SteamLibrary\steamapps\common\Left 4 Dead 2'`，按本机实际目录替换。另起一次打包时可加 `-ChineseRoot`，改用“游戏 Game Root”。验收脚本自动识别目录，若同时存在两套根目录则拒绝启动。
+[打包脚本](../scripts/package-runtime.ps1)在 `build/perf/install-sample01/` 新建 `install.json`、`runtime.zip` 和摘要。ZIP 包含安装版 `left4dead2_x64.exe`、两处 bin64 的 30 个 DLL 和 `bin64/shaders/dx11_sm5.bin`，共 32 项。逐项回读 ZIP 并核对名称、大小和 SHA-256。省略 `-PrepareGame` 时只制作样包。使用该参数时，[隔离样板](../scripts/prepare-runtime.cjs)从本仓库开发树准备 `Game Root/`，仅 VPK、WAV、VCD 共享只读资源硬链接。配置和缓存单独复制。安装、模拟缺失及损坏 client.dll、覆盖升级均在这个新目录内完成。[启动前校验](../scripts/runtime-files.ps1)拒绝两种残缺样板，不启动坏包。检查覆盖后文件摘要及配置、存档、EMS、本地增强与旧 DLL 保留情况。实测旧 DLL 时在打包命令末尾加 `-LegacyRoot 'D:\SteamLibrary\steamapps\common\Left 4 Dead 2'`，按本机实际目录替换。另起一次打包时可加 `-ChineseRoot`，改用“游戏 Game Root”。验收脚本自动识别目录，若同时存在两套根目录则拒绝启动。
 
 [入口检查](../scripts/check-install-entry.ps1)在另一份仅含程序的“游戏 Root”目录逐次构造缺失 x64 engine、缺失 x64 client 和完整安装，保留旧目录同名文件。安装入口启动前只按指定路径检查通用必需 DLL，单独传入 `-checkinstall` 时在同一检查后立即退出，预期分别为 126、126、0。该项只验证宽字符路径与文件存在性，DLL 位数、内容及运行时依赖分别由装配检查和实机验证。
 
@@ -72,7 +72,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-installed-runt
 
 从空暂存目录按[目标树](architecture.md#压缩包里有什么)装配，检查必需依赖、PE 架构、重复或越界路径和大小写冲突。回读 ZIP 与构建清单逐项对照。程序 ZIP 只需根入口和两处 bin64。禁止打包旧 bin、外部制作工具、第三方材质、用户成品、配置、存档、脚本数据、插件列表、源包、缓存与日志。
 
-在隔离样板先放入已有用户文件、旧模块和原版资源，记录摘要。首次解压只替换原入口并增加项目文件。运行后再覆盖升级，分别比较安装前后和游戏运行前后的变化。分别验证没有 `enhanced/` 时正常启动，以及已有该目录时覆盖安装不改写其中的用户文件。另测不完整解压、缺依赖、中文及空格路径和非默认工作目录。普通解压不会自动删除旧文件。
+在隔离样板先放入已有用户文件、旧模块和原版资源，记录摘要。首次解压保留原入口并增加项目文件，原版 EXE 和三个视频文件的摘要必须保持不变。运行后再覆盖升级，分别比较安装前后和游戏运行前后的变化。分别验证没有 `enhanced/` 时正常启动，以及已有该目录时覆盖安装不改写其中的用户文件。另测不完整解压、缺依赖、中文及空格路径和非默认工作目录。普通解压不会自动删除旧文件。
 
 ## 4.1 实施与通过条件
 

@@ -18,7 +18,7 @@ function installManifest(manifest, read, exe) {
             assert(!image.includes(Buffer.from('-rendercapture\0')), 'Diagnostic ShaderAPI in package: '+file);
         return image;
     });
-    checkPE(exe, 'left4dead2.exe');
+    checkPE(exe, 'left4dead2_x64.exe');
     assert(exe.includes(Buffer.from('L4D2ResolveInstalledModule\0')), 'Wrong entry point');
     for (const {path:file} of manifest.files) {
         if (!file.endsWith('.dll')) continue;
@@ -26,7 +26,7 @@ function installManifest(manifest, read, exe) {
         assert(exe.includes(Buffer.from(dll+'\0','utf16le')), 'Unregistered DLL: '+dll);
     }
     const files = manifest.files.map(row => row.path === 'left4dead2.exe'
-        ? {path:row.path, bytes:exe.length, sha256:sha(exe)} : row);
+        ? {path:'left4dead2_x64.exe', bytes:exe.length, sha256:sha(exe)} : row);
     return {version:1, files};
 }
 
@@ -78,6 +78,16 @@ function prepare(run, withGame, legacyRoot, chineseRoot) {
         fs.copyFileSync(path.join(game,'steam_appid.txt'),path.join(dest,'steam_appid.txt'));
         fs.mkdirSync(path.join(dest,'left4dead2/testscripts'));
         const sentinels={};
+        // Keep the original game entry and all three video files outside the ZIP.
+        const original = 'left4dead2.exe';
+        const image = legacyRoot ? fs.readFileSync(path.join(legacyRoot,original)) : Buffer.from('Stock entry');
+        fs.writeFileSync(path.join(dest,original),image,{flag:'wx'});
+        sentinels[original]=sha(image);
+        for (const name of ['video.txt','videodefaults.txt','video.bak']) {
+            const rel='left4dead2/cfg/'+name, file=path.join(dest,rel);
+            if (!fs.existsSync(file)) fs.writeFileSync(file,'Stock video fixture',{flag:'wx'});
+            sentinels[rel]=sha(fs.readFileSync(file));
+        }
         for (const name of ['bin/launcher.dll','bin/engine.dll','left4dead2/bin/client.dll','left4dead2/bin/server.dll',
             'dxgi.dll','left4dead2/save/fixture.txt','left4dead2/cfg/fixture.cfg',
             'left4dead2/ems/fixture.txt','enhanced/packs/local/keep.txt']) {

@@ -2,7 +2,7 @@
 # Exercise menu-only refresh commands on a disposable ZIP installation.
 param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run, [switch]$Extended)
 $ErrorActionPreference = 'Stop'
-if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
+if (Get-Process left4dead2,left4dead2_x64 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
 $perf = [IO.Path]::GetFullPath("$PSScriptRoot/../build/perf")
 $out = "$perf/install-$Run"
 . "$PSScriptRoot/runtime-files.ps1"
@@ -43,7 +43,7 @@ $scenario += 'Test_Wait 1','quit'
 [IO.File]::WriteAllLines("$mod/testscripts/addon_refresh.txt", [string[]]$scenario)
 $cmd = "-game left4dead2 -readonlyaddons `"$fixture`" -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript addon_refresh.txt -condebug -perfbackground +sv_lan 1"
 $writer = $null
-$p = Start-Process "$root/left4dead2.exe" -WindowStyle Hidden -WorkingDirectory $out -ArgumentList $cmd -PassThru -RedirectStandardOutput "$out/refresh.log" -RedirectStandardError "$out/refresh.err"
+$p = Start-Process "$root/left4dead2_x64.exe" -WindowStyle Hidden -WorkingDirectory $out -ArgumentList $cmd -PassThru -RedirectStandardOutput "$out/refresh.log" -RedirectStandardError "$out/refresh.err"
 try {
     $null = $p.Handle
     $timer = [Diagnostics.Stopwatch]::StartNew()

@@ -2,7 +2,7 @@
 # Check old addon winners across map changes on a disposable ZIP installation.
 param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run)
 $ErrorActionPreference = 'Stop'
-if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
+if (Get-Process left4dead2,left4dead2_x64 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
 $perf = [IO.Path]::GetFullPath("$PSScriptRoot/../build/perf")
 $out = "$perf/install-$Run"
 . "$PSScriptRoot/runtime-files.ps1"
@@ -48,7 +48,7 @@ foreach ($step in 'INITIAL','REVERSE','RETURN','DISABLE','RESTORE') {
 $scenario += 'disconnect','Test_Wait 1','echo CYCLE_COMPLETE','quit'
 [IO.File]::WriteAllLines("$mod/testscripts/addon_cycle.txt", [string[]]$scenario)
 $cmd = "-game left4dead2 -readonlyaddons `"$fixture`" -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript addon_cycle.txt -condebug -perfbackground -dx11stats -tracevpk materials\concrete\concrete_floor_02.vtf +sv_lan 1"
-$p = Start-Process "$root/left4dead2.exe" -WindowStyle Hidden -WorkingDirectory $out -ArgumentList $cmd -PassThru -RedirectStandardOutput "$out/cycle.log" -RedirectStandardError "$out/cycle.err"
+$p = Start-Process "$root/left4dead2_x64.exe" -WindowStyle Hidden -WorkingDirectory $out -ArgumentList $cmd -PassThru -RedirectStandardOutput "$out/cycle.log" -RedirectStandardError "$out/cycle.err"
 try {
     $null = $p.Handle
     $timer = [Diagnostics.Stopwatch]::StartNew()
