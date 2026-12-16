@@ -290,17 +290,21 @@ void C_BaseAnimatingOverlay::GetRenderBounds( Vector& theMins, Vector& theMaxs )
 	if ( IsRagdoll() )
 		return;
 
-	CStudioHdr *pStudioHdr = GetModelPtr();
-	if ( !pStudioHdr || !pStudioHdr->SequencesAvailable() )
-		return;
-
-	int nSequences = pStudioHdr->GetNumSeq();
-
-	int i;
-	for (i = 0; i < m_AnimOverlay.Count(); i++)
+	// The base bounds already include the main sequence. Avoid a second
+	// model lookup unless a live overlay can actually expand the box.
+	CStudioHdr *pStudioHdr = nullptr;
+	int nSequences = 0;
+	for ( int i = 0; i < m_AnimOverlay.Count(); ++i )
 	{
 		if ( m_AnimOverlay[i].m_flWeight > 0.0 && m_AnimOverlay[i].m_nOrder != MAX_OVERLAYS )
 		{
+			if ( !pStudioHdr )
+			{
+				pStudioHdr = GetModelPtr();
+				if ( !pStudioHdr || !pStudioHdr->SequencesAvailable() )
+					return;
+				nSequences = pStudioHdr->GetNumSeq();
+			}
 			if ( m_AnimOverlay[i].m_nSequence >= nSequences )
 				continue;
 

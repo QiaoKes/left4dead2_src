@@ -165,7 +165,8 @@ void C_InfectedAnimationLayer::Update( C_Infected *infected, CStudioHdr *hdr, C_
 		mstudioseqdesc_t &seqdesc = hdr->pSeqdesc( m_nSequence );
 		if ( !(seqdesc.flags & STUDIO_SNAP) )
 		{
-			float duration = infected->SequenceDuration( hdr, m_nSequence );
+			// Studio_Duration repeats Studio_CPS with the same pose parameters.
+			const float duration = cycleRate == 0.0f ? 0.0f : 1.0f / cycleRate;
 			float elapsed = duration * cycle;
 			float durationToFade = duration;
 

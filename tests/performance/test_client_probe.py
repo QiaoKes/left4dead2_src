@@ -1,5 +1,7 @@
 """Offline checks for the single-session DX11 client probe."""
 import runpy
+import json
+import tempfile
 from pathlib import Path
 import unittest
 
@@ -7,6 +9,43 @@ probe = runpy.run_path(str(Path(__file__).resolve().parents[2]/'scripts/client-p
 
 
 class ClientProbeTests(unittest.TestCase):
+    def test_queue_only_counts_bounded_blocks(self):
+        def block(t, waits=12):
+            return dict(qpc=t, samples=120, slow=0, waits=waits, acquires=0,
+                        wait_ms=24, handoff_ms=1.2)
+        logs = [block(80), block(110), dict(slow=1, qpc=115, samples=1),
+                block(130, 24), block(140), block(150)]
+        result = probe['aggregate_queue'](logs, 100, 150)
+        self.assertEqual(result['samples'], 240)
+        self.assertAlmostEqual(result['waits'], .15)
+        self.assertAlmostEqual(result['wait_ms'], .2)
+        self.assertAlmostEqual(result['handoff_ms'], .01)
+        self.assertIsNone(probe['aggregate_queue'](logs, 100, 130))
+        self.assertIsNone(probe['aggregate_queue']([], 100, 130))
+
+    def test_rate_uses_both_endpoints_and_slowest_percent(self):
+        frames = [dict(QPCTime=q, msBetweenPresents=ms) for q,ms in
+                  [(99, 5), (100, 1), (102, 2), (110, 8), (120, 10)]]
+        self.assertEqual(probe['rate'](frames, 100, 120), dict(presents=2, fps=200, low1=125))
+        self.assertIsNone(probe['rate'](frames, 100, 101))
+
+    def test_baseline_requires_camera_and_workload_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def capture(tag, pose='setpos 1 2 3', mode='mob', args='-w 2560'):
+                path = Path(tmp)/tag
+                path.mkdir(exist_ok=True)
+                meta = dict(Map='c1m2', Scene='horde', Seconds=20, Warmup=8,
+                            Command=f'{args} -testscript perf_{tag}.txt')
+                (path/'run.json').write_text(json.dumps(meta))
+                (path/'summary.json').write_text(json.dumps(dict(Poses=[pose])))
+                (path/'perf.txt').write_text(f'echo {tag} PERF_BEGIN\nz_spawn {mode}\n')
+                return path
+            reference = capture('aa')
+            self.assertEqual(probe['identity'](reference), probe['identity'](capture('bb')))
+            for changed in [dict(pose='setpos 2 3 4'), dict(mode='single'), dict(args='-w 1280')]:
+                with self.assertRaisesRegex(ValueError, 'baseline'):
+                    probe['analyze'](capture('bb', **changed), reference)
+
     def test_cross_boundary_and_duplicate_slow_frames(self):
         text = '''PERF_DX11_DETAIL qpc=101 interval_ms=10 slow=0 samples=120 map_ms=6 map_n=30
 PERF_DX11_DETAIL qpc=120 interval_ms=10 slow=1 samples=1 map_ms=5 map_n=6

@@ -78,7 +78,7 @@ void C_NextBotCombatCharacter::UpdateShadowLOD( void )
 			C_BasePlayer *pl = C_BasePlayer::GetLocalPlayer(hh);
 			if ( pl )
 			{
-				Vector delta = GetAbsOrigin() - C_BasePlayer::GetLocalPlayer(hh)->GetAbsOrigin();
+				Vector delta = GetAbsOrigin() - pl->GetAbsOrigin();
 				float flLengthSquared = delta.LengthSqr();
 				float flThreshold1Squared = nb_shadow_blobby_dist.GetFloat();
 				flThreshold1Squared *= flThreshold1Squared;
@@ -210,6 +210,9 @@ bool C_NextBotManager::SetupInFrustumData( void )
 		if ( !pPlayer )
 			continue;
 
+		// Cache per split-screen slot. Never carry a viewpoint across frames.
+		const Vector playerOrigin = pPlayer->GetAbsOrigin();
+		auto &frustum = FrustumCache()->m_Frustums[iSlot];
 		for ( int iBot = 0; iBot < nBotCount; ++iBot )
 		{
 			// Get the current bot.
@@ -220,12 +223,12 @@ bool C_NextBotManager::SetupInFrustumData( void )
 			// Are we in the view frustum?
 			Vector vecMin, vecMax;
 			pBot->CollisionProp()->WorldSpaceAABB( &vecMin, &vecMax );
-			bool bInFrustum = !FrustumCache()->m_Frustums[iSlot].CullBox( vecMin, vecMax );
+			bool bInFrustum = !frustum.CullBox( vecMin, vecMax );
 		
 			if ( bInFrustum )
 			{
 				Vector vecSegment;
-				VectorSubtract( pBot->GetAbsOrigin(), pPlayer->GetAbsOrigin(), vecSegment );
+				VectorSubtract( pBot->GetAbsOrigin(), playerOrigin, vecSegment );
 				float flDistance = vecSegment.LengthSqr();
 				if ( flDistance < pBot->GetInFrustumDistanceSqr() )
 				{

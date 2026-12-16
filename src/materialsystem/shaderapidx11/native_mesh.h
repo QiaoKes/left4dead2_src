@@ -5,7 +5,7 @@
 #include <span>
 #include <list>
 #include <unordered_map>
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <wrl/client.h>
 #include "materialsystem/imaterialsystem.h"
 #include "native_render_context.h"
@@ -97,6 +97,24 @@ private:
     std::unordered_map<StreamKey, std::list<Resident>::iterator, StreamHash> m_resident;
     MatrixClipPlanes m_lastPlanes{};
     size_t m_residentBytes = 0;
+    struct Page
+    {
+        UINT end = 0, offset = 0;
+        UINT size = 0;
+    };
+    static HRESULT Upload( ID3D11Device *device, ID3D11DeviceContext *context, UINT bind,
+                           std::span<const std::byte> data, Microsoft::WRL::ComPtr<ID3D11Buffer> &buffer,
+                           Page *page = nullptr );
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext1> m_ranges;
+    Page m_pages[6]{};
+    // Rotate the active 64 KiB bank through 127 lazily allocated spares.
+    // DISCARD still protects in-flight draws even if the GPU falls behind.
+    struct BankPool
+    {
+        Microsoft::WRL::ComPtr<ID3D11Buffer> spare[127];
+        UINT next = 0;
+    };
+    BankPool m_banks[2];
     Microsoft::WRL::ComPtr<ID3D11Buffer> m_dynamic[4];
     Microsoft::WRL::ComPtr<ID3D11Buffer> m_vertices, m_indices, m_color, m_flex, m_vsConstants, m_psConstants, m_planes;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;

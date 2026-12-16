@@ -1631,8 +1631,10 @@ void C_BaseAnimating::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quater
 
 	for ( int i = 0; i < hdr->numbones(); i++ )
 	{
-		// Only update bones reference by the bone mask.
-		if ( !( hdr->boneFlags( i ) & boneMask ) )
+		// CalcProceduralBone immediately returns false for ordinary bones.
+		// Share this flag read with the jiggle path and skip that call.
+		const int flags = hdr->boneFlags( i );
+		if ( !( flags & boneMask ) )
 			continue;
 
 		if ( m_pBoneMergeCache && m_pBoneMergeCache->IsBoneMerged( i ) )
@@ -1654,7 +1656,7 @@ void C_BaseAnimating::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quater
 			}
 			continue;
 		}
-		else if ( CalcProceduralBone( hdr, i, m_BoneAccessor ) )
+		else if ( ( flags & BONE_ALWAYS_PROCEDURAL ) && CalcProceduralBone( hdr, i, m_BoneAccessor ) )
 		{
 			continue;
 		}
@@ -1672,9 +1674,9 @@ void C_BaseAnimating::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quater
 			Assert( fabs( pos[i].y ) < 100000 );
 			Assert( fabs( pos[i].z ) < 100000 );
 
-			if ( ( hdr->boneFlags( i ) & BONE_ALWAYS_PROCEDURAL ) &&
-			        ( hdr->pBone( i )->proctype & STUDIO_PROC_JIGGLE ) &&
-			        !r_jiggle_bones.GetBool() )
+			const bool jiggle = ( flags & BONE_ALWAYS_PROCEDURAL ) && ( pbones[i].proctype & STUDIO_PROC_JIGGLE );
+			const bool simulateJiggle = jiggle && r_jiggle_bones.GetBool();
+			if ( jiggle && !simulateJiggle )
 			{
 				if ( m_pJiggleBones )
 				{
@@ -1683,9 +1685,7 @@ void C_BaseAnimating::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quater
 				}
 			}
 
-			if ( ( hdr->boneFlags( i ) & BONE_ALWAYS_PROCEDURAL ) &&
-			        ( hdr->pBone( i )->proctype & STUDIO_PROC_JIGGLE ) &&
-			        r_jiggle_bones.GetBool() && m_isJiggleBonesEnabled )
+			if ( simulateJiggle && m_isJiggleBonesEnabled )
 			{
 				//
 				// Physics-based "jiggle" bone

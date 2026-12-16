@@ -3376,6 +3376,57 @@ class CThreadAcquire : public CJob
 };
 
 
+#if defined( _WIN64 )
+namespace
+{
+// Main-thread timestamps only. Do not include the render worker's overlapping
+// execution time in either the join or the handoff cost.
+struct MatQueueProbe
+{
+	static bool Enabled()
+	{
+		static const bool enabled = CommandLine()->FindParm( "-perfdetail" ) &&
+			CommandLine()->FindParm( "-perfmonitor" ) && CommandLine()->FindParm( "-localbaseline" ) &&
+			CommandLine()->FindParm( "-insecure" ) && CommandLine()->FindParm( "-testscript" );
+		return enabled;
+	}
+
+	static int64 Now()
+	{
+		LARGE_INTEGER value;
+		QueryPerformanceCounter( &value );
+		return value.QuadPart;
+	}
+
+	static void Record( int64 start, int64 joined, bool waited, bool acquired )
+	{
+		const int64 end = Now();
+		static const double ms = [] {
+			LARGE_INTEGER freq;
+			QueryPerformanceFrequency( &freq );
+			return 1000.0 / freq.QuadPart;
+		}();
+		static int samples, waits, acquires;
+		static int64 waitTicks, handoffTicks;
+		waits += waited;
+		acquires += acquired;
+		waitTicks += joined - start;
+		handoffTicks += end - joined;
+		if ( ( end - start ) * ms >= 1.0 )
+			Msg( "PERF_MAT_QUEUE qpc=%lld start_qpc=%lld samples=1 slow=1 waits=%d acquires=%d wait_ms=%.4f handoff_ms=%.4f\n",
+				end, start, int( waited ), int( acquired ), ( joined - start ) * ms, ( end - joined ) * ms );
+		if ( ++samples == 120 )
+		{
+			Msg( "PERF_MAT_QUEUE qpc=%lld samples=120 slow=0 waits=%d acquires=%d wait_ms=%.4f handoff_ms=%.4f\n",
+				end, waits, acquires, waitTicks * ms, handoffTicks * ms );
+			samples = waits = acquires = 0;
+			waitTicks = handoffTicks = 0;
+		}
+	}
+};
+}
+#endif
+
 void CMaterialSystem::EndFrame( void )
 {
 	// Safety measure (calls should only come from the main thread, also check correct pairing)
@@ -3422,12 +3473,29 @@ void CMaterialSystem::EndFrame( void )
 	case MATERIAL_QUEUED_THREADED:
 		{
 			VPROF_BUDGET( "Mat_ThreadedEndframe", "Mat_ThreadedEndframe" );
-			if ( !m_bThreadHasOwnership )
+			bool acquireOnWorker = false;
+#if defined( _WIN64 )
+			// A temporary Lock drains the previous job before handing DX11 to
+			// the caller. Its Unlock deliberately defers reacquisition until
+			// EndFrame. Keep ownership on the caller through BeginQueue and
+			// transfer it in the same worker job as playback, without a second
+			// job/event allocation and dispatch. Preserve the original path
+			// for other APIs, outstanding work and explicit lock diagnostics.
+			acquireOnWorker = !m_bThreadHasOwnership && !m_pActiveAsyncJob &&
+				!mat_queue_report.GetInt() && m_pShaderDLL &&
+				( !Q_stricmp( m_pShaderDLL, "shaderapidx11" ) || !Q_stricmp( m_pShaderDLL, "shaderapidx11.dll" ) );
+#endif
+			if ( !m_bThreadHasOwnership && !acquireOnWorker )
 			{
 				ThreadAcquire( true );
 			}
 
-			if ( m_pActiveAsyncJob && !m_pActiveAsyncJob->IsFinished() )
+#if defined( _WIN64 )
+			const bool probe = MatQueueProbe::Enabled();
+			const int64 start = probe ? MatQueueProbe::Now() : 0;
+#endif
+			const bool waited = m_pActiveAsyncJob && !m_pActiveAsyncJob->IsFinished();
+			if ( waited )
 			{
 				m_pActiveAsyncJob->WaitForFinish();
 				if ( !IsPC() && mat_forcehardwaresync.GetBool() )
@@ -3435,6 +3503,9 @@ void CMaterialSystem::EndFrame( void )
 					g_pShaderAPI->ForceHardwareSync();
 				}
 			}
+#if defined( _WIN64 )
+			const int64 joined = probe ? MatQueueProbe::Now() : 0;
+#endif
 			SafeRelease( m_pActiveAsyncJob );
 
 			CMatQueuedRenderContext *pPrevContext = &m_QueuedRenderContexts[m_iCurQueuedContext];
@@ -3443,7 +3514,30 @@ void CMaterialSystem::EndFrame( void )
 			m_QueuedRenderContexts[m_iCurQueuedContext].BeginQueue( pPrevContext );
 			m_pRenderContext = &m_QueuedRenderContexts[m_iCurQueuedContext];
 
-			m_pActiveAsyncJob = new CFunctorJob( CreateFunctor( this, &CMaterialSystem::ThreadExecuteQueuedContext, pPrevContext ), "ThreadExecuteQueuedContext" );
+			// The material system owns both contexts and drains outstanding
+			// playback before reusing either one or shutting down the pool.
+			class CPlaybackJob final : public CJob
+			{
+			public:
+				CPlaybackJob( CMaterialSystem *owner, CMatQueuedRenderContext *context, bool acquire )
+					: m_owner( owner ), m_context( context ), m_acquire( acquire ) {}
+
+				const char *Describe() override { return "ThreadExecuteQueuedContext"; }
+
+			private:
+				JobStatus_t DoExecute() override
+				{
+					if ( m_acquire )
+						g_pShaderAPI->AcquireThreadOwnership();
+					m_owner->ThreadExecuteQueuedContext( m_context );
+					return JOB_OK;
+				}
+
+				CMaterialSystem *const m_owner;
+				CMatQueuedRenderContext *const m_context;
+				const bool m_acquire;
+			};
+			m_pActiveAsyncJob = new CPlaybackJob( this, pPrevContext, acquireOnWorker );
 			if ( IsX360() )
 			{
 				if ( m_nServiceThread >= 0 )
@@ -3453,7 +3547,17 @@ void CMaterialSystem::EndFrame( void )
 			}
 
 			IThreadPool *pThreadPool = CreateMatQueueThreadPool();
+			if ( acquireOnWorker )
+			{
+				g_pShaderAPI->ReleaseThreadOwnership();
+				m_bThreadHasOwnership = true;
+				m_ThreadOwnershipID = ThreadGetCurrentId();
+			}
 			pThreadPool->AddJob( m_pActiveAsyncJob );
+#if defined( _WIN64 )
+			if ( probe )
+				MatQueueProbe::Record( start, joined, waited, acquireOnWorker );
+#endif
 			break;
 		}
 

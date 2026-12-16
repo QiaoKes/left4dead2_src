@@ -52,7 +52,45 @@ def aggregate_dx(dx, start, stop, freq):
     return dict(samples=count, perPresent={k:sum(v[k] for v in blocks)/count for k in keys})
 
 
-def analyze(folder):
+def aggregate_queue(queue, start, stop):
+    # The previous complete block ends immediately before this block starts.
+    # One-off slow records overlap these blocks and have no independent weight.
+    ends = [r for r in queue if not r['slow'] and r['samples'] == 120]
+    blocks = [b for a, b in zip(ends, ends[1:])
+              if start <= a['qpc'] < b['qpc'] < stop]
+    if not blocks:
+        return None
+    n = len(blocks)*120
+    return dict(samples=n, **{k: sum(r[k] for r in blocks)/n
+                              for k in ('waits', 'acquires', 'wait_ms', 'handoff_ms')})
+
+
+def rate(frames, start, stop):
+    gaps = [float(b['msBetweenPresents']) for a, b in zip(frames, frames[1:])
+            if start <= int(a['QPCTime']) < int(b['QPCTime']) < stop]
+    if not gaps:
+        return None
+    tail = sorted(gaps, reverse=True)[:math.ceil(.01*len(gaps))]
+    return dict(presents=len(gaps), fps=1000/mean(gaps), low1=1000/mean(tail))
+
+
+def identity(folder):
+    run = json.loads((folder/'run.json').read_text(encoding='utf-8-sig'))
+    summary = json.loads((folder/'summary.json').read_text(encoding='utf-8-sig'))
+    # Only normalize the generated test ID. Keep all workload and camera commands.
+    cmd = re.sub(r'perf_[0-9a-f]+\.txt\b', 'perf_ID.txt', run['Command'])
+    script = (folder/'perf.txt').read_text(encoding='utf-8-sig')
+    script = re.sub(r'(?m)^echo [0-9a-f]+ PERF_', 'echo ID PERF_', script)
+    if not summary.get('Poses') or not script.strip():
+        raise ValueError('missing camera or scenario')
+    return (run['Map'], run['Scene'], run['Seconds'], run['Warmup'], run.get('Crowd', False),
+            cmd, script, summary['Poses'],
+            (folder/'perf_load.nut').read_bytes() if run.get('Crowd') else None)
+
+
+def analyze(folder, baseline=None):
+    if baseline is not None and identity(folder) != identity(baseline):
+        raise ValueError('baseline camera, scenario or command differs')
     run = json.loads((folder/'run.json').read_text(encoding='utf-8-sig'))
     summary = json.loads((folder/'summary.json').read_text(encoding='utf-8-sig'))
     if not run.get('ClientProbe') or run.get('Failure') or run['GameExit'] or run['LostEvents']:
@@ -71,6 +109,8 @@ def analyze(folder):
     host = rows(folder/'host-detail.csv')
     loads = rows(folder/'load.csv')
     dx = records(text, 'PERF_DX11_DETAIL')
+    queue = records(text, 'PERF_MAT_QUEUE')
+    infected = records(text, 'PERF_INFECTED')
     result = dict(diagnostic=True, focusLosses=summary['LostFocusPolls']+summary['EngineFocusLosses'])
     if result['focusLosses'] or not summary['CameraAligned']:
         raise ValueError('invalid camera or focus')
@@ -96,11 +136,21 @@ def analyze(folder):
                      present={k:stats([float(v[k]) for v in window]) for k in
                               ('msGPUActive','msInPresentAPI','msUntilRenderComplete')})
         block['dx'] = aggregate_dx(dx, start, stop, freq)
+        block['queue'] = aggregate_queue(queue, start, stop)
+        block['first4s'] = rate(frames, start, min(stop, start + 4*freq))
+        block['crowdFront'] = summary.get('CrowdFront') if i else None
+        # The sampled main-view count is printed one frame later.
+        counts = [r['opaque_unique'] for r in infected
+                  if phases[i]['frame'] <= r['frame'] < phases[i+1]['frame']]
+        block['infected'] = dict(samples=len(counts), opaqueUnique=counts,
+                                 **stats(counts)) if counts else None
         block['slowHost'] = [dict(seconds=(int(r['qpc'])-start)/freq, frame=int(r['frame']),
                                   **{k:float(v) for k,v in r.items() if k.endswith('_ms')}, **s)
                              for r,s in zip(data,spans) if float(r['render_ms'])+float(r['server_ms']) >= 6]
         block['slowDx'] = [dict(seconds=(r['qpc']-start)/freq, **r) for r in dx
                            if r['slow'] and start <= r['qpc'] < stop]
+        block['slowMapPeak'] = max((v['map_ms'] for v in block['slowDx']), default=None)
+        block['slowMapOver4'] = sum(v['map_ms'] > 4 for v in block['slowDx'])
         block['slowPresent'] = [dict(seconds=(int(r['QPCTime'])-start)/freq,
                                      gap=float(r['msBetweenPresents']), gpu=float(r['msGPUActive']))
                                 for r in window if float(r['msBetweenPresents']) >= 8]
@@ -117,7 +167,56 @@ def analyze(folder):
                     item.update(dxFrame=match['frame'], overlapMs=overlap(match),
                                 mapMs=match['map_ms'], mapCalls=match['map_n'])
         result[phase] = block
+    if baseline is not None:
+        ref = analyze(baseline)
+        result['baseline'] = dict(folder=str(baseline), matched=True)
+        for phase in ('before', 'horde'):
+            result['baseline'][phase] = {k:v for k,v in ref[phase].items()
+                                         if k not in ('slowHost','slowDx','slowPresent')}
     return result
+
+
+def diagnostic_table(data):
+    result = ['<section><h2>同机位分阶段诊断</h2><table><tr><th>指标</th>']
+    columns = []
+    for phase, label in [('before','触发前'), ('horde','触发后')]:
+        if 'baseline' in data:
+            columns.append(data['baseline'][phase])
+            result.append(f'<th>{label}参考</th>')
+        columns.append(data[phase])
+        result.append(f'<th>{label}当前</th>')
+    result.append('</tr>')
+    for label, path in [
+        ('平均 FPS','fps'), ('1% Low','low1'), ('前 4 秒 FPS','first4s.fps'),
+        ('前 4 秒 1% Low','first4s.low1'), ('前方感染者快照','crowdFront'),
+        ('主视图采样数','infected.samples'), ('主视图不透明感染者均值','infected.mean'),
+        ('主视图不透明感染者峰值','infected.peak'), ('主机渲染 ms','host.render_ms.mean'),
+        ('主视图绘制 ms','screen.view_ms.mean'), ('帧结束 ms','screen.finish_ms.mean'),
+        ('服务端 ms','host.server_ms.mean'), ('GPU 活跃 ms','present.msGPUActive.mean'),
+        ('完整队列样本','queue.samples'), ('队列等待占比','queue.waits'),
+        ('队列等待 ms','queue.wait_ms'), ('交接 ms','queue.handoff_ms'),
+        ('DX11 完整样本','dx.samples'), ('Map 次数','dx.perPresent.map_n'),
+        ('Map ms','dx.perPresent.map_ms'), ('顶点 Map ms','dx.perPresent.vb_ms'),
+        ('索引 Map ms','dx.perPresent.ib_ms'), ('常量 Map ms','dx.perPresent.cb_ms'),
+        ('顶点 Map 次数','dx.perPresent.vb_n'), ('索引 Map 次数','dx.perPresent.ib_n'),
+        ('常量 Map 次数','dx.perPresent.cb_n'),
+        ('慢区间 Map 峰值 ms','slowMapPeak'), ('慢区间 Map 超过 4 ms 次数','slowMapOver4'),
+        ('Present ms','dx.perPresent.present_ms'),
+        ('Present 到渲染完成 ms','present.msUntilRenderComplete.mean'),
+        ('Present 到渲染完成 P99 ms','present.msUntilRenderComplete.p99')]:
+        result.append(f'<tr><td>{label}</td>')
+        for value in columns:
+            for key in path.split('.'):
+                value = (value or {}).get(key)
+            if isinstance(value, list):
+                shown = ' / '.join(str(int(x)) for x in value)
+            else:
+                shown = '—' if value is None else f'{value:.3f}'
+            result.append(f'<td>{shown}</td>')
+        result.append('</tr>')
+    result.append('</table><small>耗时为各自样本均值。队列只计完整 120 帧块，等待占比按 0～1 表示。'
+                  '主视图按采样帧去重，前方数量按脚本时刻记录。缺测记为 —。不同线程耗时有重叠。渲染完成时间不含输入到提交或显示器延迟。</small></section>')
+    return ''.join(result)
 
 
 def report(data):
@@ -138,7 +237,8 @@ svg{width:100%;font-size:13px}circle:hover{stroke:black;stroke-width:2}
         out.append(f"<tr><td>{name} {x['seconds']:.1f} 秒</td><td>{alive}</td><td>{x['fps']:.1f}</td>"
                    f"<td>{x['low1']:.1f}</td><td>{x['interval']['p99']:.2f}</td>"
                    f"<td>{x['slowCount']}</td><td>{x['interval']['peak']:.2f}</td></tr>")
-    out.append("""</table></section><section><h2>慢帧时间线</h2>
+    out.append('</table></section>' + diagnostic_table(data))
+    out.append("""<section><h2>慢帧时间线</h2>
 <span style="color:#1457ae">● Present 间隔</span>　<span style="color:#c34615">● DX11 Map 合计</span>
 　<small>悬停看时刻和毫秒数。竖虚线为触发时刻。</small>
 <svg viewBox="0 0 1000 265">""")
@@ -173,8 +273,9 @@ svg{width:100%;font-size:13px}circle:hover{stroke:black;stroke-width:2}
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
+    parser.add_argument('--baseline', type=Path)
     args = parser.parse_args()
-    result = analyze(args.folder)
+    result = analyze(args.folder, args.baseline)
     (args.folder/'client-analysis.json').write_text(json.dumps(result, indent=2, allow_nan=False), encoding='utf8')
     (args.folder/'client-analysis.html').write_text(report(result), encoding='utf8')
     for key in ('before', 'horde'):

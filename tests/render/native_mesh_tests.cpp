@@ -35,11 +35,13 @@ TEST( NativeMesh, BindsSeparateConstantBanksAndRestoresAfterRelease )
     const float vs[] = { 1, 2, 3, 4 }, ps[] = { 5, 6, 7, 8 };
     ASSERT_TRUE( state.SetVertexConstants( 4, vs, 1 ) );
     ASSERT_TRUE( state.SetPixelConstants( 4, ps, 1 ) );
-    auto check = [&]( ID3D11Buffer *buffer, const float *expected ) {
+    auto check = [&]( ID3D11Buffer *buffer, const float *expected, UINT first ) {
         ASSERT_NE( buffer, nullptr );
         D3D11_BUFFER_DESC desc{};
         buffer->GetDesc( &desc );
-        ASSERT_EQ( desc.ByteWidth, DX11::SourceRenderContext::MaxConstantRegisters * 16u );
+        ASSERT_TRUE( desc.ByteWidth == DX11::SourceRenderContext::MaxConstantRegisters * 16u || desc.ByteWidth == 65536u );
+        ASSERT_LE( first + DX11::SourceRenderContext::MaxConstantRegisters, desc.ByteWidth / 16 );
+        ASSERT_EQ( first % 16, 0u );
         desc.Usage = D3D11_USAGE_STAGING;
         desc.BindFlags = 0;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -49,20 +51,47 @@ TEST( NativeMesh, BindsSeparateConstantBanksAndRestoresAfterRelease )
         D3D11_MAPPED_SUBRESOURCE mapped{};
         ASSERT_EQ( S_OK, context->Map( readback.Get(), 0, D3D11_MAP_READ, 0, &mapped ) );
         for ( int i = 0; i < 4; ++i )
-            EXPECT_FLOAT_EQ( static_cast<const float *>( mapped.pData )[16 + i], expected[i] );
+            EXPECT_FLOAT_EQ( static_cast<const float *>( mapped.pData )[first * 4 + 16 + i], expected[i] );
         context->Unmap( readback.Get(), 0 );
     };
-    for ( int i = 0; i < 3; ++i )
+    ComPtr<ID3D11DeviceContext1> context1;
+    D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
+    const bool ranges = SUCCEEDED( context.As( &context1 ) ) &&
+        SUCCEEDED( device->CheckFeatureSupport( D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof( options ) ) ) &&
+        options.ConstantBufferOffsetting && options.MapNoOverwriteOnDynamicConstantBuffer;
+    ComPtr<ID3D11Buffer> firstPage;
+    for ( int i = 0; i < 2051; ++i )
     {
+        const float changed[]{ float(i+1), 2, 3, 4 };
+        ASSERT_TRUE( state.SetVertexConstants( 4, changed, 1 ) );
         ASSERT_EQ( S_OK, buffers.BindConstants( context.Get(), state ) );
         EXPECT_FALSE( state.VertexConstantsDirty() );
         EXPECT_FALSE( state.PixelConstantsDirty() );
         ComPtr<ID3D11Buffer> vertex, pixel;
-        context->VSGetConstantBuffers( 0, 1, &vertex );
-        context->PSGetConstantBuffers( 0, 1, &pixel );
+        UINT v = 0, p = 0, count = 0;
+        if ( ranges )
+        {
+            context1->VSGetConstantBuffers1( 0, 1, &vertex, &v, &count );
+            if ( i == 2 ) firstPage = vertex;
+            if ( i == 18 ) EXPECT_NE( firstPage.Get(), vertex.Get() );
+            if ( i == 2050 ) EXPECT_EQ( firstPage.Get(), vertex.Get() );
+            EXPECT_EQ( v, UINT( i < 2 ? i : ( i - 2 ) % 16 ) * 256 );
+            EXPECT_EQ( count, 256u );
+            context1->PSGetConstantBuffers1( 0, 1, &pixel, &p, &count );
+            EXPECT_EQ( p, 0u );
+            EXPECT_EQ( count, 256u );
+        }
+        else
+        {
+            context->VSGetConstantBuffers( 0, 1, &vertex );
+            context->PSGetConstantBuffers( 0, 1, &pixel );
+        }
         EXPECT_NE( vertex.Get(), pixel.Get() );
-        check( vertex.Get(), vs );
-        check( pixel.Get(), ps );
+        if ( i < 20 || i == 2050 )
+        {
+            check( vertex.Get(), changed, v );
+            check( pixel.Get(), ps, p );
+        }
         if ( i == 1 )
         {
             buffers.ReleaseBindings( context.Get() );
@@ -106,6 +135,38 @@ TEST( NativeMesh, StaticSlicesSurviveAlternationAndDynamicWrites )
     EXPECT_NE( a.Get(), revised.Get() );
     buffers.ReleaseBindings( context.Get() );
     EXPECT_NE( revised.Get(), submit( 0, 2 ).Get() );
+}
+
+TEST( NativeMesh, AppendPreservesByteOffsetsAndWrapsIndependently )
+{
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ASSERT_EQ( S_OK, D3D11CreateDevice( nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1,
+                                      D3D11_SDK_VERSION, &device, nullptr, &context ) );
+    DynamicMeshBuffers buffers;
+    std::vector<std::byte> bytes( 300000 );
+    std::array<std::byte, 16> color{};
+    std::array<uint16_t, 3> indices{0, 1, 2};
+    DX11::SourceMeshDraw draw{ MATERIAL_TRIANGLES, 0, 0, 3, 3, 1 };
+    for ( UINT i = 0; i < 4; ++i )
+    {
+        DX11::MeshUpload upload{ std::span( bytes ).first( i == 0 ? 36 : bytes.size() ), indices, 12 };
+        upload.color = { color, 4, 0, 4 };
+        ASSERT_EQ( S_OK, buffers.Submit( context.Get(), draw, upload ) );
+        UINT offsets[2]{}, strides[2]{}, ib = 0;
+        ID3D11Buffer *vb[2]{};
+        context->IAGetVertexBuffers( 0, 2, vb, strides, offsets );
+        EXPECT_EQ( offsets[0], i == 1 ? 48u : 0u );
+        EXPECT_EQ( offsets[1], i * 16 + 4 );
+        for ( auto *v : vb ) if ( v ) v->Release();
+        ComPtr<ID3D11Buffer> index;
+        DXGI_FORMAT fmt;
+        context->IAGetIndexBuffer( &index, &fmt, &ib );
+        EXPECT_EQ( ib, i * 16 );
+        EXPECT_EQ( fmt, DXGI_FORMAT_R16_UINT );
+    }
 }
 
 TEST( NativeMesh, ValidatesOnlySelectedIndicesAndAddsVertexBaseOnce )

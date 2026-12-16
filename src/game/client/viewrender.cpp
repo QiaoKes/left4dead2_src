@@ -4648,6 +4648,52 @@ static void	DrawOpaqueRenderables_NPCs( int nCount, CClientRenderablesList::CEnt
 	DrawOpaqueRenderables_Range( nCount, ppEntities, bShadowDepth );
 }
 
+// Count opaque submissions before the batch/individual path split. This
+// measures the main view's workload, not the number of depth-tested pixels.
+static void SampleInfectedSubmissions( CClientRenderablesList::CEntry **entries, int count )
+{
+	static const bool enabled = CommandLine()->FindParm( "-perfdetail" ) &&
+		CommandLine()->FindParm( "-localbaseline" ) && CommandLine()->FindParm( "-perfmonitor" ) &&
+		CommandLine()->FindParm( "-insecure" ) && CommandLine()->FindParm( "-testscript" );
+	if ( !enabled || CurrentViewID() != VIEW_MAIN )
+		return;
+
+	// Report on the following frame so repeated main passes and split-screen
+	// views all contribute to the same set of distinct entity indices.
+	static int sampleFrame = -1, submitted = 0;
+	static bool seen[MAX_EDICTS];
+	const int frame = gpGlobals->framecount;
+	if ( sampleFrame != frame )
+	{
+		if ( sampleFrame >= 0 )
+		{
+			Msg( "PERF_INFECTED frame=%d opaque_unique=%d\n", sampleFrame, submitted );
+			sampleFrame = -1;
+		}
+		if ( frame % 120 != 0 )
+			return;
+		sampleFrame = frame;
+		submitted = 0;
+		memset( seen, 0, sizeof( seen ) );
+	}
+
+	for ( int i = 0; i < count; ++i )
+	{
+		IClientRenderable *renderable = entries[i]->m_pRenderable;
+		C_BaseEntity *entity = renderable ? renderable->GetIClientUnknown()->GetBaseEntity() : nullptr;
+		if ( !entity )
+			continue;
+		const int index = entity->entindex();
+		if ( index <= 0 || index >= MAX_EDICTS || seen[index] )
+			continue;
+		ClientClass *type = entity->GetClientClass();
+		if ( !type || !type->m_pNetworkName || V_strcmp( type->m_pNetworkName, "Infected" ) != 0 )
+			continue;
+		seen[index] = true;
+		++submitted;
+	}
+}
+
 void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 {
 	VPROF("CViewRender::DrawOpaqueRenderables" );
@@ -4704,6 +4750,8 @@ void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 	CClientRenderablesList::CEntry *itEntity;
 	if( r_drawothermodels.GetBool() )
 	{
+		if ( !bShadowDepth )
+			SampleInfectedSubmissions( otherRenderables.Base(), numOpaqueEnts );
 		for ( int i = 0; i < numOpaqueEnts; ++i )
 		{
 			itEntity = otherRenderables[i];

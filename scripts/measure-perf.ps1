@@ -11,6 +11,7 @@ param(
     [Parameter(ParameterSetName='Capture')][switch]$AllowBackgroundDiagnostic,
     [Parameter(ParameterSetName='Capture')][switch]$VProf,
     [Parameter(ParameterSetName='Capture')][switch]$ClientProbe,
+    [Parameter(ParameterSetName='Capture')][switch]$Crowd,
     [Parameter(Mandatory,ParameterSetName='Compare')][string]$Baseline,
     [Parameter(Mandatory,ParameterSetName='Compare')][string]$Candidate,
     [Parameter(Mandatory,ParameterSetName='Summary')][string]$Summarize,
@@ -22,6 +23,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot
 if ($ExtraArgs -match '(?i)(^|\s)-perfdetail(\s|$)') { throw 'Use -ClientProbe for detailed local timing.' }
+if ($Crowd -and !$ClientProbe) { throw 'Crowd requires the isolated ClientProbe' }
 if ($ClientProbe) {
     if ($Scene -ne 'horde' -or $Seconds -lt 8 -or $Seconds -gt 20 -or $VProf) {
         throw 'ClientProbe requires horde, 8 to 20 seconds after the trigger and no VProf'
@@ -241,6 +243,11 @@ if (!$PrepareOnly -and (Get-Process -Name left4dead2 -ErrorAction SilentlyContin
 $map = if ($Scene -eq 'room') { 'c1m2_streets' } else { 'c1m1_hotel' }
 $position = if ($Scene -eq 'room') { '2270.051514 5111.726562 448.03125' } else { '518 5632 2912' }
 $angle = if ($Scene -eq 'room') { '3 0 0' } else { '9 -25 0' }
+if ($Crowd) {
+    $map = 'c1m2_streets'
+    $position = '3130 4225 790'
+    $angle = '11 0 0'
+}
 $camera = "setpos_exact $position`nsetang_exact $angle"
 # The first campaign map keeps control of the camera during its opening shot.
 # Short diagnostic runs must still wait until the survivor owns the view.
@@ -253,10 +260,15 @@ $route = [Collections.Generic.List[string]]::new()
 if ($ClientProbe) {
     $route.Add("perf_detail_phase 1`nscript PerfLoad()`nTest_Wait 4`nscript PerfLoad()`nTest_Wait 4`nperf_detail_phase 2")
 }
-for ($i=0; $i -lt $Seconds; $i+=5) {
+if ($Crowd) { $route.Add('script PerfCrowd()') }
+$step = if ($Crowd) { 2 } else { 5 }
+for ($i=0; $i -lt $Seconds; $i+=$step) {
     $phase = [int](($i / 5) % 6)
-    $delay = [math]::Min(5,$Seconds-$i)
-    if ($Scene -eq 'horde') {
+    $delay = [math]::Min($step,$Seconds-$i)
+    if ($Crowd) {
+        if (!$i) { $route.Add('director_force_panic_event') }
+        $route.Add('script PerfCrowdSample()')
+    } elseif ($Scene -eq 'horde') {
         if (!$i) { $route.Add('director_force_panic_event') }
         if ($i % 15 -eq 0) { $route.Add('z_spawn mob') }
         $route.Add('script PerfLoad()')
@@ -285,6 +297,9 @@ if ($ClientProbe) {
 $template = $template.Replace('@VPROF_START@',$vStart).Replace('@VPROF_STOP@',$vStop)
 $template.Replace('@MAP@',$map).Replace('@WARMUP@',"$Warmup").Replace('@SETUP@',$setup).Replace('@CAMERA@',$camera).Replace('@ROUTE@',($route -join "`n")).Replace('echo PERF_',"echo $id PERF_") | Set-Content -Encoding ascii -LiteralPath "$out/perf.txt"
 Copy-Item -LiteralPath "$root/tests/runtime/perf_load.nut" -Destination $out
+if ($Crowd) {
+    Add-Content -LiteralPath "$out/perf_load.nut" -Encoding ascii -Value ("`n" + (Get-Content "$root/tests/runtime/perf_crowd.nut" -Raw))
+}
 if ($PrepareOnly) { return $out }
 if (!$PresentMon) { $PresentMon = "$root/build/tools/PresentMon.exe" }
 $PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path
@@ -312,7 +327,9 @@ $meta = [ordered]@{ Scene=$Scene; Map=$map; Stage=$stage; Command=$gameArgs; War
 if (!$meta.Tool) { $meta.Tool = [string](& $PresentMon --help 2>&1 | Select-Object -First 1) }
 if (Test-Path -LiteralPath "$gameDir/steam.inf") { Copy-Item -LiteralPath "$gameDir/steam.inf" -Destination $out }
 git -C $root status --short | Set-Content "$out/worktree.txt"
-Get-FileHash -LiteralPath $exe,"$stage/bin/engine.dll","$stage/bin/shaderapidx11.dll",$PresentMon | Export-Csv "$out/hashes.csv"
+$artifacts = @($exe,"$stage/bin/engine.dll","$stage/bin/shaderapidx11.dll",$PresentMon)
+if ($Crowd) { $artifacts += @("$stage/bin/materialsystem.dll","$stage/left4dead2/bin/client.dll","$stage/left4dead2/bin/server.dll") }
+Get-FileHash -LiteralPath $artifacts | Export-Csv "$out/hashes.csv"
 $log = "$gameDir/console.log"; $cfg = "$gameDir/cfg/config.cfg"; $scriptPath = "$gameDir/testscripts/perf_$id.txt"
 $nut = "$gameDir/scripts/vscripts/perf_load.nut"
 if (Test-Path -LiteralPath $cfg) { Copy-Item -LiteralPath $cfg -Destination "$out/config-before.cfg" }
@@ -326,6 +343,7 @@ $reader = $null; $tail = ''
 $meta.BackgroundDiagnostic = [bool]$AllowBackgroundDiagnostic
 $meta.VProf = [bool]$VProf
 $meta.ClientProbe = [bool]$ClientProbe
+$meta.Crowd = [bool]$Crowd
 $meta.Valid = $false
 try {
     # -conclearlog can target the update search path instead of this log.
@@ -470,7 +488,13 @@ try {
             $loads = @($loads | Select-Object -Skip 2)
             $loadDuration -= 8
         }
-        if ($loads.Count -lt [math]::Ceiling($loadDuration/5.0) -or ($loads | Measure-Object Alive -Maximum).Maximum -lt 10) { throw 'Missing or insufficient live horde load' }
+        if ($loads.Count -lt [math]::Ceiling($loadDuration/$step) -or ($loads | Measure-Object Alive -Maximum).Maximum -lt 10) { throw 'Missing or insufficient live horde load' }
+        if ($Crowd) {
+            $front = @([regex]::Matches($console,'PERF_CROWD front=(\d+)') | ForEach-Object { [int]$_.Groups[1].Value })
+            if ($front.Count -ne $loads.Count) { throw 'Incomplete crowd observations' }
+            $result.CrowdFront = $front
+            $result.HundredAlive = ($loads | Measure-Object Alive -Minimum).Minimum -ge 100
+        }
         $result.HordeAlive = $loads | Measure-Object Alive -Minimum -Maximum -Average | Select-Object Minimum,Maximum,Average
     }
     $focused = $observations.Count -gt 0 -and !$result.LostFocusPolls -and !$result.EngineFocusLosses
