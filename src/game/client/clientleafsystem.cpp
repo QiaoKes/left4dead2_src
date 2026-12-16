@@ -2367,11 +2367,59 @@ int CClientLeafSystem::ExtractCulledRenderables( const SetupRenderInfo_t &info, 
 
 		fltx4 f4Center = LoadUnalignedSIMD( &info.m_vecRenderOrigin.x );
 		fltx4 f4RadiusSq = ReplicateX4( info.m_flRenderDistSq ); 
+		// Workers only classify disjoint bounds. Keep compaction, leaf markers
+		// and m_nRenderFrame updates in their original order on the main thread.
+		struct CullRange
+		{
+			Frustum_t *const *planes;
+			RenderableInfo_t *const *entities;
+			BuildRenderListInfo_t *bounds;
+			fltx4 center, radiusSq;
+			int first, end;
+		};
+		auto classify = +[]( CullRange &range )
+		{
+			for ( int i = range.first; i < range.end; ++i )
+			{
+				if ( IsLeafMarker( range.entities[i] ) ) continue;
+				auto &box = range.bounds[i];
+				if ( !range.planes[box.m_nArea + 1]->CullBox( box.m_vecMins, box.m_vecMaxs ) )
+				{
+					const auto dist = CalcSqrDistanceToAABB( LoadUnalignedSIMD( &box.m_vecMins.x ),
+						LoadUnalignedSIMD( &box.m_vecMaxs.x ), range.center );
+					if ( IsAllGreaterThan( range.radiusSq, dist ) )
+					{
+						box.m_flDistToCameraSq = SubFloat( dist, 0 );
+						continue;
+					}
+				}
+				box.m_flDistToCameraSq = -1.0f;
+			}
+		};
+		const bool parallel = nCount >= 1024 && ThreadInMainThread() && g_pThreadPool &&
+			g_pThreadPool->NumIdleThreads() > 0;
+		if ( parallel )
+		{
+			CLIENT_TRACE_ZONE( "Client.ParallelVisibility" );
+			CullRange ranges[8];
+			for ( int r = 0; r < 8; ++r )
+				ranges[r] = { list, ppRenderables, pRLInfo, f4Center, f4RadiusSq,
+					nCount * r / 8, nCount * ( r + 1 ) / 8 };
+			ParallelProcess( "FrustumCull", ranges, 8, classify, nullptr, nullptr, 2 );
+		}
 		for ( int i = 0; i < nCount; ++i )
 		{
 			RenderableInfo_t *pInfo = ppRenderables[i];
 			BuildRenderListInfo_t &rlInfo = pRLInfo[i];
-			if ( !IsLeafMarker( pInfo ) )
+			if ( parallel )
+			{
+				if ( !IsLeafMarker( pInfo ) && rlInfo.m_flDistToCameraSq < 0.0f )
+				{
+					pInfo->m_nRenderFrame--;
+					continue;
+				}
+			}
+			else if ( !IsLeafMarker( pInfo ) )
 			{
 				int frustumIndex = rlInfo.m_nArea + 1;
 				if ( list[frustumIndex]->CullBox( rlInfo.m_vecMins, rlInfo.m_vecMaxs ) )

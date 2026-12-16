@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include "native_perf_detail.h"
 #include "tier0/client_trace.h"
+#include "tier0/replay_trace.h"
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_5.h>
@@ -674,7 +675,9 @@ bool Init( void *hwnd, int adapter, const ShaderDeviceInfo_t &mode )
     desc.Height = height;
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count = 1;
-    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    // StretchRect can sample the flip buffer directly instead of copying
+    // every pixel into a temporary texture before a scaled/converted blit.
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT;
     desc.BufferCount = BufferCount( mode );
     desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
@@ -685,6 +688,13 @@ bool Init( void *hwnd, int adapter, const ShaderDeviceInfo_t &mode )
         desc.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
     renderer.chainFlags = desc.Flags;
     hr = adapters.factory->CreateSwapChainForHwnd( renderer.device.Get(), window, &desc, nullptr, nullptr, &renderer.chain );
+    if ( hr == DXGI_ERROR_UNSUPPORTED || hr == E_INVALIDARG || hr == DXGI_ERROR_INVALID_CALL )
+    {
+        // Render-target-only chains keep the snapshot path in TextureBlitter.
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        hr = adapters.factory->CreateSwapChainForHwnd( renderer.device.Get(), window, &desc, nullptr, nullptr,
+                                                      renderer.chain.ReleaseAndGetAddressOf() );
+    }
     if ( FAILED( hr ) )
     {
         Failure( "CreateSwapChainForHwnd", hr );
@@ -736,6 +746,7 @@ bool Present()
     EndGpuTiming();
     const UINT flags = !renderer.output && !renderer.vsync && ( renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
     const HRESULT hr = PerfDetail::Measure<PerfDetail::Flip>( [&] {
+        REPLAY_SCOPE( Present );
         CLIENT_TRACE_ZONE( "DX11.Present" );
         return renderer.chain->Present( renderer.vsync ? 1 : 0, flags );
     } );

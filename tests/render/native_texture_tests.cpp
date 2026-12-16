@@ -853,7 +853,7 @@ TEST_F( NativeTexture, StretchRectFiltersStoredChannelsAtPixelCentersAndKeepsPip
 
 TEST_F( NativeTexture, BackBufferCopyClampsToSourceRectAndPreservesDepthAlpha )
 {
-    // Flip-model surfaces are renderable BGRA with no shader-resource binding.
+    // Fallback for a renderable BGRA surface with no shader-resource binding.
     // A one-texel source surrounded by contrasting neighbors must stay constant.
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = desc.Height = 3;
@@ -891,6 +891,34 @@ TEST_F( NativeTexture, BackBufferCopyClampsToSourceRectAndPreservesDepthAlpha )
     context->OMSetRenderTargets( 0, nullptr, nullptr );
     EXPECT_TRUE( FAILED( store.CopyTargetToTexture( context.Get(), 0, texture ) ) );
     ASSERT_EQ( S_OK, store.UnbindTargets( context.Get() ) );
+}
+
+TEST_F( NativeTexture, SampleableBackBufferConvertsEncodedBytesAndRestoresViews )
+{
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = 2;
+    desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    const uint32_t pixels[]{ 0x80102040, 0x80102040, 0x80102040, 0x80102040 };
+    const D3D11_SUBRESOURCE_DATA initial{ pixels, 8, 0 };
+    ComPtr<ID3D11Texture2D> surface;
+    ComPtr<ID3D11RenderTargetView> view;
+    ASSERT_EQ( S_OK, device->CreateTexture2D( &desc, &initial, &surface ) );
+    ASSERT_EQ( S_OK, device->CreateRenderTargetView( surface.Get(), nullptr, &view ) );
+    context->OMSetRenderTargets( 1, view.GetAddressOf(), nullptr );
+    int texture = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 3, 3, 1, IMAGE_FORMAT_RGBA8888 }, texture ) );
+    ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 0, texture, true ) );
+    auto prior = Input( PS, 0 );
+    ASSERT_EQ( S_OK, store.CopyTargetToTexture( context.Get(), 0, texture ) );
+    EXPECT_EQ( prior.Get(), Input( PS, 0 ).Get() );
+    ComPtr<ID3D11RenderTargetView> bound;
+    context->OMGetRenderTargets( 1, &bound, nullptr );
+    EXPECT_EQ( view.Get(), bound.Get() );
+    std::array<uint32_t, 9> expected;
+    expected.fill( 0x80402010 );
+    ExpectBytes( texture, 0, 0, 3, std::as_bytes( std::span{ expected } ) );
 }
 
 TEST_F( NativeTexture, TypedSrgbCopiesUseEncodedValuesAndIntegerViewsAreRejected )
@@ -1196,6 +1224,23 @@ TEST_F( NativeTexture, PartialDepthAndStencilClearsPreserveOtherChannelsAndShare
     }
     context->Unmap( staging.Get(), 0 );
     EXPECT_EQ( DXGI_ERROR_INVALID_CALL, store.ClearDepthStencil( context.Get(), { 0, 0, 1, 1 }, both, false ) );
+}
+
+TEST_F( NativeTexture, ReusesDetachedSharedDepthSurfaceAfterFullSizePass )
+{
+    int smaller = 0, full = 0, depth = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 2, 2, 1, IMAGE_FORMAT_RGBA8888, false, true }, smaller ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_RGBA8888, false, true }, full ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_NV_DST16, false, false, true }, depth ) );
+    const ColorTarget a[]{ { smaller } }, b[]{ { full } };
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), a, depth ) );
+    ComPtr<ID3D11RenderTargetView> first, second;
+    context->OMGetRenderTargets( 1, &first, nullptr );
+    ASSERT_NE( nullptr, first.Get() );
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), b, depth ) );
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), a, depth ) );
+    context->OMGetRenderTargets( 1, &second, nullptr );
+    EXPECT_EQ( first.Get(), second.Get() );
 }
 
 TEST_F( NativeTexture, ExpandedMrtPreservesOtherSlotOnDestroyAndWritesBackAfterClearState )
@@ -1540,6 +1585,21 @@ TEST_F( NativeTexture, ReadPixelsResolvesMultisampleTargetWithoutDetachingIt )
     const float green[]{ 0,1,0,1 };
     context->ClearRenderTargetView( view.Get(), green );
     context->OMSetRenderTargets( 1, view.GetAddressOf(), nullptr );
+    // Full resolve to a typeless default texture, then a partial resolve
+    // which must keep the surrounding pixels from the original copy.
+    int texture = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_RGBA8888 }, texture ) );
+    ASSERT_EQ( S_OK, store.CopyTargetToTexture( context.Get(), 0, texture ) );
+    std::array<uint32_t, 16> resolved;
+    resolved.fill( 0xff00ff00u );
+    ExpectBytes( texture, 0, 0, 4, std::as_bytes( std::span{ resolved } ) );
+    const float red[]{ 1,0,0,1 };
+    context->ClearRenderTargetView( view.Get(), red );
+    const DX11::CopyRect corner{ 0, 0, 1, 1 };
+    ASSERT_EQ( S_OK, store.CopyTargetToTexture( context.Get(), 0, texture, &corner, &corner ) );
+    resolved[0] = 0xff0000ffu;
+    ExpectBytes( texture, 0, 0, 4, std::as_bytes( std::span{ resolved } ) );
+    context->ClearRenderTargetView( view.Get(), green );
     std::array<unsigned char, 3> pixel{};
     ASSERT_EQ( S_OK, store.ReadPixels( context.Get(), { 0,0,4,4 }, 1, 1, pixel.data(), IMAGE_FORMAT_RGB888, 0 ) );
     const std::array<unsigned char, 3> expected{ 0,255,0 };

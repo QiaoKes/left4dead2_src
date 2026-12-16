@@ -60,7 +60,8 @@ option_end()
 if has_config("client_trace") then
     target("client_tracy")
         set_kind("shared")
-        add_files("build/tools/tracy-0.12.2/public/TracyClient.cpp")
+        add_files("build/tools/tracy-0.12.2/public/TracyClient.cpp", "src/tier0/replay_trace.cpp")
+        add_defines("L4D2_REPLAY_TRACE")
         add_defines("TRACY_ENABLE", "TRACY_EXPORTS", "TRACY_ON_DEMAND", "TRACY_ONLY_LOCALHOST",
                     "TRACY_MANUAL_LIFETIME", "TRACY_DELAYED_INIT",
                     "TRACY_NO_BROADCAST", "TRACY_NO_SYSTEM_TRACING", "TRACY_NO_SAMPLING")
@@ -72,6 +73,7 @@ rule("client.trace")
     on_load(function (target)
         if not has_config("client_trace") then return end
         target:add("deps", "client_tracy")
+        if target:name() == "materialsystem" then target:add("defines", "L4D2_REPLAY_TRACE") end
         local files = {["launcher.cpp"]=true, ["host.cpp"]=true, ["cmaterialsystem.cpp"]=true, ["native_device.cpp"]=true,
                        ["studiorender.cpp"]=true, ["native_draw.cpp"]=true,
                        ["cdll_client_int.cpp"]=true, ["clientleafsystem.cpp"]=true,
@@ -79,7 +81,7 @@ rule("client.trace")
         for _, file in ipairs(target:sourcefiles()) do
             if files[path.filename(file)] then
                 target:fileconfig_add(file, {defines={"L4D2_CLIENT_TRACE", "TRACY_ENABLE", "TRACY_IMPORTS", "TRACY_ON_DEMAND",
-                                                     "TRACY_MANUAL_LIFETIME", "TRACY_DELAYED_INIT"},
+                                                     "TRACY_MANUAL_LIFETIME", "TRACY_DELAYED_INIT", "L4D2_REPLAY_TRACE"},
                     includedirs={path.join(os.projectdir(), "build/tools/tracy-0.12.2/public")}})
             end
         end

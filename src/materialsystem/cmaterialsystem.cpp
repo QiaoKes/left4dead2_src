@@ -29,6 +29,7 @@
 #include "cdll_int.h"
 #include "tier2/fileutils.h"
 #include "tier0/client_trace.h"
+#include "tier0/replay_trace.h"
 #if defined( _X360 )
 #include "xbox/xbox_console.h"
 #include "xbox/xbox_win32stubs.h"
@@ -3445,9 +3446,17 @@ struct MatPlaybackSample
 	int64 dispatch, worker, replay, end;
 	ULONG64 replayCycles;
 	DWORD workerTid;
+#ifdef L4D2_REPLAY_TRACE
+	ReplayTrace::Sample detail;
+#endif
 
 	void Report( int64 start, int64 joined, ULONG64 waitCycles, bool waited, bool lock ) const
 	{
+#ifdef L4D2_REPLAY_TRACE
+		const auto *t = detail.ticks;
+		Msg( "PERF_REPLAY dispatch_qpc=%lld commands=%u queue=%lld external=%lld dynamic=%lld instances=%lld state=%lld targets=%lld copy=%lld studio=%lld draw=%lld present=%lld\n",
+			dispatch, detail.commands, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9] );
+#endif
 		Msg( "PERF_MAT_JOB dispatch_qpc=%lld worker_qpc=%lld replay_qpc=%lld end_qpc=%lld "
 			"wait_qpc=%lld joined_qpc=%lld worker_tid=%lu main_tid=%lu replay_cycles=%llu wait_cycles=%llu waited=%d lock=%d\n",
 			dispatch, worker, replay, end, start, joined, workerTid, GetCurrentThreadId(),
@@ -3585,12 +3594,18 @@ void CMaterialSystem::EndFrame( void )
 #if defined( _WIN64 )
 					const ULONG64 cycles = probe ? MatQueueProbe::Cycles() : 0;
 					if ( probe ) sample.replay = MatQueueProbe::Now();
+#ifdef L4D2_REPLAY_TRACE
+					if ( probe ) ReplayTrace::Begin( sample.detail, sample.replay );
+#endif
 #endif
 					m_owner->ThreadExecuteQueuedContext( m_context );
 #if defined( _WIN64 )
 					if ( probe )
 					{
 						sample.end = MatQueueProbe::Now();
+#ifdef L4D2_REPLAY_TRACE
+						ReplayTrace::End( sample.end );
+#endif
 						sample.replayCycles = MatQueueProbe::ElapsedCycles( cycles );
 					}
 #endif

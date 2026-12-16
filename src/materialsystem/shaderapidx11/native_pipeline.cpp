@@ -15,6 +15,7 @@
 #include "native_shadow_sampling.h"
 #include "native_textures.h"
 #include "native_input.h"
+#include "native_pass_bindings.h"
 #include "native_fixed_state.h"
 #include "materialsystem/imesh.h"
 #include "../shaderapidx9/hardwareconfig.h"
@@ -104,7 +105,7 @@ struct PipelineResources
 } resources;
 
 bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &state,
-                   VertexFormat_t format, const MeshUpload &upload, UINT &comparisonMask, UINT &textureMask )
+                   const LayoutKey &key, UINT &comparisonMask, UINT &textureMask )
 {
     const auto &vertex = snapshot.vertexProgram;
     const auto &pixel = snapshot.pixelProgram;
@@ -115,7 +116,6 @@ bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &st
     auto &vs = resources.vs[v.data];
     vs.used = true;
     if ( !vs.shader && FAILED( PerfDetail::Measure<PerfDetail::VS>( [&] { return Device()->CreateVertexShader( v.data, v.size, nullptr, &vs.shader ); } ) ) ) return false;
-    LayoutKey key{ format, upload.flex.format, upload.stride, upload.color.stride, upload.flex.stride };
     auto it = vs.layouts.find( key );
     if ( it == vs.layouts.end() )
     {
@@ -150,14 +150,13 @@ bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &st
 }
 
 bool BindFixedState( const SourceSnapshot &snapshot, const SourceRenderContext &state,
-                     const MeshInstanceData_t &instance, bool hasCommands )
+                     const ShaderStencilState_t &stencil )
 {
     const auto &dynamic = state.Pipeline();
     const auto &pass = state.PassState();
     const auto blend = BlendDesc( snapshot, dynamic );
     auto *bs = resources.blend.Resolve( blend, &ID3D11Device::CreateBlendState );
 
-    const auto &stencil = hasCommands && instance.m_pStencilState ? *instance.m_pStencilState : dynamic.stencil;
     const auto depth = DepthStencilDesc( snapshot, dynamic, stencil, g_pShaderUtil->GetConfig().bReverseDepth );
     auto *ds = resources.depth.Resolve( depth, &ID3D11Device::CreateDepthStencilState );
 
@@ -288,15 +287,24 @@ void PurgePrograms()
 }
 
 bool NativeDeviceBase::PreparePass( const SourceSnapshot &snapshot, VertexFormat_t format,
-                                    const MeshInstanceData_t &instance, const unsigned char *commands )
+                                    const MeshInstanceData_t &instance, const unsigned char *commands, PassBindings &bindings )
 {
-    if ( !m_upload || !CommitMatrices( true ) || !ExecuteInstanceCommands( commands, instance ) ) return false;
+    if ( !m_upload || ( bindings.first && !CommitMatrices( true ) ) || !ExecuteInstanceCommands( commands, instance ) )
+        return false;
     const auto &state = RenderContext();
-    UINT comparisonMask = 0;
-    Pipeline().pixelTextures = 0;
-    return !state.PassState().bindingFailed && BindPrograms( snapshot, state, format, *m_upload, comparisonMask, Pipeline().pixelTextures ) &&
-           BindFixedState( snapshot, state, instance, commands != nullptr ) && BindSamplers( snapshot, state, comparisonMask ) &&
-           BindStateConstants( snapshot, state );
+    if ( state.PassState().bindingFailed ) return false;
+    const auto &stencil = commands && instance.m_pStencilState ? *instance.m_pStencilState : state.Pipeline().stencil;
+    bindings.Select( state, { format, m_upload->flex.format, m_upload->stride, m_upload->color.stride,
+                              m_upload->flex.stride }, stencil );
+    if ( bindings.programs )
+    {
+        Pipeline().pixelTextures = 0;
+        if ( !BindPrograms( snapshot, state, bindings.layout, bindings.comparisonMask, Pipeline().pixelTextures ) )
+            return false;
+    }
+    if ( bindings.fixed && !BindFixedState( snapshot, state, stencil ) ) return false;
+    if ( bindings.samplers && !BindSamplers( snapshot, state, bindings.comparisonMask ) ) return false;
+    return !bindings.first || BindStateConstants( snapshot, state );
 }
 
 void NativeDeviceBase::TexMinFilter( ShaderTexFilterMode_t mode )

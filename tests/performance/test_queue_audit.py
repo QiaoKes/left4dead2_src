@@ -16,6 +16,15 @@ def line(t, wait=1, waited=1):
 
 
 class QueueAuditTests(unittest.TestCase):
+    def test_replay_has_no_unattributed_ticks(self):
+        jobs = audit['parse_jobs'](line(100))
+        record = ('PERF_REPLAY dispatch_qpc=100 commands=4 queue=1 external=2 dynamic=0 '
+                  'instances=0 state=3 targets=0 copy=0 studio=1 draw=7 present=1')
+        audit['attach_exclusive'](jobs, record)
+        self.assertEqual(jobs[0]['exclusive']['draw'], 7)
+        with self.assertRaises(ValueError):
+            audit['attach_exclusive'](jobs, record.replace('draw=7', 'draw=6'))
+
     def test_overlap_is_union_and_wait_partition_is_exhaustive(self):
         t = 2**54 + 1
         jobs = audit['parse_jobs'](line(t))

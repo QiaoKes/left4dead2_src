@@ -48,6 +48,23 @@ xmake build -j 10 launcher_install
 
 恢复后移走隔离目录 bin 中本次生成的 client_tracy.dll。保留三份 JSON 和原始 trace。按完整区间比较 before、first4s、horde。tracy-zones 按完整 Host.Frame 数归一化，父子区间和并发线程不能相加。queue-audit 对齐同一 QPC 时间轴上的 PERF_MAT_JOB 和 PresentMon，等待拆成派发、接收、回放中 Present、其他回放、回放结束后五段。逐任务日志只覆盖正常交接及 Lock 接管。PERF_DRAW 以 Present 为界，batch_ms 包含 prepare、bind 和 submit，passes 按实例和材质 pass 计数。诊断日志带额外开销，不能代替普通版验收。
 
+### 回放分项
+
+开启 client_trace 并运行 ClientProbe 后，`PERF_REPLAY` 按 dispatch_qpc 与 `PERF_MAT_JOB` 一一对应。分析脚本逐任务检查各项 QPC 之和是否等于 end_qpc 减 replay_qpc。缺项、重复、未配对或总和不等的采集不能用于分项对照。`exclusiveMsPerJob` 是每个完整任务的平均独占墙钟时间。它包含线程停顿和探针开销，不能当作 CPU 实际运行时间。
+
+| 字段 | 归属 |
+|---|---|
+| queue | 进入队列、遍历、收尾及命令外工作 |
+| external | 外部传入的函数对象 |
+| dynamic / instances | 名称含绘制、网格、解锁或实例的入队函数 |
+| targets / copy | 目标、清屏、视口或复制相关的入队函数 |
+| state | 其余内部命令，包含未单独分类的工作 |
+| studio / draw / present | 模型绘制、DX11 绘制批次、Present 的显式区间 |
+
+同一工作线程始终归入最内层区间。名称分类依据入队函数，无法据此确定底层驱动在等待哪种资源。Tracy 中重叠的父区间用于观察调用关系，不能再加到独占总数中。
+
+材质命令使用每页 64 个指针的帧内存储。单个 pass 只复用连续实例未变的管线绑定，矩阵、动态常量、伤口和骨骼数据按实例处理。动画姿态矩阵至少 4096 个且至少 16 个实例、叶列表至少 1024 项时，主线程可借用至多两个空闲工作线程。实体回调、动画事件、可见列表压缩和帧标记仍按原顺序执行。
+
 ## 客户端单次诊断
 
 使用当前 Release x64 隔离构建。保留原版服务端、常规帧率上限与网络协议。此测试只在本地启动原版酒店脚本，不能代表真实联机。采样时保持游戏在前台。PowerShell 7 从仓库根运行，分析脚本仅需 Python 标准库。

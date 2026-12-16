@@ -11,6 +11,7 @@
 
 #include "cbase.h"
 #include "tier0/client_trace.h"
+#include "vstdlib/jobthread.h"
 #include "modelrendersystem.h"
 #include "model_types.h"
 #include "iviewrender.h"
@@ -151,6 +152,15 @@ private:
 	static bool StencilSortLessFunc( const ModelListByType_t &left, const ModelListByType_t &right );
 
 	CMemoryStack m_BoneToWorld;
+	// Only immutable animation snapshots and disjoint destinations reach workers.
+	struct PoseJob
+	{
+		const matrix3x4_t *world, *pose;
+		matrix3x4_t *out;
+		int count;
+	};
+	CUtlMemoryAligned< matrix3x4_t, 16 > m_poseScratch;
+	CUtlMemory< PoseJob > m_poseJobs;
 	CTextureReference m_DefaultCubemap;
 	CMaterialReference m_DebugMaterial;
 	CMaterialReference m_ShadowBuild;
@@ -629,9 +639,30 @@ void CModelRenderSystem::SortModels( RenderModelInfo_t *pRenderModelInfo,
 void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pModelList )
 {
 	CLIENT_TRACE_ZONE( "Client.SetupBones" );
-	// FIXME: Can we make parallel bone setup faster? Yes, we can!
 	const float flCurTime = gpGlobals->curtime;
-	matrix3x4_t ALIGN16 pPoseToBone[MAXSTUDIOBONES] ALIGN16_POST;
+	matrix3x4_t ALIGN16 localPose[MAXSTUDIOBONES] ALIGN16_POST;
+	int nInstances = 0, nPoseMatrices = 0, nTransforms = 0;
+	for ( int i = 0; i < nModelTypeCount; ++i )
+	{
+		const ModelListByType_t &list = pModelList[i];
+		if ( !list.m_nCount ) continue;
+		nInstances += list.m_nCount;
+		nPoseMatrices += list.m_pStudioHdr->numbones;
+		nTransforms += list.m_nCount * list.m_pStudioHdr->numbones;
+	}
+	const bool parallel = nTransforms >= 4096 && nInstances >= 16 && ThreadInMainThread() &&
+		g_pThreadPool && g_pThreadPool->NumIdleThreads() > 0;
+	if ( parallel )
+	{
+		m_poseScratch.EnsureCapacity( nPoseMatrices );
+		m_poseJobs.EnsureCapacity( nInstances );
+	}
+	int nJobs = 0, offset = 0;
+	auto transform = +[]( PoseJob &job )
+	{
+		for ( int b = 0; b < job.count; ++b )
+			ConcatTransforms_Aligned( job.world[b], job.pose[b], job.out[b] );
+	};
 
 	for ( int i = 0; i < nModelTypeCount; ++i )
 	{
@@ -659,6 +690,8 @@ void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pMo
 			continue;
 
 		// Get the pose to bone for the model
+		matrix3x4_t *pPoseToBone = parallel ? m_poseScratch.Base() + offset : localPose;
+		offset += nBoneCount;
 		if ( !list.m_pStudioHdr->pLinearBones() )
 		{
 			// convert bone to world transformations into pose to world transformations
@@ -679,19 +712,21 @@ void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pMo
 			}
 		}
 
-		// Apply the pose-to-bone matrix to all instances
-		// NOTE: We should be able to optimize this a ton since it's very parallelizable
-		// NOTE: We may well want to compute the aggregate bone to world here also.
+		// Keep dependency-ordered entity updates and render allocations on the caller.
 		for ( int j = 0; j < list.m_nCount; ++j )
 		{
 			RenderModelInfo_t *pModel = &list.m_pRenderModels[j];
 			CMatRenderData< matrix3x4_t > rdPoseToWorld( m_pRenderContext, nBoneCount );
 			pModel->m_pPoseToWorld = rdPoseToWorld.Base();
-			for ( int b = 0; b < nBoneCount; b++ )
-			{
-				ConcatTransforms_Aligned( pModel->m_pBoneToWorld[b], pPoseToBone[b], pModel->m_pPoseToWorld[b] );
-			}
+			PoseJob job{ pModel->m_pBoneToWorld, pPoseToBone, pModel->m_pPoseToWorld, nBoneCount };
+			if ( parallel ) m_poseJobs[nJobs++] = job;
+			else transform( job );
 		}
+	}
+	if ( nJobs )
+	{
+		CLIENT_TRACE_ZONE( "Client.ParallelAnimationPose" );
+		ParallelProcess( "AnimationPose", m_poseJobs.Base(), nJobs, transform, nullptr, nullptr, 2 );
 	}
 }
 

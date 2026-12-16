@@ -65,26 +65,46 @@ HRESULT TextureBlitter::Copy( ID3D11DeviceContext *context, ID3D11Texture2D *sou
     ComPtr<ID3D11Device> device;
     context->GetDevice( &device );
     HRESULT hr;
+    const bool direct = sourceFormat == destinationFormat && src.width == dst.width && src.height == dst.height;
+    ComPtr<ID3D11Texture2D> snapshot, intermediate;
+    const bool resolve = from.SampleDesc.Count > 1;
+    if ( resolve )
+    {
+        if ( TypedSrgb( from.Format ) ) return DXGI_ERROR_UNSUPPORTED;
+        UINT support = 0;
+        hr = device->CheckFormatSupport( sourceFormat, &support );
+        if ( FAILED( hr ) ) return hr;
+        if ( !( support & D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE ) ) return DXGI_ERROR_UNSUPPORTED;
+    }
+    // A resolve covers an entire subresource. Keep cropped copies, sRGB
+    // reinterpretations and staging readback on the intermediate path.
+    const bool wholeResolve = resolve && direct && to.Usage == D3D11_USAGE_DEFAULT && !TypedSrgb( to.Format ) &&
+        UINT( src.width ) == from.Width && UINT( src.height ) == from.Height &&
+        from.Width == to.Width && from.Height == to.Height;
+    const D3D11_BOX box{ UINT( src.x ), UINT( src.y ), 0, UINT( src.x + src.width ), UINT( src.y + src.height ), 1 };
+    if ( direct && ( !resolve || wholeResolve ) )
+    {
+        // Copy and resolve do not change bindings. A predicate would affect
+        // them, so preserve the original unpredicated command list in that case.
+        ComPtr<ID3D11Predicate> predicate;
+        BOOL expected = FALSE;
+        context->GetPredication( &predicate, &expected );
+        if ( !predicate )
+        {
+            if ( wholeResolve ) context->ResolveSubresource( destination, 0, source, 0, sourceFormat );
+            else context->CopySubresourceRegion( destination, 0, dst.x, dst.y, 0, source, 0, &box );
+            return device->GetDeviceRemovedReason();
+        }
+    }
     if ( !m_commands )
     {
         hr = device->CreateDeferredContext( 0, &m_commands );
         if ( FAILED( hr ) ) return hr;
     }
-    const bool direct = sourceFormat == destinationFormat && src.width == dst.width && src.height == dst.height;
-    ComPtr<ID3D11Texture2D> snapshot, intermediate;
-    const bool resolve = from.SampleDesc.Count > 1;
-    if ( resolve && TypedSrgb( from.Format ) ) return DXGI_ERROR_UNSUPPORTED;
     if ( resolve || ( !direct && ( !( from.BindFlags & D3D11_BIND_SHADER_RESOURCE ) || TypedSrgb( from.Format ) ) ) )
     {
         // RT-only back buffers need an SRV. Typed sRGB resources cannot expose
         // a linear view, so copy their encoded bits into the same UNORM family.
-        if ( resolve )
-        {
-            UINT support = 0;
-            hr = device->CheckFormatSupport( sourceFormat, &support );
-            if ( FAILED( hr ) ) return hr;
-            if ( !( support & D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE ) ) return DXGI_ERROR_UNSUPPORTED;
-        }
         hr = Temporary( device.Get(), from.Width, from.Height, sourceFormat, D3D11_BIND_SHADER_RESOURCE, &snapshot );
         if ( FAILED( hr ) ) return hr;
     }
@@ -133,7 +153,6 @@ HRESULT TextureBlitter::Copy( ID3D11DeviceContext *context, ID3D11Texture2D *sou
     else if ( snapshot ) cmd->CopySubresourceRegion( snapshot.Get(), 0, 0, 0, 0, source, 0, nullptr );
     if ( direct )
     {
-        const D3D11_BOX box{ UINT( src.x ), UINT( src.y ), 0, UINT( src.x + src.width ), UINT( src.y + src.height ), 1 };
         cmd->CopySubresourceRegion( destination, 0, dst.x, dst.y, 0, snapshot ? snapshot.Get() : source, 0, &box );
     }
     else

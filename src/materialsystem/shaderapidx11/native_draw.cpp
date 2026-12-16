@@ -6,8 +6,10 @@
 #include "../render_capture.h"
 #endif
 #include "native_mesh.h"
+#include "native_pass_bindings.h"
 #ifdef L4D2_CLIENT_TRACE
 #include "native_perf_detail.h"
+#include "tier0/replay_trace.h"
 #endif
 #include "native_device_base.h"
 #include "native_device.h"
@@ -42,6 +44,7 @@ void NativeDeviceBase::DrawMesh( const SourceMeshDraw &draw, const MeshUpload &u
 void NativeDeviceBase::DrawMeshBatch( const MeshSubmission *batch, int count, bool instanced )
 {
 #ifdef L4D2_CLIENT_TRACE
+    REPLAY_SCOPE( Draw );
     PerfDetail::Scope timing( PerfDetail::Batch );
 #endif
     if ( IsDeactivated() || g_pShaderUtil->GetConfig().m_bSuppressRendering ) return;
@@ -248,6 +251,7 @@ void NativeDeviceBase::RenderPass( const unsigned char *commands, int pass, int 
         Warning( "DX11: RenderPass requires a valid snapshot, pass range and active mesh.\n" );
     else if ( !IsDeactivated() )
     {
+        PassBindings bindings;
         for ( int i = 0; i < m_instanceCount; ++i )
         {
             const auto &entry = m_batch[i];
@@ -258,7 +262,7 @@ void NativeDeviceBase::RenderPass( const unsigned char *commands, int pass, int 
 #ifdef L4D2_CLIENT_TRACE
             PerfDetail::Scope timing( PerfDetail::Prepare );
 #endif
-            if ( state.PassState().bindingFailed || !PreparePass( *snapshot, m_vertexFormat, *m_instance, commands ) ||
+            if ( state.PassState().bindingFailed || !PreparePass( *snapshot, m_vertexFormat, *m_instance, commands, bindings ) ||
                  state.PassState().bindingFailed )
             {
                 ReportFailedPass( *snapshot, E_FAIL );
@@ -267,11 +271,11 @@ void NativeDeviceBase::RenderPass( const unsigned char *commands, int pass, int 
 #ifdef L4D2_CLIENT_TRACE
             timing.Next( PerfDetail::Bind );
 #endif
-            HRESULT hr = BindViews( state, *snapshot );
+            HRESULT hr = bindings.views ? BindViews( state, *snapshot ) : S_OK;
             const MatrixClipPlanes disabled{};
             const auto *planes = Pipeline().clearingQuad ? &disabled : &MatrixPlanes();
             if ( SUCCEEDED( hr ) ) hr = MeshBuffers().BindConstants( Context(), state, planes );
-            if ( SUCCEEDED( hr ) && !BindExtraConstants() ) hr = E_FAIL;
+            if ( SUCCEEDED( hr ) && bindings.first && !BindExtraConstants() ) hr = E_FAIL;
 #ifdef L4D2_CLIENT_TRACE
             timing.Next( PerfDetail::Submit );
 #endif
@@ -283,6 +287,7 @@ void NativeDeviceBase::RenderPass( const unsigned char *commands, int pass, int 
                 ReportFailedPass( *snapshot, hr );
                 break;
             }
+            bindings.first = false;
             ++m_draws;
 #ifdef L4D2_RENDER_CAPTURE
             RecordMesh( m_frame, m_material->GetName(), *snapshot, state, entry, commands != nullptr );

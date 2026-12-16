@@ -213,6 +213,8 @@ private:
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> view;
     };
     std::array<ExpandedColor, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> m_expanded;
+    // Only keep one detached shared-depth surface per slot, never a logical handle.
+    decltype( m_expanded ) m_spare;
     void StoreColor( ID3D11DeviceContext *context, ExpandedColor &color );
     bool IsOutput( ID3D11DeviceContext *context, int handle, ID3D11Resource *resource );
     TargetBindings m_bound;

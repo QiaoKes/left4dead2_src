@@ -15,6 +15,7 @@ namespace DX11
 {
 struct MeshUpload;
 struct MeshSubmission;
+struct PassBindings;
 class NativeDeviceFacade;
 // The API owns the mode transition and resource lifecycle during migration.
 class NativeDeviceBase : public IShaderAPI
@@ -234,7 +235,7 @@ protected:
     // Must resolve both SM5 variants, input layout, instance commands and
     // fixed-function state. A missing implementation blocks API registration.
     bool PreparePass( const SourceSnapshot &snapshot, VertexFormat_t format,
-                              const MeshInstanceData_t &instance, const unsigned char *commands );
+                      const MeshInstanceData_t &instance, const unsigned char *commands, PassBindings &bindings );
     void ReleaseBuffers();
     void RestoreBuffers();
     bool OnDeviceInit();

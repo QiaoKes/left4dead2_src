@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "native_perf_detail.h"
+#include <d3d11_1.h>
 #include "native_textures.h"
 #include "shaderapi/ishaderapi.h"
 #include "texture_group_names.h"
@@ -1006,6 +1007,8 @@ void TextureStore::StoreColor( ID3D11DeviceContext *context, ExpandedColor &colo
     const auto *entry = Find( color.handle );
     const D3D11_BOX box{ 0, 0, 0, entry->desc.width, entry->desc.height, 1 };
     context->CopySubresourceRegion( entry->texture.Get(), 0, 0, 0, 0, color.texture.Get(), 0, &box );
+    color.handle = 0;
+    m_spare[&color - m_expanded.data()] = std::move( color );
     color = {};
 }
 
@@ -1185,14 +1188,15 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
             D3D11_RENDER_TARGET_VIEW_DESC view{};
             targets[i]->GetDesc( &view );
             auto &color = expanded[i];
-            const auto &old = m_expanded[i];
+            const auto &old = m_expanded[i].texture ? m_expanded[i] : m_spare[i];
             if ( old.texture )
             {
                 D3D11_TEXTURE2D_DESC prior{};
                 D3D11_RENDER_TARGET_VIEW_DESC priorView{};
                 old.texture->GetDesc( &prior );
                 old.view->GetDesc( &priorView );
-                if ( prior.Width == shared.Width && prior.Height == shared.Height && priorView.Format == view.Format )
+                if ( prior.Width == shared.Width && prior.Height == shared.Height && priorView.Format == view.Format &&
+                     prior.Format == Layout( entry->desc.format ).resource )
                     color = old;
             }
             if ( !color.texture )
@@ -1226,6 +1230,8 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
         context->CopySubresourceRegion( color.texture.Get(), 0, 0, 0, 0, entry->texture.Get(), 0, nullptr );
     }
     m_expanded = std::move( expanded );
+    for ( UINT i = 0; i < targetSlots; ++i )
+        if ( m_expanded[i].handle ) m_spare[i] = {};
     context->OMSetRenderTargets( targetSlots, targetSlots ? targets : nullptr, depth );
     m_bound.colors = next;
     m_bound.depth = depthHandle;
@@ -1290,16 +1296,18 @@ HRESULT TextureStore::ClearBuffers( ID3D11DeviceContext *context, const BufferCl
     const UINT flags = ( clear.depth ? D3D11_CLEAR_DEPTH : 0u ) | ( clear.stencil ? D3D11_CLEAR_STENCIL : 0u );
     if ( !clear.color ) return flags ? ClearDepthStencil( context, rect, flags, clear.reverseDepth ) : S_FALSE;
 
-    // Preflight every MRT before writing anything. A partial clear uses a
-    // linear color tile so that neither sRGB conversion nor padding leaks in.
+    // Preflight every MRT before writing anything. ClearView avoids allocating
+    // and copying a tile for partial linear clears on supporting D3D11.1 drivers.
     struct Output
     {
         ComPtr<ID3D11Texture2D> surface, tile;
         ComPtr<ID3D11RenderTargetView> linear;
+        bool partial = false;
     } outputs[TargetCount];
     ComPtr<ID3D11Device> device;
     context->GetDevice( &device );
     ID3D11RenderTargetView *raw[TargetCount]{};
+    ComPtr<ID3D11DeviceContext1> extended;
     context->OMGetRenderTargets( TargetCount, raw, nullptr );
     ComPtr<ID3D11RenderTargetView> views[TargetCount];
     for ( UINT i = 0; i < TargetCount; ++i ) views[i].Attach( raw[i] );
@@ -1324,9 +1332,16 @@ HRESULT TextureStore::ClearBuffers( ID3D11DeviceContext *context, const BufferCl
             height = logical.height;
         }
         if ( rect.x > int( width ) - rect.width || rect.y > int( height ) - rect.height ) return E_INVALIDARG;
-        if ( UINT( rect.width ) != desc.Width || UINT( rect.height ) != desc.Height ||
-             desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
-             desc.Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB )
+        const bool typedSrgb = desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+            desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || desc.Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
+        output.partial = UINT( rect.width ) != desc.Width || UINT( rect.height ) != desc.Height;
+        if ( output.partial && !typedSrgb && !extended )
+        {
+            D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
+            if ( SUCCEEDED( device->CheckFeatureSupport( D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof options ) )
+                 && options.ClearView ) context->QueryInterface( IID_PPV_ARGS( &extended ) );
+        }
+        if ( typedSrgb || ( output.partial && !extended ) )
         {
             D3D11_TEXTURE2D_DESC tile{};
             tile.Width = rect.width;
@@ -1337,9 +1352,15 @@ HRESULT TextureStore::ClearBuffers( ID3D11DeviceContext *context, const BufferCl
             const HRESULT hr = device->CreateTexture2D( &tile, nullptr, &output.tile );
             if ( FAILED( hr ) ) return hr;
         }
-        const HRESULT hr = device->CreateRenderTargetView( output.tile ? output.tile.Get() : output.surface.Get(),
-                                                            &view, &output.linear );
-        if ( FAILED( hr ) ) return hr;
+        D3D11_RENDER_TARGET_VIEW_DESC original{};
+        views[i]->GetDesc( &original );
+        if ( !output.tile && original.Format == view.Format ) output.linear = views[i];
+        else
+        {
+            const HRESULT hr = device->CreateRenderTargetView( output.tile ? output.tile.Get() : output.surface.Get(),
+                                                                &view, &output.linear );
+            if ( FAILED( hr ) ) return hr;
+        }
     }
     if ( !found )
     {
@@ -1361,7 +1382,12 @@ HRESULT TextureStore::ClearBuffers( ID3D11DeviceContext *context, const BufferCl
     for ( auto &output : outputs )
     {
         if ( !output.linear ) continue;
-        context->ClearRenderTargetView( output.linear.Get(), color );
+        if ( output.partial && !output.tile )
+        {
+            const D3D11_RECT region{ rect.x, rect.y, rect.x + rect.width, rect.y + rect.height };
+            extended->ClearView( output.linear.Get(), color, &region, 1 );
+        }
+        else context->ClearRenderTargetView( output.linear.Get(), color );
         if ( output.tile ) context->CopySubresourceRegion( output.surface.Get(), 0, rect.x, rect.y, 0, output.tile.Get(), 0, nullptr );
     }
     return device->GetDeviceRemovedReason();
@@ -1580,6 +1606,7 @@ void TextureStore::Reset()
     m_lock = {};
     m_modified = 0;
     m_expanded = {};
+    m_spare = {};
     m_bound = {};
     m_entries.clear();
     m_device.Reset();

@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include <gtest/gtest.h>
 #include "../../src/materialsystem/shaderapidx11/native_mesh.h"
+#include "../../src/materialsystem/shaderapidx11/native_pass_bindings.h"
 #include "../../src/materialsystem/shaderapidx11/native_static_mesh.h"
 #include <array>
 #include <cstring>
@@ -10,6 +11,61 @@
 namespace
 {
 using DX11::DynamicMeshBuffers;
+
+TEST( NativeMesh, InstanceBindingsReuseOnlyWithinPass )
+{
+    DX11::SourceRenderContext state;
+    ShaderStencilState_t stencil;
+    DX11::LayoutKey key{ 0, 0, 32, 0, 0 };
+    DX11::PassBindings bindings;
+    auto select = [&] { bindings.Select( state, key, stencil ); };
+    select();
+    EXPECT_TRUE( bindings.programs && bindings.fixed && bindings.views && bindings.samplers );
+    bindings.first = false;
+    bindings.comparisonMask = 2;
+
+    // Skinning, wound and tint constants require a new upload without
+    // invalidating the shaders, views or fixed state.
+    const float color[4]{ 1.f, .5f, .25f, 1.f };
+    ASSERT_TRUE( state.SetPixelConstants( 5, color, 1 ) );
+    select();
+    EXPECT_FALSE( bindings.programs || bindings.fixed || bindings.views || bindings.samplers );
+    EXPECT_EQ( bindings.comparisonMask, 2u );
+
+    state.BindTexture( Sampler_t( 1 ), 71 );
+    select();
+    EXPECT_TRUE( bindings.views && bindings.samplers );
+    EXPECT_FALSE( bindings.programs || bindings.fixed );
+    state.Pipeline().point[1] = true;
+    select();
+    EXPECT_TRUE( bindings.samplers );
+    EXPECT_FALSE( bindings.views );
+    state.BindVertexTexture( VertexTextureSampler_t( 0 ), 19 );
+    select();
+    EXPECT_TRUE( bindings.views && bindings.samplers );
+    state.UnbindTexture( 71 );
+    select();
+    EXPECT_TRUE( bindings.views && bindings.samplers );
+
+    stencil.m_nReferenceValue = 8;
+    select();
+    EXPECT_TRUE( bindings.fixed );
+    EXPECT_FALSE( bindings.programs || bindings.views || bindings.samplers );
+    stencil.m_nWriteMask = 1;
+    select();
+    EXPECT_TRUE( bindings.fixed );
+
+    key.flexStride = 16;
+    select();
+    EXPECT_TRUE( bindings.programs && bindings.views && bindings.samplers );
+    EXPECT_EQ( bindings.comparisonMask, 0u );
+    state.SetPixelIndex( state.PixelIndex() + 1 );
+    select();
+    EXPECT_TRUE( bindings.programs && bindings.views && bindings.samplers );
+    DX11::PassBindings next;
+    next.Select( state, key, stencil );
+    EXPECT_TRUE( next.programs && next.fixed && next.views && next.samplers );
+}
 
 TEST( NativeMesh, BatchLimitsRespectStrideAndIndependentWrap )
 {

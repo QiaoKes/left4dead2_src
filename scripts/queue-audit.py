@@ -96,6 +96,28 @@ def phase(jobs, times, overlap, freq, start, stop):
                 perJob=metrics, slowestWaits=sorted(rows, key=lambda r: -r['wait_ms'])[:5])
 
 
+def attach_exclusive(jobs, text):
+    keys = 'queue external dynamic instances state targets copy studio draw present'.split()
+    records = {}
+    for line in text.splitlines():
+        if not line.startswith('PERF_REPLAY '):
+            continue
+        data = {k: int(v) for k, v in re.findall(r'(\w+)=(\d+)', line)}
+        key = data.pop('dispatch_qpc')
+        if key in records or set(data) != set(keys + ['commands']):
+            raise ValueError('duplicate or incomplete PERF_REPLAY')
+        records[key] = data
+    if not records:
+        return
+    for job in jobs:
+        data = records.pop(job['dispatch_qpc'])
+        if sum(data[k] for k in keys) != job['end_qpc'] - job['replay_qpc']:
+            raise ValueError('exclusive stages do not cover replay')
+        job['exclusive'] = data
+    if records:
+        raise ValueError('unmatched PERF_REPLAY')
+
+
 def analyze(folder):
     run = json.loads((folder/'run.json').read_text(encoding='utf-8-sig'))
     summary = json.loads((folder/'summary.json').read_text(encoding='utf-8-sig'))
@@ -106,6 +128,7 @@ def analyze(folder):
         raise ValueError('incomplete or unfocused client probe')
     text = (folder/'console.log').read_text(encoding='utf-8', errors='replace')
     jobs = parse_jobs(text)
+    attach_exclusive(jobs, text)
     marks = re.findall(r'^PERF_PHASE phase=(\d+) qpc=(\d+)', text, re.M)
     if [k for k, _ in marks] != ['1', '2', '0']:
         raise ValueError('missing or reordered phase markers')
@@ -123,6 +146,11 @@ def analyze(folder):
     draws = [{k: float(v) for k, v in re.findall(r'(\w+)=([\d.]+)', line)}
              for line in text.splitlines() if line.startswith('PERF_DRAW ')]
     for label, start, stop in windows:
+        if 'exclusive' in jobs[0]:
+            detail = [j['exclusive'] for j in jobs if start <= j['dispatch_qpc'] and j['joined_qpc'] <= stop]
+            result[label]['commandsPerJob'] = mean(d['commands'] for d in detail)
+            result[label]['exclusiveMsPerJob'] = {
+                key: mean(d[key] for d in detail) * 1000 / freq for key in detail[0] if key != 'commands'}
         selected = [d for d in draws if start <= d['qpc'] < stop]
         if selected:
             result[label]['drawSamples'] = len(selected)
