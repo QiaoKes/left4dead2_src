@@ -19,6 +19,7 @@ struct AdapterInfo
 int AdapterCount();
 bool DesktopSize( int index, int &width, int &height );
 bool ProbeAdapter( int index, AdapterInfo &out, FormatSupport &formats );
+bool AdapterSupportsSamples( int index, int samples );
 void ReleaseAdapters();
 bool GetDisplayName( int index, wchar_t *name, int count );
 

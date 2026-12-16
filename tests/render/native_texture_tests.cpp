@@ -1567,6 +1567,66 @@ TEST_F( NativeTexture, ReadPixelsUsesStoredSrgbBytesAndCallerPitch )
     EXPECT_TRUE( store.CurrentTargets( context.Get() ).colors[0].srgb );
 }
 
+TEST_F( NativeTexture, MsaaBackBufferClearsAndRoundTripsStoredColors )
+{
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = 4;
+    desc.ArraySize = desc.MipLevels = 1;
+    desc.SampleDesc.Count = 4;
+    for ( auto format : { DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, DXGI_FORMAT_D24_UNORM_S8_UINT } )
+    {
+        UINT quality = 0;
+        ASSERT_EQ( S_OK, device->CheckMultisampleQualityLevels( format, desc.SampleDesc.Count, &quality ) );
+        if ( !quality ) GTEST_SKIP() << "4x unavailable for " << format;
+    }
+    desc.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> surface, depth;
+    ASSERT_EQ( S_OK, device->CreateTexture2D( &desc, nullptr, &surface ) );
+    desc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    ASSERT_EQ( S_OK, device->CreateTexture2D( &desc, nullptr, &depth ) );
+    ComPtr<ID3D11DepthStencilView> dsv;
+    ASSERT_EQ( S_OK, device->CreateDepthStencilView( depth.Get(), nullptr, &dsv ) );
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMS;
+    view.Format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    ComPtr<ID3D11RenderTargetView> srgb;
+    ASSERT_EQ( S_OK, device->CreateRenderTargetView( surface.Get(), &view, &srgb ) );
+    const ColorTarget back[]{ { -1, true } };
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), back, -1, srgb.Get(), dsv.Get() ) );
+    int post = 0, singleDepth = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_BGRA8888, false, true }, post ) );
+    ASSERT_EQ( S_OK, store.CreatePairedDepth( device.Get(), singleDepth, IMAGE_FORMAT_BGRA8888, 4, 4, "test", false ) );
+    const ColorTarget single[]{ { post } };
+    EXPECT_EQ( E_INVALIDARG, store.SetTargets( context.Get(), back, singleDepth, srgb.Get() ) );
+    EXPECT_EQ( E_INVALIDARG, store.SetTargets( context.Get(), single, -1, nullptr, dsv.Get() ) );
+
+    BufferClear clear{ { 0, 0, 4, 4 } };
+    clear.color = clear.depth = clear.stencil = true;
+    clear.rgba = { 32, 64, 128, 123 };
+    ASSERT_EQ( S_OK, store.ClearBuffers( context.Get(), clear ) );
+    ASSERT_EQ( S_OK, store.CopyTargetToTexture( context.Get(), 0, post ) );
+    clear.viewport = { 1, 1, 2, 2 };
+    clear.reverseDepth = true;
+    clear.rgba = { 8, 16, 24, 40 };
+    ASSERT_EQ( S_OK, store.ClearBuffers( context.Get(), clear ) );
+    const DX11::CopyRect pixel{ 1, 1, 1, 1 };
+    ASSERT_EQ( S_OK, store.CopyTextureToTarget( context.Get(), 0, post, &pixel, &pixel ) );
+    std::array<uint32_t, 16> expected{}, actual{};
+    expected.fill( 0x7b804020u );
+    expected[6] = expected[9] = expected[10] = 0x28181008u;
+    ASSERT_EQ( S_OK, store.ReadPixels( context.Get(), { 0, 0, 4, 4 }, 4, 4,
+                                      reinterpret_cast<unsigned char *>( actual.data() ), IMAGE_FORMAT_RGBA8888, 0 ) );
+    EXPECT_EQ( expected, actual );
+    ComPtr<ID3D11RenderTargetView> boundColor;
+    ComPtr<ID3D11DepthStencilView> boundDepth;
+    context->OMGetRenderTargets( 1, &boundColor, &boundDepth );
+    EXPECT_EQ( srgb.Get(), boundColor.Get() );
+    EXPECT_EQ( dsv.Get(), boundDepth.Get() );
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), single, singleDepth ) );
+}
+
 TEST_F( NativeTexture, ReadPixelsResolvesMultisampleTargetWithoutDetachingIt )
 {
     D3D11_TEXTURE2D_DESC desc{};

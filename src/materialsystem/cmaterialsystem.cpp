@@ -1407,15 +1407,38 @@ void CMaterialSystem::ForceSingleThreaded()
 		m_bForcedSingleThreaded = true;
 	}
 }
+
+static bool IsNativeDX11( const char *dll )
+{
+	return dll && ( !Q_stricmp( dll, "shaderapidx11" ) || !Q_stricmp( dll, "shaderapidx11.dll" ) );
+}
+
+// video.txt can contain DX9 CSAA or a sample count from a different GPU.
+// Use the same capabilities as the flyout and keep the saved value in sync.
+static bool NormalizeNativeAA( const char *dll, MaterialSystem_Config_t &config )
+{
+	if ( !IsNativeDX11( dll ) ||
+	     ( config.m_nAAQuality == 0 && g_pShaderAPI->SupportsMSAAMode( config.m_nAASamples ) ) )
+		return false;
+
+	Warning( "DX11: unsupported AA samples %d, quality %d. Disabling MSAA.\n",
+		config.m_nAASamples, config.m_nAAQuality );
+	config.m_nAASamples = 1;
+	config.m_nAAQuality = 0;
+	return true;
+}
+
 //-----------------------------------------------------------------------------
 // Sets the mode...
 //-----------------------------------------------------------------------------
-bool CMaterialSystem::SetMode( void* hwnd, const MaterialSystem_Config_t &config )
+bool CMaterialSystem::SetMode( void* hwnd, const MaterialSystem_Config_t &requested )
 {
 	Assert( m_bGeneratedConfig );
 
 	ForceSingleThreaded();
 
+	MaterialSystem_Config_t config = requested;
+	NormalizeNativeAA( m_pShaderDLL, config );
 	ShaderDeviceInfo_t info;
 	ConvertModeStruct( &info, config );
 
@@ -1993,6 +2016,11 @@ bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &_config, bo
 
 	MaterialLock_t hLock = Lock();
 	MaterialSystem_Config_t config = _config;
+	if ( NormalizeNativeAA( m_pShaderDLL, config ) )
+	{
+		mat_antialias.SetValue( config.m_nAASamples );
+		mat_aaquality.SetValue( config.m_nAAQuality );
+	}
 
 	// It's illegal to create a window larger than the screen resolution
 	if ( config.Windowed() )
@@ -3529,8 +3557,7 @@ void CMaterialSystem::EndFrame( void )
 			// job/event allocation and dispatch. Preserve the original path
 			// for other APIs, outstanding work and explicit lock diagnostics.
 			acquireOnWorker = !m_bThreadHasOwnership && !m_pActiveAsyncJob &&
-				!mat_queue_report.GetInt() && m_pShaderDLL &&
-				( !Q_stricmp( m_pShaderDLL, "shaderapidx11" ) || !Q_stricmp( m_pShaderDLL, "shaderapidx11.dll" ) );
+				!mat_queue_report.GetInt() && IsNativeDX11( m_pShaderDLL );
 #endif
 			if ( !m_bThreadHasOwnership && !acquireOnWorker )
 			{

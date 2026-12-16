@@ -61,11 +61,17 @@ HRESULT TextureBlitter::Copy( ID3D11DeviceContext *context, ID3D11Texture2D *sou
     destination->GetDesc( &to );
     CopyRect src{}, dst{};
     if ( !Bounds( sourceRect, from, src ) || !Bounds( destinationRect, to, dst ) ) return E_INVALIDARG;
-    if ( from.ArraySize != 1 || to.ArraySize != 1 || to.SampleDesc.Count != 1 ) return DXGI_ERROR_UNSUPPORTED;
+    if ( from.ArraySize != 1 || to.ArraySize != 1 ) return DXGI_ERROR_UNSUPPORTED;
+    const bool multisampledOutput = to.SampleDesc.Count > 1;
+    if ( multisampledOutput && ( !( to.BindFlags & D3D11_BIND_RENDER_TARGET ) || TypedSrgb( to.Format ) ) )
+        return DXGI_ERROR_UNSUPPORTED;
     ComPtr<ID3D11Device> device;
     context->GetDevice( &device );
     HRESULT hr;
-    const bool direct = sourceFormat == destinationFormat && src.width == dst.width && src.height == dst.height;
+    // CopySubresourceRegion cannot expand a resolved postprocess result to
+    // multisample storage. Broadcast each pixel to all samples with BlitPS.
+    const bool direct = !multisampledOutput && sourceFormat == destinationFormat &&
+                        src.width == dst.width && src.height == dst.height;
     ComPtr<ID3D11Texture2D> snapshot, intermediate;
     const bool resolve = from.SampleDesc.Count > 1;
     if ( resolve )
@@ -101,7 +107,21 @@ HRESULT TextureBlitter::Copy( ID3D11DeviceContext *context, ID3D11Texture2D *sou
         hr = device->CreateDeferredContext( 0, &m_commands );
         if ( FAILED( hr ) ) return hr;
     }
-    if ( resolve || ( !direct && ( !( from.BindFlags & D3D11_BIND_SHADER_RESOURCE ) || TypedSrgb( from.Format ) ) ) )
+    if ( resolve )
+    {
+        // Cropping and scaling need a full-size resolve before sampling. Only
+        // reuse storage, never pixels from an earlier draw or eye.
+        D3D11_TEXTURE2D_DESC prior{};
+        if ( m_resolved ) m_resolved->GetDesc( &prior );
+        if ( prior.Width != from.Width || prior.Height != from.Height || prior.Format != sourceFormat )
+        {
+            hr = Temporary( device.Get(), from.Width, from.Height, sourceFormat, D3D11_BIND_SHADER_RESOURCE,
+                            m_resolved.ReleaseAndGetAddressOf() );
+            if ( FAILED( hr ) ) return hr;
+        }
+        snapshot = m_resolved;
+    }
+    else if ( !direct && ( !( from.BindFlags & D3D11_BIND_SHADER_RESOURCE ) || TypedSrgb( from.Format ) ) )
     {
         // RT-only back buffers need an SRV. Typed sRGB resources cannot expose
         // a linear view, so copy their encoded bits into the same UNORM family.
@@ -132,7 +152,7 @@ HRESULT TextureBlitter::Copy( ID3D11DeviceContext *context, ID3D11Texture2D *sou
         }
         D3D11_RENDER_TARGET_VIEW_DESC rtv{};
         rtv.Format = destinationFormat;
-        rtv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        rtv.ViewDimension = multisampledOutput ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
         hr = device->CreateRenderTargetView( intermediate ? intermediate.Get() : destination, &rtv, &output );
         if ( FAILED( hr ) ) return hr;
         const float constants[8] = { float( src.x ), float( src.y ), float( src.width ), float( src.height ),
@@ -183,7 +203,8 @@ HRESULT TextureBlitter::ClearDepthStencil( ID3D11DeviceContext *context, ID3D11D
     if ( !flags || ( flags & ~( D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL ) ) ) return E_INVALIDARG;
     D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};
     view->GetDesc( &dsv );
-    if ( dsv.ViewDimension != D3D11_DSV_DIMENSION_TEXTURE2D || dsv.Texture2D.MipSlice || dsv.Flags )
+    if ( dsv.Flags || ( dsv.ViewDimension != D3D11_DSV_DIMENSION_TEXTURE2DMS &&
+         ( dsv.ViewDimension != D3D11_DSV_DIMENSION_TEXTURE2D || dsv.Texture2D.MipSlice ) ) )
         return DXGI_ERROR_UNSUPPORTED;
     if ( ( flags & D3D11_CLEAR_STENCIL ) && dsv.Format != DXGI_FORMAT_D24_UNORM_S8_UINT &&
          dsv.Format != DXGI_FORMAT_D32_FLOAT_S8X24_UINT ) return DXGI_ERROR_UNSUPPORTED;

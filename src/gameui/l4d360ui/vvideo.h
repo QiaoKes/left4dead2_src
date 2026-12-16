@@ -10,9 +10,9 @@
 #include "l4d360ui.h"
 #include "vflyoutmenu.h"
 #include "optionssubvideo.h"
+#include "video_aa.h"
 
 
-#define MAX_DYNAMIC_AA_MODES 10
 #define MAX_DYNAMIC_VIDEO_MODES 15
 
 
@@ -21,12 +21,6 @@ namespace L4D360UI {
 class DropDownMenu;
 class SliderControl;
 
-
-struct AAMode_t
-{
-	int m_nNumSamples;
-	int m_nQualityLevel;
-};
 
 struct ResolutionMode_t
 {
@@ -62,7 +56,6 @@ protected:
 	virtual void OnKeyCodePressed(vgui::KeyCode code);
 	virtual void OnCommand( const char *command );
 
-	int FindMSAAMode( int nAASamples, int nAAQuality );
 	void PrepareResolutionList();
 	void ApplyChanges();
 
@@ -74,8 +67,7 @@ private:
 	void OpenThirdPartyVideoCreditsDialog();
 
 private:
-	int					m_nNumAAModes;
-	AAMode_t			m_nAAModes[ MAX_DYNAMIC_AA_MODES ];
+	VideoAAModes		m_aaModes;
 
 	int					m_nNumResolutionModes;
 	ResolutionMode_t	m_nResolutionModes[ MAX_DYNAMIC_VIDEO_MODES ];
@@ -117,7 +109,7 @@ private:
 	bool	m_bNoBorder;
 	int		m_iModelTextureDetail;
 	int		m_iPagedPoolMem;
-	int		m_iAntiAlias;
+	int		m_iAntiAlias = 0;
 	int		m_iFiltering;
 	int		m_nAASamples;
 	int		m_nAAQuality;

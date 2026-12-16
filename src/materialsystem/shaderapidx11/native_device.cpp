@@ -14,6 +14,7 @@
 #include <memory>
 #include <utility>
 #include "native_device.h"
+#include "native_msaa.h"
 #include "native_gpu_capture.h"
 #include "native_backend.h"
 #include "native_commands.h"
@@ -34,12 +35,6 @@ namespace DX11
 namespace
 {
 using Microsoft::WRL::ComPtr;
-struct Surface
-{
-    ComPtr<ID3D11RenderTargetView> color, srgb;
-    ComPtr<ID3D11DepthStencilView> depth;
-    UINT width = 0, height = 0;
-};
 struct DeviceState
 {
     ComPtr<ID3D11Device> device;
@@ -49,7 +44,7 @@ struct DeviceState
     ComPtr<IDXGIOutput> output;
     DXGI_GAMMA_CONTROL originalGamma{};
     bool gammaChanged = false;
-    Surface surface;
+    DisplaySurface surface;
     HWND window = nullptr;
     int adapter = -1;
     UINT chainFlags = 0;
@@ -96,7 +91,12 @@ bool DrivesMonitor( IDXGIAdapter1 *adapter, HMONITOR monitor )
 struct AdapterList
 {
     ComPtr<IDXGIFactory2> factory;
-    std::vector<ComPtr<IDXGIAdapter1>> entries;
+    struct Entry
+    {
+        ComPtr<IDXGIAdapter1> adapter;
+        unsigned sampleMask = 0;
+    };
+    std::vector<Entry> entries;
     bool Ensure()
     {
         if ( factory ) return true;
@@ -106,7 +106,7 @@ struct AdapterList
         ComPtr<IDXGIFactory2> next;
         HRESULT hr = CreateDXGIFactory1( IID_PPV_ARGS( &next ) );
         if ( FAILED( hr ) ) return Failure( "CreateDXGIFactory1", hr );
-        std::vector<ComPtr<IDXGIAdapter1>> found;
+        std::vector<Entry> found;
         for ( UINT i = 0; ; ++i )
         {
             ComPtr<IDXGIAdapter1> adapter;
@@ -117,7 +117,7 @@ struct AdapterList
             hr = adapter->GetDesc1( &desc );
             if ( FAILED( hr ) ) return Failure( "GetDesc1", hr );
             if ( !( desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ) && DrivesMonitor( adapter.Get(), nullptr ) )
-                found.push_back( std::move( adapter ) );
+                found.push_back( { std::move( adapter ) } );
         }
         entries = std::move( found );
         factory = std::move( next );
@@ -125,7 +125,7 @@ struct AdapterList
     }
     IDXGIAdapter1 *Get( int index )
     {
-        return index >= 0 && Ensure() && size_t( index ) < entries.size() ? entries[index].Get() : nullptr;
+        return index >= 0 && Ensure() && size_t( index ) < entries.size() ? entries[index].adapter.Get() : nullptr;
     }
 } adapters;
 
@@ -170,32 +170,14 @@ bool Describe( IDXGIAdapter1 *adapter, AdapterInfo &out )
     return true;
 }
 
-bool CreateViews()
+bool CreateViews( UINT samples )
 {
-    Surface next;
     ComPtr<ID3D11Texture2D> buffer;
     HRESULT hr = renderer.chain->GetBuffer( 0, IID_PPV_ARGS( &buffer ) );
     if ( FAILED( hr ) ) return Failure( "GetBuffer", hr );
-    D3D11_TEXTURE2D_DESC desc{};
-    buffer->GetDesc( &desc );
-    next.width = desc.Width;
-    next.height = desc.Height;
-    hr = renderer.device->CreateRenderTargetView( buffer.Get(), nullptr, &next.color );
-    if ( FAILED( hr ) ) return Failure( "back buffer RTV", hr );
-    D3D11_RENDER_TARGET_VIEW_DESC view{};
-    view.Format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
-    view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-    hr = renderer.device->CreateRenderTargetView( buffer.Get(), &view, &next.srgb );
-    if ( FAILED( hr ) ) return Failure( "back buffer sRGB RTV", hr );
-    desc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
-    desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-    desc.MiscFlags = 0;
-    ComPtr<ID3D11Texture2D> depth;
-    hr = renderer.device->CreateTexture2D( &desc, nullptr, &depth );
-    if ( FAILED( hr ) ) return Failure( "back buffer depth", hr );
-    hr = renderer.device->CreateDepthStencilView( depth.Get(), nullptr, &next.depth );
-    if ( FAILED( hr ) ) return Failure( "back buffer DSV", hr );
-    renderer.surface = std::move( next );
+    hr = renderer.surface.Create( Device(), buffer.Get(), samples );
+    if ( FAILED( hr ) ) return Failure( "back buffer color/depth views", hr );
+    Msg( "DX11: display %dx%d, color/depth %ux, flip 1x\n", Width(), Height(), samples );
     return true;
 }
 }
@@ -206,6 +188,13 @@ int AdapterCount()
 
 void ReleaseAdapters() { adapters = {}; ramp = {}; }
 
+bool AdapterSupportsSamples( int index, int samples )
+{
+    if ( samples == 0 || samples == 1 ) return true;
+    return ( samples == 2 || samples == 4 || samples == 8 ) && index >= 0 && size_t( index ) < adapters.entries.size() &&
+           ( adapters.entries[index].sampleMask & ( 1u << samples ) ) != 0;
+}
+
 bool ProbeAdapter( int index, AdapterInfo &out, FormatSupport &formats )
 {
     auto *adapter = adapters.Get( index );
@@ -213,6 +202,11 @@ bool ProbeAdapter( int index, AdapterInfo &out, FormatSupport &formats )
     // Probes never retain a reference to a device after the capability query.
     ComPtr<ID3D11Device> device;
     if ( !OpenDevice( adapter, device ) ) return false;
+    // Video configuration queries run before the swap chain exists.
+    unsigned mask = 0;
+    for ( int samples : { 2, 4, 8 } )
+        if ( SupportsSamples( device.Get(), samples ) ) mask |= 1u << samples;
+    adapters.entries[index].sampleMask = mask;
     auto supports = [&]( DXGI_FORMAT format, UINT required ) {
         UINT flags = 0;
         const HRESULT status = device->CheckFormatSupport( format, &flags );
@@ -614,7 +608,7 @@ bool Resize( const ShaderDeviceInfo_t &mode )
         return Failure( "ResizeBuffers unbind", unbind );
     }
     renderer.surface = {};
-    if ( ConfigureDisplay( mode ) && CreateViews() )
+    if ( ConfigureDisplay( mode ) && CreateViews( mode.m_nAASamples ) )
     {
         renderer.vsync = vsync;
         Backend().PublishResize( Width(), Height(), IMAGE_FORMAT_BGRA8888 );
@@ -703,7 +697,7 @@ bool Init( void *hwnd, int adapter, const ShaderDeviceInfo_t &mode )
     }
     // Source owns window mode changes, including Alt+Enter.
     hr = adapters.factory->MakeWindowAssociation( window, DXGI_MWA_NO_ALT_ENTER );
-    if ( FAILED( hr ) || ( !mode.m_bWindowed && !ConfigureDisplay( mode ) ) || !CreateViews() )
+    if ( FAILED( hr ) || ( !mode.m_bWindowed && !ConfigureDisplay( mode ) ) || !CreateViews( mode.m_nAASamples ) )
     {
         if ( FAILED( hr ) ) Failure( "MakeWindowAssociation", hr );
         Shutdown();
@@ -743,6 +737,7 @@ bool Present()
 {
     if ( !Ready() ) return Failure( "Present without valid views", E_UNEXPECTED );
     const auto targets = textures.CurrentTargets( Context() );
+    renderer.surface.Resolve( Context() );
     EndGpuTiming();
     const UINT flags = !renderer.output && !renderer.vsync && ( renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
     const HRESULT hr = PerfDetail::Measure<PerfDetail::Flip>( [&] {

@@ -5,6 +5,7 @@
 //=======================================================================================//
 
 #include "vvideo.h"
+#include "tier0/icommandline.h"
 #include "vfooterpanel.h"
 #include "vdropdownmenu.h"
 #include "vslidercontrol.h"
@@ -462,6 +463,10 @@ void Video::Activate( bool bRecommendedSettings )
 	}
 #endif
 
+	// A custom resource can omit the flyout. Keep the active mode when
+	// applying an unrelated video option in that case.
+	m_aaModes.Refresh( *materials );
+	m_iAntiAlias = m_aaModes.Find( m_nAASamples, m_nAAQuality );
 	if ( m_drpAntialias )
 	{
 		FlyoutMenu *pFlyout = m_drpAntialias->GetCurrentFlyout();
@@ -473,101 +478,17 @@ void Video::Activate( bool bRecommendedSettings )
 			int iCommandNumberPosition = Q_strlen( szCurrentButton );
 			szCurrentButton[ iCommandNumberPosition + 1 ] = '\0';
 
-			// We start with no entries
-			m_nNumAAModes = 0;
-
-			// Always have the possibility of no AA
-			Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-			szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-			SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_None" );
-
-			m_nAAModes[m_nNumAAModes].m_nNumSamples = 1;
-			m_nAAModes[m_nNumAAModes].m_nQualityLevel = 0;
-			m_nNumAAModes++;
-
-			// Add other supported AA settings
-			if ( materials->SupportsMSAAMode(2) )
+			for ( int i = 0; i < m_aaModes.count; ++i )
 			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_2X" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 2;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 0;
-				m_nNumAAModes++;
-			}
-
-			if ( materials->SupportsMSAAMode(4) )
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_4X" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 4;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 0;
-				m_nNumAAModes++;
-			}
-
-			if ( materials->SupportsMSAAMode(6) )
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_6X" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 6;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 0;
-				m_nNumAAModes++;
-			}
-
-			if ( materials->SupportsCSAAMode(4, 2) )							// nVidia CSAA			"8x"
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_8X_CSAA" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 4;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 2;
-				m_nNumAAModes++;
-			}
-
-			if ( materials->SupportsCSAAMode(4, 4) )							// nVidia CSAA			"16x"
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_16X_CSAA" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 4;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 4;
-				m_nNumAAModes++;
-			}
-
-			if ( materials->SupportsMSAAMode(8) )
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_8X" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 8;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 0;
-				m_nNumAAModes++;
-			}
-
-			if ( materials->SupportsCSAAMode(8, 2) )							// nVidia CSAA			"16xQ"
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_16XQ_CSAA" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 8;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 2;
-				m_nNumAAModes++;
+				szCurrentButton[ iCommandNumberPosition ] = i + '0';
+				SetFlyoutButtonText( szCurrentButton, pFlyout, m_aaModes.items[i].label );
 			}
 
 			// Change the height to fit the active items
-			pFlyout->SetBGTall( m_nNumAAModes * 20 + 5 );
+			pFlyout->SetBGTall( m_aaModes.count * 20 + 5 );
 
 			// Disable the remaining possible choices
-			for ( int i = m_nNumAAModes; i <= 9; ++i )
+			for ( int i = m_aaModes.count; i <= 9; ++i )
 			{
 				szCurrentButton[ iCommandNumberPosition ] = i + '0';
 
@@ -579,7 +500,6 @@ void Video::Activate( bool bRecommendedSettings )
 			}
 
 			// Select the currently set type
-			m_iAntiAlias = FindMSAAMode( m_nAASamples, m_nAAQuality );
 			szCurrentButton[ iCommandNumberPosition ] = m_iAntiAlias + '0';
 			m_drpAntialias->SetCurrentSelection( szCurrentButton );
 
@@ -1006,7 +926,7 @@ void Video::OnCommand(const char *command)
 	else if ( StringHasPrefix( command, VIDEO_ANTIALIAS_COMMAND_PREFIX ) )
 	{
 		int iCommandNumberPosition = Q_strlen( VIDEO_ANTIALIAS_COMMAND_PREFIX );
-		m_iAntiAlias = clamp( command[ iCommandNumberPosition ] - '0', 0, m_nNumAAModes - 1 );
+		m_iAntiAlias = clamp( command[ iCommandNumberPosition ] - '0', 0, m_aaModes.count - 1 );
 		m_bDirtyValues = true;
 	}
 	else if ( !Q_strcmp( command, "#GameUI_Bilinear" ) )
@@ -1127,21 +1047,6 @@ void Video::OnCommand(const char *command)
 	{
 		BaseClass::OnCommand( command );
 	}
-}
-
-int Video::FindMSAAMode( int nAASamples, int nAAQuality )
-{
-	// Run through the AA Modes supported by the device
-	for ( int nAAMode = 0; nAAMode < m_nNumAAModes; nAAMode++ )
-	{
-		// If we found the mode that matches what we're looking for, return the index
-		if ( ( m_nAAModes[nAAMode].m_nNumSamples == nAASamples) && ( m_nAAModes[nAAMode].m_nQualityLevel == nAAQuality) )
-		{
-			return nAAMode;
-		}
-	}
-
-	return 0;	// Didn't find what we're looking for, so no AA
 }
 
 static vmode_t s_pWindowedModes[] = 
@@ -1431,6 +1336,32 @@ void Video::PrepareResolutionList()
 	m_iResolutionHeight = m_nResolutionModes[ selectedItemID ].m_nHeight;
 }
 
+static void ApplyVideoAA( const VideoAAModes::Mode &mode )
+{
+	CGameUIConVarRef mat_antialias( "mat_antialias" );
+	CGameUIConVarRef mat_aaquality( "mat_aaquality" );
+	mat_antialias.SetValue( mode.samples );
+	mat_aaquality.SetValue( mode.quality );
+}
+
+// Release builds hide both ConVars. Use the menu list and setter without
+// changing unrelated video settings in an isolated test script.
+CON_COMMAND( Test_VideoAA, "Apply a supported video menu MSAA mode in a test script." )
+{
+	if ( !CommandLine()->FindParm( "-localbaseline" ) || !CommandLine()->FindParm( "-testscript" ) ||
+	     args.ArgC() != 2 || !materials ) return;
+	VideoAAModes modes;
+	modes.Refresh( *materials );
+	const int samples = Q_atoi( args[1] );
+	const auto &mode = modes.items[ modes.Find( samples, 0 ) ];
+	if ( mode.samples != samples )
+	{
+		Warning( "Test_VideoAA unsupported samples %d\n", samples );
+		return;
+	}
+	ApplyVideoAA( mode );
+}
+
 void Video::ApplyChanges()
 {
 	if ( !m_bDirtyValues )
@@ -1449,10 +1380,7 @@ void Video::ApplyChanges()
 	CGameUIConVarRef mem_level( "mem_level" );
 	mem_level.SetValue( m_iPagedPoolMem );
 
-	CGameUIConVarRef mat_antialias( "mat_antialias" );
-	CGameUIConVarRef mat_aaquality( "mat_aaquality" );
-	mat_antialias.SetValue( m_nAAModes[ m_iAntiAlias ].m_nNumSamples );
-	mat_aaquality.SetValue( m_nAAModes[ m_iAntiAlias ].m_nQualityLevel );
+	ApplyVideoAA( m_aaModes.items[ m_iAntiAlias ] );
 
 	CGameUIConVarRef mat_forceaniso( "mat_forceaniso" );
 	mat_forceaniso.SetValue( m_iFiltering );

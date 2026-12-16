@@ -48,8 +48,18 @@ bool SupportedMode( const ShaderDeviceInfo_t &mode, bool allowClientSize )
           ( display.m_nRefreshRateNumerator > 0 && display.m_nRefreshRateDenominator > 0 ) ) &&
         DX11::WindowFormat( display.m_Format ) != IMAGE_FORMAT_UNKNOWN &&
         !mode.m_bResizing && !mode.m_bUsingMultipleWindows && !mode.m_bLimitWindowedSize &&
-        mode.m_nBackBufferCount >= 0 && mode.m_nBackBufferCount <= 2 &&
-        mode.m_nAASamples >= 0 && mode.m_nAASamples <= 1 && mode.m_nAAQuality == 0;
+        mode.m_nBackBufferCount >= 0 && mode.m_nBackBufferCount <= 2;
+}
+
+void NormalizeSamples( int adapter, ShaderDeviceInfo_t &mode )
+{
+    if ( mode.m_nAAQuality != 0 || !DX11::AdapterSupportsSamples( adapter, mode.m_nAASamples ) )
+    {
+        Warning( "DX11: unsupported AA %dx quality %d, disabling MSAA.\n", mode.m_nAASamples, mode.m_nAAQuality );
+        mode.m_nAASamples = 1;
+        mode.m_nAAQuality = 0;
+    }
+    if ( !mode.m_nAASamples ) mode.m_nAASamples = 1;
 }
 
 ConVar mat_hdr_level( "mat_hdr_level", "2" );
@@ -241,6 +251,7 @@ public:
         const auto *profile = AdapterProfile( adapter );
         if ( !profile ) return nullptr;
         ShaderDeviceInfo_t actual = mode;
+        NormalizeSamples( adapter, actual );
         actual.m_nDXLevel = DX11::ModeLevel( *profile, mode.m_nDXLevel );
         if ( !native->ApplyMode( window, adapter, actual, managerEntry ) ) return nullptr;
         return ModeFactory;
@@ -518,6 +529,7 @@ void NativeDeviceBase::ChangeVideoMode( const ShaderDeviceInfo_t &mode )
     m_windowWidth = mode.m_DisplayMode.m_nWidth;
     m_windowHeight = mode.m_DisplayMode.m_nHeight;
     m_pendingMode = mode;
+    NormalizeSamples( m_adapter, m_pendingMode );
     m_modePending = true;
 }
 
@@ -632,15 +644,14 @@ bool NativeDeviceBase::ResizeWindow( const ShaderDeviceInfo_t &mode )
         PublishDisplayConditions( display );
         if ( DX11::Resize( mode ) )
         {
+            // Restore callbacks query IsAAEnabled to choose separate depth
+            // buffers for single-sample render targets.
+            m_mode = mode;
             m_format = WindowFormat( display.m_Format );
             restored = m_resources.Acquire( *this, true, true );
         }
     }
-    if ( restored )
-    {
-        m_mode = mode;
-        m_resizeRetry = false;
-    }
+    if ( restored ) m_resizeRetry = false;
     m_resizing = false;
     return restored;
 }

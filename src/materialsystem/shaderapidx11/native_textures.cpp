@@ -1042,6 +1042,7 @@ HRESULT TextureStore::UnbindTargets( ID3D11DeviceContext *context )
     if ( !Owns( context ) ) return E_INVALIDARG;
     context->OMSetRenderTargets( 0, nullptr, nullptr );
     for ( auto &color : m_expanded ) StoreColor( context, color );
+    m_blitter.ReleaseScratch();
     m_bound = {};
     return S_OK;
 }
@@ -1095,8 +1096,8 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
             const bool srgb = view.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
                               view.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
                               view.Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
-            if ( binding.srgb != srgb || view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D ||
-                 view.Texture2D.MipSlice != 0 )
+            if ( binding.srgb != srgb || ( view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2DMS &&
+                 ( view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || view.Texture2D.MipSlice ) ) )
                 return DXGI_ERROR_UNSUPPORTED;
             targets[i] = backBuffer;
         }
@@ -1123,7 +1124,8 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
         if ( !defaultDepth ) return E_INVALIDARG;
         D3D11_DEPTH_STENCIL_VIEW_DESC view{};
         defaultDepth->GetDesc( &view );
-        if ( view.ViewDimension != D3D11_DSV_DIMENSION_TEXTURE2D || view.Texture2D.MipSlice != 0 )
+        if ( view.ViewDimension != D3D11_DSV_DIMENSION_TEXTURE2DMS &&
+             ( view.ViewDimension != D3D11_DSV_DIMENSION_TEXTURE2D || view.Texture2D.MipSlice ) )
             return DXGI_ERROR_UNSUPPORTED;
         depth = defaultDepth;
     }
@@ -1319,7 +1321,8 @@ HRESULT TextureStore::ClearBuffers( ID3D11DeviceContext *context, const BufferCl
         auto &output = outputs[i];
         D3D11_RENDER_TARGET_VIEW_DESC view{};
         views[i]->GetDesc( &view );
-        if ( view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || view.Texture2D.MipSlice ||
+        if ( ( view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2DMS &&
+               ( view.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || view.Texture2D.MipSlice ) ) ||
              FAILED( LinearColorFormat( view.Format ) ) || FAILED( ResourceOf( views[i].Get() ).As( &output.surface ) ) )
             return DXGI_ERROR_UNSUPPORTED;
         D3D11_TEXTURE2D_DESC desc{};
@@ -1343,12 +1346,19 @@ HRESULT TextureStore::ClearBuffers( ID3D11DeviceContext *context, const BufferCl
         }
         if ( typedSrgb || ( output.partial && !extended ) )
         {
+            if ( desc.SampleDesc.Count > 1 && typedSrgb ) return DXGI_ERROR_UNSUPPORTED;
             D3D11_TEXTURE2D_DESC tile{};
             tile.Width = rect.width;
             tile.Height = rect.height;
             tile.ArraySize = tile.MipLevels = tile.SampleDesc.Count = 1;
             tile.Format = view.Format;
             tile.BindFlags = D3D11_BIND_RENDER_TARGET;
+            if ( desc.SampleDesc.Count > 1 )
+            {
+                tile.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
+                view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+                view.Texture2D.MipSlice = 0;
+            }
             const HRESULT hr = device->CreateTexture2D( &tile, nullptr, &output.tile );
             if ( FAILED( hr ) ) return hr;
         }
@@ -1388,7 +1398,14 @@ HRESULT TextureStore::ClearBuffers( ID3D11DeviceContext *context, const BufferCl
             extended->ClearView( output.linear.Get(), color, &region, 1 );
         }
         else context->ClearRenderTargetView( output.linear.Get(), color );
-        if ( output.tile ) context->CopySubresourceRegion( output.surface.Get(), 0, rect.x, rect.y, 0, output.tile.Get(), 0, nullptr );
+        if ( output.tile )
+        {
+            D3D11_TEXTURE2D_DESC tile{};
+            output.tile->GetDesc( &tile );
+            const HRESULT hr = m_blitter.Copy( context, output.tile.Get(), tile.Format,
+                                                output.surface.Get(), tile.Format, nullptr, &rect );
+            if ( FAILED( hr ) ) return hr;
+        }
     }
     return device->GetDeviceRemovedReason();
 }

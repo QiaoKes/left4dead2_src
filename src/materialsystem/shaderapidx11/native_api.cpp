@@ -415,9 +415,7 @@ void NativeDeviceBase::DXSupportLevelChanged( int level )
 }
 bool NativeDeviceBase::SupportsMSAAMode( int samples )
 {
-    if ( samples <= 1 ) return samples >= 0;
-    // Swap-chain rendering currently has no multisample surface or resolve.
-    return false;
+    return AdapterSupportsSamples( m_adapter, samples );
 }
 bool NativeDeviceBase::SupportsCSAAMode( int, int ) { return false; }
 bool NativeDeviceBase::OwnGPUResources( bool ) { return false; } // PC has no Xbox constant ownership.

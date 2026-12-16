@@ -7,6 +7,46 @@
 #include "vgui/ilocalize.h"
 #include "vtf/vtf.h"
 #include "../../src/studiorender/decal_projection.h"
+#include "../../src/gameui/l4d360ui/video_aa.h"
+
+TEST(VideoAA, MenuFollowsCapabilitiesAndSavedMode)
+{
+    struct Caps
+    {
+        bool legacy = false;
+        bool eight = true;
+        bool SupportsMSAAMode( int n ) const
+        {
+            return n == 2 || n == 4 || ( n == 8 && eight ) || ( n == 6 && legacy );
+        }
+        bool SupportsCSAAMode( int, int ) const { return legacy; }
+    } caps;
+    L4D360UI::VideoAAModes modes;
+    modes.Refresh( caps );
+    ASSERT_EQ( modes.count, 4 );
+    for ( int i = 0; i < modes.count; ++i )
+    {
+        EXPECT_EQ( modes.items[i].samples, 1 << i );
+        EXPECT_EQ( modes.items[i].quality, 0 );
+        EXPECT_EQ( modes.Find( 1 << i, 0 ), i );
+    }
+    EXPECT_STREQ( modes.items[3].label, "#GameUI_8X" );
+    EXPECT_EQ( modes.Find( 0, 0 ), 0 );
+    EXPECT_EQ( modes.Find( 6, 0 ), 0 );
+    EXPECT_EQ( modes.Find( 4, 2 ), 0 );
+    caps.eight = false;
+    modes.Refresh( caps );
+    ASSERT_EQ( modes.count, 3 );
+    EXPECT_EQ( modes.Find( 8, 0 ), 0 );
+    caps.eight = caps.legacy = true;
+    modes.Refresh( caps );
+    ASSERT_EQ( modes.count, 8 );
+    EXPECT_EQ( modes.Find( 6, 0 ), 3 );
+    EXPECT_EQ( modes.Find( 4, 2 ), 4 );
+    EXPECT_EQ( modes.Find( 4, 4 ), 5 );
+    EXPECT_EQ( modes.Find( 8, 0 ), 6 );
+    EXPECT_EQ( modes.Find( 8, 2 ), 7 );
+}
 
 TEST(StudioDecal, ProjectionBoundsAreMeshLocalAcrossLods)
 {

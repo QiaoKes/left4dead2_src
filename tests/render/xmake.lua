@@ -52,6 +52,7 @@ target("render_tests")
              "studiorender", "vgui2", "vguimatsurface", "gameui", {inherit = false})
     add_files("render_tests.cpp", "particle_interpolation_tests.cpp", "model_dynamic_light_tests.cpp")
     -- Use the production store with a private WARP device, without a test DLL export.
+    add_files("native_msaa_tests.cpp")
     add_files("native_texture_tests.cpp", "../../src/materialsystem/shaderapidx11/native_textures.cpp")
     add_files("../../src/materialsystem/shaderapidx11/native_blit.cpp", "../../src/materialsystem/shaderapidx11/native_sync.cpp")
     add_files("native_static_mesh_tests.cpp", "native_mesh_tests.cpp", "../../src/materialsystem/shaderapidx11/native_mesh.cpp")
