@@ -39,6 +39,7 @@
 #include "utlmemory.h"
 #include "ihardwareconfiginternal.h"
 #include "filesystem.h"
+#include "resource_failure.h"
 #include "tier1/strtools.h"
 #include "vtf/vtf.h"
 #include "materialsystem/materialsystem_config.h"
@@ -2657,7 +2658,7 @@ void CTexture::Precache()
 	if ( !pVTFTexture->UnserializeFromBuffer( buf, true, true, true, 0 ) )
 #endif
 	{
-		Warning( "Error reading material \"%s\"\n", pCacheFileName );
+		ResourceFailure::Report( g_pFullFileSystem, pCacheFileName, NULL, "invalid VTF header", "32x32 error metadata" );
 		goto precacheFailed;
 	}
 
@@ -3102,6 +3103,11 @@ IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppR
 
 	CUtlBuffer buf;
 	FileHandle_t fileHandle = FILESYSTEM_INVALID_HANDLE;
+	auto fail = [&]( const char *reason ) {
+		ResourceFailure::Report( g_pFullFileSystem, pCacheFileName, MaterialSystem()->GetForcedTextureLoadPathID(),
+			reason, "checkerboard", ppResolvedFilename ? *ppResolvedFilename : NULL );
+		return HandleFileLoadFailedTexture( pVTFTexture );
+	};
 	while ( fileHandle == FILESYSTEM_INVALID_HANDLE )			// run until found a file or out of rules
 	{
 #if defined( _X360 )
@@ -3131,11 +3137,7 @@ IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppR
 	{
 		if ( Q_strnicmp( m_Name.String(), "env_cubemap", 12 ) )
 		{
-			if ( IsPosix() )
-			{
-				Msg("\n ##### CTexture::LoadTextureBitsFromFile couldn't find %s", pCacheFileName );
-			}
-			DevWarning( "\"%s\": can't be found on disk\n", pCacheFileName );
+			return fail( "VTF open failed" );
 		}
 		return HandleFileLoadFailedTexture( pVTFTexture );
 	}
@@ -3159,6 +3161,13 @@ IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppR
 	// header provides info to avoid reading the entire file
 	nBytesOptimalRead = GetOptimalReadBuffer( fileHandle, nHeaderSize, buf );
 	nBytesRead = g_pFullFileSystem->ReadEx( buf.Base(), nBytesOptimalRead, nHeaderSize, fileHandle );
+	if ( nBytesRead < (int)sizeof( VTFFileBaseHeader_t ) ||
+		((VTFFileBaseHeader_t *)buf.Base())->headerSize < (int)sizeof( VTFFileBaseHeader_t ) ||
+		((VTFFileBaseHeader_t *)buf.Base())->headerSize > nBytesRead )
+	{
+		g_pFullFileSystem->Close( fileHandle );
+		return fail( "truncated or invalid VTF header size" );
+	}
 	nBytesRead = nHeaderSize = ((VTFFileBaseHeader_t *)buf.Base())->headerSize;
 	g_pFullFileSystem->Seek( fileHandle, nHeaderSize, FILESYSTEM_SEEK_HEAD );
 	buf.SeekPut( CUtlBuffer::SEEK_HEAD, nBytesRead );
@@ -3171,9 +3180,8 @@ IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppR
 	if ( !pVTFTexture->UnserializeFromBuffer( buf, true, true, true, 0 ) )
 #endif
 	{
-		Warning( "Error reading texture header \"%s\"\n", pCacheFileName );
 		g_pFullFileSystem->Close( fileHandle );
-		return HandleFileLoadFailedTexture( pVTFTexture );
+		return fail( "invalid VTF header" );
 	}
 
 	// FIXME: Hack for L4D
@@ -3268,6 +3276,15 @@ IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppR
 	nFileSize = pVTFTexture->FileSize( bQueuedLoad, nMipSkipCount );
 #endif
 
+	// Legacy VTFs may store fewer faces or mips than the decoded texture.
+	// Bound the read and let Unserialize check the required stored bytes.
+	nFileSize = MIN( nFileSize, (int)g_pFullFileSystem->Size( fileHandle ) );
+	if ( nFileSize <= 0 )
+	{
+		g_pFullFileSystem->Close( fileHandle );
+		return fail( "truncated VTF image" );
+	}
+
 	// Read only the portion of the file that we care about
 	g_pFullFileSystem->Seek( fileHandle, 0, FILESYSTEM_SEEK_HEAD );
 	nBytesOptimalRead = GetOptimalReadBuffer( fileHandle, nFileSize, buf );
@@ -3282,8 +3299,7 @@ IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppR
 	if ( !pVTFTexture->UnserializeFromBuffer( buf, true, false, bQueuedLoad, nMipSkipCount ) )
 #endif
 	{
-		Warning( "Error reading material data \"%s\"\n", pCacheFileName );
-		return HandleFileLoadFailedTexture( pVTFTexture );
+		return fail( "invalid VTF image or resource data" );
 	}
 
 	// Build the low-res texture

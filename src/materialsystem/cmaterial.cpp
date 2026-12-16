@@ -19,6 +19,7 @@
 #include "utlsymbol.h"
 #include <malloc.h>
 #include "filesystem.h"
+#include "resource_failure.h"
 #include <keyvalues.h>
 #include "mempool.h"
 #include "shaderapi/ishaderutil.h"
@@ -335,6 +336,18 @@ private:
 
 	// Used only by procedural materials; it essentially is an in-memory .VMT file
 	KeyValues			*m_pVMTKeyValues;
+	bool LoadErrorValues( KeyValues &values )
+	{
+		CMaterial *error = static_cast<CMaterial *>( g_pErrorMaterial );
+		values.Clear();
+		if ( !error || error == this || !error->m_pVMTKeyValues )
+		{
+			values.SetName( "Wireframe_DX9" );
+			return false;
+		}
+		values = *error->m_pVMTKeyValues;
+		return true;
+	}
 	
 
 #ifdef _DEBUG
@@ -1468,6 +1481,8 @@ static KeyValues *FindBuiltinFallbackBlock( char const *pShaderName, KeyValues *
 //-----------------------------------------------------------------------------
 // Hooks up the shader
 //-----------------------------------------------------------------------------
+static constexpr int kMaxShaderFallbacks = 32;
+
 KeyValues* CMaterial::InitializeShader( KeyValues &keyValues, KeyValues &patchKeyValues )
 {
 	MaterialLock_t hMaterialLock = MaterialSystem()->Lock();
@@ -1499,9 +1514,22 @@ KeyValues* CMaterial::InitializeShader( KeyValues &keyValues, KeyValues &patchKe
 	int varCount = 0;
 	bool modelDefault = false;
 
-	// Keep going until there's no more fallbacks...
-	while( true )
+	// Bound shader and $fallbackmaterial transitions with one shared limit.
+	for ( int hop = 0; ; ++hop )
 	{
+		if ( hop == kMaxShaderFallbacks )
+		{
+			char file[MAX_PATH];
+			V_snprintf( file, sizeof( file ), UsesUNCFileName() ? "%s.vmt" : "materials/%s.vmt", GetName() );
+			ResourceFailure::Report( g_pFullFileSystem, file, UsesUNCFileName() ? NULL : "GAME",
+				"shader or material fallback limit", "Wireframe_DX9" );
+			pFallbackSection = NULL;
+			pCurrentFallback = &keyValues;
+			keyValues.Clear();
+			keyValues.SetName( "Wireframe_DX9" );
+			pShaderName = "Wireframe_DX9";
+		}
+
 		// Find the shader for this material. Note that this may not be
 		// the actual shader we use due to fallbacks...
 		pShader = ShaderSystem()->FindShader( pShaderName );
@@ -1509,7 +1537,10 @@ KeyValues* CMaterial::InitializeShader( KeyValues &keyValues, KeyValues &patchKe
 		{
 			if ( g_pShaderDevice->IsUsingGraphics() )
 			{
-				Warning( "Error: Material \"%s\" uses unknown shader \"%s\"\n", GetName(), pShaderName );
+				char file[MAX_PATH], reason[320];
+				V_snprintf( file, sizeof( file ), UsesUNCFileName() ? "%s.vmt" : "materials/%s.vmt", GetName() );
+				V_snprintf( reason, sizeof( reason ), "unknown shader %s", pShaderName );
+				ResourceFailure::Report( g_pFullFileSystem, file, UsesUNCFileName() ? NULL : "GAME", reason, "Wireframe_DX9" );
 				//hushed Assert( 0 );
 			}
 
@@ -1565,7 +1596,7 @@ KeyValues* CMaterial::InitializeShader( KeyValues &keyValues, KeyValues &patchKe
 */
 
 		// Check for a fallback; if not, we're done
-		pShaderName = pShader->GetFallbackShader( ppVars );
+		pShaderName = hop == kMaxShaderFallbacks ? NULL : pShader->GetFallbackShader( ppVars );
 		if (!pShaderName)
 		{
 			break;
@@ -1614,13 +1645,13 @@ KeyValues* CMaterial::InitializeShader( KeyValues &keyValues, KeyValues &patchKe
 				if( !LoadVMTFile( keyValues, patchKeyValues, pFallbackMaterialNameBuf, UsesUNCFileName(), NULL ) )
 				{
 					Warning( "CMaterial::PrecacheVars: error loading vmt file %s for %s\n", pFallbackMaterialNameBuf, GetName() );
-					keyValues = *(((CMaterial *)g_pErrorMaterial)->m_pVMTKeyValues);
+					LoadErrorValues( keyValues );
 				}
 			}
 			else
 			{
 				Warning( "CMaterial::PrecacheVars: fallback material for vmt file %s is itself!\n", GetName() );
-				keyValues = *(((CMaterial *)g_pErrorMaterial)->m_pVMTKeyValues);
+				LoadErrorValues( keyValues );
 			}
 
 			pCurrentFallback = &keyValues;
@@ -2065,24 +2096,32 @@ bool CMaterial::NeedsSoftwareLighting( void )
 void CMaterial::AlphaModulate( float alpha )
 {
 	PrecacheVars();
+	if ( !m_pShaderParams || m_VarCount <= ALPHA || !m_pShaderParams[ALPHA] )
+		return;
 	m_pShaderParams[ALPHA]->SetFloatValue(alpha);
 }
 
 void CMaterial::ColorModulate( float r, float g, float b )
 {
 	PrecacheVars();
+	if ( !m_pShaderParams || m_VarCount <= COLOR || !m_pShaderParams[COLOR] )
+		return;
 	m_pShaderParams[COLOR]->SetVecValue( r, g, b );
 }
 
 float CMaterial::GetAlphaModulation()
 {
 	PrecacheVars();
+	if ( !m_pShaderParams || m_VarCount <= ALPHA || !m_pShaderParams[ALPHA] )
+		return 1.0f;
 	return m_pShaderParams[ALPHA]->GetFloatValue();
 }
 
 void CMaterial::GetColorModulation( float *r, float *g, float *b )
 {
 	PrecacheVars();
+	if ( !m_pShaderParams || m_VarCount <= COLOR || !m_pShaderParams[COLOR] )
+		{ *r = *g = *b = 1.0f; return; }
 
 	float pColor[3];
 	m_pShaderParams[COLOR]->GetVecValue( pColor, 3 );
@@ -2238,7 +2277,7 @@ bool CMaterial::PrecacheVars( KeyValues *pVMTKeyValues, KeyValues *pPatchKeyValu
 		if( !LoadVMTFile( *vmtKeyValues, *patchKeyValues, GetName(), UsesUNCFileName(), &m_VMTIncludes ) )
 		{
 			Warning( "CMaterial::PrecacheVars: error loading vmt file for %s\n", GetName() );
-			bError = true;
+			bError = !LoadErrorValues( *vmtKeyValues );
 		}
 	}
 
@@ -2514,9 +2553,15 @@ void CMaterial::SetShader( const char *pShaderName )
 	// Clean up existing state
 	Uncache();
 
-	// Keep going until there's no more fallbacks...
-	while( true )
+	char fallbackName[MAX_PATH];
+	for ( int hop = 0; ; ++hop )
 	{
+		if ( hop == kMaxShaderFallbacks )
+		{
+			Warning( "SetShader fallback limit for %s, using Wireframe_DX9\n", GetName() );
+			pShaderName = "Wireframe_DX9";
+		}
+
 		// Find the shader for this material. Note that this may not be
 		// the actual shader we use due to fallbacks...
 		pShader = ShaderSystem()->FindShader( pShaderName );
@@ -2526,7 +2571,8 @@ void CMaterial::SetShader( const char *pShaderName )
 			Warning( "SetShader: Couldn't find shader %s for material %s!\n", pShaderName, GetName() );
 			pShaderName = "Wireframe_DX9";
 			pShader = ShaderSystem()->FindShader( pShaderName );
-			Assert( pShader );
+			if ( !pShader )
+				return;
 		}
 
 		// Create undefined vars for all the actual material vars
@@ -2545,9 +2591,11 @@ void CMaterial::SetShader( const char *pShaderName )
 			break;
 
 		// Check for a fallback; if not, we're done
-		pShaderName = pShader->GetFallbackShader( ppVars );
+		pShaderName = hop == kMaxShaderFallbacks ? NULL : pShader->GetFallbackShader( ppVars );
 		if (!pShaderName)
 			break;
+		V_strncpy( fallbackName, pShaderName, sizeof( fallbackName ) );
+		pShaderName = fallbackName;
 
 		// Now, blow away all of the material vars + try again...
 		for (i = 0; i < iVarCount; ++i)
@@ -3396,12 +3444,10 @@ bool AccumulateRecursiveVmtPatches( KeyValues &patchKeyValuesOut, KeyValues **pp
 		// Load the included file
 		const char *pIncludeFileName = pCurrentKeyValues->GetString( "include" );
 
-		if ( pIncludeFileName == NULL )
+		if ( !pIncludeFileName || !*pIncludeFileName )
 		{
-			// A patch file without an $include key? Not good...
-			Warning( "VMT patch file has no $include key - invalid!\n" );
-			Assert( pIncludeFileName );
-			break;
+			pCurrentKeyValues->deleteThis();
+			return false;
 		}
 
 		CUtlString includeFileName( pIncludeFileName ); // copy off the string before we clear the keyvalues it lives in
@@ -3418,16 +3464,18 @@ bool AccumulateRecursiveVmtPatches( KeyValues &patchKeyValuesOut, KeyValues **pp
 		else
 		{
 			pCurrentKeyValues->deleteThis();
-			#ifndef DEDICATED
-			{
-				Warning( "Failed to load $include VMT file (%s)\n", includeFileName.String() );
-			}
-			#endif
-			Assert( bSuccess );
+			ResourceFailure::Report( g_pFullFileSystem, includeFileName.String(), pPathID,
+				"VMT patch include failed", "reject patch" );
 			return false;
 		}
 
 		nCount++;
+	}
+
+	if ( !V_stricmp( pCurrentKeyValues->GetName(), "patch" ) )
+	{
+		pCurrentKeyValues->deleteThis();
+		return false;
 	}
 
 	if ( ppBaseKeyValuesOut )
@@ -3439,22 +3487,18 @@ bool AccumulateRecursiveVmtPatches( KeyValues &patchKeyValuesOut, KeyValues **pp
 		pCurrentKeyValues->deleteThis();
 	}
 
-	if( nCount >= 10 )
-	{
-		Warning( "Infinite recursion in patch file?\n" );
-	}
 	return true;
 }
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-void ExpandPatchFile( KeyValues& keyValues, KeyValues &patchKeyValues, const char *pPathID, CUtlVector<FileNameHandle_t> *pIncludes )
+static bool ExpandPatchFile( KeyValues& keyValues, KeyValues &patchKeyValues, const char *pPathID, CUtlVector<FileNameHandle_t> *pIncludes )
 {
 	KeyValues *pNonPatchKeyValues = NULL;
 	bool bSuccess = AccumulateRecursiveVmtPatches( patchKeyValues, &pNonPatchKeyValues, keyValues, pPathID, pIncludes );
 	if ( !bSuccess )
 	{
-		return;
+		return false;
 	}
 
 	if ( pNonPatchKeyValues != NULL )
@@ -3464,6 +3508,7 @@ void ExpandPatchFile( KeyValues& keyValues, KeyValues &patchKeyValues, const cha
 		keyValues = *pNonPatchKeyValues;
 		pNonPatchKeyValues->deleteThis();
 	}
+	return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -3489,9 +3534,15 @@ bool LoadVMTFile( KeyValues &vmtKeyValues, KeyValues &patchKeyValues, const char
 
 	if ( !vmtKeyValues.LoadFromFile( g_pFullFileSystem, pFileName, pPathID ) )
 	{
+		// Missing candidates are normal when probing material search paths.
+		ResourceFailure::Report( g_pFullFileSystem, pFileName, pPathID, "VMT read failed", "reject material", NULL, true );
 		return false;
 	}
-	ExpandPatchFile( vmtKeyValues, patchKeyValues, pPathID, pIncludes );
+	if ( !ExpandPatchFile( vmtKeyValues, patchKeyValues, pPathID, pIncludes ) )
+	{
+		ResourceFailure::Report( g_pFullFileSystem, pFileName, pPathID, "invalid VMT patch chain", "reject material" );
+		return false;
+	}
 
 	return true;
 }

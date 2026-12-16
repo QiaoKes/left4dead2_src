@@ -22,6 +22,7 @@
 #include "materialsystem/imesh.h"
 #include "datacache/idatacache.h"
 #include "studio.h"
+#include "vvd_validation.h"
 #include "vcollide.h"
 #include "utldict.h"
 #include "convar.h"
@@ -357,6 +358,7 @@ struct studiodata_t
 DEFINE_FIXEDSIZE_ALLOCATOR_MT( studiodata_t, 128, CUtlMemoryPool::GROW_SLOW );
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "resource_failure.h"
 #include "tier0/memdbgon.h"
 
 class CTempAllocHelper
@@ -733,7 +735,7 @@ private:
 	FSAsyncStatus_t LoadData( const char *pszFilename, const char *pszPathID, bool bAsync, FSAsyncControl_t *pControl ) { return LoadData( pszFilename, pszPathID, NULL, 0, 0, bAsync, pControl ); }
 	FSAsyncStatus_t LoadData( const char *pszFilename, const char *pszPathID, void *pDest, int nBytes, int nOffset, bool bAsync, FSAsyncControl_t *pControl );
 	vertexFileHeader_t *LoadVertexData( studiohdr_t *pStudioHdr );
-	vertexFileHeader_t *BuildAndCacheVertexData( studiohdr_t *pStudioHdr, vertexFileHeader_t *pRawVvdHdr  );
+	vertexFileHeader_t *BuildAndCacheVertexData( studiohdr_t *pStudioHdr, vertexFileHeader_t *pRawVvdHdr, int dataSize );
 	bool BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData, studiohdr_t *pStudioHdr, OptimizedModel::FileHeader_t *pVtxHdr );
 	void ConvertFlexData( studiohdr_t *pStudioHdr );
 
@@ -3548,17 +3550,18 @@ bool CMDLCache::ProcessDataIntoCache( MDLHandle_t handle, MDLCacheDataType_t typ
 
 	case MDLCACHE_VERTEXES:
 		{
-			if ( bDataValid )
-			{
-				BuildAndCacheVertexData( pStudioHdrCurrent, (vertexFileHeader_t *)pData );
-			}
-			else
+			if ( !bDataValid || !BuildAndCacheVertexData( pStudioHdrCurrent, (vertexFileHeader_t *)pData, nDataSize ) )
 			{
 				pStudioDataCurrent->m_nFlags |= STUDIODATA_FLAGS_NO_VERTEX_DATA;
 				if ( pStudioHdrCurrent->numbodyparts )
 				{
 					// expected data not valid
-					Warning( "MDLCache: Failed load of .VVD data for %s\n", pStudioHdrCurrent->pszName() );
+					if ( !bDataValid )
+					{
+						char file[MAX_PATH];
+						MakeFilename( file, pStudioHdrCurrent, ".vvd" );
+						ResourceFailure::Report( g_pFullFileSystem, file, "GAME", "VVD unavailable", "skip model vertices" );
+					}
 					return false;
 				}
 			}
@@ -4050,36 +4053,39 @@ bool CMDLCache::SetAsyncLoad( MDLCacheDataType_t type, bool bAsync )
 //-----------------------------------------------------------------------------
 // Cache model's specified dynamic data
 //-----------------------------------------------------------------------------
-vertexFileHeader_t *CMDLCache::BuildAndCacheVertexData( studiohdr_t *pStudioHdr, vertexFileHeader_t *pRawVvdHdr  )
+vertexFileHeader_t *CMDLCache::BuildAndCacheVertexData( studiohdr_t *pStudioHdr, vertexFileHeader_t *pRawVvdHdr, int dataSize )
 {
 	MDLHandle_t	handle = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 	vertexFileHeader_t *pVvdHdr;
 
 	MdlCacheMsg( "MDLCache: Load VVD for %s\n", pStudioHdr->pszName() );
 
-	Assert( pRawVvdHdr );
+	auto fail = [&]( const char *reason ) -> vertexFileHeader_t * {
+		char file[MAX_PATH];
+		MakeFilename( file, pStudioHdr, ".vvd" );
+		ResourceFailure::Report( g_pFullFileSystem, file, "GAME", reason, "skip model vertices" );
+		return NULL;
+	};
+	if ( !pRawVvdHdr || dataSize < (int)sizeof( vertexFileHeader_t ) )
+		return fail( "truncated VVD header" );
 
 	// check header
 	if ( pRawVvdHdr->id != MODEL_VERTEX_FILE_ID )
 	{
-		Warning( "Error Vertex File for '%s' id %d should be %d\n", pStudioHdr->pszName(), pRawVvdHdr->id, MODEL_VERTEX_FILE_ID );
-		return NULL;
+		return fail( "VVD id mismatch" );
 	}
 	if ( pRawVvdHdr->version != MODEL_VERTEX_FILE_VERSION )
 	{
-		Warning( "Error Vertex File for '%s' version %d should be %d\n", pStudioHdr->pszName(), pRawVvdHdr->version, MODEL_VERTEX_FILE_VERSION );
-		return NULL;
+		return fail( "VVD version mismatch" );
 	}
 	if ( pRawVvdHdr->checksum != pStudioHdr->checksum )
 	{
-		Warning( "Error Vertex File for '%s' checksum %ld should be %ld\n", pStudioHdr->pszName(), pRawVvdHdr->checksum, pStudioHdr->checksum );
-		return NULL;
+		return fail( "VVD checksum mismatch" );
 	}
 
-	Assert( pRawVvdHdr->numLODs );
-	if ( !pRawVvdHdr->numLODs )
+	if ( pRawVvdHdr->numLODs <= 0 || pRawVvdHdr->numLODs > MAX_NUM_LODS )
 	{
-		return NULL;
+		return fail( "invalid VVD LOD count" );
 	}
 
 	CTempAllocHelper pOriginalData;
@@ -4101,11 +4107,17 @@ vertexFileHeader_t *CMDLCache::BuildAndCacheVertexData( studiohdr_t *pStudioHdr,
 			}
 
 			pRawVvdHdr = (vertexFileHeader_t *)pOriginalData.Get();
+			dataSize = sizeof( vertexFileHeader_t ) + nOutputSize;
 		}
 	}
 
 	bool bNeedsTangentS = true;
 	int rootLOD = MIN( pStudioHdr->rootLOD, pRawVvdHdr->numLODs - 1 );
+
+	if ( !ValidVvdLayout( *pRawVvdHdr, dataSize, rootLOD ) )
+	{
+		return fail( "invalid VVD vertex ranges" );
+	}
 
 	// determine final cache footprint, possibly truncated due to lod
 	int cacheLength = Studio_VertexDataSize( pRawVvdHdr, rootLOD, bNeedsTangentS );
@@ -4550,7 +4562,7 @@ void CMDLCache::ResetErrorModelStatus( MDLHandle_t handle )
 
 	// added STUDIODATA_FLAGS_NO_STUDIOMESH for hammer when the dir watching catches a file in mid-processing.
 	// otherwise, this flag is permanently set and no future loading will happen, even once the model is valid.
-	m_MDLDict[handle]->m_nFlags &= ~( STUDIODATA_ERROR_MODEL | STUDIODATA_FLAGS_NO_STUDIOMESH );
+	m_MDLDict[handle]->m_nFlags &= ~( STUDIODATA_ERROR_MODEL | STUDIODATA_FLAGS_NO_STUDIOMESH | STUDIODATA_FLAGS_NO_VERTEX_DATA );
 }
 
 //-----------------------------------------------------------------------------

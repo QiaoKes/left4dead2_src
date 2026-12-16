@@ -8,8 +8,10 @@
 #include <windows.h>
 #include "datacache/idatacache.h"
 #include "filesystem.h"
+#include "resource_failure.h"
 #include "materialsystem/shader_vcs_version.h"
 #include "studio.h"
+#include "../../src/datacache/vvd_validation.h"
 #include "tier0/icommandline.h"
 #include "vpklib/packedstore.h"
 
@@ -154,6 +156,46 @@ protected:
     }
 };
 
+TEST_F(GameFiles, FailureReportsWinningModWithoutChangingPriority)
+{
+    constexpr auto name = "materials/example.vmt";
+    ASSERT_NO_FATAL_FAILURE(MakePack("base", "base content", name));
+    ASSERT_NO_FATAL_FAILURE(MakePack("addon", "addon content", name));
+    Mount(temporary / "base");
+    Mount(temporary / "addon", PATH_ADD_TO_HEAD);
+    ResourceFailure::Recent recent;
+    char message[2048];
+    auto probe = [&]() {
+        EXPECT_TRUE(ResourceFailure::Describe(system, name, "GAME", nullptr,
+            "bad patch", "reject material", message, sizeof(message)));
+        std::string line(message);
+        std::replace(line.begin(), line.end(), '\\', '/');
+        return line;
+    };
+    const auto first = probe();
+    EXPECT_NE(first.find("addon_dir.vpk/materials/example.vmt"), std::string::npos) << first;
+    EXPECT_NE(first.find("reason=\"bad patch\" fallback=\"reject material\""), std::string::npos);
+    EXPECT_TRUE(recent.First(message));
+    EXPECT_EQ(probe(), first);
+    EXPECT_FALSE(recent.First(message));
+    EXPECT_EQ(Read(name, 64), "addon content");
+    system->MoveOrAddVPKFile(mounts[0].c_str(), PATH_ADD_TO_HEAD);
+    EXPECT_NE(probe().find("base_dir.vpk/materials/example.vmt"), std::string::npos);
+    EXPECT_TRUE(recent.First(message));
+    EXPECT_EQ(Read(name, 64), "base content");
+}
+
+TEST(ResourceFailure, PreservesAlreadyResolvedSourceAndDistinguishesMissingFiles)
+{
+    char message[2048];
+    EXPECT_TRUE(ResourceFailure::Describe(nullptr, "a.vtf", "GAME", "addon.vpk/a.vtf",
+        "bad header", "checkerboard", message, sizeof(message)));
+    EXPECT_NE(std::string(message).find("source=\"addon.vpk/a.vtf\""), std::string::npos);
+    EXPECT_FALSE(ResourceFailure::Describe(nullptr, "a.vvd", "GAME", nullptr,
+        "not found", "skip model vertices", message, sizeof(message)));
+    EXPECT_NE(std::string(message).find("source=\"<missing>\""), std::string::npos);
+}
+
 TEST_F(GameFiles, VpkPrioritySeekAndUnmount)
 {
     ASSERT_NO_FATAL_FAILURE(MakePack("base", "base content"));
@@ -277,3 +319,33 @@ TEST_F(DataCache, DistinctHighWordsAndFrameLocks)
     EXPECT_EQ(discarded.back(), ids[0]);
 }
 } // namespace
+
+TEST(ModelData, ValidateVvdBeforeCacheAllocation)
+{
+    struct { vertexFileHeader_t h; vertexFileFixup_t fix[2]; } data{};
+    auto &h = data.h;
+    h.numLODs = 2;
+    h.numLODVertexes[0] = 3;
+    h.numLODVertexes[1] = 2;
+    h.numFixups = 2;
+    h.fixupTableStart = sizeof(h);
+    h.vertexDataStart = sizeof(data);
+    h.tangentDataStart = sizeof(data) + 3 * sizeof(mstudiovertex_t);
+    const int size = h.tangentDataStart + 3 * sizeof(Vector4D);
+    data.fix[0] = {0, 0, 1};
+    data.fix[1] = {1, 1, 2};
+    EXPECT_TRUE(ValidVvdLayout(h, size, 0));
+    EXPECT_TRUE(ValidVvdLayout(h, size, 1));
+    EXPECT_FALSE(ValidVvdLayout(h, size - 1, 0));
+    data.fix[1].sourceVertexID = INT_MAX;
+    EXPECT_FALSE(ValidVvdLayout(h, size, 1));
+    data.fix[1].sourceVertexID = 0;
+    for (int n : {-1, 1, 3, INT_MAX}) {
+        data.fix[1].numVertexes = n;
+        EXPECT_FALSE(ValidVvdLayout(h, size, 1));
+    }
+    h.numFixups = INT_MAX;
+    EXPECT_FALSE(ValidVvdLayout(h, size, 0));
+    h.numFixups = 0;
+    EXPECT_TRUE(ValidVvdLayout(h, size, 0));
+}

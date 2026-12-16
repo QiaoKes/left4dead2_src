@@ -196,6 +196,35 @@ TEST(Vtf, CompressedFramesAndMipLevelsSurviveSerialization)
                              source->ComputeMipSize(mip)), 0);
 }
 
+TEST(Vtf, ValidateImageSizeBeforeAllocationAndAllowHighResolutionHeaders)
+{
+    using Texture = std::unique_ptr<IVTFTexture, decltype(&DestroyVTFTexture)>;
+    Texture source(CreateVTFTexture(), DestroyVTFTexture);
+    Texture restored(CreateVTFTexture(), DestroyVTFTexture);
+    ASSERT_TRUE(source->Init(8, 8, 1, IMAGE_FORMAT_DXT5, 0, 1));
+    CUtlBuffer buffer;
+    ASSERT_TRUE(source->Serialize(buffer));
+    auto* header = reinterpret_cast<VTFFileHeader_t*>(buffer.Base());
+    auto read = [&](bool headerOnly, int skip = 0) {
+        buffer.SeekGet(CUtlBuffer::SEEK_HEAD, 0);
+        return restored->Unserialize(buffer, headerOnly, skip);
+    };
+    EXPECT_TRUE(read(false, 1));
+    EXPECT_FALSE(read(false, 4));
+    header->width = header->height = 16384;
+    header->numMipLevels = 15;
+    EXPECT_TRUE(read(true));
+    EXPECT_FALSE(read(false));
+    header->numFrames = 64;
+    EXPECT_FALSE(read(true));
+    header->numFrames = 1;
+    header->numResources = 0xffffffffu;
+    EXPECT_FALSE(read(true));
+    header->numResources = 1;
+    header->imageFormat = IMAGE_FORMAT_UNKNOWN;
+    EXPECT_FALSE(read(true));
+}
+
 struct RenderModule
 {
     const char* name;

@@ -625,17 +625,14 @@ bool CVTFTexture::LoadLowResData( CUtlBuffer &buf )
 //-----------------------------------------------------------------------------
 bool CVTFTexture::LoadImageData( CUtlBuffer &buf, const VTFFileHeader_t &header, int nSkipMipLevels )
 {
+	if ( nSkipMipLevels < 0 || nSkipMipLevels >= m_nMipCount || nSkipMipLevels >= header.numMipLevels )
+	{
+		Warning( "VTF: invalid mip skip %d for %d stored levels.\n", nSkipMipLevels, header.numMipLevels );
+		return false;
+	}
 	// Fix up the mip count + size based on how many mip levels we skip...
 	if (nSkipMipLevels > 0)
 	{
-		Assert( m_nMipCount > nSkipMipLevels );
-		if (header.numMipLevels < nSkipMipLevels)
-		{
-			// NOTE: This can only happen with older format .vtf files
-			Warning("Warning! Encountered old format VTF file; please rebuild it!\n");
-			return false;
-		}
-
 		ComputeMipLevelDimensions( nSkipMipLevels, &m_nWidth, &m_nHeight, &m_nDepth );
 		m_nMipCount -= nSkipMipLevels;
 	}
@@ -651,6 +648,16 @@ bool CVTFTexture::LoadImageData( CUtlBuffer &buf, const VTFFileHeader_t &header,
 	{
 		if ((header.version[0] == 7) && (header.version[1] < 1))
 			nFacesToRead = 6;
+	}
+
+	int storedBytes = 0;
+	for ( int mip = 0; mip < m_nMipCount && mip < header.numMipLevels - nSkipMipLevels; ++mip )
+		storedBytes += ComputeMipSize( mip ) * nFacesToRead * m_nFrameCount;
+	if ( !buf.IsValid() || buf.GetBytesRemaining() < storedBytes )
+	{
+		Warning( "VTF: truncated %dx%d image, expected %d bytes, found %d.\n",
+			m_nWidth, m_nHeight, storedBytes, buf.GetBytesRemaining() );
+		return false;
 	}
 
 	AllocateImageData( iImageSize );
@@ -779,6 +786,12 @@ bool CVTFTexture::ResourceMemorySection::LoadData( CUtlBuffer &buf, CByteswap &b
 	int iDataSize = 0;
 	buf.Get( &iDataSize, sizeof( iDataSize ) );
 	byteSwap.SwapBufferToTargetEndian( &iDataSize );
+
+	if ( !buf.IsValid() || iDataSize < 0 || iDataSize > buf.GetBytesRemaining() )
+	{
+		Warning( "VTF: invalid resource size %d at offset %d.\n", iDataSize, buf.TellGet() );
+		return false;
+	}
 
 	// Read the actual data
 	AllocateData( iDataSize );
@@ -967,6 +980,22 @@ bool CVTFTexture::Unserialize( CUtlBuffer &buf, bool bHeaderOnly, int nSkipMipLe
 		return false;
 	}
 
+	if ( header.imageFormat < 0 || header.imageFormat >= NUM_IMAGE_FORMATS ||
+		 !header.numFrames || !header.numMipLevels ||
+		 ( header.lowResImageWidth && header.lowResImageHeight &&
+		   ( header.lowResImageFormat < 0 || header.lowResImageFormat >= NUM_IMAGE_FORMATS ) ) )
+	{
+		Warning( "VTF: invalid format %d, thumbnail format %d, frames %u or mip count %u.\n",
+			header.imageFormat, header.lowResImageFormat, header.numFrames, header.numMipLevels );
+		return false;
+	}
+	if ( header.numResources > MAX_RSRC_DICTIONARY_ENTRIES ||
+		 header.numResources * sizeof( ResourceEntryInfo ) > (size_t)buf.GetBytesRemaining() )
+	{
+		Warning( "VTF: invalid or truncated dictionary (%u entries).\n", header.numResources );
+		return false;
+	}
+
 	m_nWidth = header.width;
 	m_nHeight = header.height;
 	m_nDepth = header.depth;
@@ -979,6 +1008,38 @@ bool CVTFTexture::Unserialize( CUtlBuffer &buf, bool bHeaderOnly, int nSkipMipLe
 	// NOTE: We're going to store space for all mip levels, even if we don't 
 	// have data on disk for them. This is for backward compatibility
 	m_nMipCount = ComputeMipCount();
+
+	// ImageLoader uses signed int intermediates. Check every mip before
+	// computing offsets, including header-only FileSize queries.
+	const bool block8 = m_Format == IMAGE_FORMAT_DXT1 || m_Format == IMAGE_FORMAT_ATI1N;
+	const bool block16 = m_Format == IMAGE_FORMAT_DXT3 || m_Format == IMAGE_FORMAT_DXT5 || m_Format == IMAGE_FORMAT_ATI2N;
+	const int unitBytes = block8 ? 8 : block16 ? 16 : ImageLoader::SizeInBytes( m_Format );
+	int64 faceBytes = 0;
+	for ( int mip = 0; mip < m_nMipCount; ++mip )
+	{
+		int w, h, d;
+		ComputeMipLevelDimensions( mip, &w, &h, &d );
+		int64 units = (int64)w * h;
+		if ( block8 || block16 )
+		{
+			units = (int64)MAX( w, 4 ) * MAX( h, 4 );
+			if ( units > INT_MAX )
+			{
+				Warning( "VTF: compressed mip area exceeds int range (%dx%d).\n", w, h );
+				return false;
+			}
+			units >>= 4;
+			if ( d > 1 && d < 4 )
+				d = 4;
+		}
+		faceBytes += units * d * unitBytes;
+		if ( unitBytes <= 0 || faceBytes > INT_MAX / m_nFaceCount / m_nFrameCount )
+		{
+			Warning( "VTF: unsupported image layout %dx%dx%d, format %d, %d frames.\n",
+				m_nWidth, m_nHeight, m_nDepth, m_Format, m_nFrameCount );
+			return false;
+		}
+	}
 
 	m_vecReflectivity = header.reflectivity;
 	m_flBumpScale = header.bumpScale;
@@ -1049,8 +1110,8 @@ bool CVTFTexture::Unserialize( CUtlBuffer &buf, bool bHeaderOnly, int nSkipMipLe
 		m_arrResourcesInfo.RemoveAll();
 
 		// Low-res image data
-		int nLowResImageSize = ImageLoader::GetMemRequired( m_nLowResImageWidth, 
-			m_nLowResImageHeight, 1, m_LowResImageFormat, false );
+		int nLowResImageSize = m_nLowResImageWidth ? ImageLoader::GetMemRequired( m_nLowResImageWidth,
+			m_nLowResImageHeight, 1, m_LowResImageFormat, false ) : 0;
 		if ( nLowResImageSize )
 		{
 			ResourceEntryInfo &rei = *FindOrCreateResourceEntryInfo( VTF_LEGACY_RSRC_LOW_RES_IMAGE );
@@ -1062,6 +1123,13 @@ bool CVTFTexture::Unserialize( CUtlBuffer &buf, bool bHeaderOnly, int nSkipMipLe
 		rei.resData = buf.TellGet() + nLowResImageSize;
 	}
 
+	const ResourceEntryInfo *image = FindResourceEntryInfo( VTF_LEGACY_RSRC_IMAGE );
+	if ( !image || image->resData > INT_MAX - faceBytes * m_nFaceCount * m_nFrameCount )
+	{
+		Warning( "VTF: missing image or image offset outside the supported range.\n" );
+		return false;
+	}
+
 	// Caller wants the header component only, avoids reading large image data sets
 	if ( bHeaderOnly )
 		return true;
@@ -1069,6 +1137,8 @@ bool CVTFTexture::Unserialize( CUtlBuffer &buf, bool bHeaderOnly, int nSkipMipLe
 	// Load the low res image
 	if ( ResourceEntryInfo const *pLowResDataInfo = FindResourceEntryInfo( VTF_LEGACY_RSRC_LOW_RES_IMAGE ) )
 	{
+		if ( !m_nLowResImageWidth || pLowResDataInfo->resData > INT_MAX )
+			return false;
 		buf.SeekGet( CUtlBuffer::SEEK_HEAD, pLowResDataInfo->resData );
 		if ( !LoadLowResData( buf ) )
 			return false;
@@ -1114,6 +1184,8 @@ bool CVTFTexture::LoadNewResources( CUtlBuffer &buf )
 				continue;
 
 			default:
+				if ( rei.resData > INT_MAX )
+					return false;
 				buf.SeekGet( CUtlBuffer::SEEK_HEAD, rei.resData );
 				if ( !rms.LoadData( buf, m_Swap ) )
 					return false;
