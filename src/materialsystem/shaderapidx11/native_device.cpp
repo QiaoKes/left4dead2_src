@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "native_perf_detail.h"
+#include "tier0/client_trace.h"
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_5.h>
@@ -558,6 +559,10 @@ static void EndFrame()
     }
     if ( !previous ) { previous = now; return; }
     previous = now;
+#ifdef L4D2_CLIENT_TRACE
+    Msg( "PERF_DRAW qpc=%lld batch_ms=%.4f prepare_ms=%.4f bind_ms=%.4f submit_ms=%.4f batches=%u passes=%u\n",
+         now, one.ms[Batch], one.ms[Prepare], one.ms[Bind], one.ms[Submit], one.calls[Batch], one.calls[Prepare] );
+#endif
     for ( int i = 0; i < Count; ++i )
     {
         total.ms[i] += one.ms[i];
@@ -730,7 +735,10 @@ bool Present()
     const auto targets = textures.CurrentTargets( Context() );
     EndGpuTiming();
     const UINT flags = !renderer.output && !renderer.vsync && ( renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
-    const HRESULT hr = PerfDetail::Measure<PerfDetail::Flip>( [&] { return renderer.chain->Present( renderer.vsync ? 1 : 0, flags ); } );
+    const HRESULT hr = PerfDetail::Measure<PerfDetail::Flip>( [&] {
+        CLIENT_TRACE_ZONE( "DX11.Present" );
+        return renderer.chain->Present( renderer.vsync ? 1 : 0, flags );
+    } );
     if ( FAILED( hr ) )
     {
         DeviceLost();

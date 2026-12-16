@@ -64,6 +64,9 @@ CON_COMMAND_F(perf_detail_phase, "Local performance scenario phase", FCVAR_RELEA
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     phase = next;
+    if (phase == 1) { CLIENT_TRACE_MESSAGE("Probe.Before"); }
+    if (phase == 2) { CLIENT_TRACE_MESSAGE("Probe.Horde"); }
+    if (phase == 0) { CLIENT_TRACE_MESSAGE("Probe.End"); }
     Msg("PERF_PHASE phase=%d qpc=%lld frame=%d tick=%d\n", phase, now.QuadPart, host_framecount, host_tickcount);
     if (phase == 0) Flush();
 }

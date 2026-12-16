@@ -150,6 +150,7 @@ extern IWorkshop *workshop;
 extern IXboxSystem *g_pXboxSystem;
 extern ConVar cl_cloud_settings;
 
+#include "tier0/client_trace.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -2817,6 +2818,7 @@ void _Host_RunFrame_Input( float accumulated_extra_samples, bool bFinalTick )
 
 void _Host_RunFrame_Server( bool finaltick )
 {
+	CLIENT_TRACE_ZONE( "Host.LocalSimulation" );
 	VPROF_BUDGET( "_Host_RunFrame_Server", VPROF_BUDGETGROUP_GAME );
 	VPROF_INCREMENT_COUNTER( "ticks", 1 );
 	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
@@ -2909,6 +2911,7 @@ void Host_FinishAsyncServer()
 
 void _Host_RunFrame_Client( bool framefinished )
 {
+	CLIENT_TRACE_ZONE( "Host.Client" );
 #ifndef DEDICATED
 	VPROF( "_Host_RunFrame_Client" );
 	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s %d", __FUNCTION__, framefinished );
@@ -2993,6 +2996,7 @@ void CheckSpecialCheatVars()
 
 void _Host_RunFrame_Render()
 {
+	CLIENT_TRACE_ZONE( "Host.Render" );
 #ifndef DEDICATED
 	VPROF( "_Host_RunFrame_Render" );
 	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "_Host_RunFrame_Render" );
@@ -3846,6 +3850,8 @@ Host_Frame
 */
 void Host_RunFrame( float time )
 {
+	CLIENT_TRACE_FRAME();
+	CLIENT_TRACE_ZONE( "Host.Frame" );
 	static  double	timetotal = 0;
 	static  int		timecount = 0;
 	static	double  timestart = 0;

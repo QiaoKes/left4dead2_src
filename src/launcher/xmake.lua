@@ -1,4 +1,5 @@
 target("launcher")
+    add_rules("client.trace")
     set_kind("shared")
     add_rules("runtime.layout")
     add_defines("DLLNAME=launcher", "LAUNCHERONLY", "MEMOVERRIDE_MODULE=launcher", "_USRDLL",

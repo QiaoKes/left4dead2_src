@@ -10,6 +10,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "tier0/client_trace.h"
 #include "modelrendersystem.h"
 #include "model_types.h"
 #include "iviewrender.h"
@@ -627,6 +628,7 @@ void CModelRenderSystem::SortModels( RenderModelInfo_t *pRenderModelInfo,
 //-----------------------------------------------------------------------------
 void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pModelList )
 {
+	CLIENT_TRACE_ZONE( "Client.SetupBones" );
 	// FIXME: Can we make parallel bone setup faster? Yes, we can!
 	const float flCurTime = gpGlobals->curtime;
 	matrix3x4_t ALIGN16 pPoseToBone[MAXSTUDIOBONES] ALIGN16_POST;
@@ -1116,6 +1118,7 @@ int CModelRenderSystem::SetupPhysicsPropLighting( LightingList_t &lightingList, 
 
 int CModelRenderSystem::SetupLighting( LightingList_t *pLightingList, int nModelTypeCount, ModelListByType_t *pModelList, DataCacheHandle_t *pColorMeshHandles, ModelRenderMode_t renderMode )
 {
+	CLIENT_TRACE_ZONE( "Client.ModelLighting" );
 	if ( renderMode != MODEL_RENDER_MODE_NORMAL )
 	{
 		return 0;
@@ -1232,6 +1235,7 @@ void CModelRenderSystem::SetupPerInstanceColorModulation( int nModelTypeCount, M
 //-----------------------------------------------------------------------------
 void CModelRenderSystem::SetupInfectedWoundRenderData( int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, ModelRenderMode_t renderMode )
 {
+	CLIENT_TRACE_ZONE( "Client.WoundData" );
 	if( nTotalModelCount < 0 ) // [Sergiy] I hit this set to -1 on Xbox, inserting this guard just in case
 	{
 		return ; 
@@ -1293,6 +1297,7 @@ void CModelRenderSystem::SetupInfectedWoundRenderData( int nModelTypeCount, Mode
 ConVar cl_colorfastpath( "cl_colorfastpath", "0" );
 void CModelRenderSystem::RenderModels( StudioModelArrayInfo2_t *pInfo, int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, ModelRenderMode_t renderMode )
 {
+	CLIENT_TRACE_ZONE( "Client.SubmitModels" );
 	if ( renderMode == MODEL_RENDER_MODE_NORMAL )
 	{
         tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "NORMAL %d", nModelTypeCount );

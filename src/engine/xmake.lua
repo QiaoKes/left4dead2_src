@@ -1,4 +1,5 @@
 target("engine")
+    add_rules("client.trace")
     add_rules("perf.symbols")
     set_kind("shared")
     if has_config("perf_background") then

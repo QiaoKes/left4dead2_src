@@ -5,6 +5,7 @@
 // $NoKeywords: $
 //===========================================================================//
 #include "cbase.h"
+#include "tier0/client_trace.h"
 #include "c_baseanimating.h"
 #include "c_sprite.h"
 #include "model_types.h"
@@ -2741,6 +2742,7 @@ void C_BaseAnimating::SetupBonesOnBaseAnimating( C_BaseAnimating *&pBaseAnimatin
 
 static void PreThreadedBoneSetup()
 {
+	CLIENT_TRACE_ZONE( "Client.BoneWorkerAcquire" );
 	mdlcache->BeginCoarseLock();
 	mdlcache->BeginLock();
 }
@@ -2813,6 +2815,7 @@ void C_BaseAnimating::ThreadedBoneSetup()
 		int nCount = g_PreviousBoneSetups.Count();
 		if ( nCount > 1 )
 		{
+			CLIENT_TRACE_ZONE( "Client.BonePrepass" );
 			VPROF_BUDGET( "C_BaseAnimating::ThreadedBoneSetup", "Client_Animation_Threaded" );
 
 #ifdef DEBUG_BONE_SETUP_THREADING
@@ -6855,6 +6858,7 @@ void C_BaseAnimating::RemoveFromClientSideAnimationList()
 // static method
 void C_BaseAnimating::UpdateClientSideAnimations()
 {
+	CLIENT_TRACE_ZONE( "Client.UpdateAnimations" );
 	VPROF_BUDGET( "UpdateClientSideAnimations", VPROF_BUDGETGROUP_CLIENT_ANIMATION );
 
 	int c = g_ClientSideAnimationList.Count();

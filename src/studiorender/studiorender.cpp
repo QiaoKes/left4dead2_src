@@ -25,6 +25,7 @@
 #include "tier2/tier2.h"
 #include <algorithm>
 
+#include "tier0/client_trace.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -419,6 +420,7 @@ ConVar cl_skipslowpath( "cl_skipslowpath", "0", FCVAR_CHEAT | FCVAR_MATERIAL_SYS
 void CStudioRender::DrawModel( const DrawModelInfo_t& info, const StudioRenderContext_t &rc, 
 	matrix3x4_t *pBoneToWorld, const FlexWeights_t &flex, int flags )
 {
+	CLIENT_TRACE_ZONE( "Studio.Single" );
 	if ( cl_skipslowpath.GetBool () )
 		return;
 	VPROF( "CStudioRender::DrawModel");
@@ -1057,6 +1059,7 @@ void CStudioRender::RestoreMeshes( int nCount, BaseMeshRenderData_t *pRenderData
 void CStudioRender::DrawMeshRenderData( IMatRenderContext *pRenderContext, 
 	const StudioModelArrayInfo_t &drawInfo, int nCount, MeshRenderData_t *pRenderData, int nTotalStripCount, int nFlashlightMask )
 {
+	CLIENT_TRACE_ZONE( "Studio.Meshes" );
 	VPROF( "CStudioRender::DrawMeshRenderData" );
     tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s %d", __FUNCTION__, nCount );
 
@@ -1145,6 +1148,7 @@ void CStudioRender::DrawMeshRenderData( IMatRenderContext *pRenderContext,
 void CStudioRender::DrawMeshRenderData( IMatRenderContext *pRenderContext, 
 	const StudioModelArrayInfo2_t &drawInfo, int nCount, MeshRenderData2_t *pRenderData, int nTotalStripCount, int nFlashlightMask )
 {
+	CLIENT_TRACE_ZONE( "Studio.Meshes2" );
 	VPROF( "CStudioRender::DrawMeshRenderData" );
     tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
@@ -1501,6 +1505,7 @@ int CStudioRender::BuildSortedDecalRenderList( DecalRenderData_t *pDecalRenderDa
 void CStudioRender::DrawModelArray( const StudioModelArrayInfo_t &drawInfo, const StudioRenderContext_t &rc, 
 	int nCount, StudioArrayInstanceData_t *pInstanceData, int nInstanceStride, int nFlags )
 {
+	CLIENT_TRACE_ZONE( "Studio.Array" );
     tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s %d", __FUNCTION__, nCount );
 
 	m_pRC = const_cast< StudioRenderContext_t* >( &rc );
@@ -1569,6 +1574,7 @@ void CStudioRender::DrawModelArray( const StudioModelArrayInfo_t &drawInfo, cons
 void CStudioRender::DrawModelArray2( const StudioModelArrayInfo2_t &drawInfo, const StudioRenderContext_t &rc, 
 	int nCount, StudioArrayData_t *pArrayData, int nInstanceStride, int nFlags )
 {
+	CLIENT_TRACE_ZONE( "Studio.Array2" );
 	m_pRC = const_cast< StudioRenderContext_t* >( &rc );
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
 

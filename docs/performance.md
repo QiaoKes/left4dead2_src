@@ -24,6 +24,30 @@
 
 [动态缓冲](../src/materialsystem/shaderapidx11/native_mesh.cpp)为顶点、颜色、形变、索引分配独立追加页。常量 b0 仅在支持偏移和动态常量 NO_OVERWRITE 时使用 256 字节对齐的独立 VS、PS 页池，每级最多 128 × 64 KiB，按需创建。首写和换页仍使用 DISCARD，不推测 GPU 已读完的范围。其余设备保持整块绑定。
 
+## Tracy 与材质队列
+
+只用于 Windows x64 隔离诊断。将 [Tracy 0.12.2](https://github.com/wolfpld/tracy/releases/tag/v0.12.2) 源码（提交 c556831ddc6fe26d2fce01c14c97205a9dad46d5）解压到 `build/tools/tracy-0.12.2`，官方 Windows 工具解压到 `build/tools/tracy`。源码 ZIP 的 SHA-256 为 `226120487c293ef6911111fb2a78d60cb0dd6c3abddff5c14da053864c6b96c8`，工具包为 `2c08cc57752007824c1b83e274d2a075d6f1ab4e1184c6ffb265c695aae1618f`。默认关闭，诊断版共享一个仅监听本机的 client_tracy.dll，启动器在加载器锁外管理采集线程。保留 Source 的 GPU 计时和 PresentMon。Tracy 区间记录 CPU 墙钟，不采系统调度栈。
+
+在已配置内容路径的 PowerShell 7 执行。采集器应先于客户端启动，使用未占用的输出路径。
+
+```powershell
+xmake f -y --game=y --tests=y --client_trace=y
+xmake build -j 10 launcher_install
+$capture = Start-Process build/tools/tracy/tracy-capture.exe -WindowStyle Hidden -PassThru -ArgumentList '-a 127.0.0.1 -o build/crowd.tracy'
+./scripts/measure-perf.ps1 -Scene horde -Warmup 8 -Seconds 12 -ClientProbe -Crowd -Uncapped
+$capture.WaitForExit(12000)
+# $p 为上一步 Evidence 目录
+build/tools/tracy/tracy-csvexport.exe -m build/crowd.tracy > "$p/markers.csv"
+build/tools/tracy/tracy-csvexport.exe -u build/crowd.tracy > "$p/zones.csv"
+python -B scripts/tracy-zones.py $p
+python -B scripts/queue-audit.py $p
+python -B scripts/client-probe.py $p
+xmake f -y --game=y --tests=y --client_trace=n
+xmake build -j 10 launcher_install
+```
+
+恢复后移走隔离目录 bin 中本次生成的 client_tracy.dll。保留三份 JSON 和原始 trace。按完整区间比较 before、first4s、horde。tracy-zones 按完整 Host.Frame 数归一化，父子区间和并发线程不能相加。queue-audit 对齐同一 QPC 时间轴上的 PERF_MAT_JOB 和 PresentMon，等待拆成派发、接收、回放中 Present、其他回放、回放结束后五段。逐任务日志只覆盖正常交接及 Lock 接管。PERF_DRAW 以 Present 为界，batch_ms 包含 prepare、bind 和 submit，passes 按实例和材质 pass 计数。诊断日志带额外开销，不能代替普通版验收。
+
 ## 客户端单次诊断
 
 使用当前 Release x64 隔离构建。保留原版服务端、常规帧率上限与网络协议。此测试只在本地启动原版酒店脚本，不能代表真实联机。采样时保持游戏在前台。PowerShell 7 从仓库根运行，分析脚本仅需 Python 标准库。
@@ -71,7 +95,7 @@ pwsh -NoProfile -File scripts/measure-perf.ps1 -Scene roof -AllowBackgroundDiagn
 | 慢在模拟、动画还是绘制提交 | [Source VProf](../src/engine/vprof_engine.cpp) 先看已有分组，再用 [WPR](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/wpr-command-line-options) 录制和 [WPA](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/cpu-analysis) 解析 CPU 调用栈与调度 | 复现回退、尸潮或周期性卡顿时短录 |
 | 各绘制阶段花多久 | [DX11 时间戳查询](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/ne-d3d11-d3d11_query) 配合固定镜头开关差分 | 仅报告已有计时标记覆盖的阶段 |
 | 是否画错、重复绘制或绑定错误 | [RenderDoc](https://github.com/baldurk/renderdoc) 检查自编译 DX11 客户端的单帧、资源、状态与着色器 | 仅在隔离场景抓帧，抓帧轮次不用于帧率验收 |
-| 哪个并行任务让主线程等了很久 | 先看 WPA。跨线程依赖仍无法解释时，再评估 [Tracy](https://github.com/wolfpld/tracy) 的任务、锁和 DX11 时间线 | 5.3 按需试点，保持可关闭，不随游戏强制分发 |
+| 哪个并行任务让主线程等了很久 | [Tracy 和逐任务对齐](#tracy-与材质队列)定位回放，WPA 核对线程就绪和运行 | 仅隔离诊断构建 |
 
 画质开发不要求开启 PresentMon。进入性能阶段后，基准轮只开 PresentMon。详细采样和最终成绩分轮获取，先测同场景开关采样后的波动。离线 Render Lab 与正式采集分开，无需性能服务或常驻覆盖层。沿用 Xmake、现有 GTest 和 Source `-testscript`。
 

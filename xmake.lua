@@ -51,6 +51,41 @@ option("perf_background")
     set_description("Enable the isolated performance-build -perfbackground focus hook")
 option_end()
 
+option("client_trace")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Tracy 0.12.2 zones for isolated client diagnostics")
+option_end()
+
+if has_config("client_trace") then
+    target("client_tracy")
+        set_kind("shared")
+        add_files("build/tools/tracy-0.12.2/public/TracyClient.cpp")
+        add_defines("TRACY_ENABLE", "TRACY_EXPORTS", "TRACY_ON_DEMAND", "TRACY_ONLY_LOCALHOST",
+                    "TRACY_MANUAL_LIFETIME", "TRACY_DELAYED_INIT",
+                    "TRACY_NO_BROADCAST", "TRACY_NO_SYSTEM_TRACING", "TRACY_NO_SAMPLING")
+        add_syslinks("ws2_32", "dbghelp", "advapi32", "user32")
+    target_end()
+end
+
+rule("client.trace")
+    on_load(function (target)
+        if not has_config("client_trace") then return end
+        target:add("deps", "client_tracy")
+        local files = {["launcher.cpp"]=true, ["host.cpp"]=true, ["cmaterialsystem.cpp"]=true, ["native_device.cpp"]=true,
+                       ["studiorender.cpp"]=true, ["native_draw.cpp"]=true,
+                       ["cdll_client_int.cpp"]=true, ["clientleafsystem.cpp"]=true,
+                       ["c_baseanimating.cpp"]=true, ["modelrendersystem.cpp"]=true, ["viewrender.cpp"]=true}
+        for _, file in ipairs(target:sourcefiles()) do
+            if files[path.filename(file)] then
+                target:fileconfig_add(file, {defines={"L4D2_CLIENT_TRACE", "TRACY_ENABLE", "TRACY_IMPORTS", "TRACY_ON_DEMAND",
+                                                     "TRACY_MANUAL_LIFETIME", "TRACY_DELAYED_INIT"},
+                    includedirs={path.join(os.projectdir(), "build/tools/tracy-0.12.2/public")}})
+            end
+        end
+    end)
+rule_end()
+
 option("perf_symbols")
     set_default(false)
     set_showmenu(true)

@@ -90,6 +90,7 @@ int MessageBox( HWND hWnd, const char *message, const char *header, unsigned uTy
 #define RELAUNCH_FILE "/tmp/hl2_relaunch"
 #endif
 
+#include "tier0/client_trace.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -1347,6 +1348,14 @@ extern "C" __declspec(dllexport) int LauncherMain( HINSTANCE hInstance, HINSTANC
 extern "C" DLL_EXPORT int LauncherMain( int argc, char **argv )
 #endif
 {
+#ifdef L4D2_CLIENT_TRACE
+	// Never join Tracy workers from DllMain while holding the loader lock.
+	struct TraceSession
+	{
+		TraceSession() { ___tracy_startup_profiler(); }
+		~TraceSession() { ___tracy_shutdown_profiler(); }
+	} traceSession;
+#endif
 #ifdef LINUX
 	// Temporary fix to stop us from crashing in printf/sscanf functions that don't expect
 	//  localization to mess with your "." and "," float seperators. Mac OSX also sets LANG

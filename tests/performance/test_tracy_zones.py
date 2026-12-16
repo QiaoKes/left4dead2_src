@@ -1,0 +1,25 @@
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+
+summarize = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/tracy-zones.py'))['summarize']
+
+
+class TracyZones(unittest.TestCase):
+    def test_complete_zones_and_markers(self):
+        with tempfile.TemporaryDirectory() as root:
+            p = Path(root)
+            markers = p / 'markers.csv'
+            markers.write_text('MessageName,total_ns\nProbe.Before,0\nProbe.Horde,10000000\n')
+            with self.assertRaises(ValueError):
+                summarize(p)
+            markers.write_text(markers.read_text() + 'Probe.End,6000000000\n')
+            (p / 'zones.csv').write_text(
+                'name,ns_since_start,exec_time_ns\nHost.Frame,1,1000000\n'
+                'Host.Frame,10000000,2000000\nHost.Frame,5000000000,4000000\n'
+                'Mat.Wait,9000000,2000000\nMat.Wait,4009000000,2000000\n')
+            result = summarize(p)
+            self.assertEqual(result['horde']['inclusiveMsPerFrame']['Host.Frame'], 3)
+            self.assertEqual(result['horde']['inclusiveMsPerFrame']['Mat.Wait'], 1)
+            self.assertNotIn('Mat.Wait', result['first4s']['inclusiveMsPerFrame'])

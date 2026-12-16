@@ -6,6 +6,9 @@
 #include "../render_capture.h"
 #endif
 #include "native_mesh.h"
+#ifdef L4D2_CLIENT_TRACE
+#include "native_perf_detail.h"
+#endif
 #include "native_device_base.h"
 #include "native_device.h"
 #include "native_debug.h"
@@ -38,6 +41,9 @@ void NativeDeviceBase::DrawMesh( const SourceMeshDraw &draw, const MeshUpload &u
 
 void NativeDeviceBase::DrawMeshBatch( const MeshSubmission *batch, int count, bool instanced )
 {
+#ifdef L4D2_CLIENT_TRACE
+    PerfDetail::Scope timing( PerfDetail::Batch );
+#endif
     if ( IsDeactivated() || g_pShaderUtil->GetConfig().m_bSuppressRendering ) return;
     if ( !m_material || m_batch || !batch || count <= 0 )
     {
@@ -249,17 +255,26 @@ void NativeDeviceBase::RenderPass( const unsigned char *commands, int pass, int 
             m_upload = &entry.upload;
             m_vertexFormat = entry.format;
             state.SetMeshDraw( entry.draw );
+#ifdef L4D2_CLIENT_TRACE
+            PerfDetail::Scope timing( PerfDetail::Prepare );
+#endif
             if ( state.PassState().bindingFailed || !PreparePass( *snapshot, m_vertexFormat, *m_instance, commands ) ||
                  state.PassState().bindingFailed )
             {
                 ReportFailedPass( *snapshot, E_FAIL );
                 break;
             }
+#ifdef L4D2_CLIENT_TRACE
+            timing.Next( PerfDetail::Bind );
+#endif
             HRESULT hr = BindViews( state, *snapshot );
             const MatrixClipPlanes disabled{};
             const auto *planes = Pipeline().clearingQuad ? &disabled : &MatrixPlanes();
             if ( SUCCEEDED( hr ) ) hr = MeshBuffers().BindConstants( Context(), state, planes );
             if ( SUCCEEDED( hr ) && !BindExtraConstants() ) hr = E_FAIL;
+#ifdef L4D2_CLIENT_TRACE
+            timing.Next( PerfDetail::Submit );
+#endif
             // The batch was range-checked before entering the material. Submit
             // exactly the checked range, including for multi-pass materials.
             if ( SUCCEEDED( hr ) ) hr = MeshBuffers().SubmitValidated( Context(), entry.draw, entry.upload );

@@ -28,6 +28,7 @@
 #include "filesystem/ixboxinstaller.h"
 #include "cdll_int.h"
 #include "tier2/fileutils.h"
+#include "tier0/client_trace.h"
 #if defined( _X360 )
 #include "xbox/xbox_console.h"
 #include "xbox/xbox_win32stubs.h"
@@ -3314,6 +3315,7 @@ ConVar mat_queue_report( "mat_queue_report", "0", FCVAR_ARCHIVE, "Report thread 
 
 void CMaterialSystem::ThreadExecuteQueuedContext( CMatQueuedRenderContext *pContext )
 {
+	CLIENT_TRACE_ZONE( "Mat.Replay" );
 #ifdef RAD_TELEMETRY_ENABLED
 	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s-%s", __FUNCTION__, GetMatString( m_ThreadMode ) );
 	CTelemetrySpikeDetector Spike( "ThreadExecuteQueuedContext", 1 );
@@ -3379,8 +3381,7 @@ class CThreadAcquire : public CJob
 #if defined( _WIN64 )
 namespace
 {
-// Main-thread timestamps only. Do not include the render worker's overlapping
-// execution time in either the join or the handoff cost.
+// Main-thread queue aggregates and a separate timeline for the worker.
 struct MatQueueProbe
 {
 	static bool Enabled()
@@ -3396,6 +3397,18 @@ struct MatQueueProbe
 		LARGE_INTEGER value;
 		QueryPerformanceCounter( &value );
 		return value.QuadPart;
+	}
+
+	static ULONG64 Cycles()
+	{
+		ULONG64 value;
+		return QueryThreadCycleTime( GetCurrentThread(), &value ) ? value : 0;
+	}
+
+	static ULONG64 ElapsedCycles( ULONG64 start )
+	{
+		const ULONG64 end = Cycles();
+		return start && end >= start ? end - start : 0;
 	}
 
 	static void Record( int64 start, int64 joined, bool waited, bool acquired )
@@ -3424,7 +3437,32 @@ struct MatQueueProbe
 		}
 	}
 };
+
+// Each job owns its timestamps. The joining thread copies them before
+// releasing the job, then logs after the next dispatch, outside handoff.
+struct MatPlaybackSample
+{
+	int64 dispatch, worker, replay, end;
+	ULONG64 replayCycles;
+	DWORD workerTid;
+
+	void Report( int64 start, int64 joined, ULONG64 waitCycles, bool waited, bool lock ) const
+	{
+		Msg( "PERF_MAT_JOB dispatch_qpc=%lld worker_qpc=%lld replay_qpc=%lld end_qpc=%lld "
+			"wait_qpc=%lld joined_qpc=%lld worker_tid=%lu main_tid=%lu replay_cycles=%llu wait_cycles=%llu waited=%d lock=%d\n",
+			dispatch, worker, replay, end, start, joined, workerTid, GetCurrentThreadId(),
+			replayCycles, waitCycles, int( waited ), int( lock ) );
+	}
+};
+
+// Only CPlaybackJob is ever assigned to m_pActiveAsyncJob.
+struct MatPlaybackBase : public CJob
+{
+	MatPlaybackSample sample;
+};
 }
+#else
+using MatPlaybackBase = CJob;
 #endif
 
 void CMaterialSystem::EndFrame( void )
@@ -3492,11 +3530,13 @@ void CMaterialSystem::EndFrame( void )
 
 #if defined( _WIN64 )
 			const bool probe = MatQueueProbe::Enabled();
+			const ULONG64 waitStartCycles = probe ? MatQueueProbe::Cycles() : 0;
 			const int64 start = probe ? MatQueueProbe::Now() : 0;
 #endif
 			const bool waited = m_pActiveAsyncJob && !m_pActiveAsyncJob->IsFinished();
 			if ( waited )
 			{
+				CLIENT_TRACE_ZONE( "Mat.Wait" );
 				m_pActiveAsyncJob->WaitForFinish();
 				if ( !IsPC() && mat_forcehardwaresync.GetBool() )
 				{
@@ -3505,6 +3545,11 @@ void CMaterialSystem::EndFrame( void )
 			}
 #if defined( _WIN64 )
 			const int64 joined = probe ? MatQueueProbe::Now() : 0;
+			const ULONG64 waitCycles = probe ? MatQueueProbe::ElapsedCycles( waitStartCycles ) : 0;
+			const bool completed = probe && m_pActiveAsyncJob && m_pActiveAsyncJob->Executed();
+			MatPlaybackSample previous;
+			if ( completed )
+				previous = static_cast<MatPlaybackBase *>( m_pActiveAsyncJob )->sample;
 #endif
 			SafeRelease( m_pActiveAsyncJob );
 
@@ -3516,7 +3561,7 @@ void CMaterialSystem::EndFrame( void )
 
 			// The material system owns both contexts and drains outstanding
 			// playback before reusing either one or shutting down the pool.
-			class CPlaybackJob final : public CJob
+			class CPlaybackJob final : public MatPlaybackBase
 			{
 			public:
 				CPlaybackJob( CMaterialSystem *owner, CMatQueuedRenderContext *context, bool acquire )
@@ -3527,9 +3572,28 @@ void CMaterialSystem::EndFrame( void )
 			private:
 				JobStatus_t DoExecute() override
 				{
+#if defined( _WIN64 )
+					const bool probe = MatQueueProbe::Enabled();
+					if ( probe )
+					{
+						sample.worker = MatQueueProbe::Now();
+						sample.workerTid = GetCurrentThreadId();
+					}
+#endif
 					if ( m_acquire )
 						g_pShaderAPI->AcquireThreadOwnership();
+#if defined( _WIN64 )
+					const ULONG64 cycles = probe ? MatQueueProbe::Cycles() : 0;
+					if ( probe ) sample.replay = MatQueueProbe::Now();
+#endif
 					m_owner->ThreadExecuteQueuedContext( m_context );
+#if defined( _WIN64 )
+					if ( probe )
+					{
+						sample.end = MatQueueProbe::Now();
+						sample.replayCycles = MatQueueProbe::ElapsedCycles( cycles );
+					}
+#endif
 					return JOB_OK;
 				}
 
@@ -3553,10 +3617,19 @@ void CMaterialSystem::EndFrame( void )
 				m_bThreadHasOwnership = true;
 				m_ThreadOwnershipID = ThreadGetCurrentId();
 			}
-			pThreadPool->AddJob( m_pActiveAsyncJob );
+			{
+				CLIENT_TRACE_ZONE( "Mat.Dispatch" );
+#if defined( _WIN64 )
+				if ( probe )
+					static_cast<MatPlaybackBase *>( m_pActiveAsyncJob )->sample.dispatch = MatQueueProbe::Now();
+#endif
+				pThreadPool->AddJob( m_pActiveAsyncJob );
+			}
 #if defined( _WIN64 )
 			if ( probe )
 				MatQueueProbe::Record( start, joined, waited, acquireOnWorker );
+			if ( completed )
+				previous.Report( start, joined, waitCycles, waited, false );
 #endif
 			break;
 		}
@@ -4614,8 +4687,33 @@ MaterialLock_t CMaterialSystem::Lock()
 #if 1 // Rick's optimization: not sure this is needed anymore
 	if ( pCurContext != &m_HardwareRenderContext && m_pActiveAsyncJob )
 	{
-		m_pActiveAsyncJob->WaitForFinishAndRelease();
-		m_pActiveAsyncJob = NULL;
+#if defined( _WIN64 )
+		if ( MatQueueProbe::Enabled() )
+		{
+			const ULONG64 cycles = MatQueueProbe::Cycles();
+			const int64 start = MatQueueProbe::Now();
+			const bool waited = !m_pActiveAsyncJob->IsFinished();
+			{
+				CLIENT_TRACE_ZONE( "Mat.LockWait" );
+				m_pActiveAsyncJob->WaitForFinish();
+			}
+			const int64 joined = MatQueueProbe::Now();
+			const ULONG64 waitCycles = MatQueueProbe::ElapsedCycles( cycles );
+			const bool completed = m_pActiveAsyncJob->Executed();
+			MatPlaybackSample sample;
+			if ( completed )
+				sample = static_cast<MatPlaybackBase *>( m_pActiveAsyncJob )->sample;
+			SafeRelease( m_pActiveAsyncJob );
+			if ( completed )
+				sample.Report( start, joined, waitCycles, waited, true );
+		}
+		else
+#endif
+		{
+			CLIENT_TRACE_ZONE( "Mat.LockWait" );
+			m_pActiveAsyncJob->WaitForFinishAndRelease();
+			m_pActiveAsyncJob = NULL;
+		}
 	}
 
 	if ( m_ThreadMode != MATERIAL_SINGLE_THREADED )

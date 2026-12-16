@@ -1,4 +1,5 @@
 target("studiorender")
+    add_rules("client.trace")
     set_kind("shared")
     add_defines("_USRDLL", "DLLNAME=studiorender", "MEMOVERRIDE_MODULE=studiorender")
     add_deps("tier0", "tier1", "tier2", "mathlib", "vstdlib", "bitmap", "tier3")

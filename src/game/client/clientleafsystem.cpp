@@ -9,6 +9,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "tier0/client_trace.h"
 #include "clientleafsystem.h"
 #include "utlbidirectionalset.h"
 #include "model_types.h"
@@ -680,6 +681,7 @@ static bool s_bIsInRecomputeRenderableLeaves = false;
 
 void CClientLeafSystem::RecomputeRenderableLeaves()
 {
+	CLIENT_TRACE_ZONE( "Client.RecomputeLeaves" );
 	VPROF_BUDGET( "CClientLeafSystem::RecomputeRenderableLeaves", VPROF_BUDGETGROUP_CLIENTLEAFSYSTEM );
 
 //	MiniProfilerGuard mpGuard(&g_mpRecomputeLeaves);
@@ -2596,6 +2598,7 @@ static ConVar r_drawallrenderables( "r_drawallrenderables", "0", FCVAR_CHEAT, "D
 //-----------------------------------------------------------------------------
 void CClientLeafSystem::BuildRenderablesList( const SetupRenderInfo_t &info )
 {
+	CLIENT_TRACE_ZONE( "Client.VisibleRenderables" );
 	ASSERT_NO_REENTRY();
 
 	// Deal with detail objects

@@ -1,4 +1,5 @@
 target("client")
+    add_rules("client.trace")
     add_rules("perf.symbols")
     set_kind("shared")
     add_shflags("/MAP", {force = true})

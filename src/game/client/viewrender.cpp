@@ -5,6 +5,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "tier0/client_trace.h"
 #include "view.h"
 #include "iviewrender.h"
 #include "view_shared.h"
@@ -4094,6 +4095,7 @@ void CRendering3dView::SetupRenderablesList( int viewID )
 void CRendering3dView::BuildWorldRenderLists( bool bDrawEntities, int iForceViewLeaf /* = -1 */, 
 	bool bUseCacheIfEnabled /* = true */, bool bShadowDepth /* = false */, float *pReflectionWaterHeight /*= NULL*/ )
 {
+	CLIENT_TRACE_ZONE( "Client.WorldList" );
 	VPROF_BUDGET( "BuildWorldRenderLists", VPROF_BUDGETGROUP_WORLD_RENDERING );
 
     // @MULTICORE (toml 8/18/2006): to address....
@@ -4640,11 +4642,13 @@ ConVar cl_skipslowpath( "cl_skipslowpath", "0", FCVAR_CHEAT, "Set to 1 to skip a
 extern ConVar r_drawothermodels;
 static void	DrawOpaqueRenderables_ModelRenderables( int nCount, ModelRenderSystemData_t* pModelRenderables, bool bShadowDepth )
 {
+	CLIENT_TRACE_ZONE( "Client.ModelBatch" );
 	g_pModelRenderSystem->DrawModels( pModelRenderables, nCount, bShadowDepth ? MODEL_RENDER_MODE_SHADOW_DEPTH : MODEL_RENDER_MODE_NORMAL );
 }
 
 static void	DrawOpaqueRenderables_NPCs( int nCount, CClientRenderablesList::CEntry **ppEntities, bool bShadowDepth )
 {
+	CLIENT_TRACE_ZONE( "Client.NpcFallback" );
 	DrawOpaqueRenderables_Range( nCount, ppEntities, bShadowDepth );
 }
 
@@ -4696,6 +4700,7 @@ static void SampleInfectedSubmissions( CClientRenderablesList::CEntry **entries,
 
 void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 {
+	CLIENT_TRACE_ZONE( "Client.Opaque" );
 	VPROF("CViewRender::DrawOpaqueRenderables" );
 
 	if( !r_drawopaquerenderables.GetBool() )

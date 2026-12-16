@@ -5,6 +5,7 @@
 // $NoKeywords: $
 //===========================================================================//
 #include "cbase.h"
+#include "tier0/client_trace.h"
 #include <crtmemdebug.h>
 #include "vgui_int.h"
 #include "clientmode.h"
@@ -2732,6 +2733,7 @@ bool CHLClient::DispatchUserMessage( int msg_type, bf_read &msg_data )
 
 void SimulateEntities()
 {
+	CLIENT_TRACE_ZONE( "Client.SimulateEntities" );
 	VPROF_BUDGET("Client SimulateEntities", VPROF_BUDGETGROUP_CLIENT_SIM);
 
 	// Service timer events (think functions).
@@ -2870,6 +2872,7 @@ void UpdatePVSNotifiers()
 
 void OnRenderStart()
 {
+	CLIENT_TRACE_ZONE( "Client.OnRenderStart" );
 	VPROF( "OnRenderStart" );
 	MDLCACHE_CRITICAL_SECTION();
 	MDLCACHE_COARSE_LOCK();

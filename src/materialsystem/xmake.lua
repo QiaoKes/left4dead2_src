@@ -1,6 +1,7 @@
 includes("shaderlib", "stdshaders", "shaderapidx9", "shaderapidx11")
 
 target("materialsystem")
+    add_rules("client.trace")
     add_rules("perf.symbols")
     set_kind("shared")
     add_defines("_USRDLL", "DLLNAME=materialsystem", "MEMOVERRIDE_MODULE=materialsystem")

@@ -41,6 +41,7 @@ target("dx11_sm5")
 target_end()
 
 target("shaderapidx11")
+    add_rules("client.trace")
     if has_config("render_capture") then
         add_defines("L4D2_RENDER_CAPTURE")
         local sdk = path.join(os.projectdir(), "build/tools/renderdoc/RenderDoc_1.47_64")
