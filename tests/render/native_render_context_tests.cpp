@@ -205,7 +205,15 @@ TEST( NativeRenderContext, ConstantWritesMarkDirtyAndRejectInvalidRanges )
     context.ClearConstantDirtyFlags();
     EXPECT_FALSE( context.VertexConstantsDirty() );
     EXPECT_TRUE( context.SetVertexConstants( 256, nullptr, 0 ) );
+    EXPECT_TRUE( context.SetVertexConstants( 3, values.data(), 2 ) );
     EXPECT_FALSE( context.VertexConstantsDirty() );
+    EXPECT_TRUE( context.SetPixelConstants( 254, values.data(), 2 ) );
+    EXPECT_TRUE( context.PixelConstantsDirty() );
+    context.ClearConstantDirtyFlags();
+    EXPECT_TRUE( context.SetPixelConstants( 254, values.data(), 2 ) );
+    EXPECT_FALSE( context.PixelConstantsDirty() );
+    EXPECT_TRUE( context.SetPixelConstants( 255, values.data(), 1 ) );
+    EXPECT_TRUE( context.PixelConstantsDirty() );
 
     EXPECT_FALSE( context.SetPixelConstants( -1, values.data(), 1 ) );
     EXPECT_FALSE( context.SetPixelConstants( 255, values.data(), 2 ) );

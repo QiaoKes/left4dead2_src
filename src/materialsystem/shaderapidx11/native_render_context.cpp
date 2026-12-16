@@ -298,6 +298,16 @@ void SourceRenderContext::SetPassIndex( int index, int count )
     m_pass.passCount = count;
 }
 
+static void WriteRegisters( std::array<float, 4> *dest, const float *values, int count, bool &dirty )
+{
+    static_assert( sizeof( *dest ) == 4 * sizeof( float ) );
+    const size_t bytes = count * sizeof( *dest );
+    // Preserve signed zero and NaN payloads. A pending upload must stay pending.
+    if ( !dirty && !std::memcmp( dest, values, bytes ) ) return;
+    std::memcpy( dest, values, bytes );
+    dirty = true;
+}
+
 bool SourceRenderContext::SetVertexConstants( int first, const float *values, int count )
 {
     if ( first < 0 || count < 0 || first > MaxConstantRegisters - count || ( count && !values ) )
@@ -306,9 +316,7 @@ bool SourceRenderContext::SetVertexConstants( int first, const float *values, in
         return false;
     }
     if ( !count ) return true;
-    for ( int i = 0; i < count; ++i )
-        std::memcpy( m_vertexConstants[first + i].data(), values + 4 * i, 4 * sizeof( float ) );
-    m_vertexConstantsDirty = true;
+    WriteRegisters( &m_vertexConstants[first], values, count, m_vertexConstantsDirty );
     return true;
 }
 
@@ -320,9 +328,7 @@ bool SourceRenderContext::SetPixelConstants( int first, const float *values, int
         return false;
     }
     if ( !count ) return true;
-    for ( int i = 0; i < count; ++i )
-        std::memcpy( m_pixelConstants[first + i].data(), values + 4 * i, 4 * sizeof( float ) );
-    m_pixelConstantsDirty = true;
+    WriteRegisters( &m_pixelConstants[first], values, count, m_pixelConstantsDirty );
     return true;
 }
 }

@@ -4,6 +4,7 @@
 #include "native_matrix.h"
 #include <cstring>
 #include <algorithm>
+#include <emmintrin.h>
 
 namespace DX11
 {
@@ -84,7 +85,24 @@ HRESULT DynamicMeshBuffers::Validate( const SourceMeshDraw &draw, const MeshUplo
          !ValidStream( upload.flex, endVertex + draw.vertexBase ) ) return E_INVALIDARG;
     auto validate = [&]( auto indices ) {
         if ( uint64_t( draw.primitiveFirstIndex ) + draw.indexCount > indices.size() ) return E_INVALIDARG;
-        for ( auto index : indices.subspan( draw.primitiveFirstIndex, draw.indexCount ) )
+        indices = indices.subspan( draw.primitiveFirstIndex, draw.indexCount );
+        if constexpr ( sizeof( indices[0] ) == 2 )
+        {
+            if ( upload.minVertex > UINT16_MAX ) return E_INVALIDARG;
+            if ( !upload.minVertex && endVertex > UINT16_MAX ) return S_OK;
+            // SSE2 unsigned saturating subtraction detects either bound violation.
+            const auto lo = _mm_set1_epi16( short( upload.minVertex ) );
+            const auto hi = _mm_set1_epi16( short( std::min<uint64_t>( endVertex - 1, UINT16_MAX ) ) );
+            auto bad = _mm_setzero_si128();
+            while ( indices.size() >= 8 )
+            {
+                const auto v = _mm_loadu_si128( reinterpret_cast<const __m128i *>( indices.data() ) );
+                bad = _mm_or_si128( bad, _mm_or_si128( _mm_subs_epu16( lo, v ), _mm_subs_epu16( v, hi ) ) );
+                indices = indices.subspan( 8 );
+            }
+            if ( _mm_movemask_epi8( _mm_cmpeq_epi8( bad, _mm_setzero_si128() ) ) != 0xffff ) return E_INVALIDARG;
+        }
+        for ( auto index : indices )
             if ( index < upload.minVertex || index >= endVertex ) return E_INVALIDARG;
         return S_OK;
     };

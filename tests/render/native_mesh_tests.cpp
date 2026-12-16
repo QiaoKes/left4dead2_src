@@ -124,6 +124,26 @@ TEST( NativeMesh, ValidatesOnlySelectedIndicesAndAddsVertexBaseOnce )
     EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
 }
 
+TEST( NativeMesh, ChecksUnsignedIndicesInUnalignedBlocksAndTail )
+{
+    std::array<std::byte, 65536> vertices{};
+    std::array<uint16_t, 20> indices{};
+    indices.fill( 65535 );
+    indices.front() = indices.back() = 0;
+    DX11::MeshUpload upload{ vertices, indices, 1, 32768 };
+    DX11::SourceMeshDraw draw{ MATERIAL_TRIANGLES, 0, 1, 32768, 18, 1 };
+    ASSERT_EQ( S_OK, DynamicMeshBuffers::Validate( draw, upload ) );
+    for ( unsigned i = 1; i <= 18; ++i )
+    {
+        indices[i] = 32767;
+        EXPECT_EQ( E_INVALIDARG, DynamicMeshBuffers::Validate( draw, upload ) );
+        indices[i] = 32768;
+    }
+    draw.vertexCount--;
+    indices[8] = 65535;
+    EXPECT_EQ( E_INVALIDARG, DynamicMeshBuffers::Validate( draw, upload ) );
+}
+
 TEST( NativeMesh, RejectsInvalidRangesAndUnsupportedCombinations )
 {
     std::array<std::byte, 36> vertices{};

@@ -49,12 +49,19 @@ class StateCache
         bool operator()( const Desc &a, const Desc &b ) const { return std::memcmp( &a, &b, sizeof a ) < 0; }
     };
     std::map<Desc, ComPtr<Object>, Less> entries;
+    // Map nodes remain stable until the entire device cache is reset.
+    const typename decltype( entries )::value_type *recent = nullptr;
 public:
     template<class Create>
     Object *Resolve( const Desc &desc, Create create )
     {
+        if ( recent && !std::memcmp( &recent->first, &desc, sizeof desc ) ) return recent->second.Get();
         auto it = entries.find( desc );
-        if ( it != entries.end() ) return it->second.Get();
+        if ( it != entries.end() )
+        {
+            recent = &*it;
+            return it->second.Get();
+        }
         ComPtr<Object> object;
         HRESULT hr = ( Device()->*create )( &desc, &object );
         if ( FAILED( hr ) )
@@ -62,7 +69,8 @@ public:
             Warning( "DX11: could not create pipeline state (0x%08lX).\n", hr );
             return nullptr;
         }
-        return entries.emplace( desc, std::move( object ) ).first->second.Get();
+        recent = &*entries.emplace( desc, std::move( object ) ).first;
+        return recent->second.Get();
     }
 };
 
