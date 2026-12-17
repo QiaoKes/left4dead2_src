@@ -8,6 +8,7 @@
 #include "basevsshader.h"
 #include "vertexlitgeneric_dx9_helper.h"
 #include "phong_dx9_helper.h"
+#include "optional_texture.h"
 
 ConVar mat_treesway( "mat_treesway", "1", 0, "Enable/disable vertex shader tree sway" );
 
@@ -275,6 +276,57 @@ void InitParamsVertexLitGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** para
 // Initialize shader
 //-----------------------------------------------------------------------------
 
+// Resolve failed inputs once, before both the shadow state and the command
+// buffer choose their combos. Leave the base texture's error marker intact.
+static void DisableFailedModelInputs( IMaterialVar **params, const VertexLitGeneric_DX9_Vars_t &info, bool phong )
+{
+	auto failed = [params]( int index ) {
+		return index >= 0 && IsFailedOptionalTexture( params[index] );
+	};
+	auto discard = [params]( int index ) {
+		if ( index >= 0 )
+			params[index]->SetUndefined();
+	};
+
+	const bool failedNormal = failed( info.m_nBumpmap );
+	const bool failedMask = !phong && failed( info.m_nEnvmapMask );
+	if ( failed( info.m_nEnvmap ) || failedMask || ( failedNormal && IS_FLAG_SET( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK ) ) )
+	{
+		discard( info.m_nEnvmap );
+		CLEAR_FLAGS( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK | MATERIAL_VAR_BASEALPHAENVMAPMASK );
+	}
+	if ( failedMask )
+		discard( info.m_nEnvmapMask );
+
+	if ( failed( info.m_nSelfIllumMask ) ||
+		( failedMask && info.m_nSelfIllumEnvMapMask_Alpha >= 0 && params[info.m_nSelfIllumEnvMapMask_Alpha]->GetFloatValue() != 0.0f ) )
+	{
+		discard( info.m_nSelfIllumMask );
+		CLEAR_FLAGS( MATERIAL_VAR_SELFILLUM );
+		CLEAR_FLAGS2( MATERIAL_VAR2_SELFILLUMMASK );
+	}
+	if ( failed( info.m_nDetail ) )
+		discard( info.m_nDetail );
+	if ( failed( info.m_nDiffuseWarpTexture ) )
+		discard( info.m_nDiffuseWarpTexture );
+
+	if ( phong )
+	{
+		// WantsPhongShader depends on a defined bump variable. Keep it and
+		// bind the flat normal in the Phong path instead of switching shaders.
+		if ( failed( info.m_nPhongExponentTexture ) )
+			discard( info.m_nPhongExponentTexture );
+		if ( failed( info.m_nPhongWarpTexture ) )
+			discard( info.m_nPhongWarpTexture );
+	}
+	else if ( failedNormal )
+	{
+		discard( info.m_nBumpmap );
+		if ( !IsTextureSet( info.m_nDiffuseWarpTexture, params ) )
+			CLEAR_FLAGS2( MATERIAL_VAR2_DIFFUSE_BUMPMAPPED_MODEL );
+	}
+}
+
 void InitVertexLitGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** params, bool bVertexLitGeneric, VertexLitGeneric_DX9_Vars_t &info )
 {
 	// both detailed and bumped = needs Phong shader (for now)
@@ -295,6 +347,7 @@ void InitVertexLitGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** params, bo
 		if ( mat_phong.GetBool() )
 		{
 			InitPhong_DX9( pShader, params, info );
+			DisableFailedModelInputs( params, info, true );
 			return;
 		}
 	}
@@ -375,6 +428,8 @@ void InitVertexLitGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** params, bo
 	{
 		pShader->LoadTexture( info.m_nSelfIllumMask );
 	}
+
+	DisableFailedModelInputs( params, info, false );
 }
 
 // FIXME: 

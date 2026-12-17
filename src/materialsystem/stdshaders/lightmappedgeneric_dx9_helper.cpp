@@ -8,6 +8,7 @@
 
 #include "lightmappedgeneric_dx9_helper.h"
 #include "basevsshader.h"
+#include "optional_texture.h"
 #include "shaderlib/commandbuilder.h"
 #include "convar.h"
 
@@ -282,6 +283,44 @@ void InitLightmappedGeneric_DX9( CBaseVSShader *pShader, IMaterialVar** params, 
 	{
 		params[info.m_nEnvmap]->SetUndefined();
 		params[info.m_nEnvmapMask]->SetUndefined();
+	}
+
+	// Resolve failed optional inputs before building snapshots. The ordinary
+	// draw, flashlight pass and cached command buffers must all see the same
+	// texture set. Leave base textures alone so authored errors stay visible.
+	const bool failedBump = IsFailedOptionalTexture( params[info.m_nBumpmap] );
+	if ( failedBump )
+	{
+		params[info.m_nBumpmap]->SetUndefined();
+		CLEAR_FLAGS2( MATERIAL_VAR2_LIGHTING_BUMPED_LIGHTMAP );
+	}
+	const bool failedBump2 = IsFailedOptionalTexture( params[info.m_nBumpmap2] );
+	if ( failedBump2 )
+		params[info.m_nBumpmap2]->SetUndefined();
+	if ( IsFailedOptionalTexture( params[info.m_nBumpMask] ) )
+		params[info.m_nBumpMask]->SetUndefined();
+	if ( IsFailedOptionalTexture( params[info.m_nDetail] ) )
+		params[info.m_nDetail]->SetUndefined();
+	if ( IsFailedOptionalTexture( params[info.m_nLightWarpTexture] ) )
+		params[info.m_nLightWarpTexture]->SetUndefined();
+	// FANCY_BLENDING requires a second base or normal map.
+	if ( info.m_nBlendModulateTexture != -1 &&
+		( IsFailedOptionalTexture( params[info.m_nBlendModulateTexture] ) ||
+		  ( ( failedBump || failedBump2 ) && !params[info.m_nBaseTexture2]->IsTexture() ) ) )
+		params[info.m_nBlendModulateTexture]->SetUndefined();
+
+	// A missing reflection mask must not turn the entire surface reflective.
+	// BASETEXTURE[N]NOENVMAP combos also require CUBEMAP.
+	if ( IsFailedOptionalTexture( params[info.m_nEnvmap] ) ||
+		 IsFailedOptionalTexture( params[info.m_nEnvmapMask] ) ||
+		 ( failedBump && hasNormalMapAlphaEnvmapMask ) )
+	{
+		params[info.m_nEnvmap]->SetUndefined();
+		params[info.m_nEnvmapMask]->SetUndefined();
+		params[info.m_nBaseTextureNoEnvmap]->SetIntValue( 0 );
+		params[info.m_nBaseTexture2NoEnvmap]->SetIntValue( 0 );
+		CLEAR_FLAGS( MATERIAL_VAR_BASEALPHAENVMAPMASK | MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK );
+		CLEAR_FLAGS2( MATERIAL_VAR2_USES_ENV_CUBEMAP );
 	}
 
 	// We always need this because of the flashlight.

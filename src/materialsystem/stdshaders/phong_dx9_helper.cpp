@@ -7,6 +7,7 @@
 //===========================================================================//
 #include "basevsshader.h"
 #include "phong_dx9_helper.h"
+#include "optional_texture.h"
 #include "convar.h"
 #include "cpp_shader_constant_register_map.h"
 #include "shaderlib/commandbuilder.h"
@@ -253,7 +254,7 @@ static void ComputePhongShaderInfo( CBaseVSShader *pShader, IMaterialVar** param
 	pInfo->m_bHasBaseWrinkle = pInfo->m_bHasBaseTexture && ( info.m_nWrinkle != -1 ) && params[ info.m_nWrinkle ]->IsTexture();
 
 	// For SFM: Color & Normal, Wrinkle & Stretch
-	bool bHasBump = g_pConfig->UseBumpmapping() && ( info.m_nBumpmap != -1 ) && params[info.m_nBumpmap]->IsTexture();
+	bool bHasBump = g_pConfig->UseBumpmapping() && ( info.m_nBumpmap != -1 ) && params[info.m_nBumpmap]->IsTexture() && !IsFailedOptionalTexture( params[info.m_nBumpmap] );
 	pInfo->m_bHasBaseStretchAndBumpWrinkleStretch = pInfo->m_bHasBaseWrinkle && bHasBump &&
 		( info.m_nStretch != -1 ) && params[info.m_nStretch]->IsTexture();
 		( info.m_nNormalWrinkle != -1 ) && params[info.m_nNormalWrinkle]->IsTexture() &&
@@ -594,7 +595,7 @@ void DrawPhong_DX9( CBaseVSShader *pShader, IMaterialVar** params, IShaderDynami
 			PhongShaderInfo_t phongInfo;
 			ComputePhongShaderInfo( pShader, params, info, bHasFlashlightOnly, &phongInfo );
 
-			bool bHasBump = (info.m_nBumpmap != -1) && params[info.m_nBumpmap]->IsTexture();
+			bool bHasBump = (info.m_nBumpmap != -1) && params[info.m_nBumpmap]->IsTexture() && !IsFailedOptionalTexture( params[info.m_nBumpmap] );
 			bool bLightingOnly = mat_fullbright.GetInt() == 2 && !IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
 			bool bHasSelfIllumMask = ( phongInfo.m_bHasSelfIllum ) && (info.m_nSelfIllumMask != -1) && params[info.m_nSelfIllumMask]->IsTexture();
 			float fBlendFactor = ( info.m_nDetailTextureBlendFactor == -1 )? 1 : params[info.m_nDetailTextureBlendFactor]->GetFloatValue();
