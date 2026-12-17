@@ -44,10 +44,6 @@ public:
 	CResourceAccessControl();
 
 private:
-	enum
-	{
-		MAX_THREADS = 16
-	};
 
 	struct ResourceInfo_t
 	{
@@ -55,13 +51,10 @@ private:
 		CUtlVector< CUtlString > m_Resources[RESOURCE_TYPE_COUNT]; 
 	};
 
-	int FindOrAddCurrentThreadID();
 	void FixupResourceName( const char *pResourceName, char *pBuf, int nBufLen );
 
 	CUtlVector< ResourceInfo_t > m_ResourceLists;
-	int m_pLimitAccess[MAX_THREADS];
-	unsigned long m_pThread[MAX_THREADS];
-	int m_nThreadCount;
+	unsigned m_nGeneration = 0;
 	CThreadMutex m_Mutex;
 };
 
@@ -93,9 +86,6 @@ static const char *s_pResourceTypeName[] =
 //-----------------------------------------------------------------------------
 CResourceAccessControl::CResourceAccessControl() : BaseClass( false )
 {
-	m_nThreadCount = 0;
-	memset( m_pLimitAccess, 0xFF, sizeof(m_pLimitAccess) );
-	memset( m_pThread, 0, sizeof(m_pThread) );
 }
 
 
@@ -105,30 +95,15 @@ CResourceAccessControl::CResourceAccessControl() : BaseClass( false )
 void CResourceAccessControl::Shutdown()
 {
 	DestroyAllResourceLists();
-	memset( m_pLimitAccess, 0xFF, sizeof(m_pLimitAccess) );
 	BaseClass::Shutdown();
 }
 
 
 //-----------------------------------------------------------------------------
-// Creates a resource list
+// Each worker owns its restriction. Generation changes invalidate stale indices on map exit.
 //-----------------------------------------------------------------------------
-int CResourceAccessControl::FindOrAddCurrentThreadID()
-{
-	unsigned long nThreadId = ThreadGetCurrentId();
-	for ( int i = 0; i < m_nThreadCount; ++i )
-	{
-		if ( m_pThread[i] == nThreadId )
-			return i;
-	}
-
-	m_Mutex.Lock();
-	Assert( m_nThreadCount < MAX_THREADS );
-	int nIndex = m_nThreadCount;
-	m_pThread[m_nThreadCount++] = nThreadId;
-	m_Mutex.Unlock();
-	return nIndex;
-}
+static thread_local int s_nAccessList = -1;
+static thread_local unsigned s_nAccessGeneration = 0;
 
 
 //-----------------------------------------------------------------------------
@@ -147,20 +122,25 @@ void CResourceAccessControl::FixupResourceName( const char *pResourceName, char 
 //-----------------------------------------------------------------------------
 ResourceList_t CResourceAccessControl::CreateResourceList( const char *pDebugName )
 {
+	AUTO_LOCK( m_Mutex );
 	int nIndex = m_ResourceLists.AddToTail();
 	m_ResourceLists[nIndex].m_DebugName.Set( pDebugName );
-	return (ResourceList_t)nIndex;
+	return (ResourceList_t)(intp)nIndex;
 }
 
 void CResourceAccessControl::DestroyAllResourceLists( )
 {
+	AUTO_LOCK( m_Mutex );
+	++m_nGeneration;
 	m_ResourceLists.Purge();
-	memset( m_pLimitAccess, 0xFF, sizeof(m_pLimitAccess) );
 }
 
 void CResourceAccessControl::AddResource( ResourceList_t hResourceList, ResourceType_t nType, const char *pResourceName )
 {
-	int nIndex = (int)hResourceList;
+	AUTO_LOCK( m_Mutex );
+	int nIndex = (int)(intp)hResourceList;
+	if ( !m_ResourceLists.IsValidIndex( nIndex ) )
+		return;
 	int nSubIndex = m_ResourceLists[nIndex].m_Resources[nType].AddToTail();
 
 	char pBuf[MAX_PATH];
@@ -170,39 +150,57 @@ void CResourceAccessControl::AddResource( ResourceList_t hResourceList, Resource
 
 void CResourceAccessControl::LimitAccess( ResourceList_t hResourceList )
 {
+	if ( hResourceList == RESOURCE_LIST_INVALID )
+	{
+		s_nAccessList = -1;
+		return;
+	}
 	if ( !res_restrict_access.GetInt() )
 		return;
 
-	int nIndex = FindOrAddCurrentThreadID();
-	if ( ( m_pLimitAccess[nIndex] >= 0 ) && ( hResourceList != RESOURCE_LIST_INVALID ) )
 	{
-		Warning( "Attempted to limit access while already limiting access!\n" );
-		return;
+		AUTO_LOCK( m_Mutex );
+		if ( s_nAccessList < 0 || s_nAccessGeneration != m_nGeneration )
+		{
+			s_nAccessGeneration = m_nGeneration;
+			s_nAccessList = (int)(intp)hResourceList;
+			return;
+		}
 	}
-
-	m_pLimitAccess[nIndex] = (int)hResourceList;
+	Warning( "Attempted to limit access while already limiting access!\n" );
 }
 
 bool CResourceAccessControl::IsAccessAllowed( ResourceType_t nType, const char *pResourceName )
 {
-	int nIndex = FindOrAddCurrentThreadID();
-	if ( m_pLimitAccess[nIndex] < 0 )
+	if ( s_nAccessList < 0 )
 		return true;
 
 	char pBuf[MAX_PATH];
 	FixupResourceName( pResourceName, pBuf, sizeof(pBuf) );
 
-	CUtlVector< CUtlString > &list = m_ResourceLists[ m_pLimitAccess[nIndex] ].m_Resources[nType];
-	int nCount = list.Count();
-	for ( int i = 0; i < nCount; ++i )
+	CUtlString debugName;
 	{
-		if ( !Q_stricmp( pBuf, list[i].Get() ) )
+		AUTO_LOCK( m_Mutex );
+		if ( s_nAccessGeneration != m_nGeneration )
+		{
+			s_nAccessList = -1;
 			return true;
+		}
+		if ( !m_ResourceLists.IsValidIndex( s_nAccessList ) )
+			return false;
+		const ResourceInfo_t &info = m_ResourceLists[s_nAccessList];
+		const auto &list = info.m_Resources[nType];
+		for ( int i = 0; i < list.Count(); ++i )
+		{
+			if ( !Q_stricmp( pBuf, list[i].Get() ) )
+				return true;
+		}
+		debugName.Set( info.m_DebugName.Get() );
 	}
 
 	COMPILE_TIME_ASSERT( ARRAYSIZE( s_pResourceTypeName ) == RESOURCE_TYPE_COUNT );
 	Warning( "Access to %s resource \"%s\" denied. Missing precache in %s?\n",
-		s_pResourceTypeName[nType], pResourceName, m_ResourceLists[ m_pLimitAccess[nIndex] ].m_DebugName.Get() );
+		s_pResourceTypeName[nType], pResourceName, debugName.Get() );
 
 	return false;
 }

@@ -14,6 +14,7 @@
 #include "c_baseanimating.h"
 #include "recvproxy.h"
 #include "particles_new.h"
+#include "particle_update.h"
 #include "engine/ivdebugoverlay.h"
 
 #else
@@ -78,6 +79,8 @@ CParticleProperty::~CParticleProperty()
 	for ( int i = nCount-1; i >= 0; i-- )
 	{
 		CNewParticleEffect *pTmp = m_ParticleEffects[i].pParticleEffect.GetObject();
+		if ( !pTmp )
+			continue;
 		pTmp->SetOwner( NULL );
 		pTmp->m_pOwningParticleProperty = NULL;
 	}
@@ -154,8 +157,11 @@ static ConVar cl_particle_batch_mode( "cl_particle_batch_mode", "1" );
 
 CNewParticleEffect *CParticleProperty::Create( CParticleSystemDefinition *pDef, ParticleAttachment_t iAttachType, int iAttachmentPoint, Vector vecOriginOffset, matrix3x4_t *matOffset )
 {
+	if ( !pDef )
+		return NULL;
+
 	int nBatchMode = cl_particle_batch_mode.GetInt();
-	bool bRequestedBatch = ( nBatchMode == 2 ) || ( ( nBatchMode == 1 ) && pDef && pDef->ShouldBatch() ); 
+	bool bRequestedBatch = ( nBatchMode == 2 ) || ( ( nBatchMode == 1 ) && pDef->ShouldBatch() );
 	if ( ( iAttachType == PATTACH_CUSTOMORIGIN ) && bRequestedBatch )
 	{
 		int iIndex = FindEffect( pDef->GetName() );
@@ -167,26 +173,25 @@ CNewParticleEffect *CParticleProperty::Create( CParticleSystemDefinition *pDef, 
 		}
 	}
 
-	int iIndex = m_ParticleEffects.AddToTail();
-	ParticleEffectList_t *newEffect = &m_ParticleEffects[iIndex];
-	newEffect->pParticleEffect = CNewParticleEffect::Create( m_pOuter, pDef );
-	newEffect->pParticleEffect->m_pOwningParticleProperty = this;
-
-	if ( !newEffect->pParticleEffect->IsValid() )
-	{
-		// Caused by trying to spawn an unregistered particle effect. Remove it.
-		ParticleMgr()->RemoveEffect( newEffect->pParticleEffect.GetObject() );
+	CSmartPtr<CNewParticleEffect> pNewEffect = CNewParticleEffect::Create( m_pOuter, pDef );
+	if ( !ParticleUpdate::AcceptCreated( pNewEffect.GetObject(), ParticleMgr() ) )
 		return NULL;
-	}
+
+	int iIndex = m_ParticleEffects.AddToTail();
+	m_ParticleEffects[iIndex].pParticleEffect = pNewEffect;
+	pNewEffect->m_pOwningParticleProperty = this;
 
 	AddControlPoint( iIndex, 0, GetOuter(), iAttachType, iAttachmentPoint, vecOriginOffset, matOffset );
 
+	if ( pNewEffect->m_pOwningParticleProperty != this || !pNewEffect->IsValid() )
+		return NULL;
+
 	if ( m_pOuter )
 	{
-		m_pOuter->OnNewParticleEffect( pDef->GetName(), newEffect->pParticleEffect.GetObject() );
+		m_pOuter->OnNewParticleEffect( pNewEffect->GetName(), pNewEffect.GetObject() );
 	}
 
-	return newEffect->pParticleEffect.GetObject();
+	return pNewEffect->m_pOwningParticleProperty == this && pNewEffect->IsValid() ? pNewEffect.GetObject() : NULL;
 }
 
 CNewParticleEffect *CParticleProperty::CreatePrecached( int nPrecacheIndex, ParticleAttachment_t iAttachType, int iAttachmentPoint, Vector vecOriginOffset, matrix3x4_t *matOffset )
@@ -218,6 +223,9 @@ CNewParticleEffect *CParticleProperty::Create( const char *pszParticleName, Part
 //-----------------------------------------------------------------------------
 void CParticleProperty::AddControlPoint( CNewParticleEffect *pEffect, int iPoint, C_BaseEntity *pEntity, ParticleAttachment_t iAttachType, const char *pszAttachmentName, Vector vecOriginOffset, matrix3x4_t *matOffset )
 {
+	if ( !pEffect || !pEffect->IsValid() )
+		return;
+
 	int iAttachment = -1;
 	if ( pszAttachmentName )
 	{
@@ -263,8 +271,7 @@ void CParticleProperty::AddControlPoint( int iEffectIndex, int iPoint, C_BaseEnt
 //-----------------------------------------------------------------------------
 void CParticleProperty::ReplaceParticleEffect( CNewParticleEffect *pOldEffect, CNewParticleEffect *pNewEffect )
 {
-	int nCount = m_ParticleEffects.Count();
-	for ( int i = 0; i < nCount; ++i )
+	for ( int i = 0; i < m_ParticleEffects.Count(); ++i )
 	{
 		if ( pOldEffect != m_ParticleEffects[i].pParticleEffect.GetObject() )
 			continue;
@@ -273,6 +280,7 @@ void CParticleProperty::ReplaceParticleEffect( CNewParticleEffect *pOldEffect, C
 		m_ParticleEffects[i].pParticleEffect = pNewEffect;
 		pNewEffect->m_pOwningParticleProperty = this;
 		UpdateParticleEffect( &m_ParticleEffects[i], true );
+		break;
 	}
 }
 
@@ -312,6 +320,8 @@ void CParticleProperty::StopEmission( CNewParticleEffect *pEffect, bool bWakeOnS
 		for ( int i = nCount-1; i >= 0; i-- )
 		{
 			CNewParticleEffect *pTmp = m_ParticleEffects[i].pParticleEffect.GetObject();
+			if ( !pTmp )
+				continue;
 			bool bRemoveSystem = bRemoveInstantly || ( bDestroyAsleepSystems && ( flNow >= pTmp->m_flNextSleepTime ) );
 			pTmp->StopEmission( false, bRemoveSystem, !bRemoveSystem && bWakeOnStop );
 			if ( bRemoveSystem )
@@ -350,8 +360,10 @@ void CParticleProperty::StopEmissionAndDestroyImmediately( CNewParticleEffect *p
 		for ( int i = nCount-1; i >= 0; i-- )
 		{
 			CNewParticleEffect *pTmp = m_ParticleEffects[i].pParticleEffect.GetObject();
-			pTmp->m_pOwningParticleProperty = NULL;
 			m_ParticleEffects.Remove( i );
+			if ( !pTmp )
+				continue;
+			pTmp->m_pOwningParticleProperty = NULL;
 			// Clear the owner so it doesn't try to call back to us on deletion
 			pTmp->SetOwner( NULL );
 			pTmp->StopEmission( false, true );
@@ -373,9 +385,10 @@ void CParticleProperty::StopParticlesInvolving( CBaseEntity *pEntity )
 	// we should have died while dormant. Remove ourselves immediately.
 	bool bRemoveInstantly = (m_iDormancyChangedAtFrame == gpGlobals->framecount);
 	
-	int nCount = m_ParticleEffects.Count();
-	for ( int i = 0; i < nCount; ++i )
+	for ( int i = m_ParticleEffects.Count() - 1; i >= 0; --i )
 	{
+		if ( i >= m_ParticleEffects.Count() )
+			continue;
 		// for each effect...
 		ParticleEffectList_t &part = m_ParticleEffects[i];
 		// look through all the control points to see if any mention the given object
@@ -385,7 +398,10 @@ void CParticleProperty::StopParticlesInvolving( CBaseEntity *pEntity )
 			// if any control points respond to the given handle...
 			if (part.pControlPoints[j].hEntity == entHandle)
 			{
-				part.pParticleEffect->StopEmission( false, bRemoveInstantly );
+				if ( part.pParticleEffect.IsValid() )
+				{
+					part.pParticleEffect->StopEmission( false, bRemoveInstantly );
+				}
 				break; // break out of the inner loop (to where it says BREAK TO HERE)
 			}
 		}
@@ -412,11 +428,14 @@ void CParticleProperty::StopParticlesNamed( const char *pszEffectName, bool bFor
 	// force remove particles instantly if caller specified
 	bRemoveInstantly |= bForceRemoveInstantly;
 
-	int nCount = m_ParticleEffects.Count();
-	for ( int i = 0; i < nCount; ++i )
+	for ( int i = m_ParticleEffects.Count() - 1; i >= 0; --i )
 	{
+		if ( i >= m_ParticleEffects.Count() )
+			continue;
 		// for each effect...
 		CNewParticleEffect *pParticleEffect = m_ParticleEffects[i].pParticleEffect.GetObject();
+		if ( !pParticleEffect || !pParticleEffect->m_pDef.IsValid() )
+			continue;
 		if (pParticleEffect->m_pDef() == pDef)
 		{
 			if ( nSplitScreenPlayerSlot != -1 )
@@ -505,7 +524,8 @@ int CParticleProperty::FindEffect( const char *pEffectName )
 {
 	for ( int i = 0; i < m_ParticleEffects.Count(); i++ )
 	{
-		if ( !Q_stricmp( m_ParticleEffects[i].pParticleEffect->GetName(), pEffectName ) )
+		CNewParticleEffect *pEffect = m_ParticleEffects[i].pParticleEffect.GetObject();
+		if ( pEffect && pEffect->IsValid() && !Q_stricmp( pEffect->GetName(), pEffectName ) )
 			return i;
 	}
 
@@ -518,17 +538,26 @@ int CParticleProperty::FindEffect( const char *pEffectName )
 //-----------------------------------------------------------------------------
 void CParticleProperty::UpdateParticleEffect( ParticleEffectList_t *pEffect, bool bInitializing, int iOnlyThisControlPoint )
 {
+	if ( !pEffect || !pEffect->pParticleEffect.IsValid() )
+		return;
+
 	if ( iOnlyThisControlPoint != -1 )
 	{
 		UpdateControlPoint( pEffect, iOnlyThisControlPoint, bInitializing );
 		return;
 	}
 
-	// Loop through our control points and update them all
-	for ( int i = 0; i < pEffect->pControlPoints.Count(); i++ )
-	{
-		UpdateControlPoint( pEffect, i, bInitializing );
-	}
+	// Capture target so re-entrant Create/Remove calls cannot invalidate pEffect across control points
+	CSmartPtr<CNewParticleEffect> pTarget = pEffect->pParticleEffect;
+
+	ParticleUpdate::ForEachPoint( pEffect->pControlPoints.Count(),
+		[&]() -> ParticleEffectList_t * {
+			const int idx = FindEffect( pTarget.GetObject() );
+			return idx < 0 ? NULL : &m_ParticleEffects[idx];
+		},
+		[&]( ParticleEffectList_t *entry, int point ) {
+			UpdateControlPoint( entry, point, bInitializing );
+		} );
 }
 
 extern void FormatViewModelAttachment( C_BasePlayer *pPlayer, Vector &vOrigin, bool bInverse );
@@ -538,13 +567,20 @@ extern void FormatViewModelAttachment( C_BasePlayer *pPlayer, Vector &vOrigin, b
 //-----------------------------------------------------------------------------
 void CParticleProperty::UpdateControlPoint( ParticleEffectList_t *pEffect, int iPoint, bool bInitializing )
 {
+	if ( !pEffect || !pEffect->pParticleEffect.IsValid() )
+		return;
+	if ( iPoint < 0 || iPoint >= pEffect->pControlPoints.Count() )
+		return;
 
-	ParticleControlPoint_t *pPoint = &pEffect->pControlPoints[iPoint];
+	// Snapshot effect pointer and control point locally; GetAttachment() below can re-enter and reallocate m_ParticleEffects
+	CSmartPtr<CNewParticleEffect> pParticleEffect = pEffect->pParticleEffect;
+	ParticleControlPoint_t cp = pEffect->pControlPoints[iPoint];
+	ParticleControlPoint_t *pPoint = &cp;
 
-	if ( pEffect->pParticleEffect->m_pDef->IsScreenSpaceEffect() && iPoint == 0 )
+	if ( pParticleEffect->m_pDef.IsValid() && pParticleEffect->m_pDef->IsScreenSpaceEffect() && iPoint == 0 )
 	{
-		pEffect->pParticleEffect->SetControlPointOrientation( pPoint->iControlPoint, Vector(1,0,0), Vector(0,1,0), Vector(0,0,1) );
-		pEffect->pParticleEffect->SetControlPoint( pPoint->iControlPoint, vec3_origin );
+		pParticleEffect->SetControlPointOrientation( pPoint->iControlPoint, Vector(1,0,0), Vector(0,1,0), Vector(0,0,1) );
+		pParticleEffect->SetControlPoint( pPoint->iControlPoint, vec3_origin );
 		return;
 	}
 
@@ -552,12 +588,12 @@ void CParticleProperty::UpdateControlPoint( ParticleEffectList_t *pEffect, int i
 	{
 		if ( pPoint->iAttachType == PATTACH_WORLDORIGIN && bInitializing )
 		{
-			pEffect->pParticleEffect->SetControlPointOrientation( pPoint->iControlPoint, Vector(1,0,0), Vector(0,1,0), Vector(0,0,1) );
-			pEffect->pParticleEffect->SetControlPoint( pPoint->iControlPoint, pPoint->vecOriginOffset );
-			pEffect->pParticleEffect->SetSortOrigin( pPoint->vecOriginOffset );
+			pParticleEffect->SetControlPointOrientation( pPoint->iControlPoint, Vector(1,0,0), Vector(0,1,0), Vector(0,0,1) );
+			pParticleEffect->SetControlPoint( pPoint->iControlPoint, pPoint->vecOriginOffset );
+			pParticleEffect->SetSortOrigin( pPoint->vecOriginOffset );
 		}
 
-		pEffect->pParticleEffect->SetControlPointEntity( pPoint->iControlPoint, NULL );
+		pParticleEffect->SetControlPointEntity( pPoint->iControlPoint, NULL );
 		return;
 	}
 
@@ -595,7 +631,7 @@ void CParticleProperty::UpdateControlPoint( ParticleEffectList_t *pEffect, int i
 						MatrixVectors( attachmentToWorld, &vecForward, &vecRight, &vecUp );
 						MatrixPosition( attachmentToWorld, vecOrigin );
 
-						if ( pEffect->pParticleEffect->m_pDef->IsViewModelEffect() )
+						if ( pParticleEffect->m_pDef.IsValid() && pParticleEffect->m_pDef->IsViewModelEffect() )
 						{
 							FormatViewModelAttachment( pPlayer, vecOrigin, true );
 						}
@@ -616,7 +652,7 @@ void CParticleProperty::UpdateControlPoint( ParticleEffectList_t *pEffect, int i
 #endif
 						MatrixPosition( attachmentToWorld, vecOrigin );
 
-						if ( pEffect->pParticleEffect->m_pDef->IsViewModelEffect() )
+						if ( pParticleEffect->m_pDef.IsValid() && pParticleEffect->m_pDef->IsViewModelEffect() )
 						{
 							HACK_GETLOCALPLAYER_GUARD( "CParticleProperty::UpdateControlPoint" );
 
@@ -633,7 +669,8 @@ void CParticleProperty::UpdateControlPoint( ParticleEffectList_t *pEffect, int i
 				{
 					bWarned = true;
 					DevWarning( "Attempted to attach particle effect %s to an unknown attachment on entity %s\n",
-						pEffect->pParticleEffect->m_pDef->GetName(), pAnimating->GetClassname() );
+						pParticleEffect->m_pDef.IsValid() ? pParticleEffect->m_pDef->GetName() : "<unknown>",
+						pAnimating ? pAnimating->GetClassname() : "<null>" );
 				}
 			}
 			if ( !bValid )
@@ -685,10 +722,10 @@ void CParticleProperty::UpdateControlPoint( ParticleEffectList_t *pEffect, int i
 			Vector vecForward, vecRight, vecUp;
 			MatrixVectors( mat, &vecForward, &vecRight, &vecUp );
 			MatrixPosition( mat, vecOrigin );
-			pEffect->pParticleEffect->SetControlPointEntity( pPoint->iControlPoint, pPoint->hEntity );
-			pEffect->pParticleEffect->SetControlPoint( pPoint->iControlPoint, vecOrigin );
-			pEffect->pParticleEffect->SetSortOrigin( vecOrigin );
-			pEffect->pParticleEffect->SetControlPointOrientation( pPoint->iControlPoint, vecForward, vecRight, vecUp );
+			pParticleEffect->SetControlPointEntity( pPoint->iControlPoint, pPoint->hEntity );
+			pParticleEffect->SetControlPoint( pPoint->iControlPoint, vecOrigin );
+			pParticleEffect->SetSortOrigin( vecOrigin );
+			pParticleEffect->SetControlPointOrientation( pPoint->iControlPoint, vecForward, vecRight, vecUp );
 			return;
 		}
 		break;
@@ -710,19 +747,19 @@ void CParticleProperty::UpdateControlPoint( ParticleEffectList_t *pEffect, int i
 			vecUp.Init( 0.0f, 0.0f, 1.0f );
 			vecRight.Init( vecForward.y, -vecForward.x, 0.0f );
 
-			pEffect->pParticleEffect->SetControlPointEntity( pPoint->iControlPoint, pPoint->hEntity );
-			pEffect->pParticleEffect->SetControlPoint( pPoint->iControlPoint, vecOrigin );
-			pEffect->pParticleEffect->SetSortOrigin( vecOrigin );
-			pEffect->pParticleEffect->SetControlPointOrientation( pPoint->iControlPoint, vecForward, vecRight, vecUp );
+			pParticleEffect->SetControlPointEntity( pPoint->iControlPoint, pPoint->hEntity );
+			pParticleEffect->SetControlPoint( pPoint->iControlPoint, vecOrigin );
+			pParticleEffect->SetSortOrigin( vecOrigin );
+			pParticleEffect->SetControlPointOrientation( pPoint->iControlPoint, vecForward, vecRight, vecUp );
 			return;
 		}
 		break;
 
 	}
-	pEffect->pParticleEffect->SetControlPointOrientation( pPoint->iControlPoint, vecForward, vecRight, vecUp );
-	pEffect->pParticleEffect->SetControlPointEntity( pPoint->iControlPoint, pPoint->hEntity );
-	pEffect->pParticleEffect->SetControlPoint( pPoint->iControlPoint, vecOrigin );
-	pEffect->pParticleEffect->SetSortOrigin( vecOrigin );
+	pParticleEffect->SetControlPointOrientation( pPoint->iControlPoint, vecForward, vecRight, vecUp );
+	pParticleEffect->SetControlPointEntity( pPoint->iControlPoint, pPoint->hEntity );
+	pParticleEffect->SetControlPoint( pPoint->iControlPoint, vecOrigin );
+	pParticleEffect->SetSortOrigin( vecOrigin );
 }
 
 //-----------------------------------------------------------------------------

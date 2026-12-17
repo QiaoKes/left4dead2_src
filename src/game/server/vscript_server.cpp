@@ -6,6 +6,7 @@
 
 #include "cbase.h"
 #include "vscript_server.h"
+#include "script_spawn_capacity.h"
 #include "icommandline.h"
 #include "tier1/utlbuffer.h"
 #include "tier1/fmtstr.h"
@@ -638,8 +639,20 @@ static void ParseTable( CBaseEntity *pEntity, HSCRIPT spawn_table, const char *p
 
 //// @todo: rewrite there 4 to not need classname everywhere since it is always in the spawntable!
 //-----------------------------------------------------------------------------
+static bool ScriptHasEdicts( int count )
+{
+	if ( gpGlobals->pEdicts && ScriptSpawn::HasRoom( count, gpGlobals->maxClients + 1,
+		engine->GetEntityCount(), gpGlobals->maxEntities, []( int i ) { return gpGlobals->pEdicts[i].IsFree(); } ) )
+		return true;
+
+	ExecuteNTimes( 8, Warning( "VScript: refusing spawn of %d entities to preserve %d free edicts.\n",
+		count, ScriptSpawn::ReservedEdicts ) );
+	return false;
+}
+
 static CBaseEntity *VScript_ParseEntity( const char *pszClassname, HSCRIPT hSpawnTable )
 {
+	if ( !ScriptHasEdicts( 1 ) ) return NULL;
 	CBaseEntity *pEntity = CreateEntityByName( pszClassname );
 	if ( !pEntity )
 	{
@@ -656,7 +669,8 @@ CBaseEntity *ScriptCreateEntityFromTable( const char *pszClassname, HSCRIPT hSpa
 {
 	CBaseEntity *pEntity = VScript_ParseEntity( pszClassname, hSpawnTable );
 
-	TheDirector->GetChallengeMode()->RecordScriptSpawnedEntity( pEntity );
+	if ( pEntity )
+		TheDirector->GetChallengeMode()->RecordScriptSpawnedEntity( pEntity );
 
 	return pEntity;
 }
@@ -669,7 +683,7 @@ static HSCRIPT Script_SpawnEntityFromTable( const char *pszName, HSCRIPT spawn_t
 		return 0;
 
 	pEntity->Precache();
-	DispatchSpawn( pEntity );
+	if ( DispatchSpawn( pEntity ) < 0 ) return 0;
 	pEntity->Activate();
 
 	return ToHScript( pEntity );
@@ -682,7 +696,11 @@ static bool Script_SpawnEntityGroupFromTable( HSCRIPT groupSpawnTables )
 	ScriptVariant_t vKey, vValue, vClassname, vSpawnTable;
 	int nEntities = g_pScriptVM->GetNumTableEntries( groupSpawnTables );
 
-	HierarchicalSpawn_t *pSpawnList = (HierarchicalSpawn_t*)stackalloc( nEntities * sizeof(HierarchicalSpawn_t) );
+	if ( !nEntities ) return true;
+	if ( !ScriptHasEdicts( nEntities ) ) return false;
+	CUtlVector<HierarchicalSpawn_t> spawnList;
+	spawnList.SetCount( nEntities );
+	HierarchicalSpawn_t *pSpawnList = spawnList.Base();
 
 	int numEnts = 0;
 	for ( int i = 0; i < nEntities; ++i )
@@ -694,23 +712,24 @@ static bool Script_SpawnEntityGroupFromTable( HSCRIPT groupSpawnTables )
 
 		// Create the entity from the spawn table
 		CBaseEntity *pEntity = ScriptCreateEntityFromTable( vClassname, vSpawnTable );
-		if ( pEntity == NULL )
+		if ( pEntity )
 		{
-			Msg( "Failed to spawn group entity %s\n", (const char *)vClassname );
-			continue;
+			pSpawnList[numEnts].m_pEntity = pEntity;
+			pSpawnList[numEnts].m_nDepth = 0;
+			pSpawnList[numEnts].m_pDeferredParent = NULL;
+			pSpawnList[numEnts].m_pDeferredParentAttachment = NULL;
+			++numEnts;
 		}
+		else
+			Msg( "Failed to spawn group entity %s\n", (const char *)vClassname );
 
-		pSpawnList[numEnts].m_pEntity = pEntity;
-		pSpawnList[numEnts].m_nDepth = 0;
-		pSpawnList[numEnts].m_pDeferredParent = NULL;
-		++numEnts;
-
- 		g_pScriptVM->ReleaseValue( vKey );	
- 		g_pScriptVM->ReleaseValue( vValue );
- 		g_pScriptVM->ReleaseValue( vClassname );	
- 		g_pScriptVM->ReleaseValue( vSpawnTable );
+		g_pScriptVM->ReleaseValue( vKey );
+		g_pScriptVM->ReleaseValue( vValue );
+		g_pScriptVM->ReleaseValue( vClassname );
+		g_pScriptVM->ReleaseValue( vSpawnTable );
 	}
 
+	if ( !numEnts ) return false;
 	SpawnHierarchicalList( numEnts, pSpawnList, true );
 
 	return true;

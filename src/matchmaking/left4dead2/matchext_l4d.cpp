@@ -290,6 +290,8 @@ void CMatchExtL4D::MakeGameModeCopy( char const *szGameMode, char const *szCopyN
 		pNewMode->SetInt( "missions", pOldMode->GetInt( "missions" ) );
 	}
 
+	if ( !pNewMode )
+		return;
 	pNewMode->SetBool( "team", StringHasPrefix( szCopyName, "team" ) );
 
 	// Fix all missions
@@ -297,15 +299,15 @@ void CMatchExtL4D::MakeGameModeCopy( char const *szGameMode, char const *szCopyN
 	for ( pMission = pMission ? pMission->GetFirstTrueSubKey() : NULL;
 		  pMission; pMission = pMission->GetNextTrueSubKey() )
 	{
-		if ( pMission->FindKey( "Modes" )->FindKey( szCopyName ) )
-			// Mission explicitly defines game mode, no need to make a copy
+		KeyValues *pMissionModes = pMission->FindKey( "Modes" );
+		if ( !pMissionModes || pMissionModes->FindKey( szCopyName ) )
 			continue;
 
-		if ( KeyValues *pKeyMode = pMission->FindKey( CFmtStr( "Modes/%s", szGameMode ) ) )
+		if ( KeyValues *pKeyMode = pMissionModes->FindKey( szGameMode ) )
 		{
 			pKeyMode = pKeyMode->MakeCopy();
 			pKeyMode->SetName( szCopyName );
-			pMission->FindKey( "Modes" )->AddSubKey( pKeyMode );
+			pMissionModes->AddSubKey( pKeyMode );
 		}
 	}
 }
@@ -721,7 +723,7 @@ KeyValues * CMatchExtL4D::GetMapInfoByBspName( KeyValues *pSettings, char const 
 //--------------------------------------------------------------------------------------------------------
 KeyValues * CMatchExtL4D::GetGameModeInfo( const char *gameMode )
 {
-	KeyValues *pGameModes = m_pKeyValues->FindKey( "GameModes" );
+	KeyValues *pGameModes = GetAllModes();
 	if ( !pGameModes )
 		return NULL;
 
@@ -751,12 +753,17 @@ void FindMissionsForDlcMask( uint64 uiDlcMask, KeyValues *pGameSettings, CUtlVec
 		szGameMode = szNoTeamGameMode;
 
 	KeyValues *gameMode = g_pMatchExtL4D->GetGameModeInfo( szGameMode );
+	KeyValues *pMissions = g_pMatchExtL4D->GetAllMissions();
+	if ( !gameMode || !pMissions )
+		return;
+
 	KeyValues *baseGameMode = g_pMatchExtL4D->GetGameModeInfo( gameMode->GetString( "base", szGameMode ) );
-	bool bSingleChapterGameMode = gameMode->GetBool( "singlechapter", baseGameMode->GetBool( "singlechapter" ) );
+	const bool bBaseSingleChapter = baseGameMode && baseGameMode->GetBool( "singlechapter" );
+	bool bSingleChapterGameMode = gameMode->GetBool( "singlechapter", bBaseSingleChapter );
 	bool bAddonMode = gameMode->GetBool( "addon" );
 	CFmtStr sModeChapters( "modes/%s/chapters", szGameMode );
 
-	for ( KeyValues *pMission = g_pMatchExtL4D->GetAllMissions()->GetFirstTrueSubKey(); pMission; pMission = pMission->GetNextTrueSubKey() )
+	for ( KeyValues *pMission = pMissions->GetFirstTrueSubKey(); pMission; pMission = pMission->GetNextTrueSubKey() )
 	{
 		if ( !bAddonMode && !pMission->GetInt( "builtin" ) )
 			continue;
@@ -801,6 +808,8 @@ int AverageMembersSkills( KeyValues *pGameSettings, char const *szField, int iDe
 	for ( int iMachine = 0, numMachines = pGameSettings->GetInt( "members/numMachines" ); iMachine < numMachines; ++ iMachine )
 	{
 		KeyValues *pMachine = pGameSettings->FindKey( CFmtStr( "members/machine%d", iMachine ) );
+		if ( !pMachine )
+			continue;
 		for ( int iPlayer = 0, numPlayers = pMachine->GetInt( "numPlayers" ); iPlayer < numPlayers; ++ iPlayer )
 		{
 			KeyValues *pPlayer = pMachine->FindKey( CFmtStr( "player%d", iPlayer ) );

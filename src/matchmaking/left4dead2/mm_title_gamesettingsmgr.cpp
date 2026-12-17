@@ -97,18 +97,19 @@ static void TransferMissionInformationToInfo( char const *szMissionName, KeyValu
 
 	if ( !szMissionName || !*szMissionName )
 	{
-		pInfo->SetString( "Version",		pNewMission->GetString( "Version", "1" ) );
+		pInfo->SetString( "Version",		"1" );
 #ifndef _X360
-		pInfo->SetString( "BuiltIn",		pNewMission->GetString( "BuiltIn", "1" ) );
-		pInfo->SetBool( "addon",			pNewMission->GetBool( "addon", "0" ) );
-		pInfo->SetString( "DisplayTitle",	pNewMission->GetString( "DisplayTitle", "#L4D360UI_Campaign_Any" ) );
-		pInfo->SetString( "Author",			pNewMission->GetString( "Author", "" ) );
-		pInfo->SetString( "Website",		pNewMission->GetString( "Website", "" ) );
-		pInfo->SetString( "MissionFile",	pNewMission->GetString( "CfgFile", "" ) );
-		pInfo->SetUint64( "workshopid",		pNewMission->GetUint64( "workshopid", 0 ) );
+		pInfo->SetString( "BuiltIn",		"1" );
+		// Keep the legacy boolean default from the non-null "0" string.
+		pInfo->SetBool( "addon",			true );
+		pInfo->SetString( "DisplayTitle",	"#L4D360UI_Campaign_Any" );
+		pInfo->SetString( "Author",			"" );
+		pInfo->SetString( "Website",		"" );
+		pInfo->SetString( "MissionFile",	"" );
+		pInfo->SetUint64( "workshopid",		0 );
 #endif
-		pInfo->SetBool( "InfectedOnly",		pNewMission->GetBool( "infectedonly", false ) );
-		pInfo->SetInt( "SurvivorSet",		pNewMission->GetInt( "survivor_set", 2 ) );
+		pInfo->SetBool( "InfectedOnly",		false );
+		pInfo->SetInt( "SurvivorSet",		2 );
 		return;
 	}
 
@@ -118,20 +119,22 @@ static void TransferMissionInformationToInfo( char const *szMissionName, KeyValu
 		pNewMission = pAllMissions->FindKey( szMissionName );
 	}
 
-	pInfo->SetString( "Version",		pNewMission->GetString( "Version", "" ) );
+	pInfo->SetString( "Version",		pNewMission ? pNewMission->GetString( "Version", "" ) : "" );
 #ifndef _X360
-	pInfo->SetString( "BuiltIn",		pNewMission->GetString( "BuiltIn", "1" ) );
-	pInfo->SetBool( "addon",			pNewMission->GetBool( "addon", "0" ) );
-	pInfo->SetString( "DisplayTitle",	pNewMission->GetString( "DisplayTitle", "" ) );
-	pInfo->SetString( "Author",			pNewMission->GetString( "Author", "" ) );
-	pInfo->SetString( "Website",		pNewMission->GetString( "Website", "" ) );
-	pInfo->SetString( "MissionFile",	pNewMission->GetString( "CfgFile", "" ) );
-	pInfo->SetUint64( "workshopid",		pNewMission->GetUint64( "workshopid", 0 ) );
+	pInfo->SetString( "BuiltIn",		pNewMission ? pNewMission->GetString( "BuiltIn", "1" ) : "1" );
+	// Keep the legacy boolean default from the non-null "0" string.
+	pInfo->SetBool( "addon",			!pNewMission || pNewMission->GetBool( "addon", true ) );
+	pInfo->SetString( "DisplayTitle",	pNewMission ? pNewMission->GetString( "DisplayTitle", "" ) : "" );
+	pInfo->SetString( "Author",			pNewMission ? pNewMission->GetString( "Author", "" ) : "" );
+	pInfo->SetString( "Website",		pNewMission ? pNewMission->GetString( "Website", "" ) : "" );
+	pInfo->SetString( "MissionFile",	pNewMission ? pNewMission->GetString( "CfgFile", "" ) : "" );
+	pInfo->SetUint64( "workshopid",		pNewMission ? pNewMission->GetUint64( "workshopid", 0 ) : 0 );
 #endif
-	pInfo->SetBool( "InfectedOnly",		pNewMission->GetBool( "infectedonly", false ) );
-	// Only add the survivor set if it has changed
-	int iNewSurvivorSet = pNewMission->GetInt( "survivor_set", 2 );
-	if ( iNewSurvivorSet != pCurrentSettings->GetInt( "Game/MissionInfo/SurvivorSet" ) )
+	pInfo->SetBool( "InfectedOnly",		pNewMission && pNewMission->GetBool( "infectedonly" ) );
+	// A full server-details request may have no previous settings.
+	int iNewSurvivorSet = pNewMission ? pNewMission->GetInt( "survivor_set", 2 ) : 2;
+	int iCurrentSurvivorSet = pCurrentSettings ? pCurrentSettings->GetInt( "Game/MissionInfo/SurvivorSet" ) : 0;
+	if ( iNewSurvivorSet != iCurrentSurvivorSet )
 	{
 		pInfo->SetInt( "SurvivorSet", iNewSurvivorSet );
 	}
@@ -145,9 +148,9 @@ static void TransferModeInformationToInfo( char const *szModeName, KeyValues *pI
 
 	// Determine the new MissionInfo
 	KeyValues *pNewMode = g_pMatchExtL4D->GetGameModeInfo( szModeName );
-	pInfo->SetString( "DisplayTitle",	pNewMode->GetString( "DisplayTitle", "" ) );
-	pInfo->SetUint64( "workshopid",		pNewMode->GetUint64( "workshopid", 0 ) );
-	pInfo->SetBool( "addon",			pNewMode->GetBool( "addon",  false ) );
+	pInfo->SetString( "DisplayTitle",	pNewMode ? pNewMode->GetString( "DisplayTitle", "" ) : "" );
+	pInfo->SetUint64( "workshopid",		pNewMode ? pNewMode->GetUint64( "workshopid", 0 ) : 0 );
+	pInfo->SetBool( "addon",			pNewMode && pNewMode->GetBool( "addon" ) );
 }
 
 // Determine the DLC mask for the current settings
@@ -156,7 +159,10 @@ static uint64 DetermineDlcRequiredMask( KeyValues *pAggregateSettings )
 	uint64 uiDlcRequired = 0ull;
 
 	// Use the game mode
-	uiDlcRequired |= g_pMatchExtL4D->GetGameModeInfo( pAggregateSettings->GetString( "game/mode" ) )->GetUint64( "dlcmask" );
+	if ( KeyValues *pModeInfo = g_pMatchExtL4D->GetGameModeInfo( pAggregateSettings->GetString( "game/mode" ) ) )
+	{
+		uiDlcRequired |= pModeInfo->GetUint64( "dlcmask" );
+	}
 
 	KeyValues *pMissionInfo = NULL;
 	if ( KeyValues *pChapterInfo = g_pMatchExtL4D->GetMapInfo( pAggregateSettings, &pMissionInfo ) )
@@ -170,7 +176,10 @@ static uint64 DetermineDlcRequiredMask( KeyValues *pAggregateSettings )
 	char const *szMission = pAggregateSettings->GetString( "game/campaign" );
 	if ( *szMission )
 	{
-		uiDlcRequired |= g_pMatchExtL4D->GetAllMissions()->FindKey( szMission )->GetUint64( "dlcmask" );
+		KeyValues *pAllMissions = g_pMatchExtL4D->GetAllMissions();
+		KeyValues *pCampaignInfo = pAllMissions ? pAllMissions->FindKey( szMission ) : NULL;
+		if ( pCampaignInfo )
+			uiDlcRequired |= pCampaignInfo->GetUint64( "dlcmask" );
 	}
 
 	return uiDlcRequired;
@@ -344,7 +353,7 @@ void CMatchTitleGameSettingsMgr::ExtendGameSettingsForLobbyTransition( KeyValues
 	char const *szGameMode = pSettings->GetString( "Game/mode", "coop" );
 	KeyValues *pkvGameModeInfo = g_pMatchExtL4D->GetGameModeInfo( szGameMode );
 
-	if ( bEndGame )
+	if ( bEndGame && pkvGameModeInfo )
 	{		
 		if ( !pkvGameModeInfo->GetBool( "singlechapter" ) )
 		{
@@ -401,7 +410,10 @@ KeyValues * CMatchTitleGameSettingsMgr::RollupGameDetails( KeyValues *pDetails, 
 		if ( !szWebsite || !*szWebsite )
 			return NULL;	// no website, not interested
 
-		int const nInstalledVersion = g_pMatchExtL4D->GetAllMissions()->GetInt(
+		KeyValues *pMissions = g_pMatchExtL4D->GetAllMissions();
+		if ( !pMissions )
+			return NULL;
+		int const nInstalledVersion = pMissions->GetInt(
 			CFmtStr( "%s/Version", pRollup->GetString( "Game/campaign" ) ), -1 );
 		if ( pRollup->GetInt( "Game/MissionInfo/Version", 0 ) <= nInstalledVersion )
 			return NULL;	// addon installed with same or newer version, not interested
@@ -423,8 +435,12 @@ KeyValues * CMatchTitleGameSettingsMgr::RollupGameDetails( KeyValues *pDetails, 
 		if ( !szGameMode || !*szGameMode )
 			return NULL;
 		KeyValues *kvGameMode = g_pMatchExtL4D->GetGameModeInfo( szGameMode );
+		if ( !kvGameMode )
+			return NULL;
 		char const *szBaseGameMode = kvGameMode->GetString( "base", szGameMode );
 		KeyValues *kvBaseMode = g_pMatchExtL4D->GetGameModeInfo( szBaseGameMode );
+		if ( !kvBaseMode )
+			return NULL;
 
 		// For chapter-based rollups
 		bool bChapterBased = kvGameMode->GetBool( "singlechapter", kvBaseMode->GetBool( "singlechapter" ) );
@@ -520,11 +536,11 @@ KeyValues * CMatchTitleGameSettingsMgr::DefineDedicatedSearchKeys( KeyValues *pS
 		KeyValues *kvGameMode = g_pMatchExtL4D->GetGameModeInfo( szGameMode );
 
 		// Make sure we match servers based on base game modes
-		char const *szBaseGameMode = kvGameMode->GetString( "base", szGameMode );
+		char const *szBaseGameMode = kvGameMode ? kvGameMode->GetString( "base", szGameMode ) : szGameMode;
 
 		char const *szMissionTag = NULL;
 		KeyValues *pMissionInfo = NULL;
-		if ( g_pMatchExtL4D->GetMapInfo( pSettings, &pMissionInfo ) )
+		if ( g_pMatchExtL4D->GetMapInfo( pSettings, &pMissionInfo ) && pMissionInfo )
 		{
 			if ( !pMissionInfo->GetInt( "BuiltIn" ) )
 			{
@@ -601,15 +617,20 @@ static void DefineSessionSearchKeys_BuiltIn( KeyValues *pSettings, KeyValues *pS
 KeyValues * CMatchTitleGameSettingsMgr::DefineSessionSearchKeys( KeyValues *pSettings )
 {
 	MEM_ALLOC_CREDIT();
+	char const *szGameMode = pSettings->GetString( "Game/mode", "" );
+	KeyValues *kvGameMode = g_pMatchExtL4D->GetGameModeInfo( szGameMode );
+	if ( !kvGameMode )
+		return NULL;
+	char const *szBaseGameMode = kvGameMode->GetString( "base", szGameMode );
+	KeyValues *kvBaseMode = g_pMatchExtL4D->GetGameModeInfo( szBaseGameMode );
+	if ( !kvBaseMode )
+		return NULL;
+
 	KeyValues *pResult = new KeyValues( "SessionSearch" );
 
 	pResult->SetInt( "numPlayers", pSettings->GetInt( "Members/numPlayers", XBX_GetNumGameUsers() ) );
 	
-	char const *szGameMode = pSettings->GetString( "Game/mode", "" );
-	KeyValues *kvGameMode = g_pMatchExtL4D->GetGameModeInfo( szGameMode );
 
-	char const *szBaseGameMode = kvGameMode->GetString( "base", szGameMode );
-	KeyValues *kvBaseMode = g_pMatchExtL4D->GetGameModeInfo( szBaseGameMode );
 
 	if ( IsX360() )
 	{
@@ -899,7 +920,7 @@ void CMatchTitleGameSettingsMgr::InitializeGameSettings( KeyValues *pSettings, c
 		KeyValuesAddDefaultString( kv, "mode", "coop" );
 		char const *szGameMode = kv->GetString( "mode" );
 		KeyValues *kvGameMode = g_pMatchExtL4D->GetGameModeInfo( szGameMode );
-		char const *szBaseGameMode = kvGameMode->GetString( "base", szGameMode );
+		char const *szBaseGameMode = kvGameMode ? kvGameMode->GetString( "base", szGameMode ) : szGameMode;
 		KeyValues *kvBaseMode = g_pMatchExtL4D->GetGameModeInfo( szBaseGameMode );
 
 		// Allowing ANY campaign/chapter
@@ -915,17 +936,20 @@ void CMatchTitleGameSettingsMgr::InitializeGameSettings( KeyValues *pSettings, c
 #else
 			uint64 uiDlcsMask = ~uint64( 0 );
 #endif
-			kv->SetString( "campaign", g_pMatchExtL4D->GetRandomMission( pSettings, uiDlcsMask )->GetString( "Name" ) );
+			if ( KeyValues *pRandomMission = g_pMatchExtL4D->GetRandomMission( pSettings, uiDlcsMask ) )
+				kv->SetString( "campaign", pRandomMission->GetString( "Name" ) );
 		}
 		
 		// In survival/scavenge mode we also randomly generate the chapter if "Any" was searched
-		bool bSingleChapterGameMode = kvGameMode->GetBool( "singlechapter", kvBaseMode->GetBool( "singlechapter" ) );
+		const bool bBaseSingleChapter = kvBaseMode && kvBaseMode->GetBool( "singlechapter" );
+		bool bSingleChapterGameMode = kvGameMode ? kvGameMode->GetBool( "singlechapter", bBaseSingleChapter ) : bBaseSingleChapter;
 		if ( !bAllowAnyChapter && !kv->GetInt( "chapter" ) )
 		{
 			if ( bSingleChapterGameMode )
 			{
-				int nChapters = g_pMatchExtL4D->GetAllMissions()->GetInt( CFmtStr( "%s/modes/%s/chapters", kv->GetString( "campaign" ), szGameMode ), 1 );
-				int nRandomChapter = RandomInt( 1, nChapters );
+				KeyValues *pMissions = g_pMatchExtL4D->GetAllMissions();
+				int nChapters = pMissions ? pMissions->GetInt( CFmtStr( "%s/modes/%s/chapters", kv->GetString( "campaign" ), szGameMode ), 1 ) : 1;
+				int nRandomChapter = RandomInt( 1, MAX( 1, nChapters ) );
 				kv->SetInt( "chapter", nRandomChapter );
 			}
 			else
@@ -938,10 +962,15 @@ void CMatchTitleGameSettingsMgr::InitializeGameSettings( KeyValues *pSettings, c
 		KeyValuesAddDefaultString( kv, "difficulty", "normal" );
 		KeyValuesAddDefaultValue( kv, "maxrounds", 3, SetInt );
 
-		if ( !kvGameMode->GetBool( "addon" ) && !Q_stricmp( "offline", szNetwork ) )
+		if ( ( !kvGameMode || !kvGameMode->GetBool( "addon" ) ) && !Q_stricmp( "offline", szNetwork ) )
 		{
-			kv->SetString( "campaign", g_pMatchExtL4D->GetAllMissions()->GetFirstTrueSubKey()->GetString( "Name" ) );	// Single-player starts from C1
-			kv->SetInt( "chapter", 1 );
+			KeyValues *pMissions = g_pMatchExtL4D->GetAllMissions();
+			KeyValues *pFirstMission = pMissions ? pMissions->GetFirstTrueSubKey() : NULL;
+			if ( pFirstMission )
+			{
+				kv->SetString( "campaign", pFirstMission->GetString( "Name" ) );	// Single-player starts from C1
+				kv->SetInt( "chapter", 1 );
+			}
 		}
 
 		if ( !Q_stricmp( "commentary", szPlayOptions ) )
@@ -982,7 +1011,8 @@ void CMatchTitleGameSettingsMgr::InitializeGameSettings( KeyValues *pSettings, c
 	// Set the number of slots
 	//
 	const char *pszGameMode = pSettings->GetString( "Game/mode", "" );
-	int numSlots = g_pMatchExtL4D->GetGameModeInfo( pszGameMode )->GetInt( "maxplayers" );
+	KeyValues *pGameModeInfo = g_pMatchExtL4D->GetGameModeInfo( pszGameMode );
+	int numSlots = pGameModeInfo ? pGameModeInfo->GetInt( "maxplayers" ) : 0;
 	numSlots = MAX( 4, numSlots );
 	numSlots = MIN( 8, numSlots );
 	if ( StringHasPrefix( pszGameMode, "team" ) )
@@ -1290,7 +1320,7 @@ void CMatchTitleGameSettingsMgr::PrepareLobbyForGame( KeyValues *pSettings, KeyV
 				XUID xuid = ppAutoAssignedPlayer[0]->GetUint64( "xuid" );
 				KeyValues *pMachine = NULL;
 				SessionMembersFindPlayer( pSettings, xuid, &pMachine );
-				if ( 1 == pMachine->GetInt( "numPlayers" ) )
+				if ( pMachine && 1 == pMachine->GetInt( "numPlayers" ) )
 					pFlipPlayer = ppAutoAssignedPlayer[0];
 			}
 
@@ -1341,6 +1371,8 @@ void CMatchTitleGameSettingsMgr::EndGameToLobbyUpdate( KeyValues *pSettings, Key
 	for ( int k = 0; k < numMachines; ++ k )
 	{
 		KeyValues *pMachine = pSettings->FindKey( CFmtStr( "Members/machine%d", k ) );
+		if ( !pMachine )
+			continue;
 		int numPlayers = pMachine->GetInt( "numPlayers" );
 		for ( int j = 0; j < numPlayers; ++ j )
 		{
@@ -1811,8 +1843,11 @@ KeyValues * CMatchTitleGameSettingsMgr::PrepareTeamLinkForGame( KeyValues *pSett
 			szCampaign = szCampaignRemote;
 
 		if ( !szCampaign )
-			// Assign a random campaign, honors DLC masks
-			szCampaign = g_pMatchExtL4D->GetRandomMission( pSettingsLocal, uiDlcMask )->GetString( "name" );
+		{
+			// Assign a random campaign that both teams can play.
+			KeyValues *pRandomMission = g_pMatchExtL4D->GetRandomMission( pSettingsLocal, uiDlcMask );
+			szCampaign = pRandomMission ? pRandomMission->GetString( "name" ) : "";
+		}
 
 		// Set the update key
 		pUpdate->SetString( "Update/Game/campaign", szCampaign );
@@ -1832,12 +1867,14 @@ KeyValues * CMatchTitleGameSettingsMgr::PrepareTeamLinkForGame( KeyValues *pSett
 		// Generate a random chapter if both are ANY
 		int nChapter = 1;
 		KeyValues *kvGameMode = g_pMatchExtL4D->GetGameModeInfo( szGameMode );
-		char const *szBaseGameMode = kvGameMode->GetString( "base", szGameMode );
+		char const *szBaseGameMode = kvGameMode ? kvGameMode->GetString( "base", szGameMode ) : szGameMode;
 		KeyValues *kvBaseMode = g_pMatchExtL4D->GetGameModeInfo( szBaseGameMode );
-		if ( kvGameMode->GetBool( "singlechapter", kvBaseMode->GetBool( "singlechapter" ) ) )
+		const bool bBaseSingleChapter = kvBaseMode && kvBaseMode->GetBool( "singlechapter" );
+		if ( kvGameMode ? kvGameMode->GetBool( "singlechapter", bBaseSingleChapter ) : bBaseSingleChapter )
 		{
-			int nChapters = g_pMatchExtL4D->GetAllMissions()->GetInt( CFmtStr( "%s/modes/%s/chapters", szCampaignLocal, szGameMode ), 1 );
-			nChapter = RandomInt( 1, nChapters );
+			KeyValues *pMissions = g_pMatchExtL4D->GetAllMissions();
+			int nChapters = pMissions ? pMissions->GetInt( CFmtStr( "%s/modes/%s/chapters", szCampaignLocal, szGameMode ), 1 ) : 1;
+			nChapter = RandomInt( 1, MAX( 1, nChapters ) );
 		}
 
 		// If any session wants a specific chapter, honor them
@@ -2011,44 +2048,36 @@ static void OnRunCommand_Ready( KeyValues *pCommand, KeyValues *pSettings, KeyVa
 // be modified
 void CMatchTitleGameSettingsMgr::ExecuteCommand( KeyValues *pCommand, KeyValues *pSessionSystemData, KeyValues *pSettings, KeyValues **ppPlayersUpdated )
 {
+	if ( !ppPlayersUpdated || !pCommand || !pSettings )
+		return;
+	if ( !pSessionSystemData && Q_stricmp( "offline", pSettings->GetString( "System/network" ) ) )
+		return;
+
+	const char *szSessionType = pSessionSystemData ? pSessionSystemData->GetString( "type", "host" ) : "host";
+	if ( Q_stricmp( "host", szSessionType ) )
+		return;
+
 	char const *szCommand = pCommand->GetName();
 
 	if ( !Q_stricmp( "Game::Avatar", szCommand ) )
 	{
-		if ( !Q_stricmp( "host", pSessionSystemData->GetString( "type", "host" ) ) &&
-			 // !Q_stricmp( "lobby", pSessionSystemData->GetString( "state", "lobby" ) ) && - avatars also update when players change team ingame
-			 ppPlayersUpdated )
+		char const *szAvatar = pCommand->GetString( "avatar" );
+		if ( !*szAvatar )
 		{
-			char const *szAvatar = pCommand->GetString( "avatar" );
-			if ( !*szAvatar )
-			{
-				// Requesting random is only allowed in unlocked lobby
-				if ( Q_stricmp( "lobby", pSessionSystemData->GetString( "state", "lobby" ) ) )
-					return;
-				if ( *pSettings->GetString( "System/lock" ) )
-					return;
-			}
-			OnRunCommand_Avatar( pCommand, pSettings, ppPlayersUpdated );
-			return;
+			// Requesting random is only allowed in an unlocked lobby.
+			const char *szSessionState = pSessionSystemData ? pSessionSystemData->GetString( "state", "lobby" ) : "lobby";
+			if ( Q_stricmp( "lobby", szSessionState ) || *pSettings->GetString( "System/lock" ) )
+				return;
 		}
+		OnRunCommand_Avatar( pCommand, pSettings, ppPlayersUpdated );
 	}
 	else if ( !Q_stricmp( "Game::PlayerInfo", szCommand ) )
 	{
-		if ( !Q_stricmp( "host", pSessionSystemData->GetString( "type", "host" ) ) &&
-			 ppPlayersUpdated )
-		{
-			OnRunCommand_PlayerInfo( pCommand, pSettings, ppPlayersUpdated );
-			return;
-		}
+		OnRunCommand_PlayerInfo( pCommand, pSettings, ppPlayersUpdated );
 	}
 	else if ( !Q_stricmp( "Game::Ready", szCommand ) )
 	{
-		if ( !Q_stricmp( "host", pSessionSystemData->GetString( "type", "host" ) ) &&
-			 ppPlayersUpdated )
-		{
-			OnRunCommand_Ready( pCommand, pSettings, ppPlayersUpdated, Q_stricmp( "yes", pCommand->GetString( "ready" ) ) == 0 );
-			return;
-		}
+		OnRunCommand_Ready( pCommand, pSettings, ppPlayersUpdated, Q_stricmp( "yes", pCommand->GetString( "ready" ) ) == 0 );
 	}
 }
 

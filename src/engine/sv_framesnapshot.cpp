@@ -252,6 +252,9 @@ void CFrameSnapshotManager::AddExplicitDelete( int iSlot )
 //-----------------------------------------------------------------------------
 bool CFrameSnapshotManager::ShouldForceRepack( CFrameSnapshot* pSnapshot, int entity, PackedEntityHandle_t handle )
 {
+	if ( !m_PackedEntities.IsValidIndex( handle ) || m_PackedEntities[handle]->m_nEntityIndex != entity )
+		return true;
+
 	if ( sv_creationtickcheck.GetBool() )
 	{
 		PackedEntity *pe = m_PackedEntities[ handle ];
@@ -274,7 +277,7 @@ bool CFrameSnapshotManager::UsePreviouslySentPacket( CFrameSnapshot* pSnapshot,
 											int entity, int entSerialNumber )
 {
 	PackedEntityHandle_t handle = m_pPackedData[entity]; 
-	if ( handle != INVALID_PACKED_ENTITY_HANDLE )
+	if ( m_PackedEntities.IsValidIndex( handle ) && m_PackedEntities[handle]->m_nEntityIndex == entity )
 	{
 		// NOTE: We can't use the previously sent packet if there was a 
 		// serial number change....
@@ -304,7 +307,7 @@ bool CFrameSnapshotManager::UsePreviouslySentPacket( CFrameSnapshot* pSnapshot,
 PackedEntity* CFrameSnapshotManager::GetPreviouslySentPacket( int iEntity, int iSerialNumber )
 {
 	PackedEntityHandle_t handle = m_pPackedData[iEntity]; 
-	if ( handle != INVALID_PACKED_ENTITY_HANDLE )
+	if ( m_PackedEntities.IsValidIndex( handle ) && m_PackedEntities[handle]->m_nEntityIndex == iEntity )
 	{
 		// NOTE: We can't use the previously sent packet if there was a 
 		// serial number change....
@@ -327,10 +330,12 @@ PackedEntity* CFrameSnapshotManager::GetPreviouslySentPacket( int iEntity, int i
 
 PackedEntity* CFrameSnapshotManager::CreatePackedEntity( CFrameSnapshot* pSnapshot, int entity )
 {
-	m_WriteMutex.Lock();
+	AUTO_LOCK_FM( m_WriteMutex );
+	const PackedEntityHandle_t previous = m_pPackedData[entity];
+	const bool releasePrevious = m_PackedEntities.IsValidIndex( previous ) &&
+		m_PackedEntities[previous]->m_nEntityIndex == entity;
 	PackedEntity *packedEntity = m_PackedEntitiesPool.Alloc();
 	PackedEntityHandle_t handle = m_PackedEntities.AddToTail( packedEntity );
-	m_WriteMutex.Unlock();
 	
 	Assert( entity < pSnapshot->m_nNumEntities );
 
@@ -341,9 +346,9 @@ PackedEntity* CFrameSnapshotManager::CreatePackedEntity( CFrameSnapshot* pSnapsh
 
 	// Add a reference into the global list of last entity packets seen...
 	// and remove the reference to the last entity packet we saw
-	if (m_pPackedData[entity] != INVALID_PACKED_ENTITY_HANDLE )
+	if ( releasePrevious )
 	{
-		RemoveEntityReference( m_pPackedData[entity] );
+		RemoveEntityReference( previous );
 	}
 	
 	m_pPackedData[entity] = handle;

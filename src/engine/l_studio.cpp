@@ -5,6 +5,7 @@
 //===========================================================================//
 
 #include "render_pch.h"
+#include "static_prop_cache.h"
 #include "client.h"
 #include "gl_model_private.h"
 #include "studio.h"
@@ -2075,17 +2076,8 @@ void CModelRender::ComputeStaticLightingState( int nCount, const StaticLightingQ
 				// color meshes are not present, try to re-establish
 				if ( UpdateStaticPropColorData( pRenderable->GetIClientUnknown(), hInstance ) )
 				{
-					ppColorMeshData[i] = CacheGet( pColorMeshHandles[i] );
-
-					// CacheCreate above will call functions that won't take place until later.
-					// If color mesh isn't used right away, it could get dumped
-					if ( !CacheLock( pColorMeshHandles[i] ) ) 
-					{
-						// No lock occured, ensure the handle is invalid, this prevents an unpaired unlock
-						// from occuring in CleanupStaticLightingState
-						pColorMeshHandles[i] = DC_INVALID_HANDLE;
-						ppColorMeshData[i] = NULL;
-					}
+					StaticPropCache::RefreshBatchEntry( *this, pColorMeshHandles[i], ppColorMeshData[i],
+						m_ModelInstances[hInstance].m_ColorMeshHandle );
 				}
 				else if ( !ppColorMeshData[i] || !ppColorMeshData[i]->m_bNeedsRetry )
 				{
@@ -2575,6 +2567,7 @@ void CModelRender::DrawModelExecute( const DrawModelState_t &state, const ModelR
 				// color meshes are not present, try to re-establish
 				if ( RecomputeStaticLighting( pInfo.instance ) )
 				{
+					hColorMeshData = m_ModelInstances[pInfo.instance].m_ColorMeshHandle;
 					pColorMeshData = CacheGet( hColorMeshData );
 				}
 				else if ( !pColorMeshData || !pColorMeshData->m_bNeedsRetry )
@@ -3038,6 +3031,7 @@ int	CModelRender::DrawModelExStaticProp( ModelRenderInfo_t &pInfo )
 			// color meshes are not present, try to re-establish
 			if ( RecomputeStaticLighting( pInfo.instance ) )
 			{
+				hColorMeshData = m_ModelInstances[pInfo.instance].m_ColorMeshHandle;
 				pColorMeshData = CacheGet( hColorMeshData );
 			}
 			else if ( !pColorMeshData || !pColorMeshData->m_bNeedsRetry )
@@ -3361,6 +3355,7 @@ int CModelRender::DrawStaticPropArrayFast( StaticPropRenderInfo_t *pProps, int c
 					
 					if ( UpdateStaticPropColorData( obj.pRenderable->GetIClientUnknown(), obj.instance ) )
 					{
+						hColorMeshData = m_ModelInstances[obj.instance].m_ColorMeshHandle;
 						pColorMeshData = CacheGet( hColorMeshData );
 					}
 					else if ( !pColorMeshData || !pColorMeshData->m_bNeedsRetry )
@@ -4312,7 +4307,12 @@ bool CModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanc
 
 #ifndef DEDICATED
 	// find or allocate color meshes
-	CColorMeshData *pColorMeshData = FindOrCreateStaticPropColorData( handle );
+	if ( !FindOrCreateStaticPropColorData( handle ) )
+		return false;
+
+	const DataCacheHandle_t hColorMesh = m_ModelInstances[handle].m_ColorMeshHandle;
+	StaticPropCache::Pin pin( *this, hColorMesh );
+	CColorMeshData *pColorMeshData = pin.Get();
 	if ( !pColorMeshData )
 	{
 		return false;
@@ -4491,7 +4491,12 @@ bool CModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanc
 					for ( int stripGroupID = 0; stripGroupID < pStudioMeshData[pMesh->meshid].m_NumGroup; ++stripGroupID )
 					{
 						studiomeshgroup_t* pMeshGroup = &pStudioMeshData[pMesh->meshid].m_pMeshGroup[stripGroupID];
-						ColorMeshInfo_t* pColorMeshInfo = &pColorMeshData->m_pMeshInfos[pMeshGroup->m_ColorMeshID];
+						const int colorMeshID = pMeshGroup->m_ColorMeshID;
+						if ( colorMeshID < 0 || colorMeshID >= pColorMeshData->m_nMeshes )
+							continue;
+						ColorMeshInfo_t* pColorMeshInfo = &pColorMeshData->m_pMeshInfos[colorMeshID];
+						if ( !pColorMeshInfo->m_pMesh )
+							continue;
 
 #if COMPRESS_COLOUR_VERTS
 						int nAllocatedVerts = ( pMeshGroup->m_NumVertices + 1 ) / 2;
@@ -4544,6 +4549,7 @@ bool CModelRender::UpdateStaticPropColorData( IHandleEntity *pProp, ModelInstanc
 	
 	pColorMeshData->m_bColorMeshValid = true;
 	pColorMeshData->m_bNeedsRetry = false;
+	ProtectColorDataIfQueued( hColorMesh );
 #endif
 	
 	return true;

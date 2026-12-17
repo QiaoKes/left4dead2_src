@@ -2,12 +2,16 @@
 #include "mod_memory_budget.h"
 #include <array>
 #include <memory>
+#include <thread>
 #include <windows.h>
 #include "tier1/interface.h"
 #include "tier1/utlbuffer.h"
 #include "vgui/ilocalize.h"
 #include "vtf/vtf.h"
+#include "../../src/particles/killbufferpool.h"
 #include "../../src/studiorender/decal_projection.h"
+#include "../../src/game/server/script_spawn_capacity.h"
+#include "../../src/datacache/vtx_bounds.h"
 #include "../../src/gameui/l4d360ui/video_aa.h"
 
 TEST(VideoAA, MenuFollowsCapabilitiesAndSavedMode)
@@ -49,6 +53,32 @@ TEST(VideoAA, MenuFollowsCapabilitiesAndSavedMode)
     EXPECT_EQ( modes.Find( 8, 2 ), 7 );
 }
 
+TEST(StudioMesh, VtxBoundsValidateEachGroupAndPackedArray)
+{
+    EXPECT_TRUE( VtxBounds::Group( 65536, 300000, 4 ) );
+    EXPECT_FALSE( VtxBounds::Group( 65537, 3, 1 ) );
+    EXPECT_FALSE( VtxBounds::Group( 0, 3, 1 ) );
+    EXPECT_FALSE( VtxBounds::Group( 3, -1, 1 ) );
+    EXPECT_FALSE( VtxBounds::Group( 3, 3, 0 ) );
+    EXPECT_TRUE( VtxBounds::Array( 100, 80, -40, 30, 2 ) );
+    EXPECT_FALSE( VtxBounds::Array( 99, 80, -40, 30, 2 ) );
+    EXPECT_FALSE( VtxBounds::Array( 100, 80, -81, 1, 2 ) );
+    EXPECT_FALSE( VtxBounds::Array( INT_MAX, 80, INT_MAX, 3, 2 ) );
+    EXPECT_FALSE( VtxBounds::Array( INT_MAX, 80, 0, INT_MAX, 2 ) );
+}
+
+TEST(ScriptSpawn, ReserveEdictsAndReuseOnlyNonClientSlots)
+{
+    auto occupied = []( int ) { return false; };
+    EXPECT_TRUE( ScriptSpawn::HasRoom( 1, 9, 1983, 2048, occupied ) );
+    EXPECT_FALSE( ScriptSpawn::HasRoom( 1, 9, 1984, 2048, occupied ) );
+    EXPECT_FALSE( ScriptSpawn::HasRoom( INT_MAX, 9, 9, 2048, occupied ) );
+    EXPECT_FALSE( ScriptSpawn::HasRoom( 1, 9, 2049, 2048, occupied ) );
+    auto recycled = []( int i ) { return i < 74; };
+    EXPECT_TRUE( ScriptSpawn::HasRoom( 1, 9, 2048, 2048, recycled ) );
+    EXPECT_FALSE( ScriptSpawn::HasRoom( 2, 9, 2048, 2048, recycled ) );
+}
+
 TEST(StudioDecal, RetireByEitherBudgetAndValidateTriangleDraws)
 {
     using namespace StudioDecal;
@@ -83,6 +113,10 @@ TEST(StudioDecal, ProjectionBoundsAreMeshLocalAcrossLods)
     EXPECT_FALSE( ValidStrip( 10, -1, 16 ) );
     EXPECT_FALSE( ValidStrip( 10, 7, 16 ) );
     EXPECT_FALSE( ValidStrip( 10, INT_MAX, INT_MAX ) );
+    EXPECT_TRUE( ValidTriangleRange( 3, 6, 9 ) );
+    EXPECT_FALSE( ValidTriangleRange( 3, 5, 9 ) );
+    EXPECT_FALSE( ValidTriangleRange( 4, 6, 9 ) );
+    EXPECT_FALSE( ValidTriangleRange( INT_MAX, 3, INT_MAX ) );
     EXPECT_TRUE( CanAppend( 65534 ) );
     EXPECT_FALSE( CanAppend( 65535 ) );
     EXPECT_FALSE( CanAppend( 65536 ) );
@@ -194,6 +228,28 @@ TEST(Vtf, CompressedFramesAndMipLevelsSurviveSerialization)
         for (int mip = 0; mip < restored->MipCount(); ++mip)
             EXPECT_EQ(memcmp(restored->ImageData(frame, 0, mip), source->ImageData(frame, 0, mip),
                              source->ComputeMipSize(mip)), 0);
+}
+
+TEST(ParticleBuffers, ConcurrentNestedRequestsExceedIdleCapacity)
+{
+    CParticleKillBufferPool<32> pool;
+    std::array<int32*, 32> buffers{};
+    std::array<std::thread, 4> workers;
+    for (size_t i = 0; i < workers.size(); ++i)
+        workers[i] = std::thread([&, i] {
+            for (size_t j = i; j < buffers.size(); j += workers.size())
+                buffers[j] = pool.Acquire();
+        });
+    for (auto& worker : workers)
+        worker.join();
+    for (size_t i = 0; i < buffers.size(); ++i)
+        for (size_t j = 0; j < i; ++j)
+            ASSERT_NE(buffers[i], buffers[j]);
+    for (auto* buffer : buffers)
+        pool.Release(buffer);
+    auto* reused = pool.Acquire();
+    EXPECT_EQ(reused, buffers[15]);
+    pool.Release(reused);
 }
 
 TEST(Vtf, ValidateImageSizeBeforeAllocationAndAllowHighResolutionHeaders)

@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 #define WIN32_LEAN_AND_MEAN
@@ -69,9 +71,9 @@ protected:
     bool connected = false;
     bool initialized = false;
 
-    void Load(const wchar_t* name, const char* version)
+    void Load(const wchar_t* name, const char* version, const char* command = "resource_tests")
     {
-        CommandLine()->CreateCmdLine("resource_tests");
+        CommandLine()->CreateCmdLine(command);
         module = LoadLibraryW(name);
         ASSERT_NE(module, nullptr) << GetLastError();
         auto factory = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(module, "CreateInterface"));
@@ -95,18 +97,21 @@ protected:
 class GameFiles : public AppSystemTest<IFileSystem>
 {
 protected:
+    virtual bool TraceOpens() const { return false; }
     fs::path temporary;
     std::vector<std::string> mounts;
     std::string searchPath;
 
     void SetUp() override
     {
-        ASSERT_NO_FATAL_FAILURE(Load(L"filesystem_stdio.dll", FILESYSTEM_INTERFACE_VERSION));
-        g_pFullFileSystem = system;
         auto temp = fs::temp_directory_path() /
             ("source-vpk-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
         ASSERT_TRUE(fs::create_directory(temp));
         temporary = temp;
+        std::string command = "resource_tests";
+        if (TraceOpens()) command += " -traceresources \"" + (temporary / "opens.tsv").string() + "\"";
+        ASSERT_NO_FATAL_FAILURE(Load(L"filesystem_stdio.dll", FILESYSTEM_INTERFACE_VERSION, command.c_str()));
+        g_pFullFileSystem = system;
     }
 
     void TearDown() override
@@ -116,7 +121,7 @@ protected:
         g_pFullFileSystem = nullptr;
         AppSystemTest::TearDown();
         if (!temporary.empty()) {
-            for (const auto* name : {"base_dir.vpk", "addon_dir.vpk"}) fs::remove(temporary / name);
+            for (const auto* name : {"base_dir.vpk", "addon_dir.vpk", "opens.tsv"}) fs::remove(temporary / name);
             EXPECT_TRUE(fs::remove(temporary));
         }
     }
@@ -155,6 +160,52 @@ protected:
         return result;
     }
 };
+
+class TracedGameFiles : public GameFiles
+{
+    bool TraceOpens() const override { return true; }
+};
+
+TEST_F(TracedGameFiles, ReportsWinningStoreAndMissWithoutChangingSearch)
+{
+    ASSERT_NO_FATAL_FAILURE(MakePack("base", "base content"));
+    ASSERT_NO_FATAL_FAILURE(MakePack("addon", "addon content"));
+    Mount(temporary / "base");
+    Mount(temporary / "addon", PATH_ADD_TO_HEAD);
+    EXPECT_EQ(Read("scripts/override.txt", 64), "addon content");
+    EXPECT_EQ(system->Open("scripts/not_here.txt", "rb", "GAME"), FILESYSTEM_INVALID_HANDLE);
+    for (const auto& path : mounts) system->RemoveVPKFile(path.c_str());
+    mounts.clear();
+    system->Shutdown();
+    initialized = false;
+    std::ifstream file(temporary / "opens.tsv");
+    std::string text((std::istreambuf_iterator<char>(file)), {});
+    std::replace(text.begin(), text.end(), '\\', '/');
+    EXPECT_NE(text.find("\topened\tGAME\tscripts/override.txt\t"), std::string::npos) << text;
+    EXPECT_NE(text.find("addon_dir.vpk/scripts/override.txt"), std::string::npos) << text;
+    EXPECT_NE(text.find("\tmiss\tGAME\tscripts/not_here.txt\t\n"), std::string::npos);
+    EXPECT_TRUE(text.ends_with("# end\n"));
+}
+
+TEST_F(GameFiles, FinishWritesDrainsPendingAppendsAcrossBatches)
+{
+    const auto path = temporary / "pending.bin";
+    const std::string file = path.string();
+    static constexpr char payload[] = "abcd";
+    for (int batch = 1; batch <= 4; ++batch) {
+        // Release each job on completion. Workers can retire previous writes
+        // while the calling thread is still submitting new ones.
+        for (int i = 0; i < 16; ++i) {
+            EXPECT_EQ(system->AsyncWrite(file.c_str(), payload, 4, false, true), FSASYNC_OK);
+        }
+        system->AsyncFinishAllWrites();
+        std::error_code ec;
+        EXPECT_EQ(fs::file_size(path, ec), 64u * batch);
+        EXPECT_FALSE(ec) << ec.message();
+    }
+    system->AsyncFinishAll();
+    EXPECT_TRUE(fs::remove(path));
+}
 
 TEST_F(GameFiles, FailureReportsWinningModWithoutChangingPriority)
 {

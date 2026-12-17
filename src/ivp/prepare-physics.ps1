@@ -3,11 +3,23 @@ param([string]$Repository)
 $ErrorActionPreference = 'Stop'
 $revision = '24f62787776a038b0f97eaa0375be46762b2bd2a'
 $destination = Join-Path $PSScriptRoot 'vendor'
+# WOA d7c62f7: C++17 evaluates the RHS before the destination subscript.
+function Repair-PhysicsVector([string]$Root) {
+    $file = Join-Path $Root 'ivp/ivp_utility/ivu_vector.hxx'
+    $encoding = [Text.Encoding]::Latin1
+    $text = [IO.File]::ReadAllText($file, $encoding)
+    $before = 'elems[j] = elems[--j];'
+    $after = 'elems[j] = elems[j - 1]; --j;'
+    if ($text.Contains($after)) { return }
+    if (!$text.Contains($before)) { throw "Unexpected IVP vector source in $file" }
+    [IO.File]::WriteAllText($file, $text.Replace($before, $after), $encoding)
+}
 $marker = Join-Path $destination '.revision'
 if ((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw).Trim() -eq $revision -and
     (Test-Path -LiteralPath "$destination/ivp/LICENSE") -and
     (Test-Path -LiteralPath "$destination/ivp/thirdpartylegalnotices.txt") -and
     (Test-Path -LiteralPath "$destination/vphysics/main.cpp")) {
+    Repair-PhysicsVector $destination
     Write-Host "Physics sources ready at $revision"
     return
 }
@@ -46,6 +58,7 @@ try {
     New-Item -ItemType Directory -Path $staging | Out-Null
     & tar.exe -xf $archive -C $staging
     if ($LASTEXITCODE -ne 0) { throw 'Failed to extract physics sources' }
+    Repair-PhysicsVector $staging
     Set-Content -LiteralPath "$staging/.revision" -Value $revision -Encoding ASCII
     Move-Item -LiteralPath $staging -Destination $destination
 } finally {

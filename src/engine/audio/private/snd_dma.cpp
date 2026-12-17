@@ -4,6 +4,7 @@
 //
 //===========================================================================//
 
+#include <atomic>
 #include "audio_pch.h"
 #include "host.h"
 #include "time.h"
@@ -7080,14 +7081,14 @@ void S_Update_Guts( float mixAheadTime )
 
 ConVar snd_ShowThreadFrameTime( "snd_ShowThreadFrameTime", "0" );
 
-bool g_bMixThreadExit;
+static std::atomic<bool> g_bMixThreadExit{false};
 ThreadHandle_t g_hMixThread;
 void S_Update_Thread()
 {
 	float frameTime = THREADED_MIX_TIME * 0.001f;
 	double lastFrameTime = Plat_FloatTime();
 
-	while ( !g_bMixThreadExit )
+	while ( !g_bMixThreadExit.load( std::memory_order_acquire ) )
 	{
 		// mixing (for 360) needs to be updated at a steady rate
 		// large update times causes the mixer to demand more audio data
@@ -7119,7 +7120,7 @@ void S_ShutdownMixThread()
 {
 	if ( g_hMixThread )
 	{
-		g_bMixThreadExit = true;
+		g_bMixThreadExit.store( true, std::memory_order_release );
 		ThreadJoin( g_hMixThread );
 		ReleaseThreadHandle( g_hMixThread );
 		g_hMixThread = NULL;
@@ -7137,7 +7138,7 @@ void S_Update_( float mixAheadTime )
 	{
 		if ( !g_hMixThread )
 		{
-			g_bMixThreadExit = false;
+			g_bMixThreadExit.store( false, std::memory_order_relaxed );
 			g_hMixThread = ThreadExecuteSolo( "SndMix", S_Update_Thread );
 			if ( IsX360() )
 			{

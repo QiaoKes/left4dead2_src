@@ -349,12 +349,19 @@ void CMatchSearcher::Live_OnQosCheckCompleted()
 
 void CMatchSearcher::Steam_OnLobbyMatchListReceived( LobbyMatchList_t *pLobbyMatchList, bool bError )
 {
-	DevMsg( "Received %d search results.\n", bError ? 0 : pLobbyMatchList->m_nLobbiesMatching );
+	ISteamMatchmaking *mm = steamapicontext ? steamapicontext->SteamMatchmaking() : NULL;
+	if ( !mm )
+	{
+		OnSearchDone();
+		return;
+	}
+	const int count = bError || !pLobbyMatchList ? 0 : (int)pLobbyMatchList->m_nLobbiesMatching;
+	DevMsg( "Received %d search results.\n", count );
 
 	// Walk through search results
-	for ( int iLobby = 0; iLobby < (int) ( bError ? 0 : pLobbyMatchList->m_nLobbiesMatching ); ++ iLobby )
+	for ( int iLobby = 0; iLobby < count; ++ iLobby )
 	{		
-		uint64 uiLobbyId = steamapicontext->SteamMatchmaking()->GetLobbyByIndex( iLobby ).ConvertToUint64();
+		uint64 uiLobbyId = mm->GetLobbyByIndex( iLobby ).ConvertToUint64();
 
 		SearchResult_t sr = { uiLobbyId };
 		m_arrSearchResults.AddToTail( sr );
@@ -486,7 +493,12 @@ void CMatchSearcher::StartSearchPass( KeyValues *pSearchPass )
 
 #else
 
-	ISteamMatchmaking *mm = steamapicontext->SteamMatchmaking();
+	ISteamMatchmaking *mm = steamapicontext ? steamapicontext->SteamMatchmaking() : NULL;
+	if ( !mm )
+	{
+		OnSearchDone();
+		return;
+	}
 
 	// Configure filters
 	DWORD dwNumSlotsRequired = pSearchParams->GetInt( "numPlayers" );

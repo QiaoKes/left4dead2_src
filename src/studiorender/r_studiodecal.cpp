@@ -728,6 +728,12 @@ void CStudioRender::AddDecalToMesh( DecalBuildInfo_t& build )
 		if ( !pGroup->m_pIndices )
 			continue;
 
+		if ( !pGroup->m_pStripData || !pGroup->m_pMesh || !pGroup->m_pGroupIndexToMeshIndex )
+		{
+			build.m_AppendFailed = true;
+			return;
+		}
+		const int indexCount = pGroup->m_pMesh->IndexCount();
 		// Must add decal to each strip in the strip group
 		// We do this so we can re-use all of the bone state change
 		// info associated with the strips
@@ -738,6 +744,11 @@ void CStudioRender::AddDecalToMesh( DecalBuildInfo_t& build )
 			// JasonM TODO - handle quads/subds (just skip them for now)
 			if ( pStrip->flags & OptimizedModel::STRIP_IS_TRILIST )
 			{
+				if ( !StudioDecal::ValidTriangleRange( pStrip->indexOffset, pStrip->numIndices, indexCount ) )
+				{
+					build.m_AppendFailed = true;
+					return;
+				}
 				for (int i = 0; i < pStrip->numIndices; i += 3)
 				{
 					int idx = pStrip->indexOffset + i;
@@ -751,6 +762,12 @@ void CStudioRender::AddDecalToMesh( DecalBuildInfo_t& build )
 					int i1  = pGroup->MeshIndex(idx+0);
 					int i2  = pGroup->MeshIndex(idx+1);
 					int i3  = pGroup->MeshIndex(idx+2);
+					const int vertexCount = build.m_pMesh->numvertices;
+					if ( i1 >= vertexCount || i2 >= vertexCount || i3 >= vertexCount )
+					{
+						build.m_AppendFailed = true;
+						return;
+					}
 					int gi1 = pGroup->m_pIndices[idx+0];
 					int gi2 = pGroup->m_pIndices[idx+1];
 					int gi3 = pGroup->m_pIndices[idx+2];
@@ -1150,6 +1167,7 @@ bool CStudioRender::ProjectDecalsOntoMeshes( DecalBuildInfo_t& build, int nMeshC
 				return false;
 #endif // NEW_360_DECALS
 
+			if ( pGroup->m_NumStrips && !pGroup->m_pStripData ) return false;
 			for ( int  strip = 0; strip < pGroup->m_NumStrips; strip++ )
 			{
 				int stripStart = pGroup->m_pStripData[ strip ].vertOffset;

@@ -383,6 +383,18 @@ InitReturnVal_t CBaseFileSystem::Init()
 		fprintf( m_pLogFile, "@echo on\n" );
 	}
 
+#if defined( _WIN64 )
+	// Keep diagnostic output outside the virtual filesystem to avoid recursive opens.
+	const char *tracePath = CommandLine()->ParmValue( "-traceresources", "" );
+	if ( *tracePath )
+	{
+		m_pResourceTrace = fopen( tracePath, "wbx" );
+		if ( m_pResourceTrace )
+			fprintf( m_pResourceTrace, "thread\tresult\tpathID\trequest\tresolved\n" );
+		else
+			::Warning( "Cannot create resource trace (use a new file): %s\n", tracePath );
+	}
+#endif
 	InitAsync();
 
 	if ( IsX360() )
@@ -466,6 +478,12 @@ InitReturnVal_t CBaseFileSystem::Init()
 void CBaseFileSystem::Shutdown()
 {
 	ShutdownAsync();
+	if ( m_pResourceTrace )
+	{
+		fprintf( m_pResourceTrace, "# end\n" );
+		fclose( m_pResourceTrace );
+		m_pResourceTrace = NULL;
+	}
 
 #ifndef _X360
 	if( m_pLogFile )
@@ -3697,7 +3715,18 @@ FileHandle_t CBaseFileSystem::FindFileInSearchPaths(
 FileHandle_t CBaseFileSystem::OpenForRead( const char *pFileName, const char *pOptions, unsigned flags, const char *pathID, char **ppszResolvedFilename )
 {
 	VPROF( "CBaseFileSystem::OpenForRead" );
-	return FindFileInSearchPaths( pFileName, pOptions, pathID, flags, ppszResolvedFilename, true );
+	if ( !m_pResourceTrace )
+		return FindFileInSearchPaths( pFileName, pOptions, pathID, flags, ppszResolvedFilename, true );
+
+	// Ask the existing search for the winning path, without a second lookup.
+	char *resolved = NULL;
+	char **out = ppszResolvedFilename ? ppszResolvedFilename : &resolved;
+	FileHandle_t handle = FindFileInSearchPaths( pFileName, pOptions, pathID, flags, out, true );
+	fprintf( m_pResourceTrace, "%s\t%s\t%s\t%s\t%s\n",
+		ThreadInMainThread() ? "main" : "worker", handle ? "opened" : "miss",
+		pathID ? pathID : "", pFileName, ( handle && *out ) ? *out : "" );
+	free( resolved );
+	return handle;
 }
 
 

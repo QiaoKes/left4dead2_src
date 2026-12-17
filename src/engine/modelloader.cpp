@@ -1411,6 +1411,16 @@ medge_t *Mod_LoadEdges ( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+static int SafeMulMapSize( int a, int b, const char *pMapName )
+{
+	int64 result = (int64)a * (int64)b;
+	if ( a < 0 || b < 0 || result > INT_MAX || result != (int32)result )
+	{
+		Sys_Error( "Couldn't load corrupted map %s", pMapName );
+	}
+	return (int)result;
+}
+
 void Mod_LoadOcclusion( void )
 {
 	CMapLoadHelper lh( LUMP_OCCLUSION );
@@ -1437,7 +1447,7 @@ void Mod_LoadOcclusion( void )
 			b->numoccluders = buf.GetInt();
 			if (b->numoccluders)
 			{
-				int nSize = b->numoccluders * sizeof(doccluderdata_t);
+				int nSize = SafeMulMapSize( b->numoccluders, sizeof(doccluderdata_t), lh.GetMapPathName() );
 				b->occluders = (doccluderdata_t*)Hunk_AllocName( nSize, "occluder data" );
 				buf.Get( b->occluders, nSize );
 			}
@@ -1445,7 +1455,7 @@ void Mod_LoadOcclusion( void )
 			b->numoccluderpolys = buf.GetInt();
 			if (b->numoccluderpolys)
 			{
-				int nSize = b->numoccluderpolys * sizeof(doccluderpolydata_t);
+				int nSize = SafeMulMapSize( b->numoccluderpolys, sizeof(doccluderpolydata_t), lh.GetMapPathName() );
 				b->occluderpolys = (doccluderpolydata_t*)Hunk_AllocName( nSize, "occluder poly data" );
 				buf.Get( b->occluderpolys, nSize );
 			}
@@ -1453,7 +1463,7 @@ void Mod_LoadOcclusion( void )
 			b->numoccludervertindices = buf.GetInt();
 			if (b->numoccludervertindices)
 			{
-				int nSize = b->numoccludervertindices * sizeof(int);
+				int nSize = SafeMulMapSize( b->numoccludervertindices, sizeof(int), lh.GetMapPathName() );
 				b->occludervertindices = (int*)Hunk_AllocName( nSize, "occluder vertices" );
 				buf.Get( b->occludervertindices, nSize );
 			}
@@ -1465,7 +1475,7 @@ void Mod_LoadOcclusion( void )
 			b->numoccluders = buf.GetInt();
 			if (b->numoccluders)
 			{
-				int nSize = b->numoccluders * sizeof(doccluderdata_t);
+				int nSize = SafeMulMapSize( b->numoccluders, sizeof(doccluderdata_t), lh.GetMapPathName() );
 				b->occluders = (doccluderdata_t*)Hunk_AllocName( nSize, "occluder data" );
 
 				doccluderdataV1_t temp;
@@ -1480,7 +1490,7 @@ void Mod_LoadOcclusion( void )
 			b->numoccluderpolys = buf.GetInt();
 			if (b->numoccluderpolys)
 			{
-				int nSize = b->numoccluderpolys * sizeof(doccluderpolydata_t);
+				int nSize = SafeMulMapSize( b->numoccluderpolys, sizeof(doccluderpolydata_t), lh.GetMapPathName() );
 				b->occluderpolys = (doccluderpolydata_t*)Hunk_AllocName( nSize, "occluder poly data" );
 				buf.Get( b->occluderpolys, nSize );
 			}
@@ -1488,7 +1498,7 @@ void Mod_LoadOcclusion( void )
 			b->numoccludervertindices = buf.GetInt();
 			if (b->numoccludervertindices)
 			{
-				int nSize = b->numoccludervertindices * sizeof(int);
+				int nSize = SafeMulMapSize( b->numoccludervertindices, sizeof(int), lh.GetMapPathName() );
 				b->occludervertindices = (int*)Hunk_AllocName( nSize, "occluder vertices" );
 				buf.Get( b->occludervertindices, nSize );
 			}
@@ -1565,6 +1575,8 @@ void Mod_LoadTexinfo( CMapLoadHelper &lh )
 		{
 			if ( in->texdata >= 0 )
 			{
+				if ( in->texdata >= lh.GetMap()->numtexdata )
+					Sys_Error( "Couldn't load corrupted map %s", lh.GetMapPathName() );
 				out->material = GL_LoadMaterial( lh.GetMap()->texdata[ in->texdata ].name, TEXTURE_GROUP_WORLD );
 			}
 			else
@@ -2177,6 +2189,11 @@ void Mod_LoadNodes( void )
 		VectorSubtract( maxs, out->m_vecCenter, out->m_vecHalfDiagonal );
 
 		p = in->planenum;
+		if ( p < 0 || p >= lh.GetMap()->numplanes )
+			Sys_Error( "Couldn't load corrupted map %s", lh.GetMapPathName() );
+		if ( in->firstface < 0 || in->numfaces < 0 ||
+			 (int64)in->firstface + in->numfaces > lh.GetMap()->numsurfaces )
+			Host_Error( "Map %s is corrupted and cannot be loaded.", lh.GetMapPathName() );
 		out->plane = lh.GetMap()->planes + p;
 
 		out->firstsurface = in->firstface;
@@ -2188,9 +2205,18 @@ void Mod_LoadNodes( void )
 		{
 			p = in->children[j];
 			if (p >= 0)
+			{
+				if ( p >= lh.GetMap()->numnodes )
+					Sys_Error( "Couldn't load corrupted map %s", lh.GetMapPathName() );
 				out->children[j] = lh.GetMap()->nodes + p;
+			}
 			else
-				out->children[j] = (mnode_t *)(lh.GetMap()->leafs + (-1 - p));
+			{
+				int leafIndex = -1 - p;
+				if ( leafIndex < 0 || leafIndex >= lh.GetMap()->numleafs )
+					Sys_Error( "Couldn't load corrupted map %s", lh.GetMapPathName() );
+				out->children[j] = (mnode_t *)(lh.GetMap()->leafs + leafIndex);
+			}
 		}
 	}
 	
@@ -2266,6 +2292,8 @@ void Mod_LoadLeafs_Version_0( CMapLoadHelper &lh )
 
 
 		p = in->contents;
+		if ( p < 0 )
+			Sys_Error( "Couldn't load corrupted map %s", lh.GetMapPathName() );
 		out->contents = p;
 
 		out->cluster = in->cluster;
@@ -2367,6 +2395,8 @@ void Mod_LoadLeafs_Version_1( CMapLoadHelper &lh, CMapLoadHelper &ambientLightin
 		VectorSubtract( maxs, out->m_vecCenter, out->m_vecHalfDiagonal );
 
 		p = in->contents;
+		if ( p < 0 )
+			Sys_Error( "Couldn't load corrupted map %s", lh.GetMapPathName() );
 		out->contents = p;
 
 		out->cluster = in->cluster;
@@ -2448,6 +2478,8 @@ void Mod_LoadLeafWaterData( void )
 	lh.GetMap()->numleafwaterdata = count;
 	for ( i=0 ; i<count ; i++, in++, out++)
 	{
+		if ( in->surfaceTexInfoID < 0 || in->surfaceTexInfoID >= lh.GetMap()->numtexinfo )
+			Sys_Error( "Couldn't load corrupted map %s", lh.GetMapPathName() );
 		out->minZ = in->minZ;
 		out->surfaceTexInfoID = in->surfaceTexInfoID;
 		out->surfaceZ = in->surfaceZ;
@@ -5441,6 +5473,22 @@ int CModelLoader::UpdateOrCreate( const char *pSourceName, char *pTargetName, in
 //-----------------------------------------------------------------------------
 bool CModelLoader::Map_IsValid( char const *pBaseMapName, bool bQuiet /* = false */ )
 {
+	if ( V_strstr( pBaseMapName, ".." ) != NULL )
+	{
+		Warning( "Map with illegal characters in filename\n" );
+		return false;
+	}
+	const char *pUnqualified = V_UnqualifiedFileName( pBaseMapName );
+	for ( const char *pCur = pUnqualified; *pCur != '\0'; ++pCur )
+	{
+		unsigned char c = (unsigned char)*pCur;
+		if ( c <= 0x1f || c == '"' || c == '\'' || c == '*' || c == '/' || c == ':' || c == ';' ||
+			 c == '<' || c == '>' || c == '?' || c == '\\' || c == '|' )
+		{
+			Warning( "Map with illegal characters in filename\n" );
+			return false;
+		}
+	}
 	static char	s_szBaseMapName[32];
 
 	if ( !pBaseMapName || !pBaseMapName[0] )

@@ -199,6 +199,10 @@ void DestroyVTFTexture( IVTFTexture *pTexture )
 //-----------------------------------------------------------------------------
 // Allows us to only load in the first little bit of the VTF file to get info
 //-----------------------------------------------------------------------------
+// VTF 7.5 keeps the 7.4 header and dictionary, but drops the sphere face.
+// Keep VTF_MINOR_VERSION at 4 for newly created files.
+static constexpr int VTF_MINOR_SIX_FACE = 5;
+
 int VTFFileHeaderSize( int nMajorVersion, int nMinorVersion )
 {
 	if ( nMajorVersion == -1 )
@@ -223,6 +227,7 @@ int VTFFileHeaderSize( int nMajorVersion, int nMinorVersion )
 			return sizeof( VTFFileHeaderV7_2_t );
 		case 3:
 			return sizeof( VTFFileHeaderV7_3_t ) + sizeof( ResourceEntryInfo ) * MAX_RSRC_DICTIONARY_ENTRIES;
+		case VTF_MINOR_SIX_FACE:
 		case VTF_MINOR_VERSION:
 			int size1 = sizeof( VTFFileHeader_t );
 			int size2 = sizeof( ResourceEntryInfo ) * MAX_RSRC_DICTIONARY_ENTRIES;
@@ -836,7 +841,7 @@ bool CVTFTexture::SetupByteSwap( CUtlBuffer &buf )
 static bool ReadHeaderFromBufferPastBaseHeader( CUtlBuffer &buf, VTFFileHeader_t &header )
 {
 	unsigned char *pBuf = (unsigned char*)(&header) + sizeof(VTFFileBaseHeader_t);
-	if ( header.version[1] == VTF_MINOR_VERSION )
+	if ( header.version[1] == VTF_MINOR_VERSION || header.version[1] == VTF_MINOR_SIX_FACE )
 	{
 		buf.Get( pBuf, sizeof(VTFFileHeader_t) - sizeof(VTFFileBaseHeader_t) );
 	}
@@ -898,7 +903,7 @@ bool CVTFTexture::ReadHeader( CUtlBuffer &buf, VTFFileHeader_t &header )
 			{
 				m_Swap.SwapFieldsToTargetEndian( (VTFFileHeaderV7_3_t*)buf.PeekGet() );
 			}
-			else if ( baseHeader.version[1] == VTF_MINOR_VERSION )
+			else if ( baseHeader.version[1] == VTF_MINOR_VERSION || baseHeader.version[1] == VTF_MINOR_SIX_FACE )
 			{
 				m_Swap.SwapFieldsToTargetEndian( (VTFFileHeader_t*)buf.PeekGet() );
 			}
@@ -946,6 +951,7 @@ bool CVTFTexture::ReadHeader( CUtlBuffer &buf, VTFFileHeader_t &header )
 		header.flags &= VERSIONED_VTF_FLAGS_MASK_7_3;
 		// fall-through
 	case VTF_MINOR_VERSION:
+	case VTF_MINOR_SIX_FACE:
 		break;
 	}
 
@@ -1004,10 +1010,14 @@ bool CVTFTexture::Unserialize( CUtlBuffer &buf, bool bHeaderOnly, int nSkipMipLe
 	m_nFrameCount = header.numFrames;
 
 	m_nFaceCount = (m_nFlags & TEXTUREFLAGS_ENVMAP) ? CUBEMAP_FACE_COUNT : 1;
+	if ( IsCubeMap() && header.version[1] == VTF_MINOR_SIX_FACE )
+		m_nFaceCount = CUBEMAP_FACE_COUNT - 1;
 
 	// NOTE: We're going to store space for all mip levels, even if we don't 
 	// have data on disk for them. This is for backward compatibility
 	m_nMipCount = ComputeMipCount();
+	if ( header.numMipLevels > m_nMipCount )
+		return false;
 
 	// ImageLoader uses signed int intermediates. Check every mip before
 	// computing offsets, including header-only FileSize queries.
@@ -1124,7 +1134,9 @@ bool CVTFTexture::Unserialize( CUtlBuffer &buf, bool bHeaderOnly, int nSkipMipLe
 	}
 
 	const ResourceEntryInfo *image = FindResourceEntryInfo( VTF_LEGACY_RSRC_IMAGE );
-	if ( !image || image->resData > INT_MAX - faceBytes * m_nFaceCount * m_nFrameCount )
+	if ( !image || ( image->eType & RSRCF_HAS_NO_DATA_CHUNK ) ||
+	     image->resData < (unsigned)buf.TellGet() ||
+	     image->resData > INT_MAX - faceBytes * m_nFaceCount * m_nFrameCount )
 	{
 		Warning( "VTF: missing image or image offset outside the supported range.\n" );
 		return false;
@@ -1377,7 +1389,8 @@ bool CVTFTexture::Serialize( CUtlBuffer &buf )
 	memset( &header, 0, sizeof( header ) );
 	Q_strncpy( header.fileTypeString, "VTF", 4 );
 	header.version[0] = VTF_MAJOR_VERSION;
-	header.version[1] = VTF_MINOR_VERSION;
+	header.version[1] = ( IsCubeMap() && m_nFaceCount == CUBEMAP_FACE_COUNT - 1 )
+		? VTF_MINOR_SIX_FACE : VTF_MINOR_VERSION;
 	header.headerSize = sizeof(VTFFileHeader_t) + m_arrResourcesInfo.Count() * sizeof( ResourceEntryInfo );
 
 	header.width = m_nWidth;
@@ -2304,7 +2317,7 @@ void CVTFTexture::ComputeHemispheremapFrame( unsigned char **ppCubeFaces, unsign
 //-----------------------------------------------------------------------------
 void CVTFTexture::GenerateSpheremap( LookDir_t lookDir )
 {
-	if (!IsCubeMap())
+	if ( !IsCubeMap() || m_nFaceCount <= CUBEMAP_FACE_SPHEREMAP )
 		return;
 	
 	// HDRFIXME: Need to re-enable this.

@@ -861,6 +861,7 @@ public:
 	CUtlVector<CPackFile *> m_ZipFiles;
 
 	FILE *m_pLogFile;
+	FILE *m_pResourceTrace = NULL;
 	bool m_bOutputDebugString;
 
 	IThreadPool *	m_pThreadPool;

@@ -1673,11 +1673,7 @@ extern "C" DLL_EXPORT int LauncherMain( int argc, char **argv )
 		}
 #endif
 
-		// If game is not run from Steam then add -insecure in order to avoid client timeout message
-		if ( NULL == CommandLine()->CheckParm( "-steam" ) )
-		{
-			CommandLine()->AppendParm( "-insecure", NULL );
-		}
+		// Direct launches honor the user's security options without adding -insecure.
 	}
 
 	// Figure out the directory the executable is running from

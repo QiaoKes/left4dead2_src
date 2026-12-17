@@ -26,6 +26,8 @@
 #include "studio.h"
 #include "particles_internal.h"
 
+#include "killbufferpool.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -2996,53 +2998,19 @@ void CParticleCollection::MoveParticle( int nInitialIndex, int nNewIndex )
 #define THREADED_PARTICLES 1
 
 #if THREADED_PARTICLES
-#define MAX_SIMULTANEOUS_KILL_LISTS 16
-static volatile int g_nKillBufferInUse[MAX_SIMULTANEOUS_KILL_LISTS];
-static int32 *g_pKillBuffers[MAX_SIMULTANEOUS_KILL_LISTS];
+static CParticleKillBufferPool<MAX_PARTICLES_IN_A_SYSTEM> g_KillBufferPool;
 
 void CParticleSystemMgr::DetachKillList( CParticleCollection *pParticles )
 {
-	if ( pParticles->m_pParticleKillList )
-	{
-		// find which it is
-		for(int i=0; i < NELEMS( g_pKillBuffers ); i++)
-		{
-			if ( g_pKillBuffers[i] == pParticles->m_pParticleKillList )
-			{
-				pParticles->m_pParticleKillList = NULL;
-				g_nKillBufferInUse[i] = 0;					// no need to interlock
-				return;
-			}
-		}
-		Assert( 0 );										// how did we get here?
-	}
+	int32 *pBuffer = pParticles->m_pParticleKillList;
+	pParticles->m_pParticleKillList = NULL;
+	g_KillBufferPool.Release( pBuffer );
 }
 
 void CParticleSystemMgr::AttachKillList( CParticleCollection *pParticles )
 {
-	// look for a free slot
-	for(;;)
-	{
-		for(int i=0; i < NELEMS( g_nKillBufferInUse ); i++)
-		{
-			if ( ! g_nKillBufferInUse[i] )					// available?
-			{
-				// try to take it!
-				if ( ThreadInterlockedAssignIf( &( g_nKillBufferInUse[i]), 1, 0 ) )
-				{
-					if ( ! g_pKillBuffers[i] )
-					{
-						g_pKillBuffers[i] = new int32[MAX_PARTICLES_IN_A_SYSTEM];
-					}
-					pParticles->m_pParticleKillList = g_pKillBuffers[i];
-					return;									// done!
-				}
-
-			}
-		}
-		Assert(0);											// why don't we have enough buffers?
-		ThreadSleep();
-	}
+	Assert( !pParticles->m_pParticleKillList );
+	pParticles->m_pParticleKillList = g_KillBufferPool.Acquire();
 }
 #else
 // use one static kill list. no worries because of not threading
@@ -4411,8 +4379,6 @@ void CParticleCollection::UpdateHitBoxInfo( int nControlPointNumber )
 	CModelHitBoxesInfo &hb = ControlPointHitBox( nControlPointNumber );
 
 	if ( hb.m_flLastUpdateTime == m_flCurTime )
-		int missing = 0;
-		const char *example = nullptr;
 		return;												// up to date
 
 	hb.m_flLastUpdateTime = m_flCurTime;
@@ -4430,14 +4396,6 @@ void CParticleCollection::UpdateHitBoxInfo( int nControlPointNumber )
 
 	// issue hitbox query
 	hb.m_nNumHitBoxes = g_pParticleSystemMgr->Query()->GetControllingObjectHitBoxInfo(
-		if ( missing )
-		{
-			char *source = nullptr;
-			auto file = g_pFullFileSystem->OpenEx( pFile, "rb", 0, "GAME", &source );
-			if ( file ) g_pFullFileSystem->Close( file );
-			Warning( "Particles: skipped %d missing entries from %s (first: %s)\n", missing, source ? source : pFile, example );
-			free( source );
-		}
 		this, nControlPointNumber, MAXSTUDIOBONES, hb.m_pHitBoxes );
 
 }
@@ -4453,6 +4411,8 @@ void GetParticleManifest( CUtlVector<CUtlString>& list, const char *pFile )
 	KeyValues *manifest = new KeyValues( pFile );
 	if ( manifest->LoadFromFile( g_pFullFileSystem, pFile, "GAME" ) )
 	{
+		int missing = 0;
+		const char *example = nullptr;
 		for ( KeyValues *sub = manifest->GetFirstSubKey(); sub != NULL; sub = sub->GetNextKey() )
 		{
 			if ( !Q_stricmp( sub->GetName(), "file" ) )
@@ -4469,6 +4429,14 @@ void GetParticleManifest( CUtlVector<CUtlString>& list, const char *pFile )
 			}
 
 			Warning( "CParticleMgr::Init:  Manifest '%s' with bogus file type '%s', expecting 'file'\n", pFile, sub->GetName() );
+		}
+		if ( missing )
+		{
+			char *source = nullptr;
+			auto file = g_pFullFileSystem->OpenEx( pFile, "rb", 0, "GAME", &source );
+			if ( file ) g_pFullFileSystem->Close( file );
+			Warning( "Particles: skipped %d missing entries from %s (first: %s)\n", missing, source ? source : pFile, example );
+			free( source );
 		}
 	}
 	else

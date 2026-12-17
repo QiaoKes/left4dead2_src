@@ -429,6 +429,8 @@ void CMatchTitle::FireGameEvent( IGameEvent *pIGameEvent )
 	if ( !pMatchSession )
 		return;
 	KeyValues *pSessionSettings = pMatchSession->GetSessionSettings();
+	if ( !pSessionSettings )
+		return;
 	char const *szGameServer = pSessionSettings->GetString( "Server/server", "" );
 	char const *szSystemLock = pSessionSettings->GetString( "System/lock", "" );
 	if ( ( !szGameServer || !*szGameServer ) &&
@@ -436,10 +438,12 @@ void CMatchTitle::FireGameEvent( IGameEvent *pIGameEvent )
 		return;
 
 	char const *szGameMode = pSessionSettings->GetString( "Game/mode", "coop" );
-	char const *szBaseGameMode = g_pMatchExtL4D->GetGameModeInfo( szGameMode )->GetString( "base", szGameMode );
+	KeyValues *pGameModeInfo = g_pMatchExtL4D->GetGameModeInfo( szGameMode );
+	char const *szBaseGameMode = pGameModeInfo ? pGameModeInfo->GetString( "base", szGameMode ) : szGameMode;
 
 	// Also don't run on the client when there's a host
-	char const *szSessionType = pMatchSession->GetSessionSystemData()->GetString( "type", NULL );
+	KeyValues *pSessionData = pMatchSession->GetSessionSystemData();
+	char const *szSessionType = pSessionData ? pSessionData->GetString( "type", NULL ) : NULL;
 	if ( szSessionType && !Q_stricmp( szSessionType, "client" ) )
 		return;
 

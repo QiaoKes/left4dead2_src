@@ -1232,7 +1232,33 @@ bool COverlayMgr::LoadOverlays( )
 	int nOverlayCount = lh.LumpSize() / sizeof( doverlay_t );
 	int nWaterOverlayCount = lh2.LumpSize() / sizeof( dwateroverlay_t );
 
-	// Memory allocation!
+	// Validate before publishing any overlays. Parallel lumps use the same indices.
+	if ( ( pOverlayFadesIn && lhOverlayFades.LumpSize() / sizeof( doverlayfade_t ) < nOverlayCount ) ||
+		 ( pOverlaySystemLevelIn && lhOverlaySystemLevel.LumpSize() / sizeof( doverlaysystemlevel_t ) < nOverlayCount ) )
+		return false;
+
+	if ( lh.GetMap()->numtexinfo <= 0 )
+		return false;
+	auto loadFaces = [&]( moverlay_t *out, const auto *in )
+	{
+		const int count = in->GetFaceCount();
+		if ( in->nTexInfo < 0 || in->nTexInfo >= lh.GetMap()->numtexinfo ||
+			 count < 0 || count > (int)ARRAYSIZE( in->aFaces ) )
+		{
+			Warning( "Skipping invalid overlay %d on %s\n", out->m_nId, lh.GetMapPathName() );
+			out->m_nTexInfo = 0;
+			out->m_aFaces.RemoveAll();
+			return;
+		}
+		out->m_aFaces.RemoveAll();
+		for ( int i = 0; i < count; ++i )
+		{
+			const int face = in->aFaces[i];
+			if ( face >= 0 && face < lh.GetMap()->numsurfaces )
+				out->m_aFaces.AddToTail( SurfaceHandleFromIndex( face, lh.GetMap() ) );
+		}
+	};
+
 	m_aOverlays.SetSize( nOverlayCount + nWaterOverlayCount );
 
 	for ( int iOverlay = 0; iOverlay < nOverlayCount; ++iOverlay, ++pOverlayIn )
@@ -1301,11 +1327,7 @@ bool COverlayMgr::LoadOverlays( )
 		pOverlayOut->m_vecUVPoints[1].z = 0.0f;
 		pOverlayOut->m_vecUVPoints[2].z = 0.0f;
 
-		pOverlayOut->m_aFaces.SetSize( pOverlayIn->GetFaceCount() );
-		for( int iFace = 0; iFace < pOverlayIn->GetFaceCount(); ++iFace )
-		{
-			pOverlayOut->m_aFaces[iFace] = SurfaceHandleFromIndex( pOverlayIn->aFaces[iFace], lh.GetMap() );
-		}
+		loadFaces( pOverlayOut, pOverlayIn );
 
 		pOverlayOut->m_hFirstFragment = OVERLAY_FRAGMENT_LIST_INVALID;
 		pOverlayOut->m_pBindProxy = NULL;
@@ -1352,11 +1374,7 @@ bool COverlayMgr::LoadOverlays( )
 		pOverlayOut->m_vecUVPoints[1].z = 0.0f;
 		pOverlayOut->m_vecUVPoints[2].z = 0.0f;
 
-		pOverlayOut->m_aFaces.SetSize( pWaterOverlayIn->GetFaceCount() );
-		for( int iFace = 0; iFace < pWaterOverlayIn->GetFaceCount(); ++iFace )
-		{
-			pOverlayOut->m_aFaces[iFace] = SurfaceHandleFromIndex( pWaterOverlayIn->aFaces[iFace], lh2.GetMap() );
-		}
+		loadFaces( pOverlayOut, pWaterOverlayIn );
 
 		pOverlayOut->m_hFirstFragment = OVERLAY_FRAGMENT_LIST_INVALID;
 		pOverlayOut->m_pBindProxy = NULL;

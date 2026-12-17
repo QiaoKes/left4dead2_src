@@ -18,6 +18,7 @@
 #include "istudiorender.h"
 #include "filesystem.h"
 #include "optimize.h"
+#include "vtx_bounds.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "materialsystem/imesh.h"
 #include "datacache/idatacache.h"
@@ -736,7 +737,7 @@ private:
 	FSAsyncStatus_t LoadData( const char *pszFilename, const char *pszPathID, void *pDest, int nBytes, int nOffset, bool bAsync, FSAsyncControl_t *pControl );
 	vertexFileHeader_t *LoadVertexData( studiohdr_t *pStudioHdr );
 	vertexFileHeader_t *BuildAndCacheVertexData( studiohdr_t *pStudioHdr, vertexFileHeader_t *pRawVvdHdr, int dataSize );
-	bool BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData, studiohdr_t *pStudioHdr, OptimizedModel::FileHeader_t *pVtxHdr );
+	bool BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData, studiohdr_t *pStudioHdr, OptimizedModel::FileHeader_t *pVtxHdr, int bytes );
 	void ConvertFlexData( studiohdr_t *pStudioHdr );
 
 	int ProcessPendingAsync( int iAsync );
@@ -2110,14 +2111,89 @@ void CMDLCache::ConvertFlexData( studiohdr_t *pStudioHdr )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-bool CMDLCache::BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData, studiohdr_t *pStudioHdr, OptimizedModel::FileHeader_t *pVtxHdr )
+// Validate offsets while the cache still knows the actual file length.
+// The renderer receives only a pointer and assumes all nested arrays fit.
+static bool ValidVtxGeometry( studiohdr_t *mdl, OptimizedModel::FileHeader_t *file, int bytes )
+{
+	using namespace OptimizedModel;
+	auto fits = [=]( const void *owner, int offset, int count, int stride )
+	{
+		int base = int( (const byte *)owner - (const byte *)file );
+		return VtxBounds::Array( bytes, base, offset, count, stride );
+	};
+
+	if ( file->numLODs <= 0 || file->numLODs > MAX_NUM_LODS || file->numBodyParts != mdl->numbodyparts ||
+		!fits( file, file->bodyPartOffset, file->numBodyParts, sizeof( BodyPartHeader_t ) ) )
+		return false;
+	for ( int b = 0; b < file->numBodyParts; ++b )
+	{
+		auto *body = file->pBodyPart( b );
+		auto *part = mdl->pBodypart( b );
+		if ( body->numModels != part->nummodels || !fits( body, body->modelOffset, body->numModels, sizeof( ModelHeader_t ) ) )
+			return false;
+		for ( int m = 0; m < body->numModels; ++m )
+		{
+			auto *model = body->pModel( m );
+			auto *src = part->pModel( m );
+			if ( model->numLODs != file->numLODs || !fits( model, model->lodOffset, model->numLODs, sizeof( ModelLODHeader_t ) ) )
+				return false;
+			// The MDL vertex counts have already been adjusted for the active root LOD.
+			for ( int l = MIN( mdl->rootLOD, file->numLODs - 1 ); l < model->numLODs; ++l )
+			{
+				auto *lod = model->pLOD( l );
+				if ( lod->numMeshes != src->nummeshes || !fits( lod, lod->meshOffset, lod->numMeshes, sizeof( MeshHeader_t ) ) )
+					return false;
+				for ( int k = 0; k < lod->numMeshes; ++k )
+				{
+					auto *mesh = lod->pMesh( k );
+					if ( !fits( mesh, mesh->stripGroupHeaderOffset, mesh->numStripGroups, sizeof( StripGroupHeader_t ) ) )
+						return false;
+					for ( int g = 0; g < mesh->numStripGroups; ++g )
+					{
+						auto *group = mesh->pStripGroup( g );
+						if ( !VtxBounds::Group( group->numVerts, group->numIndices, group->numStrips ) ||
+							!fits( group, group->vertOffset, group->numVerts, sizeof( OptimizedModel::Vertex_t ) ) ||
+							!fits( group, group->indexOffset, group->numIndices, sizeof( unsigned short ) ) ||
+							!fits( group, group->stripOffset, group->numStrips, sizeof( StripHeader_t ) ) )
+							return false;
+						const int vertexCount = src->pMesh( k )->numvertices;
+						for ( int v = 0; v < group->numVerts; ++v )
+							if ( group->pVertex( v )->origMeshVertID >= vertexCount ) return false;
+						for ( int i = 0; i < group->numIndices; ++i )
+							if ( *group->pIndex( i ) >= group->numVerts ) return false;
+						long long copied = group->numStrips * sizeof( StripHeader_t );
+						for ( int s = 0; s < group->numStrips; ++s )
+						{
+							auto *strip = group->pStrip( s );
+							if ( !VtxBounds::Array( group->numVerts, 0, strip->vertOffset, strip->numVerts, 1 ) ||
+								!VtxBounds::Array( group->numIndices, 0, strip->indexOffset, strip->numIndices, 1 ) ||
+								( ( strip->flags & STRIP_IS_TRILIST ) && strip->numIndices % 3 ) ||
+								!fits( strip, strip->boneStateChangeOffset, strip->numBoneStateChanges, sizeof( BoneStateChangeHeader_t ) ) )
+								return false;
+							copied += strip->numBoneStateChanges * sizeof( BoneStateChangeHeader_t );
+							if ( copied > INT_MAX ) return false;
+						}
+					}
+				}
+			}
+		}
+	}
+	return true;
+}
+
+bool CMDLCache::BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData, studiohdr_t *pStudioHdr, OptimizedModel::FileHeader_t *pVtxHdr, int bytes )
 {
 	if ( pVtxHdr )
 	{
 		MdlCacheMsg("MDLCache: Alloc VTX %s\n", pStudioHdr->pszName() );
 
 		// check header
-		if ( pVtxHdr->version != OPTIMIZED_MODEL_FILE_VERSION )
+		if ( bytes < (int)sizeof( *pVtxHdr ) )
+		{
+			Warning( "Truncated VTX header for %s\n", pStudioHdr->pszName() );
+			pVtxHdr = NULL;
+		}
+		else if ( pVtxHdr->version != OPTIMIZED_MODEL_FILE_VERSION )
 		{
 			Warning( "Error Index File for '%s' version %d should be %d\n", pStudioHdr->pszName(), pVtxHdr->version, OPTIMIZED_MODEL_FILE_VERSION );
 			pVtxHdr = NULL;
@@ -2154,7 +2230,17 @@ bool CMDLCache::BuildHardwareData( MDLHandle_t handle, studiodata_t *pStudioData
 			}
 
 			pVtxHdr = (OptimizedModel::FileHeader_t *)pOriginalData.Get();
+			bytes = sizeof( *pVtxHdr ) + nOutputSize;
 		}
+	}
+
+	if ( !ValidVtxGeometry( pStudioHdr, pVtxHdr, bytes ) )
+	{
+		char file[MAX_PATH];
+		MakeFilename( file, pStudioHdr, ".dx90.vtx" );
+		ResourceFailure::Report( g_pFullFileSystem, file, "GAME", "invalid VTX geometry", "skip model mesh" );
+		pStudioData->m_nFlags |= STUDIODATA_FLAGS_NO_STUDIOMESH;
+		return false;
 	}
 
 	MdlCacheMsg( "MDLCache: Load studiomdl %s\n", pStudioHdr->pszName() );
@@ -3572,7 +3658,7 @@ bool CMDLCache::ProcessDataIntoCache( MDLHandle_t handle, MDLCacheDataType_t typ
 		{
 			if ( bDataValid )
 			{
-				BuildHardwareData( handle, pStudioDataCurrent, pStudioHdrCurrent, (OptimizedModel::FileHeader_t *)pData );
+				BuildHardwareData( handle, pStudioDataCurrent, pStudioHdrCurrent, (OptimizedModel::FileHeader_t *)pData, nDataSize );
 			}
 			else
 			{

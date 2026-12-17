@@ -27,6 +27,11 @@ constexpr bool ValidStrip( int first, int count, int groupSize )
     return first >= 0 && count >= 0 && first <= groupSize && count <= groupSize - first;
 }
 
+constexpr bool ValidTriangleRange( int first, int count, int total )
+{
+    return count % 3 == 0 && ValidStrip( first, count, total );
+}
+
 constexpr bool NeedsRetirement( int vertices, int indices )
 {
     return vertices > 2048 || indices > 2048;
