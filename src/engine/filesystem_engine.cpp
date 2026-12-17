@@ -10,6 +10,12 @@
 #include <windows.h>
 #endif
 #include "readonly_addons.h"
+#include "addon_refresh.h"
+#include <map>
+#include <string>
+#include <vector>
+#include "tier1/checksum_crc.h"
+#include "materialsystem/itexture.h"
 #include "quakedef.h" // for max_ospath
 #include <stdlib.h>
 #include <assert.h>
@@ -30,7 +36,8 @@
 #include "matchmaking/left4dead/imatchext_l4d.h"
 
 #if !defined( NO_STEAM )
-#include "iworkshop.h"
+#include "workshop.h"
+#include "ugc_utils.h"
 #include "tier0/icommandline.h"
 #endif // !NO_STEAM
 
@@ -189,43 +196,8 @@ bool LoadAddonListFile( const char *pDirectoryName, KeyValues *&pAddons )
 	if ( pAddons == NULL )
 		return false;
 
-	// Add all active addons
-	for ( KeyValues *pCur = pAddons->GetFirstValue(); pCur; pCur = pCur->GetNextValue() )
-	{
-		// If addon is not activated, skip it
-		if ( !pCur->GetInt() )
-			continue;
-
-		// Get the name of this addon
-		char szAddonName[MAX_PATH];
-		V_strncpy( szAddonName, pCur->GetName(), sizeof( szAddonName ) );
-		V_FixSlashes( szAddonName );
-
-		// If it's not a Workshop file, then keep going
-		if ( V_strnicmp( szAddonName, "workshop\\", strlen("workshop\\") ) )
-			continue;
-
-#if !defined( NO_STEAM )
-		// If we have metadata about this file, we can query for its status
-		if ( workshop->AddOnQueryComplete() )
-		{
-			UGCFileRequestStatus_t status = workshop->WorkshopManager()->GetUGCFileRequestStatusByFilename( CFmtStr( "%s%c%s", "addons", CORRECT_PATH_SEPARATOR, szAddonName  ) );
-			if ( status != UGCFILEREQUEST_FINISHED )
-			{
-				pCur->Clear();
-			}
-		}
-		else if ( !sv.IsDedicated() ) // Dedicated servers can't query the workshop, so don't clear this addon
-		{
-			// Clear us out of the keys
-			pCur->Clear();
-			continue;
-		}
-#else
-		pCur->Clear();
-#endif
-	}
-
+	// The local enable list is authoritative while Steam is still enumerating.
+	// Reconcile only after a successful subscription snapshot, never on missing details.
 	return true;
 }
 
@@ -302,11 +274,23 @@ static void CopyStagedAddons( IFileSystem *pFileSystem, const char *pModPath )
 //---------------------------------------------------------------------------------------------------------------------
 // Deletes old workshop VPKs and JPGs from the disk if the user is no longer subscribed to them
 //---------------------------------------------------------------------------------------------------------------------
+static bool ConfirmedUnsubscribed( const char *filename )
+{
+#if !defined( NO_STEAM )
+	if ( !sv.IsDedicated() && workshop && workshop->AddOnQueryComplete() )
+	{
+		const uint64_t id = ReadOnlyAddons::WorkshopID( filename );
+		return id && !Workshop_IsSubscribedFile( id );
+	}
+#endif
+	return false;
+}
+
 static void RemoveOldWorkshopFiles( IFileSystem *pFileSystem, const char *pModPath )
 {
 #if !defined( NO_STEAM )
 	// We need valid metadata before we can deal with these files
-	if ( workshop->AddOnQueryComplete() == false )
+	if ( sv.IsDedicated() || !workshop || !workshop->AddOnQueryComplete() )
 		return;
 
 	// Find all files in the Workshop directory and account for their existence
@@ -343,8 +327,7 @@ static void RemoveOldWorkshopFiles( IFileSystem *pFileSystem, const char *pModPa
 	for ( int i = 0; i < vecFilesFound.Count(); i++ )
 	{
 		V_snprintf( szFilename, sizeof( szFilename ), "%s%c%s%c%s", ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, WORKSHOP_PATH, CORRECT_PATH_SEPARATOR, vecFilesFound[i].String() );	
-		UGCHandle_t hFile = workshop->WorkshopManager()->GetUGCFileHandleByFilename( szFilename );
-		if ( hFile == k_UGCHandleInvalid )
+		if ( ConfirmedUnsubscribed( vecFilesFound[i].String() ) )
 		{
 			Msg("Deleting file %s\n", szFilename );
 			pFileSystem->RemoveFile( CFmtStr( "%s%s", pModPath, szFilename ) );
@@ -358,9 +341,10 @@ static void RemoveOldWorkshopFiles( IFileSystem *pFileSystem, const char *pModPa
 // contains directory names that no longer exist they are removed. If there are directories present that are not in
 // the file they are added. Added directories default to the disabled state in the file.
 //---------------------------------------------------------------------------------------------------------------------
-static void ReconcileAddonListFile( IFileSystem *pFileSystem, const char *pModPath )
+static KeyValues *ReconcileAddonListFile( IFileSystem *pFileSystem, const char *pModPath )
 {
-	KeyValues *pAddonList;
+	bool changed = false;
+	KeyValues *pAddonList = nullptr;
 
 	// Load the existing addonlist.txt file 
 	LoadAddonListFile( pModPath, pAddonList );
@@ -498,6 +482,7 @@ static void ReconcileAddonListFile( IFileSystem *pFileSystem, const char *pModPa
 		if ( !pAddonList->FindKey( vecAddonDirs[i] ) )
 		{
 			pAddonList->SetInt( vecAddonDirs[i], 1 );
+			changed = true;
 		}
 	}
 
@@ -508,6 +493,7 @@ static void ReconcileAddonListFile( IFileSystem *pFileSystem, const char *pModPa
 		if ( !pAddonList->FindKey( vecAddonVPKs[i] ) )
 		{
 			pAddonList->SetInt( vecAddonVPKs[i], 1 );
+			changed = true;
 		}
 	}
 
@@ -535,19 +521,8 @@ static void ReconcileAddonListFile( IFileSystem *pFileSystem, const char *pModPa
 			// Determine what to do with a Workshop file at this point (depending on the state of our data)
 			if ( V_strnicmp( szAddonName, szWorkshopPath, nDirectoryLength ) == 0 )
 			{
-				// If we have meta data, we can assess the state of the file
-				if ( bWorkshopFileReady )
-				{
-					PublishedFileId_t nFileID;
-					const char *lpszIDStart = szAddonName + nDirectoryLength;
-					sscanf( lpszIDStart, "%llu.vpk", &nFileID );
-					const PublishedFileInfo_t *pFileInfo = workshop->GetPublishedFileInfoByID( nFileID );
-					if ( pFileInfo == NULL )
-					{
-						// We have no record, nuke it
-						vecDoomedSubkeys.AddToTail( pIter );
-					}
-				}
+				if ( bWorkshopFileReady && ConfirmedUnsubscribed( szAddonName + nDirectoryLength ) )
+					vecDoomedSubkeys.AddToTail( pIter );
 				else if ( sv.IsDedicated() )
 				{
 					// Dedicated servers can't query the workshop, just nuke it
@@ -571,7 +546,9 @@ static void ReconcileAddonListFile( IFileSystem *pFileSystem, const char *pModPa
 		vecDoomedSubkeys[j]->deleteThis();
 	}
 
-	// Persist and dispose
+	// Keep the parsed list for mounting, avoiding a write/read round trip.
+	if ( !changed && !vecDoomedSubkeys.Count() )
+		return pAddonList;
 	char addoninfoFilename[MAX_PATH];
 
 	V_snprintf( addoninfoFilename, sizeof( addoninfoFilename), "%s%s", pModPath, ADDONLIST_FILENAME );
@@ -588,23 +565,7 @@ static void ReconcileAddonListFile( IFileSystem *pFileSystem, const char *pModPa
 		}
 	}
 
-	pAddonList->deleteThis();
-}
-
-// Helper function to copy any addons downloaded but not in the "addons" folder
-static void FileSystem_CopyStagedAddons( const char *pModPath )
-{
-	if ( !g_pFileSystem )
-		return;
-
-	// Copy over any addons that were staged by the addon installer
-	CopyStagedAddons( g_pFileSystem, pModPath );
-
-	// Reconcile the addons file and add any newly added ones to the list
-	ReconcileAddonListFile( g_pFileSystem, pModPath );
-
-	// Clean up old Workshop files we're no longer subscribed to
-	RemoveOldWorkshopFiles( g_pFileSystem, pModPath );
+	return pAddonList;
 }
 
 //-----------------------------------------------------------------------------
@@ -670,37 +631,6 @@ static CUtlVector< SAddOnMetaData >  s_vecAddonMetadata;
 //-----------------------------------------------------------------------------
 // Purpose: Add all addon vpks and search paths to the filesystem
 //-----------------------------------------------------------------------------
-static void FileSystem_MountAllAddonSearchPaths( const char *pModPath )
-{
-	KeyValues *pAddonList;
-	if ( !LoadAddonListFile( pModPath, pAddonList ) )
-		return;
-
-	// Add all active addons
-	for ( KeyValues *pCur = pAddonList->GetFirstValue(); pCur; pCur = pCur->GetNextValue() )
-	{
-		// If addon is not activated, skip it
-		if ( !pCur->GetInt() )
-			continue;
-
-		const char *pszAddonName = pCur->GetName();
-		char addOnPath[MAX_PATH];
-
-		V_snprintf( addOnPath, sizeof( addOnPath ), "%s%s%c%s", pModPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, pszAddonName );
-
-		if ( V_stristr( pszAddonName, ".vpk" ) )
-		{
-			g_pFileSystem->AddVPKFile( addOnPath, PATH_ADD_TO_TAIL );
-		}
-		else
-		{
-			g_pFileSystem->AddSearchPath( addOnPath, "GAME", PATH_ADD_TO_HEAD );
-		}
-	}
-
-	pAddonList->deleteThis();
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: Remove all addon vpks and search paths
 //-----------------------------------------------------------------------------
@@ -739,6 +669,9 @@ static void FileSystem_RemoveAllAddonSearchPaths( const char *pModPath )
 //-----------------------------------------------------------------------------
 static bool IsReadOnlyMount( const char *path );
 static bool s_readOnlyRefreshCurrent = false;
+static bool s_localMountsCurrent = false;
+static ConVar addon_ui_generation( "addon_ui_generation", "0", FCVAR_HIDDEN );
+static ConVar addon_mount_generation( "addon_mount_generation", "0", FCVAR_HIDDEN );
 static void CollectAddonsOfType( const char *pSearchPattern, const uint eType )
 {
 	// Now we're going to gather addons of the particular type
@@ -802,21 +735,20 @@ struct ResourceLocker
 	MaterialLock_t	m_MatLock;
 };
 
-static void ReloadAddonResources()
+static void ReloadAddonResources( unsigned mask = AddonRefresh::Full )
 {
 	// none of the below is needed on dedicated servers
 #if !defined( SWDS )
-	if ( host_initialized )
+	if ( mask & AddonRefresh::Audio )
 	{
-		GetBaseLocalClient().ClearSounds();
+		if ( host_initialized ) GetBaseLocalClient().ClearSounds();
+		wavedatacache->Flush();
+		S_ReloadAudioCaches();
 	}
-
-	wavedatacache->Flush();
-	S_ReloadAudioCaches();
 
 	// Depending on the game mode we need to reload the rosetta
 	extern IVEngineClient *engineClient;
-	if ( engineClient )
+	if ( ( mask & AddonRefresh::Interface ) && engineClient )
 	{
 		engineClient->ClientCmd_Unrestricted( "cl_engine_reload_rosetta" );
 		engineClient->ClientCmd_Unrestricted( "hud_reloadscheme" );
@@ -824,15 +756,45 @@ static void ReloadAddonResources()
 
 	// Let the clients reload their particle definitions
 	extern IBaseClientDLL *g_ClientDLL;
-	if ( g_ClientDLL )
+	if ( ( mask & AddonRefresh::Particles ) && g_ClientDLL )
 	{
 		g_ClientDLL->ReloadClientParticleDefinitions();
 	}
 #endif
 
 	// Reload the materials and models..
-	g_pMaterialSystem->UncacheAllMaterials();
-	modelloader->Studio_ReloadModels( IModelLoader::RELOAD_EVERYTHING );
+	if ( mask & AddonRefresh::Graphics )
+	{
+		g_pMaterialSystem->UncacheAllMaterials();
+		modelloader->Studio_ReloadModels( IModelLoader::RELOAD_EVERYTHING );
+	}
+}
+
+// Both game DLLs request the same menu mounts in PostInit. Install paths
+// before mission discovery, then refresh caches once with both DLLs ready.
+static bool s_startingAddons = false;
+static bool s_startupRefresh = false;
+static double s_startupBegan = 0;
+
+void FileSystem_BeginAddonStartup()
+{
+	s_startingAddons = !sv.IsDedicated() && !CommandLine()->FindParm( "-localbaseline" );
+	s_startupRefresh = false;
+	s_startupBegan = Plat_FloatTime();
+}
+
+void FileSystem_EndAddonStartup()
+{
+	if ( !s_startingAddons ) return;
+	s_startingAddons = false;
+	const double start = Plat_FloatTime();
+	if ( s_startupRefresh )
+	{
+		ResourceLocker lock;
+		ReloadAddonResources();
+	}
+	Msg( "Addons: startup ready refresh=%.2f elapsed=%.2f ms\n",
+		( Plat_FloatTime() - start ) * 1000, ( Plat_FloatTime() - s_startupBegan ) * 1000 );
 }
 
 // Based on the game type and mode, we need to change the ordering of the addon VPK files.
@@ -841,7 +803,10 @@ static void ReloadAddonResources()
 // If this is a vanilla server, then all custom content is removed. Custom campaigns are still valid.
 void FileSystem_ManageAddonsForActiveSession( bool bIsVanilla, const char *pMissionName, const char *pGameMode )
 {
+	const bool initialMenu = s_startingAddons && !bIsVanilla && !pMissionName && !pGameMode;
+	if ( initialMenu && s_startupRefresh ) return;
 	// Session restrictions can remove or reorder packages even with the same list.
+	s_localMountsCurrent = false;
 	s_readOnlyRefreshCurrent = false;
 	if ( IsX360() || !g_pFileSystem )
 		return;
@@ -982,7 +947,13 @@ void FileSystem_ManageAddonsForActiveSession( bool bIsVanilla, const char *pMiss
 		}
 	}
 
-	ReloadAddonResources();
+	if ( initialMenu )
+		s_startupRefresh = true;
+	else
+	{
+		s_startupRefresh = false;
+		ReloadAddonResources();
+	}
 }
 
 // This list owns only the external VPK mounts. Never add the source as a MOD
@@ -1021,7 +992,7 @@ static void UnmountReadOnlyAddons()
 	s_readOnlyMounts.Purge();
 }
 
-static const char *MountReadOnlyVpk( const char *path )
+static const char *MountCheckedVpk( const char *path, ReadOnlyAddons::FileStamp &stamp )
 {
 	if ( IsReadOnlyMount( path ) ) return "duplicate";
 	if ( GetFileAttributesA( CFmtStr( "%s_dir.vpk", path ) ) != INVALID_FILE_ATTRIBUTES )
@@ -1044,6 +1015,7 @@ static const char *MountReadOnlyVpk( const char *path )
 	const char *error = "read_failed";
 	if ( GetFileSizeEx( file, &length ) && ReadFile( file, header, sizeof( header ), &bytes, NULL ) )
 		error = bytes != sizeof( header ) ? "short_header" : ReadOnlyAddons::CheckHeader( header, length.QuadPart );
+	stamp = ReadOnlyStamp( file );
 	if ( !error )
 	{
 		CUtlVector<char> tree;
@@ -1054,7 +1026,6 @@ static const char *MountReadOnlyVpk( const char *path )
 			error = "invalid_tree_or_payload";
 		else
 		{
-			s_readOnlyStamps.AddToTail( ReadOnlyStamp( file ) );
 			g_pFileSystem->AddVPKFile( path, PATH_ADD_TO_TAIL );
 		}
 	}
@@ -1162,24 +1133,269 @@ static void MountReadOnlyAddons( const char *modPath, KeyValues *list )
 		}
 		V_snprintf( path, sizeof( path ), "%s%s%c%s", modPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, name );
 		V_FixSlashes( path );
-		if ( const char *reason = MountReadOnlyVpk( path ) )
+		ReadOnlyAddons::FileStamp stamp{};
+		if ( const char *reason = MountCheckedVpk( path, stamp ) )
 		{
 			Warning( "Addons: skipped VPK reason=%s path=\"%s\"\n", reason, path );
 			++skipped;
 			continue;
 		}
+		s_readOnlyStamps.AddToTail( stamp );
 		s_readOnlyMounts.AddToTail( CUtlString( path ) );
 	}
 	Msg( "Addons: read-only list %s%s, accepted=%d skipped=%d\n", modPath, ADDONLIST_FILENAME, s_readOnlyMounts.Count(), skipped );
 }
 
 //-----------------------------------------------------------------------------
+// A successful background sync may change only Steam metadata. Keep the
+// current mounts only when the order, file identities and loose trees agree.
+struct LocalMount
+{
+	CUtlString path;
+	ReadOnlyAddons::FileStamp stamp{};
+	HANDLE changes = INVALID_HANDLE_VALUE;
+	bool loose = false;
+};
+static CUtlVector<LocalMount> s_localMounts;
+
+static void ClearLocalMounts()
+{
+	s_localMountsCurrent = false;
+	FOR_EACH_VEC( s_localMounts, i )
+		if ( s_localMounts[i].changes != INVALID_HANDLE_VALUE )
+			FindCloseChangeNotification( s_localMounts[i].changes );
+	s_localMounts.Purge();
+}
+
+static bool SameLocalMounts( const char *root, KeyValues *list )
+{
+	if ( !s_localMountsCurrent ) return false;
+	int index = 0;
+	for ( KeyValues *entry = list->GetFirstValue(); entry; entry = entry->GetNextValue() )
+	{
+		if ( !entry->GetInt() ) continue;
+		if ( index >= s_localMounts.Count() ) return false;
+		const auto &mount = s_localMounts[index++];
+		CFmtStr path( "%saddons\\%s", root, entry->GetName() );
+		if ( V_stricmp( mount.path.Get(), path ) ) return false;
+		if ( mount.loose )
+		{
+			if ( mount.changes == INVALID_HANDLE_VALUE ||
+				WaitForSingleObject( mount.changes, 0 ) != WAIT_TIMEOUT ) return false;
+			continue;
+		}
+		HANDLE file = CreateFileA( path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
+		if ( file == INVALID_HANDLE_VALUE ) return false;
+		bool same = mount.stamp.Matches( ReadOnlyStamp( file ) );
+		CloseHandle( file );
+		if ( !same ) return false;
+	}
+	return index == s_localMounts.Count();
+}
+
+static void MountLocalAddons( const char *root, KeyValues *list )
+{
+	int packages = 0, loose = 0, skipped = 0;
+	for ( KeyValues *entry = list->GetFirstValue(); entry; entry = entry->GetNextValue() )
+	{
+		if ( !entry->GetInt() ) continue;
+		const char *name = entry->GetName();
+		CFmtStr path( "%saddons\\%s", root, name );
+		LocalMount &mount = s_localMounts[s_localMounts.AddToTail()];
+		mount.path = path.Access();
+		if ( ReadOnlyAddons::IsVpkName( name ) )
+		{
+			if ( const char *reason = MountCheckedVpk( path, mount.stamp ) )
+			{
+				Warning( "Addons: skipped %s (%s)\n", name, reason );
+				++skipped;
+				continue;
+			}
+			++packages;
+		}
+		else if ( !strpbrk( name, "\\/:" ) && name[0] != '.' )
+		{
+			mount.loose = true;
+			mount.changes = FindFirstChangeNotificationA( path, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME |
+				FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE );
+			g_pFileSystem->AddSearchPath( path, "GAME", PATH_ADD_TO_HEAD );
+			++loose;
+		}
+		else ++skipped;
+	}
+	Msg( "Addons: local packages=%d loose=%d skipped=%d\n", packages, loose, skipped );
+}
+
+#if !defined( NO_STEAM )
+struct PackageEntry
+{
+	unsigned category;
+	uint32_t crc;
+	std::string_view preload, payload;
+};
+
+struct PackageSnapshot
+{
+	std::vector<char> bytes;
+	std::map<std::string, PackageEntry> files;
+	bool Read( const char *path )
+	{
+		HANDLE file = CreateFileA( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
+		if ( file == INVALID_HANDLE_VALUE ) return false;
+		uint32_t header[3];
+		LARGE_INTEGER size;
+		DWORD read;
+		bool ok = GetFileSizeEx( file, &size ) && ReadFile( file, header, sizeof( header ), &read, NULL ) &&
+			read == sizeof( header ) && !ReadOnlyAddons::CheckHeader( header, size.QuadPart );
+		// Bound the per-frame comparison. Large archives retain the directory-only path.
+		if ( ok )
+		{
+			bytes.resize( size.QuadPart <= 32 * 1024 * 1024 ? size.QuadPart - sizeof( header ) : header[2] );
+			ok = ReadFile( file, bytes.data(), DWORD( bytes.size() ), &read, NULL ) && read == bytes.size();
+		}
+		CloseHandle( file );
+		if ( !ok ) return false;
+		const std::string_view data( bytes.data(), bytes.size() );
+		bool valid = true;
+		return ReadOnlyAddons::VisitEntries( data.substr( 0, header[2] ), size.QuadPart - 12 - header[2],
+			[&]( auto ext, auto dir, auto stem, auto crc, auto preload, auto offset, auto length ) {
+				if ( !valid ) return;
+				unsigned category = AddonRefresh::Category( ext, dir, stem );
+				if ( category == AddonRefresh::Full || files.size() >= 65536 || dir.size()+stem.size()+ext.size() >= MAX_PATH )
+				{
+					valid = false;
+					return;
+				}
+				std::string name;
+				if ( dir != " " ) name.append( dir ).push_back( '/' );
+				name.append( stem ).append( "." ).append( ext );
+				if ( name.find_first_of( ":\\/" ) == 0 || name.find( ".." ) != name.npos ||
+					name.find_first_of( "\\:" ) != name.npos ) { valid = false; return; }
+				auto payload = bytes.size() == header[2] ? std::string_view{} : data.substr( header[2] + offset, length );
+				valid = files.emplace( name, PackageEntry{ category, crc, preload, payload } ).second;
+			} ) && valid;
+	}
+};
+
+static void VerifyAddonRead( const std::string &name, const char *package, uint32_t expected, const char *phase )
+{
+	if ( !CommandLine()->FindParm( "-testworkshop" ) || !CommandLine()->FindParm( "-testscript" ) ) return;
+	char *source = nullptr;
+	auto file = g_pFileSystem->OpenEx( name.c_str(), "rb", 0, "GAME", &source );
+	CRC32_t crc;
+	CRC32_Init( &crc );
+	if ( file )
+	{
+		char block[32768];
+		int count;
+		while ( ( count = g_pFileSystem->Read( block, sizeof( block ), file ) ) > 0 )
+			CRC32_ProcessBuffer( &crc, block, count );
+		g_pFileSystem->Close( file );
+	}
+	CRC32_Final( &crc );
+	const bool winner = source && !V_strnicmp( source, package, V_strlen( package ) );
+	Msg( "Addon read %s %s file=%s crc=%08x expected=%08x source=%s\n", phase,
+		!file ? "missing" : !winner ? "shadowed" : crc == expected ? "pass" : "mismatch",
+		name.c_str(), crc, expected, source ? source : "" );
+	free( source );
+}
+
+// Replace only an already active content package. New subscriptions, changed
+// order, campaigns and ambiguous sources fall back to full reconciliation.
+static bool ReplaceSingleAddon( const char *root, KeyValues *list )
+{
+	const char *target = nullptr, *staged = nullptr;
+	if ( StagedWorkshopDownloadCount() != 1 || !GetStagedWorkshopDownload( 0, target, staged ) ||
+		!SameLocalMounts( root, list ) ) return false;
+	int active = -1;
+	FOR_EACH_VEC( s_localMounts, i )
+		if ( !s_localMounts[i].loose && !V_stricmp( target, s_localMounts[i].path.Get() ) ) active = i;
+	if ( active < 0 ) return false;
+
+	CUtlVector<CUtlString> order;
+	g_pFileSystem->GetVPKFileNames( order );
+	int position = -1;
+	FOR_EACH_VEC( order, i )
+		if ( !V_stricmp( target, order[i].Get() ) ) position = i;
+	if ( position < 0 ) return false;
+
+	PackageSnapshot oldPack, newPack;
+	if ( !oldPack.Read( order[position] ) || !newPack.Read( staged ) ) return false;
+	unsigned mask = 0;
+	std::vector<std::string> changed;
+	for ( const auto &[name, old] : oldPack.files )
+	{
+		const auto it = newPack.files.find( name );
+		if ( it != newPack.files.end() && old.crc == it->second.crc &&
+			old.payload.data() && it->second.payload.data() &&
+			old.preload == it->second.preload && old.payload == it->second.payload ) continue;
+		changed.push_back( name );
+		mask |= old.category;
+		VerifyAddonRead( name, order[position], old.crc, "before" );
+	}
+	for ( const auto &[name, added] : newPack.files )
+		if ( !oldPack.files.contains( name ) )
+		{
+			changed.push_back( name );
+			mask |= added.category;
+		}
+
+	ResourceLocker lock;
+	g_pFileSystem->RemoveVPKFile( order[position] );
+	ApplyStagedWorkshopDownloads();
+	auto &mount = s_localMounts[active];
+	if ( MountCheckedVpk( order[position], mount.stamp ) ) return false;
+	// Moving the original prefix back to the head keeps every other VPK open.
+	for ( int i = position; i >= 0; --i )
+		g_pFileSystem->MoveOrAddVPKFile( order[i], PATH_ADD_TO_HEAD );
+	CUtlVector<CUtlString> after;
+	g_pFileSystem->GetVPKFileNames( after );
+	if ( order.Count() != after.Count() ) return false;
+	FOR_EACH_VEC( after, i )
+		if ( V_stricmp( order[i], after[i] ) ) return false;
+	for ( const auto &name : changed )
+	{
+		if ( name.starts_with( "materials/" ) && name.ends_with( ".vtf" ) )
+		{
+			auto texture = name.substr( 10, name.size() - 14 );
+			if ( g_pMaterialSystem->IsTextureLoaded( texture.c_str() ) )
+			{
+				auto *loaded = g_pMaterialSystem->FindTexture( texture.c_str(), "Other textures", false );
+				if ( loaded && !loaded->IsError() ) loaded->Download();
+			}
+		}
+	}
+	// An indexed WAV/MP3 change does not replace sound.cache itself.
+	// Stop references before discarding old wave data, then refresh the affected sources.
+	if ( mask & AddonRefresh::Audio )
+	{
+		S_StopAllSounds( true );
+		wavedatacache->Flush();
+	}
+	ReloadAddonResources( mask & ~AddonRefresh::Audio );
+	for ( const auto &name : changed )
+	{
+		const auto it = newPack.files.find( name );
+		if ( it != newPack.files.end() ) VerifyAddonRead( name, order[position], it->second.crc, "after" );
+		if ( name.starts_with( "sound/" ) && ( name.ends_with( ".wav" ) || name.ends_with( ".mp3" ) ) ) S_ReloadSound( name.c_str() + 6 );
+	}
+	Msg( "Addons: changed entries=%d\n", int( changed.size() ) );
+	if ( mask & AddonRefresh::Interface ) addon_ui_generation.SetValue( addon_ui_generation.GetInt() + 1 );
+	Msg( "Addons: incremental mask=%u file=%s order=preserved\n", mask, order[position].Get() );
+	return true;
+}
+#endif
+
+static bool s_incrementalRefresh = false;
+
 // Purpose: Unloads all addons, copies over any addons that have been downloaded
 //			but aren't yet in the addons directory, then mounts all addons
 //			in the correct order based on their contents
 //-----------------------------------------------------------------------------
-static void FileSystem_UpdateAddonSearchPaths( void )
+static void FileSystem_UpdateAddonSearchPaths( bool background = false )
 {
+	s_incrementalRefresh = false;
+	const double start = Plat_FloatTime();
 	if ( !g_pFileSystem || CommandLine()->FindParm( "-localbaseline" ) )
 		return;
 
@@ -1213,7 +1429,6 @@ static void FileSystem_UpdateAddonSearchPaths( void )
 	}
 	else
 	{
-		s_vecAddonMetadata.Purge();
 		// Get the path to the mod dir
 		g_pFileSystem->GetSearchPath( "MOD", false, modPath, sizeof( modPath ) );
 
@@ -1225,11 +1440,53 @@ static void FileSystem_UpdateAddonSearchPaths( void )
 			V_strncpy( modPath, ++pSemi, MAX_PATH );
 		}
 
+		bool staged = false;
+#if !defined( NO_STEAM )
+		staged = HasStagedWorkshopDownloads();
+#endif
+		KeyValues *list = nullptr;
+		if ( background )
+		{
+			list = ReconcileAddonListFile( g_pFileSystem, modPath );
+#if !defined( NO_STEAM )
+			if ( staged && ReplaceSingleAddon( modPath, list ) )
+			{
+				list->deleteThis();
+				RemoveOldWorkshopFiles( g_pFileSystem, modPath );
+				s_incrementalRefresh = true;
+				addon_mount_generation.SetValue( addon_mount_generation.GetInt() + 1 );
+				Msg( "Addons: incremental total=%.2f ms\n", ( Plat_FloatTime() - start ) * 1000 );
+				return;
+			}
+#endif
+			if ( !staged && SameLocalMounts( modPath, list ) )
+			{
+				list->deleteThis();
+				RemoveOldWorkshopFiles( g_pFileSystem, modPath );
+				Msg( "Addons: unchanged, kept mounts in %.2f ms\n", ( Plat_FloatTime() - start ) * 1000 );
+				return;
+			}
+		}
+		ClearLocalMounts();
+		s_vecAddonMetadata.Purge();
 		FileSystem_RemoveAllAddonSearchPaths( modPath );
-		FileSystem_CopyStagedAddons( modPath );
-		FileSystem_MountAllAddonSearchPaths( modPath );
+#if !defined( NO_STEAM )
+		if ( staged )
+		{
+			ApplyStagedWorkshopDownloads();
+			if ( list ) list->deleteThis();
+			list = nullptr;
+		}
+#endif
+		if ( !background && !CommandLine()->FindParm( "-testworkshop" ) )
+			CopyStagedAddons( g_pFileSystem, modPath );
+		if ( !list ) list = ReconcileAddonListFile( g_pFileSystem, modPath );
+		RemoveOldWorkshopFiles( g_pFileSystem, modPath );
+		MountLocalAddons( modPath, list );
+		list->deleteThis();
 	}
 
+	const double mapped = Plat_FloatTime();
 	// Collect all addons which contain missions and modes
 	CollectAddonsOfType( "missions/*.txt", ADDON_CONTENT_CAMPAIGN );
 	CollectAddonsOfType( "modes/*.txt", ADDON_CONTENT_MODE );
@@ -1255,7 +1512,17 @@ static void FileSystem_UpdateAddonSearchPaths( void )
 		}
 	}
 
+	const double indexed = Plat_FloatTime();
+	const bool previouslyLoaded = addon_mount_generation.GetInt() > 0;
 	FileSystem_ManageAddonsForActiveSession( false, NULL, NULL );
+	if ( previouslyLoaded && !s_vecAddonMetadata.Count() )
+		ReloadAddonResources();
+	s_localMountsCurrent = !readOnly;
+	addon_ui_generation.SetValue( addon_ui_generation.GetInt() + 1 );
+	addon_mount_generation.SetValue( addon_mount_generation.GetInt() + 1 );
+	Msg( "Addons: generation=%d mount=%.2f index=%.2f resources=%.2f total=%.2f ms\n",
+		addon_mount_generation.GetInt(), ( mapped - start ) * 1000, ( indexed - mapped ) * 1000,
+		( Plat_FloatTime() - indexed ) * 1000, ( Plat_FloatTime() - start ) * 1000 );
 	if ( readOnly && s_vecAddonMetadata.Count() )
 	{
 		int mounted = 0;
@@ -1274,6 +1541,31 @@ CON_COMMAND_F( update_addon_paths, "Reloads the search paths for game addons.", 
 		return;
 #endif
 	FileSystem_UpdateAddonSearchPaths();
+}
+
+CON_COMMAND_F( Test_AddonReady, "Record time to a main-menu command in an isolated Workshop test.", FCVAR_HIDDEN )
+{
+	if ( !CommandLine()->FindParm( "-testworkshop" ) || !CommandLine()->FindParm( "-testscript" ) ) return;
+	Msg( "Addons: menu command after %.2f ms, generation=%d\n",
+		( Plat_FloatTime() - s_startupBegan ) * 1000, addon_mount_generation.GetInt() );
+}
+
+CON_COMMAND_F( sync_addon_paths, "Apply completed Workshop changes from the main menu.", FCVAR_HIDDEN )
+{
+#ifndef DEDICATED
+	if ( GetBaseLocalClient().IsConnected() || sv.IsActive() ) return;
+#endif
+	if ( CommandLine()->FindParm( "-readonlyaddons" ) || sv.IsDedicated() ) return;
+	const int generation = addon_mount_generation.GetInt();
+	FileSystem_UpdateAddonSearchPaths( true );
+	if ( !s_incrementalRefresh && addon_mount_generation.GetInt() != generation )
+	{
+		if ( auto *reload = g_pCVar->FindCommand( "mission_reload" ) )
+		{
+			const char *argv[] = { "mission_reload" };
+			reload->Dispatch( CCommand( 1, argv ) );
+		}
+	}
 }
 
 CON_COMMAND_F( unload_all_addons, "Unloads all addons and addon search paths.", 0 )
@@ -1306,6 +1598,7 @@ CON_COMMAND_F( unload_all_addons, "Unloads all addons and addon search paths.", 
 		V_strncpy( modPath, ++pSemi, MAX_PATH );
 	}
 
+	ClearLocalMounts();
 	FileSystem_RemoveAllAddonSearchPaths( modPath );
 }
 

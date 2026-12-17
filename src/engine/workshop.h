@@ -13,11 +13,14 @@
 #include "iworkshop.h"
 #include "matchmaking/imatchframework.h"
 
-// Relative priorities of UGX downloads. The bigger the number, the less important it is
+// Internal engine helper. Only use a completed enumeration to infer removal.
+bool Workshop_IsSubscribedFile( PublishedFileId_t id );
+
+// The UGC queue takes the highest number first.
 enum UGCPriority_t
 {
-	UGC_PRIORITY_ADDON = 0,
-	UGC_PRIORITY_ADDON_PREVIEW,
+	UGC_PRIORITY_ADDON_PREVIEW = 0,
+	UGC_PRIORITY_ADDON,
 	UGC_PRIORITY_ITEM
 };
 
@@ -96,9 +99,13 @@ private:
 	// Subscriptions
 	// 
 
-	int		m_nTotalSubscriptionsLoaded;				// Number of subscriptions we've received from the Steam server. This may not be the total number available, meaning we need to requery.
-	bool	m_bReceivedSubscriptionBaseline;			// Whether or not we've heard back successfully from Steam on our subscription status
-	float	m_flSubscriptionBaselineRequestTime;		// Time that the baseline was requested from Steam
+	void RetryEnumeration();
+	friend bool Workshop_IsSubscribedFile( PublishedFileId_t id );
+	CUtlVector<PublishedFileId_t> m_subscriptions;
+	CUtlVector<uint32> m_subscribeTimes;
+	double m_nextEnumeration = 0;
+	double m_retryDelay = 1;
+	int m_expectedSubscriptions = -1;
 	bool	m_bSubscribedFileEnumerationCompleted;		// Whether all subscribed files IDs have been pulled down from Steam
 
 	//

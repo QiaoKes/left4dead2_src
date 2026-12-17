@@ -10,7 +10,6 @@
 
 CWorkshopFileInfoManager::CWorkshopFileInfoManager( IWorkshopFileInfoManagerCallbackInterface *pCallbackInterface ) :
 	m_bActiveVotingRequest( false ),
-	m_pActivePublishedFileRequest( NULL ),
 	m_pCallbackInterface( pCallbackInterface )
 {
 	m_mapPublishedFileInfoDepot.SetLessFunc( DefLessFunc( PublishedFileId_t ) );
@@ -26,7 +25,13 @@ static void FreePublishedTags( PublishedFileInfo_t &info )
 
 CWorkshopFileInfoManager::~CWorkshopFileInfoManager( void )
 {
-	delete m_pActivePublishedFileRequest;
+#if !defined( _GAMECONSOLE )
+	for ( auto &slot : m_detailSlots )
+	{
+		slot.callback.Cancel();
+		delete slot.request;
+	}
+#endif
 	while ( m_vecPublishedFileInfoQueryList.Count() )
 		delete m_vecPublishedFileInfoQueryList.RemoveAtHead();
 	FOR_EACH_MAP( m_mapPublishedFileInfoDepot, i )
@@ -69,18 +74,40 @@ bool CWorkshopFileInfoManager::AddFileInfoQuery( CBasePublishedFileRequest *pReq
 //-----------------------------------------------------------------------------
 // Purpose: Callbacks for retrieving information about a published file
 //-----------------------------------------------------------------------------
-void CWorkshopFileInfoManager::Steam_OnGetPublishedFileDetails( RemoteStorageGetPublishedFileDetailsResult_t *pResult, bool bError )
+void CWorkshopFileInfoManager::DetailSlot::Start( double now )
 {
-	// Detach before invoking user code. OnError can synchronously unsubscribe.
-	CBasePublishedFileRequest *request = m_pActivePublishedFileRequest;
-	if ( !request ) return;
-	m_pActivePublishedFileRequest = NULL;
-	const PublishedFileId_t id = request->GetTargetID();
-	if ( bError || !pResult || pResult->m_eResult != k_EResultOK || pResult->m_nPublishedFileId != id )
+	++attempts;
+	deadline = now + 10.0;
+	ISteamRemoteStorage *storage = GetISteamRemoteStorage();
+	const SteamAPICall_t call = storage ? storage->GetPublishedFileDetails( request->GetTargetID() ) : k_uAPICallInvalid;
+	if ( call != k_uAPICallInvalid )
+		callback.Set( call, this, &DetailSlot::OnResult );
+	else
+		OnResult( nullptr, true );
+}
+
+void CWorkshopFileInfoManager::DetailSlot::OnResult( RemoteStorageGetPublishedFileDetailsResult_t *details, bool ioError )
+{
+	if ( ioError || !details || ( details->m_eResult == k_EResultOK && details->m_nPublishedFileId != request->GetTargetID() ) )
+		result.m_eResult = k_EResultFail;
+	else
+		result = *details;
+
+	if ( attempts < 2 && ( result.m_eResult == k_EResultFail || result.m_eResult == k_EResultNoConnection ||
+		result.m_eResult == k_EResultBusy || result.m_eResult == k_EResultTimeout ) )
 	{
-		const EResult result = !bError && pResult && pResult->m_eResult != k_EResultOK
-			? pResult->m_eResult : k_EResultFail;
-		request->OnError( result );
+		deadline = Plat_FloatTime() + 1.0;
+		return;
+	}
+	complete = true;
+}
+
+void CWorkshopFileInfoManager::PublishDetails( CBasePublishedFileRequest *request, RemoteStorageGetPublishedFileDetailsResult_t *pResult )
+{
+	const PublishedFileId_t id = request->GetTargetID();
+	if ( pResult->m_eResult != k_EResultOK )
+	{
+		request->OnError( pResult->m_eResult );
 		if ( m_pCallbackInterface ) m_pCallbackInterface->OnFileRequestError( id );
 		delete request;
 		return;
@@ -126,6 +153,9 @@ void CWorkshopFileInfoManager::Steam_OnGetPublishedFileDetails( RemoteStorageGet
 		nIndex = m_mapPublishedFileInfoDepot.Insert( pResult->m_nPublishedFileId, info );
 	}
 
+	m_mapPublishedFileInfoDepot[nIndex].m_nFileSize = pResult->m_nFileSize;
+	m_mapPublishedFileInfoDepot[nIndex].m_nPreviewFileSize = pResult->m_nPreviewFileSize;
+
 	//Store all the tags
 	FreePublishedTags( m_mapPublishedFileInfoDepot[nIndex] );
 	V_SplitString( m_mapPublishedFileInfoDepot[nIndex].m_rgchTags, ",", m_mapPublishedFileInfoDepot[nIndex].m_vTags );
@@ -168,33 +198,40 @@ void CWorkshopFileInfoManager::Steam_OnGetPublishedItemVoteDetails( RemoteStorag
 void CWorkshopFileInfoManager::UpdatePublishedFileInfoQueries( void )
 {
 #if !defined( _GAMECONSOLE )
-	// If we have queries to service and none are in flight, start a new query
-	if ( m_vecPublishedFileInfoQueryList.Count() && m_pActivePublishedFileRequest == NULL )
+	const double now = Plat_FloatTime();
+	for ( auto &slot : m_detailSlots )
 	{
-		// Iterate over all our files until we hit one that's valid
-		while ( m_vecPublishedFileInfoQueryList.Count() ) 
+		if ( !slot.request || slot.complete || now < slot.deadline )
+			continue;
+		if ( slot.callback.IsActive() )
 		{
-			CBasePublishedFileRequest *pRequest = m_vecPublishedFileInfoQueryList.RemoveAtHead();
-
-			ISteamRemoteStorage *storage = GetISteamRemoteStorage();
-			const auto id = pRequest->GetTargetID();
-			SteamAPICall_t hSteamAPICall = storage ? storage->GetPublishedFileDetails( id ) : k_uAPICallInvalid;
-			if ( hSteamAPICall == k_uAPICallInvalid )
-			{
-				pRequest->OnError( k_EResultFail );
-				if ( m_pCallbackInterface ) m_pCallbackInterface->OnFileRequestError( id );
-				delete pRequest;
-				continue;
-			}
-
-			Log_Msg( LOG_WORKSHOP, "[BaseModPanel] Querying for details of published file: %llu\n", pRequest->GetTargetID() );
-
-			// Query for the details of this file and mark it as the active query
-			// NOTE: Only only query may be active at any given time, so these requests are done serially
-			m_callbackGetPublishedFileDetails.Set( hSteamAPICall, this, &CWorkshopFileInfoManager::Steam_OnGetPublishedFileDetails );
-			m_pActivePublishedFileRequest = pRequest;
-			break;
+			slot.callback.Cancel();
+			slot.OnResult( nullptr, true );
 		}
+		else
+			slot.Start( now );
+	}
+
+	// Publish in submission order to preserve addon ordering. Detach before
+	// invoking external code, which may cancel another pending request.
+	while ( m_detailOrder.Count() && m_detailOrder[0]->complete )
+	{
+		DetailSlot *slot = m_detailOrder[0];
+		m_detailOrder.Remove( 0 );
+		auto *request = slot->request;
+		slot->request = nullptr;
+		PublishDetails( request, &slot->result );
+	}
+
+	for ( auto &slot : m_detailSlots )
+	{
+		if ( !m_vecPublishedFileInfoQueryList.Count() ) break;
+		if ( slot.request ) continue;
+		slot.request = m_vecPublishedFileInfoQueryList.RemoveAtHead();
+		slot.complete = false;
+		slot.attempts = 0;
+		m_detailOrder.AddToTail( &slot );
+		slot.Start( now );
 	}
 #endif // !_GAMECONSOLE
 }
@@ -286,11 +323,13 @@ bool CWorkshopFileInfoManager::RemovePublishedFileInfo( PublishedFileId_t nID )
 {
 	bool bFound = false;
 #if !defined( _GAMECONSOLE )
-	if ( m_pActivePublishedFileRequest && m_pActivePublishedFileRequest->GetTargetID() == nID )
+	for ( auto &slot : m_detailSlots )
 	{
-		m_callbackGetPublishedFileDetails.Cancel();
-		delete m_pActivePublishedFileRequest;
-		m_pActivePublishedFileRequest = NULL;
+		if ( !slot.request || slot.request->GetTargetID() != nID ) continue;
+		slot.callback.Cancel();
+		m_detailOrder.FindAndRemove( &slot );
+		delete slot.request;
+		slot.request = nullptr;
 		bFound = true;
 	}
 #endif

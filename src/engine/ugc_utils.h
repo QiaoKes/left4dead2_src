@@ -29,6 +29,14 @@ DECLARE_LOGGING_CHANNEL( LOG_WORKSHOP );
 
 class CUGCFileRequestManager;
 
+// Call the latter only after the engine has unmounted the old packages.
+bool HasStagedWorkshopDownloads();
+// Borrowed absolute paths, valid until the staged queue changes.
+int StagedWorkshopDownloadCount();
+bool GetStagedWorkshopDownload( int index, const char *&destination, const char *&temporary );
+void CancelStagedWorkshopDownload( PublishedFileId_t id );
+void ApplyStagedWorkshopDownloads();
+
 extern ISteamRemoteStorage *GetISteamRemoteStorage();
 
 enum UGCFileRequestStatus_t
@@ -75,6 +83,21 @@ public:
 private:
 
 	void MarkCompleteAndFree( void );
+	bool TryLocalDownload( UGCHandle_t handle, const char *directory, const char *filename, uint32 updated );
+	void WriteDownloadChunk();
+	UGCFileRequestStatus_t RetryDownload( const char *reason );
+	unsigned m_retryCount = 0;
+	double m_retryAt = 0;
+	double m_lastProgress = 0;
+	int32 m_received = 0;
+	bool FinishDownload();
+
+	int32 m_expectedSize = 0;
+	int32 m_downloadSize = 0;
+	int32 m_downloadOffset = 0;
+	PublishedFileId_t m_addonID = 0;
+	char m_temporary[MAX_PATH] = {};
+	char m_destination[MAX_PATH] = {};
 
 	bool FileInSync( const char *lpszTargetDirectory, const char *lpszTargetFilename, uint32 timeUpdated );
 

@@ -5,6 +5,8 @@
 //===========================================================================//
 
 #include "matchext_l4d.h"
+#include "mission_tail.h"
+#include "tier1/utlbuffer.h"
 #include "left4dead2.spa.h"
 
 #include "utlvector.h"
@@ -62,7 +64,18 @@ void CMatchExtL4D::ParseMissionFromFile( char const *szFile, bool bBuiltIn, Publ
 	KeyValues *missionKeys = new KeyValues( "mission" );
 	KeyValues::AutoDelete autodelete_missionKeys( missionKeys );	// allows for early error-return
 
-	bool bLoadResult = missionKeys->LoadFromFile( g_pFileSystem, szFile );
+	bool bLoadResult = false;
+	CUtlBuffer text;
+	if ( !bBuiltIn && g_pFileSystem->Size( szFile ) <= 1024 * 1024 &&
+		g_pFileSystem->ReadFile( szFile, nullptr, text ) && text.TellPut() > 0 &&
+		MissingMissionClosers( { static_cast<const char *>( text.Base() ), size_t( text.TellPut() ) } ) )
+	{
+		text.PutString( "\n}\n}\n" );
+		bLoadResult = missionKeys->LoadFromBuffer( szFile, static_cast<const char *>( text.Base() ), g_pFileSystem );
+		Warning( "MissionManager: restored two missing closing braces in memory for %s\n", szFile );
+	}
+	else
+		bLoadResult = missionKeys->LoadFromFile( g_pFileSystem, szFile );
 	if ( !bLoadResult )
 	{
 		Warning( "MissionManager:  Mission file \"%s\" is malformed, failed to parse.\n", szFile );

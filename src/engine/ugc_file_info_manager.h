@@ -117,6 +117,9 @@ struct PublishedFileInfo_t
 		return false;
 	}
 
+	int32 m_nFileSize = 0;
+	int32 m_nPreviewFileSize = 0;
+
 	private:
 
 	// Voting info
@@ -178,8 +181,23 @@ private:
 	void UpdatePublishedFileVotingInfoQueries( void );
 
 #if !defined( _GAMECONSOLE )
-	CCallResult<CWorkshopFileInfoManager, RemoteStorageGetPublishedFileDetailsResult_t> m_callbackGetPublishedFileDetails;
-	void Steam_OnGetPublishedFileDetails( RemoteStorageGetPublishedFileDetailsResult_t *pResult, bool bError );
+	// Steam retains the callback address. Keep slots stationary even when
+	// requests are cancelled or completed in a different order.
+	struct DetailSlot
+	{
+		CCallResult<DetailSlot, RemoteStorageGetPublishedFileDetailsResult_t> callback;
+		CBasePublishedFileRequest *request = nullptr;
+		RemoteStorageGetPublishedFileDetailsResult_t result{};
+		double deadline = 0;
+		int attempts = 0;
+		bool complete = false;
+
+		void Start( double now );
+		void OnResult( RemoteStorageGetPublishedFileDetailsResult_t *details, bool ioError );
+	};
+	DetailSlot m_detailSlots[8];
+	CUtlVector<DetailSlot *> m_detailOrder;
+	void PublishDetails( CBasePublishedFileRequest *request, RemoteStorageGetPublishedFileDetailsResult_t *pResult );
 
 	CCallResult<CWorkshopFileInfoManager, RemoteStorageGetPublishedItemVoteDetailsResult_t> m_callbackGetPublishedItemVoteDetails;
 	void Steam_OnGetPublishedItemVoteDetails( RemoteStorageGetPublishedItemVoteDetailsResult_t *pResult, bool bError );
@@ -187,7 +205,6 @@ private:
 
 	CUtlMap< PublishedFileId_t, PublishedFileInfo_t >	m_mapPublishedFileInfoDepot;			// Master list of all published file information we've queried for
 	CUtlQueue< CBasePublishedFileRequest * >			m_vecPublishedFileInfoQueryList;		// List of file IDs that need to be queried for information
-	CBasePublishedFileRequest							*m_pActivePublishedFileRequest;			// Currently active request query (used as a mutex)
 	CUtlQueue< PublishedFileId_t >						m_vecVotingInfoRequests;				// List of published file IDs we'd like voting information on
 	bool												m_bActiveVotingRequest;					// Whether or not there's a voting request already pending
 	IWorkshopFileInfoManagerCallbackInterface			*m_pCallbackInterface;					// User-supplied callback interface

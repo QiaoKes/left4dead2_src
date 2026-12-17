@@ -94,7 +94,7 @@ public:
 									const char *lpszTargetFilename,
 									uint32 unPriority,
 									uint32 unLastUpdateTime = 0,	// Last time the file was updated (used for sync checks)
-									bool bForceUpdate = false );	// Override sync checks and always grab the file
+									bool bForceUpdate = false, int32 expectedSize = 0, PublishedFileId_t addonID = 0 );	// Override sync checks and always grab the file
 
 	bool CreateFileUploadRequest(	const char *lpszSourceFilename,	
 									const char *lpszTargetDirectory, 
@@ -142,6 +142,9 @@ private:
 
 	// Map of all requested files by their Steam Cloud handles
 	CUtlMap<UGCHandle_t, const UGCFileRequest_t *>	m_FileRequests;
+
+	// Backoff does not occupy the head of the active download heap.
+	CUtlVector<UGCFileRequest_t *> m_deferredDownloads;
 
 	// Prioritized queue of pending file operations, serviced by order of importance
 	CUtlPriorityQueue<UGCFileRequest_t *>			m_PendingFileOperations;

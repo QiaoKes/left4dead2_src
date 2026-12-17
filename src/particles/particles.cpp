@@ -4411,6 +4411,8 @@ void CParticleCollection::UpdateHitBoxInfo( int nControlPointNumber )
 	CModelHitBoxesInfo &hb = ControlPointHitBox( nControlPointNumber );
 
 	if ( hb.m_flLastUpdateTime == m_flCurTime )
+		int missing = 0;
+		const char *example = nullptr;
 		return;												// up to date
 
 	hb.m_flLastUpdateTime = m_flCurTime;
@@ -4428,6 +4430,14 @@ void CParticleCollection::UpdateHitBoxInfo( int nControlPointNumber )
 
 	// issue hitbox query
 	hb.m_nNumHitBoxes = g_pParticleSystemMgr->Query()->GetControllingObjectHitBoxInfo(
+		if ( missing )
+		{
+			char *source = nullptr;
+			auto file = g_pFullFileSystem->OpenEx( pFile, "rb", 0, "GAME", &source );
+			if ( file ) g_pFullFileSystem->Close( file );
+			Warning( "Particles: skipped %d missing entries from %s (first: %s)\n", missing, source ? source : pFile, example );
+			free( source );
+		}
 		this, nControlPointNumber, MAXSTUDIOBONES, hb.m_pHitBoxes );
 
 }
@@ -4447,7 +4457,14 @@ void GetParticleManifest( CUtlVector<CUtlString>& list, const char *pFile )
 		{
 			if ( !Q_stricmp( sub->GetName(), "file" ) )
 			{
-				list.AddToTail( sub->GetString() );
+				const char *name = sub->GetString();
+				const char *file = name[0] == '!' ? name + 1 : name;
+				if ( IsPC() && !g_pFullFileSystem->FileExists( file, "GAME" ) )
+				{
+					if ( !missing++ ) example = file;
+					continue;
+				}
+				list.AddToTail( name );
 				continue;
 			}
 

@@ -163,14 +163,32 @@ bool CWorkshopManager::CreateFileDownloadRequest(	UGCHandle_t hFileHandle,
 													uint32 unTimeLastUpdated /*=0*/, 
 													bool bForceUpdate /*=false*/ ) 
 {
-	// Create a request for a generic asset
+	int32 expectedSize = 0;
+	PublishedFileId_t addonID = 0;
+	if ( lpszDirectory && lpszFilename && !V_stricmp( lpszDirectory, "addons/workshop" ) )
+	{
+		const auto id = V_atoi64( lpszFilename );
+		const auto *info = GetPublishedFileInfoByID( id );
+		if ( !info || id <= 0 )
+			return false;
+		if ( info->m_hFile == hFileHandle )
+		{
+			addonID = id;
+			expectedSize = info->m_nFileSize;
+		}
+		else if ( info->m_hPreviewFile == hFileHandle )
+			expectedSize = info->m_nPreviewFileSize;
+		else
+			return false;
+	}
+
 	return m_UGCFileRequestManager.CreateFileDownloadRequest(
 										hFileHandle,
 										lpszDirectory,
 										lpszFilename,
 										unPriority,
 										unTimeLastUpdated,
-										bForceUpdate );
+										bForceUpdate, expectedSize, addonID );
 }
 
 //-----------------------------------------------------------------------------
@@ -220,8 +238,10 @@ UGCFileRequestStatus_t CWorkshopManager::GetUGCFileRequestStatusByFilename( cons
 //-----------------------------------------------------------------------------
 void CWorkshopManager::Steam_OnDeletePublishedFile( RemoteStorageDeletePublishedFileResult_t *pResult, bool bError )
 {
-	// Forget it from our info depot
-	m_WorkshopFileInfoManager.RemovePublishedFileInfo( pResult->m_nPublishedFileId );
+	// Failed Steam calls must not revoke a subscription or remove the installed package.
+	if ( bError || !pResult || pResult->m_eResult != k_EResultOK || !pResult->m_nPublishedFileId )
+		return;
+	RemovePublishedFileInfo( pResult->m_nPublishedFileId );
 	
 	// Emit a callback denoting our change
 	m_pCallbackInterface->OnPublishedFileDeleted( pResult->m_nPublishedFileId );
@@ -306,6 +326,13 @@ void CWorkshopManager::UpdatePublishedItemVote( PublishedFileId_t nFileID, bool 
 //-----------------------------------------------------------------------------
 bool CWorkshopManager::RemovePublishedFileInfo( PublishedFileId_t nID )
 {
+	// Forget the cached "finished" request too. On resubscribe the same
+	// handle may refer to a file already removed from disk by reconciliation.
+	if ( const auto *info = GetPublishedFileInfoByID( nID ) )
+	{
+		DeleteUGCFileRequest( info->m_hFile, false );
+		DeleteUGCFileRequest( info->m_hPreviewFile, false );
+	}
 	return m_WorkshopFileInfoManager.RemovePublishedFileInfo( nID );
 }
 

@@ -54,6 +54,10 @@ bool CUGCFileRequestManager::DeleteFileRequest( UGCHandle_t handle, bool bRemove
 		}
 	}
 
+	FOR_EACH_VEC_BACK( m_deferredDownloads, i )
+		if ( m_deferredDownloads[i] == pRequest )
+			m_deferredDownloads.FastRemove( i );
+
 	// Remove it from our library
 	if ( m_FileRequests.Remove( handle ) == false )
 		return false;
@@ -77,6 +81,16 @@ bool CUGCFileRequestManager::DeleteFileRequest( UGCHandle_t handle, bool bRemove
 //-----------------------------------------------------------------------------
 void CUGCFileRequestManager::Update( void )
 {
+	const double now = Plat_FloatTime();
+	FOR_EACH_VEC_BACK( m_deferredDownloads, i )
+	{
+		UGCFileRequest_t *request = m_deferredDownloads[i];
+		if ( request->fileRequest.m_retryAt > now ) continue;
+		request->fileRequest.m_retryAt = 0;
+		m_PendingFileOperations.Insert( request );
+		m_deferredDownloads.FastRemove( i );
+	}
+
 	while ( m_PendingFileOperations.Count() )
 	{
 		UGCFileRequest_t *pFileRequest = m_PendingFileOperations.ElementAtHead();
@@ -94,7 +108,7 @@ void CUGCFileRequestManager::Update( void )
 		{
 		case UGCFILEREQUEST_ERROR:
 			{
-				Warning("An error occurred while attempting to download a file from the UGC server!\n");
+				Warning( "Workshop: %s failed: %s\n", pFileRequest->szTargetFilename, pFileRequest->fileRequest.GetLastUGCError() );
 				// Msg("- Deleted: %llu\tPriority:%u\tTimestamp:%u\n", pFileRequest->fileHandle, pFileRequest->unPriority, pFileRequest->unTimestamp );
 				m_PendingFileOperations.RemoveAtHead();				
 			}
@@ -132,6 +146,12 @@ void CUGCFileRequestManager::Update( void )
 			{
 				if ( pFileRequest->nType == UGC_REQUEST_DOWNLOAD )
 				{
+					if ( pFileRequest->fileRequest.m_retryAt > 0 )
+					{
+						m_PendingFileOperations.RemoveAtHead();
+						m_deferredDownloads.AddToTail( pFileRequest );
+						continue;
+					}
 					// Pass along target directory and filename unless they're not set
 					const char *lpszTargetDirectory = ( pFileRequest->szTargetDirectory[0] != '\0' ) ? pFileRequest->szTargetDirectory : NULL;
 					const char *lpszTargetFilename  = ( pFileRequest->szTargetFilename[0] != '\0' )  ? pFileRequest->szTargetFilename : NULL;
@@ -144,6 +164,7 @@ void CUGCFileRequestManager::Update( void )
 						// FIXME: Roll this into the function call above!
 						// Msg("- Deleted: %llu\tPriority:%u\tTimestamp:%u\n", pFileRequest->fileHandle, pFileRequest->unPriority, pFileRequest->unTimestamp );
 						m_PendingFileOperations.RemoveAtHead();
+						continue;
 					}
 
 					Log_Msg( LOG_WORKSHOP, "[CUGCRequestManager] Beginning download of %llu\n", pFileRequest->fileHandle );
@@ -201,15 +222,19 @@ void CUGCFileRequestManager::Update( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CUGCFileRequestManager::CreateFileDownloadRequest( UGCHandle_t unFileHandle, const char *lpszTargetDirectory, const char *lpszTargetFilename, uint32 unPriority, uint32 unLastUpdateTime /*=0*/, bool bForceUpdate /*= false*/ )
+bool CUGCFileRequestManager::CreateFileDownloadRequest( UGCHandle_t unFileHandle, const char *lpszTargetDirectory, const char *lpszTargetFilename, uint32 unPriority, uint32 unLastUpdateTime /*=0*/, bool bForceUpdate /*= false*/, int32 expectedSize, PublishedFileId_t addonID )
 {
 	// Must pass in a valid handle if we're downloading
 	if ( unFileHandle == k_UGCHandleInvalid )
 		return false;
 
-	// Make sure we don't already have a request by this handle
-	if ( FileRequestExists( unFileHandle ) )
-		return true;
+	if ( const auto *prior = GetFileRequestByHandle( unFileHandle ) )
+	{
+		const auto status = prior->fileRequest.GetStatus();
+		if ( status != UGCFILEREQUEST_ERROR && ( status != UGCFILEREQUEST_FINISHED || !bForceUpdate ) )
+			return true;
+		DeleteFileRequest( unFileHandle );
+	}
 
 	UGCFileRequest_t *pRequest = new UGCFileRequest_t;
 	pRequest->nType = UGC_REQUEST_DOWNLOAD;
@@ -231,7 +256,14 @@ bool CUGCFileRequestManager::CreateFileDownloadRequest( UGCHandle_t unFileHandle
 	pRequest->unTimestamp		= g_TimeStampIncr++;	// FIXME: This is to get around some timestamping, in essence larger numbers = newer additions
 	pRequest->unPriority		= unPriority;
 
-	// This insert will sort the request into the list properly
+	// A cached package must not wait for an unrelated download or cost a frame in the heap.
+	pRequest->fileRequest.m_expectedSize = expectedSize;
+	pRequest->fileRequest.m_addonID = addonID;
+	if ( !bForceUpdate && pRequest->fileRequest.TryLocalDownload( unFileHandle, lpszTargetDirectory, lpszTargetFilename, unLastUpdateTime ) )
+	{
+		m_FileRequests.Insert( unFileHandle, pRequest );
+		return true;
+	}
 	m_PendingFileOperations.Insert( pRequest );
 
 	// For debugging insertion into priority queue
@@ -391,10 +423,14 @@ const UGCFileRequest_t *CUGCFileRequestManager::GetFileRequestByFilename( const 
 {
 	// FIXME: This is a slow crawl through a list doing stricmps :(
 	char szFullPath[MAX_PATH];
-	for ( unsigned int i=0; i < m_FileRequests.Count(); i++ )
+	FOR_EACH_MAP_FAST( m_FileRequests, i )
 	{
 		const UGCFileRequest_t *pRequest = m_FileRequests[i];
-		pRequest->fileRequest.GetFullPath( szFullPath, ARRAYSIZE(szFullPath) );
+		if ( pRequest->szTargetFilename[0] )
+			V_SafeComposeFilename( pRequest->szTargetDirectory[0] ? pRequest->szTargetDirectory : nullptr,
+				pRequest->szTargetFilename, szFullPath, sizeof( szFullPath ) );
+		else
+			pRequest->fileRequest.GetFullPath( szFullPath, sizeof( szFullPath ) );
 		if ( !V_stricmp( szFullPath, lpszFilename ) )
 			return pRequest;
 	}

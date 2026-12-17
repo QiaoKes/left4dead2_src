@@ -1314,7 +1314,7 @@ void Host_WriteConfiguration( const int iController, const char *filename )
 #if defined(NO_STEAM)
 		AssertMsg( false, "SteamCloud not available on Xbox 360. Badger Martin to fix this." );
 #else
-		ISteamRemoteStorage *pRemoteStorage = !CommandLine()->FindParm( "-localbaseline" ) && !CommandLine()->FindParm( "-readonlyaddons" ) && SteamClient() ?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
+		ISteamRemoteStorage *pRemoteStorage = !CommandLine()->FindParm( "-localbaseline" ) && !CommandLine()->FindParm( "-readonlyaddons" ) && !CommandLine()->FindParm( "-testworkshop" ) && SteamClient() ?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
 			SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
 
 		if ( pRemoteStorage )
@@ -1569,7 +1569,7 @@ void Host_ReadConfiguration( const int iController, const bool readDefault )
 #else
 	bool saveconfig = false;
 
-	ISteamRemoteStorage *pRemoteStorage = !CommandLine()->FindParm( "-localbaseline" ) && !CommandLine()->FindParm( "-readonlyaddons" ) && SteamClient() ?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
+	ISteamRemoteStorage *pRemoteStorage = !CommandLine()->FindParm( "-localbaseline" ) && !CommandLine()->FindParm( "-readonlyaddons" ) && !CommandLine()->FindParm( "-testworkshop" ) && SteamClient() ?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
 		SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
 
 	if ( pRemoteStorage )
@@ -4182,6 +4182,7 @@ void Host_PostInit()
 		g_ClientDLL->PostInit();
 	}
 
+	FileSystem_EndAddonStartup();
 	toolframework->PostInit();
 
 	if ( !sv.IsDedicated() )
@@ -4613,6 +4614,8 @@ void Host_Init( bool bDedicated )
 			cv->EnableDevCvars();
 		}
 
+		FileSystem_BeginAddonStartup();
+		const double addonStart = Plat_FloatTime();
 		// Update the add-on search path now that we know our app ID. We need this in order to copy over and activate addons that 
 		// were installed while the game wasn't running
 		ConCommand *pCommand = (ConCommand*)dynamic_cast< const ConCommand* >( g_pCVar->FindCommand( "update_addon_paths" ) );
@@ -4631,6 +4634,7 @@ void Host_Init( bool bDedicated )
 			CCommand cmd( 1, argv );
 			pCommand->Dispatch( cmd );
 		}
+		Msg( "Addons: paths through mission_reload %.2f ms\n", ( Plat_FloatTime() - addonStart ) * 1000 );
 #endif 
 	}
 	else if ( IsX360() )

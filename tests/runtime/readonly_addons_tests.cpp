@@ -119,3 +119,12 @@ TEST(ReadOnlyAddons, RejectsExternalChunksAndInvalidFileBounds)
     std::memset(tree.data() + record + 8, 0xff, 4);
     EXPECT_FALSE(ReadOnlyAddons::IsCompleteTree(tree, 4));
 }
+
+TEST(ReadOnlyAddons, OnlyCanonicalWorkshopFilesHaveSubscriptionIds)
+{
+    EXPECT_EQ(3787239937ULL, ReadOnlyAddons::WorkshopID("3787239937.vpk"));
+    EXPECT_EQ(123ULL, ReadOnlyAddons::WorkshopID("123.JPG"));
+    for (auto name : {"01.vpk", "0.jpg", "-1.vpk", "123.vpk.tmp", "123a.vpk", "name.jpg",
+                      "1/2.vpk", "18446744073709551616.vpk", ""})
+        EXPECT_EQ(0ULL, ReadOnlyAddons::WorkshopID(name));
+}

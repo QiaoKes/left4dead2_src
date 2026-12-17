@@ -13,6 +13,7 @@
 
 #if !defined( NO_STEAM )
 #include "workshop.h"
+#include "ugc_utils.h"
 
 #if !defined( SWDS )
 extern IVEngineClient *engineClient;
@@ -25,6 +26,12 @@ ConVar workshop_filter_items_by_history( "workshop_filter_items_by_history", "0"
 //-----------------------------------------------------------------------------
 static CWorkshop s_Workshop;
 IWorkshop *workshop = &s_Workshop;
+
+bool Workshop_IsSubscribedFile( PublishedFileId_t id )
+{
+	return s_Workshop.m_subscriptions.Find( id ) != s_Workshop.m_subscriptions.InvalidIndex();
+}
+
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CWorkshop, IWorkshop, WORKSHOP_INTERFACE_VERSION, s_Workshop );
 
 // ------------------------------------------------------------------------------------------------
@@ -123,9 +130,8 @@ public:
 
 	  virtual void OnError( EResult nErrorCode )
 	  {
-		  s_Workshop.RemoveSubscribedFile( GetTargetID() );
+		  // A missing detail response does not imply an unsubscribe.
 		  Log_Warning( LOG_WORKSHOP, "Error %d on published file (%llu)!\n", nErrorCode, GetTargetID() );
-		  // TODO: Unsub?
 	  }
 
 	  uint32 m_unSubscribeTime;
@@ -189,9 +195,6 @@ public:
 //-----------------------------------------------------------------------------
 CWorkshop::CWorkshop( void )
 {
-	m_nTotalSubscriptionsLoaded = 0;
-	m_bReceivedSubscriptionBaseline = false;
-	m_flSubscriptionBaselineRequestTime = 0.0f;
 	m_bSubscribedFileEnumerationCompleted = false;
 	m_bSubscribedToMatchmakingEvents = false;
 }
@@ -228,6 +231,7 @@ InitReturnVal_t CWorkshop::Init()
 //-----------------------------------------------------------------------------
 void CWorkshop::Shutdown( void )
 {
+	m_callbackEnumerateSubscribedMaps.Cancel();
 	if ( g_pMatchFramework )
 	{
 		g_pMatchFramework->GetEventsSubscription()->Unsubscribe( this );
@@ -268,6 +272,15 @@ void CWorkshop::RunFrame( void )
 			m_bSubscribedToMatchmakingEvents = true;
 		}
 	}
+#if !defined( DEDICATED )
+	if ( !m_bSubscribedFileEnumerationCompleted && Plat_FloatTime() >= m_nextEnumeration )
+	{
+		if ( m_callbackEnumerateSubscribedMaps.IsActive() )
+			RetryEnumeration();
+		else
+			QueryForSubscribedFiles();
+	}
+#endif
 	WorkshopManager()->Update();
 }
 
@@ -314,34 +327,54 @@ void CWorkshop::AddItem( PublishedFileId_t nPublishedFileID )
 //-----------------------------------------------------------------------------
 void CWorkshop::Steam_OnEnumerateSubscribedFiles( RemoteStorageEnumerateUserSubscribedFilesResult_t *pResult, bool bError )
 {
-	// Make sure we succeeded
-	if ( bError || pResult->m_eResult != k_EResultOK )
+	// Never expose a partial snapshot to addon cleanup. A changed total,
+	// duplicate ID or empty continuation indicates an unstable page boundary.
+	if ( bError || !pResult || pResult->m_eResult != k_EResultOK ||
+		pResult->m_nResultsReturned < 0 || pResult->m_nResultsReturned > int( ARRAYSIZE( pResult->m_rgPublishedFileId ) ) ||
+		pResult->m_nTotalResultCount < m_subscriptions.Count() ||
+		pResult->m_nResultsReturned > pResult->m_nTotalResultCount - m_subscriptions.Count() ||
+		( !pResult->m_nResultsReturned && m_subscriptions.Count() != pResult->m_nTotalResultCount ) ||
+		( m_expectedSubscriptions >= 0 && pResult->m_nTotalResultCount != m_expectedSubscriptions ) )
 	{
-		Warning( "Unable to enumerate user's subscribed files!\n" );
+		RetryEnumeration();
 		return;
 	}
 
-	// Queue up all the known subscribed files to work through over subsequent frames
-	const int nNumResults = pResult->m_nResultsReturned;
-	for ( int i = 0; i < nNumResults; i++ )
+	m_expectedSubscriptions = pResult->m_nTotalResultCount;
+	for ( int i = 0; i < pResult->m_nResultsReturned; ++i )
 	{
-		// This will pull down metadata from the server which will kick off an appropriate file download
-		AddSubscribedFile( pResult->m_rgPublishedFileId[i], pResult->m_rgRTimeSubscribed[i] );
+		const PublishedFileId_t id = pResult->m_rgPublishedFileId[i];
+		if ( !id || Workshop_IsSubscribedFile( id ) )
+		{
+			RetryEnumeration();
+			return;
+		}
+		m_subscriptions.AddToTail( id );
+		m_subscribeTimes.AddToTail( pResult->m_rgRTimeSubscribed[i] );
 	}
 
-	m_nTotalSubscriptionsLoaded += nNumResults;
-	m_bReceivedSubscriptionBaseline = true;
-
-	// If our queue is bigger than this call could return in one go, call again to receive more
-	if ( m_nTotalSubscriptionsLoaded < pResult->m_nTotalResultCount )
+	if ( m_subscriptions.Count() < m_expectedSubscriptions )
 	{
 		QueryForSubscribedFiles();
+		return;
 	}
-	else
-	{
-		m_bSubscribedFileEnumerationCompleted = true;
-		Log_Msg( LOG_WORKSHOP, "Queue complete.\n" );
-	}
+
+	FOR_EACH_VEC( m_subscriptions, i )
+		AddSubscribedFile( m_subscriptions[i], m_subscribeTimes[i] );
+	m_subscribeTimes.Purge();
+	m_bSubscribedFileEnumerationCompleted = true;
+	Msg( "Workshop: enumerated %d subscriptions.\n", m_subscriptions.Count() );
+}
+
+void CWorkshop::RetryEnumeration()
+{
+	m_callbackEnumerateSubscribedMaps.Cancel();
+	m_subscriptions.RemoveAll();
+	m_subscribeTimes.RemoveAll();
+	m_expectedSubscriptions = -1;
+	m_nextEnumeration = Plat_FloatTime() + m_retryDelay;
+	Log_Warning( LOG_WORKSHOP, "Incomplete subscription snapshot. Retrying in %.0f seconds.\n", m_retryDelay );
+	m_retryDelay = MIN( 60.0, m_retryDelay * 2.0 );
 }
 
 //-----------------------------------------------------------------------------
@@ -351,18 +384,15 @@ void CWorkshop::QueryForSubscribedFiles( void )
 {
 	Log_Msg( LOG_WORKSHOP, "Querying for subscribed files\n" );
 
-	// Start our call for subscribed puzzles
-	if ( ISteamRemoteStorage *pRemoteStorage = GetISteamRemoteStorage() )
+	ISteamRemoteStorage *storage = GetISteamRemoteStorage();
+	const auto call = storage ? storage->EnumerateUserSubscribedFiles( m_subscriptions.Count() ) : k_uAPICallInvalid;
+	if ( call == k_uAPICallInvalid )
 	{
-		m_flSubscriptionBaselineRequestTime = Plat_FloatTime();
-
-		// FIXME: JDW - Remove to test timeout
-		// return;
-
-		int nStartIndex = ( m_nTotalSubscriptionsLoaded > 0 ) ? m_nTotalSubscriptionsLoaded : 0;
-		SteamAPICall_t hSteamAPICall = pRemoteStorage->EnumerateUserSubscribedFiles( nStartIndex );
-		m_callbackEnumerateSubscribedMaps.Set( hSteamAPICall, this, &CWorkshop::Steam_OnEnumerateSubscribedFiles );
+		RetryEnumeration();
+		return;
 	}
+	m_nextEnumeration = Plat_FloatTime() + 15.0;
+	m_callbackEnumerateSubscribedMaps.Set( call, this, &CWorkshop::Steam_OnEnumerateSubscribedFiles );
 }
 
 //-----------------------------------------------------------------------------
@@ -460,8 +490,10 @@ const PublishedFileInfo_t *CWorkshop::GetPublishedFileInfoByID( PublishedFileId_
 void CWorkshop::RemoveSubscribedFile( PublishedFileId_t unFileID )
 {
 	// Simply strip this file ID from our list of known files
-	m_AddOnFiles.FindAndFastRemove( unFileID );
-	m_ItemFiles.FindAndFastRemove(  unFileID );
+	m_subscriptions.FindAndRemove( unFileID );
+	CancelStagedWorkshopDownload( unFileID );
+	m_AddOnFiles.FindAndRemove( unFileID );
+	m_ItemFiles.FindAndRemove( unFileID );
 	m_PendingAddOnFiles.FindAndFastRemove( unFileID );
 	m_PendingItemFiles.FindAndFastRemove( unFileID );
 
@@ -781,6 +813,16 @@ void CWorkshop::OnEvent( KeyValues *pEvent )
 {
 	char const *szEvent = pEvent->GetName();
 
+	// If a live change races pagination, restart the baseline. Steam uses
+	// offsets, so a single insertion or removal can shift all later pages.
+	if ( !m_bSubscribedFileEnumerationCompleted &&
+		( !V_stricmp( szEvent, "PublishedFile_Subscribed" ) || !V_stricmp( szEvent, "PublishedFile_Unsubscribed" ) ||
+		  !V_stricmp( szEvent, "PublishedFile_Deleted" ) ) )
+	{
+		RetryEnumeration();
+		return;
+	}
+
 	if ( !V_stricmp( szEvent, "PublishedFile_Subscribed") )
 	{
 		// Get our current time
@@ -789,6 +831,8 @@ void CWorkshop::OnEvent( KeyValues *pEvent )
 
 		// Add this file in
 		PublishedFileId_t fileID = pEvent->GetUint64( "publishedFileID", 0 );
+		if ( fileID && !Workshop_IsSubscribedFile( fileID ) )
+			m_subscriptions.AddToTail( fileID );
 		AddSubscribedFile( fileID, aclock );
 	}
 	else if ( !V_stricmp( szEvent, "PublishedFile_Unsubscribed" ) || !V_stricmp( szEvent, "PublishedFile_Deleted" ) )

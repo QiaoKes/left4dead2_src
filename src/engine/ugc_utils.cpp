@@ -4,6 +4,10 @@
 //
 //==========================================================================//
 
+#if defined( _WIN32 ) && !defined( _X360 )
+#undef PROTECTED_THINGS_ENABLE
+#include <windows.h>
+#endif
 #include "ugc_utils.h"
 #include "logging.h"
 #include "globalvars_base.h"
@@ -12,6 +16,190 @@
 #define FILEREQUEST_IO_STALL_DELAY	(15.0f * 0.1f) // Seconds
 
 #if !defined( NO_STEAM )
+
+#include "workshop.h"
+#include "readonly_addons.h"
+#include "ugc_download_checks.h"
+
+extern IWorkshop *workshop;
+
+namespace
+{
+struct PendingWorkshopUpdate
+{
+	PublishedFileId_t id;
+	UGCHandle_t handle;
+	int32 bytes;
+	ReadOnlyAddons::FileStamp stamp;
+	char temporary[MAX_PATH];
+	char destination[MAX_PATH];
+};
+CUtlVector<PendingWorkshopUpdate> s_updates;
+
+bool ModFilePath( const char *relative, char (&result)[MAX_PATH] )
+{
+	char roots[4096];
+	const int needed = g_pFullFileSystem->GetSearchPath( "MOD", false, roots, sizeof( roots ) );
+	if ( needed <= 0 || needed >= sizeof( roots ) )
+		return false;
+	const char *last = V_strrchr( roots, ';' );
+	const char *root = last ? last + 1 : roots;
+	if ( !V_IsAbsolutePath( root ) || V_strlen( root ) + V_strlen( relative ) + 2 > sizeof( result ) )
+		return false;
+	V_ComposeFileName( root, relative, result, sizeof( result ) );
+	return true;
+}
+
+// A Workshop publisher can replace a ZIP with a real addon. Cache only the
+// immutable Steam content handle, never an error or a subscription decision.
+bool KnownZip( PublishedFileId_t id, UGCHandle_t handle, bool remember )
+{
+	char name[96], path[MAX_PATH];
+	V_snprintf( name, sizeof( name ), "cache/workshop_zip_%llu.bin", id );
+	if ( !ModFilePath( name, path ) ) return false;
+	if ( remember ) g_pFullFileSystem->CreateDirHierarchy( "cache", "MOD" );
+	auto file = g_pFullFileSystem->Open( path, remember ? "wb" : "rb" );
+	if ( !file ) return false;
+	UGCHandle_t stored = 0;
+	if ( remember )
+		g_pFullFileSystem->Write( &handle, sizeof( handle ), file );
+	else if ( g_pFullFileSystem->Read( &stored, sizeof( stored ), file ) != sizeof( stored ) )
+		stored = 0;
+	g_pFullFileSystem->Close( file );
+	return stored && stored == handle;
+}
+
+// Reopen the actual on-disk download before promotion. Short writes, incomplete
+// directory trees and non-VPK archives must leave the last working copy alone.
+bool CompleteAddon( const char *path, int32 bytes, bool *zip = nullptr )
+{
+	auto file = g_pFullFileSystem->Open( path, "rb" );
+	if ( !file ) return false;
+	uint32_t header[3]{};
+	bool valid = g_pFullFileSystem->Size( file ) == bytes &&
+		g_pFullFileSystem->Read( header, sizeof( header ), file ) == sizeof( header ) &&
+		!ReadOnlyAddons::CheckHeader( header, bytes );
+	if ( zip ) *zip = header[0] == 0x04034b50;
+	if ( valid )
+	{
+		CUtlBuffer tree( 0, header[2] );
+		valid = g_pFullFileSystem->Read( tree.Base(), header[2], file ) == header[2] &&
+			ReadOnlyAddons::IsCompleteTree( { static_cast<const char *>( tree.Base() ), header[2] },
+				bytes - sizeof( header ) - header[2] );
+	}
+	g_pFullFileSystem->Close( file );
+	return valid;
+}
+
+#if defined( _WIN32 ) && !defined( _X360 )
+// Reconstruct paths from trusted Steam IDs only. Anonymous partial writes never
+// receive the ready name. Only an atomic rename publishes a completed package.
+bool UpdatePaths( PendingWorkshopUpdate &update )
+{
+	char relative[96];
+	V_snprintf( relative, sizeof( relative ), "addons\\workshop\\%llu.vpk", update.id );
+	if ( !ModFilePath( relative, update.destination ) ) return false;
+	V_snprintf( relative, sizeof( relative ), "addons\\workshop\\.ugc-%llu-%llu.ready", update.id, update.handle );
+	return ModFilePath( relative, update.temporary );
+}
+
+ReadOnlyAddons::FileStamp StagedIdentity( const char *path )
+{
+	HANDLE file = CreateFileA( path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+		FILE_FLAG_OPEN_REPARSE_POINT, nullptr );
+	if ( file == INVALID_HANDLE_VALUE ) return {};
+	BY_HANDLE_FILE_INFORMATION info{};
+	FILE_BASIC_INFO basic{};
+	const bool valid = GetFileInformationByHandle( file, &info ) &&
+		GetFileInformationByHandleEx( file, FileBasicInfo, &basic, sizeof( basic ) ) &&
+		!( info.dwFileAttributes & ( FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT ) ) &&
+		info.nNumberOfLinks == 1 && info.nFileSizeHigh == 0;
+	CloseHandle( file );
+	if ( !valid ) return {};
+	return { info.dwVolumeSerialNumber, ( uint64_t( info.nFileIndexHigh ) << 32 ) | info.nFileIndexLow,
+		info.nFileSizeLow, uint64_t( basic.LastWriteTime.QuadPart ), uint64_t( basic.ChangeTime.QuadPart ) };
+}
+
+bool QueueStaged( PendingWorkshopUpdate &update, bool recovering )
+{
+	if ( update.bytes <= 0 || !Workshop_IsSubscribedFile( update.id ) ) return false;
+	update.stamp = StagedIdentity( update.temporary );
+	if ( update.stamp.size != uint64_t( update.bytes ) || !update.stamp.Matches( update.stamp ) )
+		return false;
+	if ( recovering && !CompleteAddon( update.temporary, update.bytes ) ) return false;
+	FOR_EACH_VEC( s_updates, i )
+	{
+		if ( s_updates[i].id != update.id ) continue;
+		s_updates[i] = update;
+		return true;
+	}
+	s_updates.AddToTail( update );
+	return true;
+}
+#endif
+}
+
+void CancelStagedWorkshopDownload( PublishedFileId_t id )
+{
+#if defined( _WIN32 ) && !defined( _X360 )
+	FOR_EACH_VEC_BACK( s_updates, index )
+	{
+		const auto &update = s_updates[index];
+		if ( update.id != id ) continue;
+		if ( update.stamp.Matches( StagedIdentity( update.temporary ) ) )
+			DeleteFileA( update.temporary );
+		s_updates.FastRemove( index );
+	}
+#endif
+}
+
+int StagedWorkshopDownloadCount()
+{
+	return s_updates.Count();
+}
+
+bool GetStagedWorkshopDownload( int index, const char *&destination, const char *&temporary )
+{
+	temporary = destination = nullptr;
+	if ( !s_updates.IsValidIndex( index ) ) return false;
+	destination = s_updates[index].destination;
+	temporary = s_updates[index].temporary;
+	return true;
+}
+
+bool HasStagedWorkshopDownloads()
+{
+	return s_updates.Count() != 0;
+}
+
+void ApplyStagedWorkshopDownloads()
+{
+#if defined( _WIN32 ) && !defined( _X360 )
+	FOR_EACH_VEC_BACK( s_updates, index )
+	{
+		const auto &update = s_updates[index];
+		const auto *info = workshop->GetPublishedFileInfoByID( update.id );
+		const auto action = WorkshopDownload::Decide( workshop->AddOnQueryComplete(),
+			Workshop_IsSubscribedFile( update.id ), info != nullptr, info ? info->m_hFile : 0, update.handle );
+		if ( action == WorkshopDownload::Action::Wait ) continue;
+		if ( !update.stamp.Matches( StagedIdentity( update.temporary ) ) )
+			Warning( "[UGC] Staged package changed, keeping installed version %llu\n", update.id );
+		else if ( action == WorkshopDownload::Action::Discard ||
+			( info->m_nFileSize > 0 && update.bytes != info->m_nFileSize ) ||
+			!CompleteAddon( update.temporary, update.bytes ) )
+		{
+			DeleteFileA( update.temporary );
+			Warning( "[UGC] Discarding stale or invalid workshop update %llu\n", update.id );
+		}
+		else if ( !MoveFileExA( update.temporary, update.destination, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH ) )
+		{
+			Warning( "[UGC] Cannot install workshop update %llu (%lu), retaining previous version\n", update.id, GetLastError() );
+			continue;
+		}
+		s_updates.FastRemove( index );
+	}
+#endif
+}
 
 Color g_WorkshopLogColor( 0, 255, 255, 255 );
 BEGIN_DEFINE_LOGGING_CHANNEL( LOG_WORKSHOP, "Workshop", LCF_DO_NOT_ECHO, LS_MESSAGE, g_WorkshopLogColor );
@@ -29,7 +217,8 @@ extern IVEngineClient *engineClient;
 ISteamRemoteStorage *GetISteamRemoteStorage()
 {
 #if !defined( SWDS )
-	return ( engineClient->GetSteamAPIContext() != NULL ) ? engineClient->GetSteamAPIContext()->SteamRemoteStorage() : NULL;
+	auto *context = engineClient ? engineClient->GetSteamAPIContext() : nullptr;
+	return context ? context->SteamRemoteStorage() : nullptr;
 #endif
 	return NULL;
 }
@@ -69,6 +258,9 @@ CUGCFileRequest::~CUGCFileRequest( void )
 		m_AsyncControl = NULL;
 	}
 
+#if defined( _WIN32 ) && !defined( _X360 )
+	if ( m_temporary[0] ) DeleteFileA( m_temporary );
+#endif
 	// Clear our internal buffer
 	m_bufContents.Clear();
 }
@@ -88,23 +280,45 @@ bool CUGCFileRequest::FileInSync( const char *lpszTargetDirectory, const char *l
 	char szFilename[MAX_PATH];
 	V_SafeComposeFilename( lpszTargetDirectory, lpszTargetFilename, szFilename, ARRAYSIZE(szFilename) );
 
-	// If the file exists, we need to check it's information
-	if ( g_pFullFileSystem->FileExists( szFilename ) )
-	{
-		if ( timeUpdated != 0 )
-		{
-			uint32 fileTime = (uint32) g_pFullFileSystem->GetFileTime( szFilename, "MOD" );
-			if ( timeUpdated < fileTime )
-				return true;
-		}
-		else
-		{
-			// We didn't supply a time to check against, so we only cared about its existence
-			return true;
-		}
-	}
+	char local[MAX_PATH];
+	if ( !ModFilePath( szFilename, local ) )
+		return false;
+#if defined( _WIN32 ) && !defined( _X360 )
+	WIN32_FILE_ATTRIBUTE_DATA data;
+	if ( !GetFileAttributesExA( local, GetFileExInfoStandard, &data ) ||
+		( data.dwFileAttributes & ( FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT ) ) )
+		return false;
+	const uint64 written = ( uint64( data.ftLastWriteTime.dwHighDateTime ) << 32 ) | data.ftLastWriteTime.dwLowDateTime;
+	const uint64 size = ( uint64( data.nFileSizeHigh ) << 32 ) | data.nFileSizeLow;
+	return WorkshopDownload::CurrentFile( size, written, m_expectedSize, timeUpdated );
+#else
+	return g_pFullFileSystem->FileExists( local ) && ( !timeUpdated || g_pFullFileSystem->GetFileTime( local ) >= timeUpdated );
+#endif
+}
 
-	return false;
+bool CUGCFileRequest::TryLocalDownload( UGCHandle_t handle, const char *directory, const char *filename, uint32 updated )
+{
+	if ( !FileInSync( directory, filename, updated ) )
+	{
+#if defined( _WIN32 ) && !defined( _X360 )
+		PendingWorkshopUpdate update{ m_addonID, handle, m_expectedSize };
+		if ( !m_addonID || !UpdatePaths( update ) || !QueueStaged( update, true ) )
+			return false;
+		Msg( "[UGC] Recovered pending update %llu (%d bytes)\n", m_addonID, m_expectedSize );
+#else
+		return false;
+#endif
+	}
+	m_hCloudID = handle;
+	if ( directory )
+	{
+		V_strncpy( m_szTargetDirectory, directory, sizeof( m_szTargetDirectory ) );
+		V_FixSlashes( m_szTargetDirectory );
+	}
+	V_strncpy( m_szTargetFilename, filename, sizeof( m_szTargetFilename ) );
+	m_flIOStartTime = Plat_FloatTime();
+	MarkCompleteAndFree();
+	return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -120,45 +334,30 @@ UGCFileRequestStatus_t CUGCFileRequest::StartDownload(	UGCHandle_t hFileHandle,
 	m_UGCStatus = UGCFILEREQUEST_ERROR;
 
 	// First, see if this file is already down on the disk (unless we're overriding the call)
-	if ( bForceUpdate == false && FileInSync( lpszTargetDirectory, lpszTargetFilename, timeUpdated ) )
-	{
-		m_hCloudID = hFileHandle;
-
-		// Take a target directory for the file
-		if ( lpszTargetDirectory != NULL )
-		{
-			V_strncpy( m_szTargetDirectory, lpszTargetDirectory, MAX_PATH );
-			V_FixSlashes( m_szTargetDirectory );
-		}
-
-		// Take a target filename for the file
-		if ( lpszTargetFilename != NULL )
-		{
-			V_strncpy( m_szTargetFilename,	lpszTargetFilename, MAX_PATH );
-		}
-
-#ifdef LOG_FILEREQUEST_PROGRESS
-		Log_Msg( LOG_WORKSHOP, "[UGC] File %s%c%s already in sync on client. (Duration: %f seconds)\n", lpszTargetDirectory, CORRECT_PATH_SEPARATOR, lpszTargetFilename, Plat_FloatTime()-m_flIOStartTime );
-#endif // LOG_FILEREQUEST_PROGRESS
-
-		MarkCompleteAndFree();
+	if ( !bForceUpdate && TryLocalDownload( hFileHandle, lpszTargetDirectory, lpszTargetFilename, timeUpdated ) )
 		return m_UGCStatus;
-	}
 
 #ifdef LOG_FILEREQUEST_PROGRESS
 	Log_Msg( LOG_WORKSHOP, "[UGC] Beginning download of %s%c%s. (%f)\n", lpszTargetDirectory, CORRECT_PATH_SEPARATOR, lpszTargetFilename, Plat_FloatTime() );
 #endif // LOG_FILEREQUEST_PROGRESS
 
+	if ( m_addonID && !Workshop_IsSubscribedFile( m_addonID ) )
+		return ThrowError( "Subscription removed" );
+	if ( !bForceUpdate && m_addonID && KnownZip( m_addonID, hFileHandle, false ) )
+		return ThrowError( "Skipped known ZIP content %llu", hFileHandle );
+
 	// Start the download request
 	uint32 nPriority = 0; // FIXME: For now, we always download at an equal priority
-	SteamAPICall_t hSteamAPICall = GetISteamRemoteStorage()->UGCDownload( hFileHandle, nPriority );
-	m_callbackUGCDownload.Set( hSteamAPICall, this, &CUGCFileRequest::Steam_OnUGCDownload );	
-
+	auto *storage = GetISteamRemoteStorage();
+	SteamAPICall_t hSteamAPICall = storage ? storage->UGCDownload( hFileHandle, nPriority ) : k_uAPICallInvalid;
 	if ( hSteamAPICall != k_uAPICallInvalid )
 	{
+		m_callbackUGCDownload.Set( hSteamAPICall, this, &CUGCFileRequest::Steam_OnUGCDownload );
 		// Mark download as in progress
 		m_UGCStatus = UGCFILEREQUEST_DOWNLOADING;
 		m_hCloudID = hFileHandle;
+		m_received = 0;
+		m_lastProgress = Plat_FloatTime();
 		m_flIOStartTime = Plat_FloatTime();
 
 		// Take a target directory for the file
@@ -185,8 +384,7 @@ UGCFileRequestStatus_t CUGCFileRequest::StartDownload(	UGCHandle_t hFileHandle,
 		return m_UGCStatus;
 	}
 
-	// We were unable to start our download through the Steam API
-	return ThrowError( "[UGC] Failed to initiate download of file (%s%s%s) from cloud\n", lpszTargetDirectory, CORRECT_PATH_SEPARATOR, lpszTargetFilename );
+	return RetryDownload( "Cannot start Steam download" );
 }
 
 //-----------------------------------------------------------------------------
@@ -283,17 +481,31 @@ void CUGCFileRequest::Steam_OnFileShare( RemoteStorageFileShareResult_t *pResult
 //-----------------------------------------------------------------------------
 // Purpose: UGDownload complete for a file request
 //-----------------------------------------------------------------------------
+UGCFileRequestStatus_t CUGCFileRequest::RetryDownload( const char *reason )
+{
+	m_callbackUGCDownload.Cancel();
+	const unsigned delay = WorkshopDownload::RetryDelay( m_retryCount );
+	if ( !delay || !m_addonID || !Workshop_IsSubscribedFile( m_addonID ) || m_AsyncControl )
+		return ThrowError( "%s", reason );
+	ThrowError( "%s", reason ); // release the previous write buffer and private temporary
+	++m_retryCount;
+	m_retryAt = Plat_FloatTime() + delay;
+	Msg( "[UGC] %s for %llu, retry in %u seconds\n", reason, m_addonID, delay );
+	return m_UGCStatus = UGCFILEREQUEST_READY;
+}
+
 void CUGCFileRequest::Steam_OnUGCDownload( RemoteStorageDownloadUGCResult_t *pResult, bool bError )
 {
-	// Completed.  Did we succeed?
-	if ( bError || pResult->m_eResult != k_EResultOK )
+	if ( bError || !pResult || pResult->m_eResult != k_EResultOK || pResult->m_hFile != m_hCloudID )
 	{
-		ThrowError( "[UGC] Download of file %s from cloud failed with result %d (%llu)\n", pResult->m_pchFileName, pResult->m_eResult, m_hCloudID );
+		if ( bError || !pResult || pResult->m_eResult == k_EResultNoConnection ||
+			pResult->m_eResult == k_EResultFail || pResult->m_eResult == k_EResultBusy ||
+			pResult->m_eResult == k_EResultTimeout || pResult->m_eResult == k_EResultServiceUnavailable )
+			RetryDownload( "Steam download interrupted" );
+		else
+			ThrowError( "[UGC] Download of file %llu failed", m_hCloudID );
 		return;
 	}
-
-	// Make sure we got back the file we were expecting
-	Assert( pResult->m_hFile == m_hCloudID );
 
 	// Fetch file details
 	AppId_t nAppID;
@@ -301,32 +513,20 @@ void CUGCFileRequest::Steam_OnUGCDownload( RemoteStorageDownloadUGCResult_t *pRe
 	int32 nFileSizeInBytes = -1;
 	CSteamID steamIDOwner;
 	ISteamRemoteStorage *pRemoteStorage = GetISteamRemoteStorage();
-	if ( !pRemoteStorage->GetUGCDetails( m_hCloudID, &nAppID, &pchName, &nFileSizeInBytes, &steamIDOwner ) || nFileSizeInBytes <= 0 )
+	if ( !pRemoteStorage || !pRemoteStorage->GetUGCDetails( m_hCloudID, &nAppID, &pchName, &nFileSizeInBytes, &steamIDOwner ) || !pchName ||
+		!WorkshopDownload::MatchingSizes( m_expectedSize, pResult->m_nSizeInBytes, nFileSizeInBytes ) )
 	{
 		ThrowError( "[UGC] Unable to retrieve cloud file %s (%llu) info from Steam\n", pResult->m_pchFileName, pResult->m_hFile );
 		return;
 	}
 
-	// Allocate a temporary buffer
-	m_bufContents.Clear();
-	m_bufContents.EnsureCapacity( nFileSizeInBytes );
-	m_bufContents.SeekPut( CUtlBuffer::SEEK_HEAD, nFileSizeInBytes );
-
-	// Read in the data
-	uint32 nOffset = 0;
-	while ( (int32) nOffset < nFileSizeInBytes )
+	if ( m_addonID && !Workshop_IsSubscribedFile( m_addonID ) )
 	{
-		uint32 nChunkSize = MIN( (nFileSizeInBytes-nOffset), 104857600 ); // 100Mb 
-		void *pDest = (char *) m_bufContents.Base() + nOffset;
-		int32 nBytesRead = pRemoteStorage->UGCRead( m_hCloudID, pDest, nChunkSize, nOffset );
-		if ( nBytesRead <= 0 )
-		{
-			ThrowError( "[UGC] Failed call to UGCRead on cloud file %s (%llu)\n", pResult->m_pchFileName, m_hCloudID );
-			return;
-		}
-
-		nOffset += nBytesRead;
+		ThrowError( "Subscription removed" );
+		return;
 	}
+	m_downloadSize = nFileSizeInBytes;
+	m_downloadOffset = 0;
 
 	// Save our name
 	V_strncpy( m_szFileName, pchName, sizeof(m_szFileName) );
@@ -341,35 +541,80 @@ void CUGCFileRequest::Steam_OnUGCDownload( RemoteStorageDownloadUGCResult_t *pRe
 	Log_Msg( LOG_WORKSHOP, "[UGC] Read cloud file %s%c%s (%llu) (%f)\n", m_szTargetDirectory, CORRECT_PATH_SEPARATOR, m_szTargetFilename, m_hCloudID, Plat_FloatTime() );
 #endif // LOG_FILEREQUEST_PROGRESS
 
-	char szLocalFullPath[MAX_PATH];
-	GetFullPath( szLocalFullPath, sizeof(szLocalFullPath) );
-
-	// Make sure the directory exists if we're creating one
-	if ( m_szTargetDirectory != NULL )
+	GetFullPath( m_destination, sizeof( m_destination ) );
+#if defined( _WIN32 ) && !defined( _X360 )
+	if ( m_addonID )
 	{
-		g_pFullFileSystem->CreateDirHierarchy( m_szTargetDirectory, "DEFAULT_WRITE_PATH" );
+		char relative[MAX_PATH], directory[MAX_PATH];
+		V_snprintf( relative, sizeof( relative ), "addons\\workshop\\%llu.vpk", m_addonID );
+		if ( !ModFilePath( relative, m_destination ) ||
+			!V_ExtractFilePath( m_destination, directory, sizeof( directory ) ) ||
+			V_strlen( directory ) > MAX_PATH - 14 )
+		{
+			ThrowError( "[UGC] Invalid Workshop path for %llu\n", m_addonID );
+			return;
+		}
+		g_pFullFileSystem->CreateDirHierarchy( directory, "MOD" );
+		if ( !GetTempFileNameA( directory, "ugc", 0, m_temporary ) )
+		{
+			m_temporary[0] = 0;
+			ThrowError( "[UGC] Cannot stage Workshop file %llu\n", m_addonID );
+			return;
+		}
 	}
 	else
-	{
-		char szDirectory[MAX_PATH];
-		Q_FileBase( szLocalFullPath, szDirectory, sizeof(szDirectory) );
-		g_pFullFileSystem->CreateDirHierarchy( szDirectory, "DEFAULT_WRITE_PATH" );
-	}
+#endif
+	if ( m_szTargetDirectory[0] )
+		g_pFullFileSystem->CreateDirHierarchy( m_szTargetDirectory, "DEFAULT_WRITE_PATH" );
 
-	// Async write this to disc with monitoring
-	if ( g_pFullFileSystem->AsyncWrite( szLocalFullPath, m_bufContents.Base(), m_bufContents.TellPut(), false, false, &m_AsyncControl ) < 0 )
+	WriteDownloadChunk();
+}
+
+// Bound both Steam reads on the main thread and the outstanding write buffer.
+// Do not reuse the buffer until the previous async write has finished.
+void CUGCFileRequest::WriteDownloadChunk()
+{
+	const int chunk = WorkshopDownload::NextRead( m_downloadSize, m_downloadOffset );
+	m_bufContents.Clear();
+	m_bufContents.EnsureCapacity( chunk );
+	auto *storage = GetISteamRemoteStorage();
+	const int read = storage ? storage->UGCRead( m_hCloudID, m_bufContents.Base(), chunk, m_downloadOffset ) : 0;
+	if ( read <= 0 || read > chunk )
 	{
-		// Async write failed immediately!
-		ThrowError( "[UGC] Async write of downloaded file %s failed\n", szLocalFullPath );
+		RetryDownload( "Steam read interrupted" );
 		return;
-	}				
-
-#ifdef LOG_FILEREQUEST_PROGRESS
-	Log_Msg( LOG_WORKSHOP, "[UGC] Async write started for %s (%llu) (%f)\n", szLocalFullPath, m_hCloudID, Plat_FloatTime() );
-#endif // LOG_FILEREQUEST_PROGRESS
-
-	// Mark us as having started out download
+	}
+	const char *path = m_temporary[0] ? m_temporary : m_destination;
+	if ( g_pFullFileSystem->AsyncWrite( path, m_bufContents.Base(), read, false, m_downloadOffset != 0, &m_AsyncControl ) < 0 )
+	{
+		ThrowError( "[UGC] Async write of downloaded file %s failed\n", path );
+		return;
+	}
+	m_downloadOffset += read;
 	m_UGCStatus = UGCFILEREQUEST_DOWNLOAD_WRITING;
+}
+
+bool CUGCFileRequest::FinishDownload()
+{
+	if ( !m_temporary[0] )
+		return g_pFullFileSystem->Size( m_destination, "DEFAULT_WRITE_PATH" ) == m_downloadSize;
+	bool zip = false;
+	if ( !CompleteAddon( m_temporary, m_downloadSize, &zip ) )
+	{
+		if ( zip ) KnownZip( m_addonID, m_hCloudID, true );
+		return false;
+	}
+#if defined( _WIN32 ) && !defined( _X360 )
+	PendingWorkshopUpdate update{ m_addonID, m_hCloudID, m_downloadSize };
+	if ( !Workshop_IsSubscribedFile( m_addonID ) || !UpdatePaths( update ) ||
+		V_stricmp( m_destination, update.destination ) ||
+		!MoveFileExA( m_temporary, update.temporary, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH ) )
+		return false;
+	m_temporary[0] = 0;
+	return QueueStaged( update, false );
+#else
+	return false;
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -399,21 +644,22 @@ UGCFileRequestStatus_t CUGCFileRequest::Update( void )
 			if ( m_AsyncControl )
 			{
 				FSAsyncStatus_t status = g_pFullFileSystem->AsyncStatus( m_AsyncControl );
-				switch ( status )
-				{
-				case FSASYNC_STATUS_PENDING:
-				case FSASYNC_STATUS_INPROGRESS:
-				case FSASYNC_STATUS_UNSERVICED:
+				if ( status == FSASYNC_STATUS_PENDING || status == FSASYNC_STATUS_INPROGRESS || status == FSASYNC_STATUS_UNSERVICED )
 					return UGCFILEREQUEST_DOWNLOAD_WRITING;
 
-				case FSASYNC_ERR_FILEOPEN:
-					return ThrowError( "[UGC] Unable to write file to disc!\n" );
-				}
-
-				// Finish the read
+				// Finish the write
 				g_pFullFileSystem->AsyncFinish( m_AsyncControl );
 				g_pFullFileSystem->AsyncRelease( m_AsyncControl );
 				m_AsyncControl = NULL;
+				if ( status != FSASYNC_OK )
+					return ThrowError( "[UGC] Async file write failed (%d)\n", status );
+				if ( m_downloadOffset < m_downloadSize )
+				{
+					WriteDownloadChunk();
+					return m_UGCStatus;
+				}
+				if ( !FinishDownload() )
+					return ThrowError( "[UGC] Invalid or incomplete download %s\n", m_destination );
 
 #ifdef LOG_FILEREQUEST_PROGRESS
 				Log_Msg( LOG_WORKSHOP, "[UGC] Async write completed for %s%c%s (%llu) (%f)\n", m_szTargetDirectory, CORRECT_PATH_SEPARATOR, m_szTargetFilename, m_hCloudID, Plat_FloatTime() );
@@ -447,13 +693,25 @@ UGCFileRequestStatus_t CUGCFileRequest::Update( void )
 			m_flDownloadProgress = RemapValClamped( ( Plat_FloatTime() - m_flIOStallStart ), 0, m_flIOStallDuration, 0.0f, 1.0f );
 #else
 			// Find the progress of our current download
-			int32 nBytesDownloaded, nBytesExpected;
-			GetISteamRemoteStorage()->GetUGCDownloadProgress( m_hCloudID, &nBytesDownloaded, &nBytesExpected );
-			if ( nBytesExpected != 0 )
+			int32 nBytesDownloaded = 0, nBytesExpected = 0;
+			auto *storage = GetISteamRemoteStorage();
+			if ( storage && storage->GetUGCDownloadProgress( m_hCloudID, &nBytesDownloaded, &nBytesExpected ) && nBytesExpected > 0 )
 			{
 				// Store off our progress on this file
 				m_flDownloadProgress = ((float)nBytesDownloaded/(float)nBytesExpected);
+				if ( nBytesDownloaded > m_received )
+				{
+					m_received = nBytesDownloaded;
+					m_lastProgress = Plat_FloatTime();
+				}
 			}
+			if ( m_addonID && !Workshop_IsSubscribedFile( m_addonID ) )
+			{
+				m_callbackUGCDownload.Cancel();
+				return ThrowError( "Subscription removed" );
+			}
+			if ( Plat_FloatTime() - m_lastProgress >= WorkshopDownload::StallSeconds )
+				return RetryDownload( "Steam download stalled" );
 #endif // FILEREQUEST_IO_STALL
 
 			return m_UGCStatus;
@@ -498,7 +756,8 @@ const char *CUGCFileRequest::GetDirectory( void ) const
 
 void CUGCFileRequest::MarkCompleteAndFree( void ) 
 { 
-	m_bufContents.Clear();
+	m_bufContents.Purge();
+	m_flDownloadProgress = 1.0f;
 	m_UGCStatus = UGCFILEREQUEST_FINISHED;
 
 #ifdef LOG_FILEREQUEST_PROGRESS
@@ -524,6 +783,17 @@ UGCFileRequestStatus_t CUGCFileRequest::ThrowError( const char *lpszFormat, ... 
 	Log_Warning( LOG_WORKSHOP, "%s", m_szErrorText );
 #endif // LOG_FILEREQUEST_PROGRESS
 
+	if ( !m_AsyncControl )
+	{
+		m_bufContents.Purge();
+#if defined( _WIN32 ) && !defined( _X360 )
+		if ( m_temporary[0] )
+		{
+			DeleteFileA( m_temporary );
+			m_temporary[0] = 0;
+		}
+#endif
+	}
 	m_UGCStatus = UGCFILEREQUEST_ERROR;
 
 	return m_UGCStatus;

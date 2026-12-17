@@ -3446,7 +3446,10 @@ bool CBaseFileSystem::HandleOpenFromVPKFile( CFileOpenInfo &openInfo )
 	if ( pVPKExt && pVPKExt[4] == CORRECT_PATH_SEPARATOR && pVPKExt[5] )
 	{
 		// want full path to vpk only, terminate at slash
-		pVPKExt[4] = '\0';
+		// Keep the original path intact on a miss. The loose-file fallback
+		// would otherwise open the entire VPK as the requested member.
+		char archive[MAX_FILEPATH];
+		V_strncpy( archive, openInfo.m_AbsolutePath, int( pVPKExt - openInfo.m_AbsolutePath ) + 5 );
 		// want relative portion only, everything after the slash
 		char *pRelativeFileName = pVPKExt + 5;
 
@@ -3455,7 +3458,7 @@ bool CBaseFileSystem::HandleOpenFromVPKFile( CFileOpenInfo &openInfo )
 		{
 			CPackedStore *pPackFile = m_VPKFiles[i];
 			
-			if ( Q_stricmp( pPackFile->FullPathName(), openInfo.m_AbsolutePath ) == 0 )
+			if ( Q_stricmp( pPackFile->FullPathName(), archive ) == 0 )
 			{
 				CPackedStoreFileHandle fHandle = m_VPKFiles[i]->OpenFile( pRelativeFileName );
 				if ( fHandle )
