@@ -12,6 +12,7 @@
 #include "readonly_addons.h"
 #include "addon_refresh.h"
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include "tier1/checksum_crc.h"
@@ -1261,7 +1262,7 @@ struct PackageSnapshot
 			[&]( auto ext, auto dir, auto stem, auto crc, auto preload, auto offset, auto length ) {
 				if ( !valid ) return;
 				unsigned category = AddonRefresh::Category( ext, dir, stem );
-				if ( category == AddonRefresh::Full || files.size() >= 65536 || dir.size()+stem.size()+ext.size() >= MAX_PATH )
+				if ( files.size() >= 65536 || dir.size()+stem.size()+ext.size() >= MAX_PATH )
 				{
 					valid = false;
 					return;
@@ -1302,57 +1303,71 @@ static void VerifyAddonRead( const std::string &name, const char *package, uint3
 
 // Replace only an already active content package. New subscriptions, changed
 // order, campaigns and ambiguous sources fall back to full reconciliation.
-static bool ReplaceSingleAddon( const char *root, KeyValues *list )
+static bool ReplaceContentAddons( const char *root, KeyValues *list )
 {
-	const char *target = nullptr, *staged = nullptr;
-	if ( StagedWorkshopDownloadCount() != 1 || !GetStagedWorkshopDownload( 0, target, staged ) ||
-		!SameLocalMounts( root, list ) ) return false;
-	int active = -1;
-	FOR_EACH_VEC( s_localMounts, i )
-		if ( !s_localMounts[i].loose && !V_stricmp( target, s_localMounts[i].path.Get() ) ) active = i;
-	if ( active < 0 ) return false;
-
+	const int count = StagedWorkshopDownloadCount();
+	if ( count <= 0 || !SameLocalMounts( root, list ) ) return false;
 	CUtlVector<CUtlString> order;
 	g_pFileSystem->GetVPKFileNames( order );
-	int position = -1;
-	FOR_EACH_VEC( order, i )
-		if ( !V_stricmp( target, order[i].Get() ) ) position = i;
-	if ( position < 0 ) return false;
-
-	PackageSnapshot oldPack, newPack;
-	if ( !oldPack.Read( order[position] ) || !newPack.Read( staged ) ) return false;
+	struct Check { std::string name; int position; uint32_t crc; };
+	std::vector<Check> checks;
+	std::set<std::string> changed;
+	std::map<int, int> mounts;
 	unsigned mask = 0;
-	std::vector<std::string> changed;
-	for ( const auto &[name, old] : oldPack.files )
+
+	// Classify the entire batch before unmounting anything. Only keep one
+	// pair of payloads resident, even when several downloads finish together.
+	for ( int index = 0; index < count; ++index )
 	{
-		const auto it = newPack.files.find( name );
-		if ( it != newPack.files.end() && old.crc == it->second.crc &&
-			old.payload.data() && it->second.payload.data() &&
-			old.preload == it->second.preload && old.payload == it->second.payload ) continue;
-		changed.push_back( name );
-		mask |= old.category;
-		VerifyAddonRead( name, order[position], old.crc, "before" );
-	}
-	for ( const auto &[name, added] : newPack.files )
-		if ( !oldPack.files.contains( name ) )
+		const char *target = nullptr, *staged = nullptr;
+		if ( !GetStagedWorkshopDownload( index, target, staged ) ) return false;
+		int active = -1, position = -1;
+		FOR_EACH_VEC( s_localMounts, i )
+			if ( !s_localMounts[i].loose && !V_stricmp( target, s_localMounts[i].path.Get() ) ) active = i;
+		FOR_EACH_VEC( order, i )
+			if ( !V_stricmp( target, order[i].Get() ) ) position = i;
+		if ( active < 0 || position < 0 || !mounts.emplace( position, active ).second ) return false;
+		PackageSnapshot oldPack, newPack;
+		if ( !oldPack.Read( order[position] ) || !newPack.Read( staged ) ) return false;
+		for ( const auto &[name, old] : oldPack.files )
 		{
-			changed.push_back( name );
-			mask |= added.category;
+			const auto it = newPack.files.find( name );
+			if ( it != newPack.files.end() && old.crc == it->second.crc &&
+				old.payload.data() && it->second.payload.data() &&
+				old.preload == it->second.preload && old.payload == it->second.payload ) continue;
+			if ( old.category == AddonRefresh::Full || ( it != newPack.files.end() && it->second.category == AddonRefresh::Full ) ) return false;
+			changed.insert( name );
+			mask |= old.category;
+			if ( it != newPack.files.end() ) checks.push_back( { name, position, it->second.crc } );
+			VerifyAddonRead( name, order[position], old.crc, "before" );
 		}
+		for ( const auto &[name, added] : newPack.files )
+			if ( !oldPack.files.contains( name ) )
+			{
+				if ( added.category == AddonRefresh::Full ) return false;
+				changed.insert( name );
+				mask |= added.category;
+				checks.push_back( { name, position, added.crc } );
+			}
+
+		if ( checks.size() > 65536 || changed.size() > 65536 ) return false;
+	}
 
 	ResourceLocker lock;
-	g_pFileSystem->RemoveVPKFile( order[position] );
+	for ( const auto &[position, active] : mounts )
+		g_pFileSystem->RemoveVPKFile( order[position] );
 	ApplyStagedWorkshopDownloads();
-	auto &mount = s_localMounts[active];
-	if ( MountCheckedVpk( order[position], mount.stamp ) ) return false;
-	// Moving the original prefix back to the head keeps every other VPK open.
-	for ( int i = position; i >= 0; --i )
+	for ( const auto &[position, active] : mounts )
+		if ( MountCheckedVpk( order[position], s_localMounts[active].stamp ) ) return false;
+	for ( int i = mounts.rbegin()->first; i >= 0; --i )
 		g_pFileSystem->MoveOrAddVPKFile( order[i], PATH_ADD_TO_HEAD );
 	CUtlVector<CUtlString> after;
 	g_pFileSystem->GetVPKFileNames( after );
 	if ( order.Count() != after.Count() ) return false;
 	FOR_EACH_VEC( after, i )
 		if ( V_stricmp( order[i], after[i] ) ) return false;
+	for ( const auto &check : checks )
+		VerifyAddonRead( check.name, order[check.position], check.crc, "after" );
 	for ( const auto &name : changed )
 	{
 		if ( name.starts_with( "materials/" ) && name.ends_with( ".vtf" ) )
@@ -1375,13 +1390,11 @@ static bool ReplaceSingleAddon( const char *root, KeyValues *list )
 	ReloadAddonResources( mask & ~AddonRefresh::Audio );
 	for ( const auto &name : changed )
 	{
-		const auto it = newPack.files.find( name );
-		if ( it != newPack.files.end() ) VerifyAddonRead( name, order[position], it->second.crc, "after" );
 		if ( name.starts_with( "sound/" ) && ( name.ends_with( ".wav" ) || name.ends_with( ".mp3" ) ) ) S_ReloadSound( name.c_str() + 6 );
 	}
 	Msg( "Addons: changed entries=%d\n", int( changed.size() ) );
 	if ( mask & AddonRefresh::Interface ) addon_ui_generation.SetValue( addon_ui_generation.GetInt() + 1 );
-	Msg( "Addons: incremental mask=%u file=%s order=preserved\n", mask, order[position].Get() );
+	Msg( "Addons: incremental mask=%u packages=%d order=preserved\n", mask, count );
 	return true;
 }
 #endif
@@ -1449,7 +1462,7 @@ static void FileSystem_UpdateAddonSearchPaths( bool background = false )
 		{
 			list = ReconcileAddonListFile( g_pFileSystem, modPath );
 #if !defined( NO_STEAM )
-			if ( staged && ReplaceSingleAddon( modPath, list ) )
+			if ( staged && ReplaceContentAddons( modPath, list ) )
 			{
 				list->deleteThis();
 				RemoveOldWorkshopFiles( g_pFileSystem, modPath );
