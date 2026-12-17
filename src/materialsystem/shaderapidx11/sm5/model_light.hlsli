@@ -66,10 +66,28 @@ void ModelLights(Varyings input, float3 n, float3 eye, float exponent,
               squared.y * c[n.y < 0 ? 7 : 6].rgb +
               squared.z * c[n.z < 0 ? 9 : 8].rgb;
 #endif
-#if NUM_LIGHTS > 0
+#if MODEL_PHONG && defined(OFFLINE_COMBOS)
+#define PHONG_DYNAMIC_LIGHTS 1
+#else
+#define PHONG_DYNAMIC_LIGHTS 0
+#endif
+#if PHONG_DYNAMIC_LIGHTS
+#if !FLASHLIGHT
+#define PHONG_LIGHT_LOOP 1
+#endif
+#elif NUM_LIGHTS > 0
+#define PHONG_LIGHT_LOOP 1
+#endif
+#if PHONG_LIGHT_LOOP
     float3 reflected = reflect(-eye, n);
+#if PHONG_DYNAMIC_LIGHTS
+    [unroll] for (int j = 0; j < 4; ++j)
+    {
+        if (uint(j) >= PHONG_LIGHT_COUNT) break;
+#else
     [unroll] for (int j = 0; j < NUM_LIGHTS; ++j)
     {
+#endif
         float3 position = j == 3 ? float3(c[23].w, c[24].w, c[25].w) : c[21 + 2*j].xyz;
         float3 color = j == 3 ? float3(c[20].w, c[21].w, c[22].w) : c[20 + 2*j].rgb;
         float3 direction = normalize(position - input.worldAndFog.xyz);
@@ -77,7 +95,16 @@ void ModelLights(Varyings input, float3 n, float3 eye, float exponent,
         color *= input.attenuation[j];
         specular += pow(saturate(dot(reflected, direction)), exponent) * saturate(ndotl) * color;
 #if !MODEL_INFECTED
-#if HALFLAMBERT
+#if PHONG_DYNAMIC_LIGHTS
+        float term = pow(saturate(ndotl), c[27].z);
+        if (HALFLAMBERT != 0)
+        {
+            term = saturate(ndotl * 0.5f + 0.5f);
+#if !LIGHTWARPTEXTURE
+            term *= term;
+#endif
+        }
+#elif HALFLAMBERT
         float term = saturate(ndotl * 0.5f + 0.5f);
 #if !LIGHTWARPTEXTURE
         term *= term;

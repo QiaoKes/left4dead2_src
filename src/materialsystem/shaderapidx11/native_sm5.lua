@@ -47,7 +47,7 @@ rule("dx11.sm5")
             return result
         end
 
-        local function emit(family, vertex, programs, dimensions, accept, kind)
+        local function emit(family, vertex, programs, dimensions, accept, kind, catalog)
             local source = path.join(dir, "sm5", family .. ".hlsl")
             local profile = vertex and "vs_5_0" or "ps_5_0"
             local dependencies, visited = {fxc.program}, {}
@@ -69,6 +69,7 @@ rule("dx11.sm5")
                 if accept and not accept(combos) then return end
                 local definitions = vertex and {"VERTEX_STAGE=1"} or {}
                 if kind then table.insert(definitions, kind .. "=1") end
+                if catalog then table.insert(definitions, "OFFLINE_COMBOS=1") end
                 for _, dim in ipairs(dimensions) do
                     local key = dim[1]
                     -- Only collapse dimensions proven dead for this subset.
@@ -107,6 +108,27 @@ rule("dx11.sm5")
                     end
                     table.insert(includes, '#include "' .. symbol .. '.h"')
                     compiled[identity] = symbol
+                end
+                if catalog then
+                    local program = programs[1]
+                    for fixed, mask in catalog:gmatch("(%d+):(%d+)") do
+                        local static, bits, dynamic = tonumber(fixed), tonumber(mask), 0
+                        while bits > 0 do
+                            if bits % 2 == 1 then
+                                local key = string.format("%d:%s!:%010d:%010d", vertex and 1 or 0, program, static, dynamic)
+                                -- Retain the specialized programs for the original hot paths.
+                                if not byKey[key] then
+                                    table.insert(rows, key)
+                                    local color = combos.VERTEXCOLOR == 1 or combos.VERTEXALPHATEXBLENDFACTOR == 1
+                                    byKey[key] = string.format('    {%s, "%s", %d, %d, {%s, sizeof(%s), %s}},',
+                                        tostring(vertex), program, static, dynamic, symbol, symbol, tostring(color))
+                                end
+                            end
+                            dynamic = dynamic + 1
+                            bits = math.floor(bits / 2)
+                        end
+                    end
+                    return
                 end
                 for _, program in ipairs(programs) do
                     local formula = known[program]
@@ -152,6 +174,10 @@ rule("dx11.sm5")
         local function rigid(c) return c.SKINNING == 0 end
         local function staticOnly(c) return c.DYNAMIC_LIGHT == 0 end
         local function noLights(c) return c.NUM_LIGHTS == 0 end
+        emit("emissive_scroll", true, {"emissive_scroll_blended_pass_vs20", "emissive_scroll_blended_pass_vs30"},
+             {{"SKINNING"}, {"COMPRESSED_VERTS", alias=rigid}})
+        emit("emissive_scroll", false, {"emissive_scroll_blended_pass_ps20", "emissive_scroll_blended_pass_ps20b",
+                                       "emissive_scroll_blended_pass_ps30"}, {})
         local vs = {{"VERTEXCOLOR"}, {"DOPIXELFOG"}, {"SEPARATE_DETAIL_UVS"}, {"HALFLAMBERT", alias=true},
                     {"SKINNING"}, {"COMPRESSED_VERTS", alias=rigid}, {"DECAL", alias=true}}
         emit(generic, true, {generic .. "_vs30"}, vs)
@@ -512,35 +538,49 @@ rule("dx11.sm5")
         emit("spline", false, {"splinerope_ps20b"}, {{"SHADOWDEPTH"}}, nil, "ROPE")
         emit("spline", true, {"splinecard_vs20"},
              {{"ORIENTATION", 3}, {"VERTEXFOG"}, {"ANIMBLEND_OR_MAXLUMFRAMEBLEND1", alias=true}})
-        -- Single sequence PC particles. The unified interface always sends
-        -- both frames and tint, so packing and anim flags only affect the PS.
+        -- SpriteCard uses one unpacked interpolator layout per sequence count.
+        -- The original PC shader never executes the X360 instancing path.
         emit("spritecard", true, {"spritecard_vs20"},
-             {{"ORIENTATION", 3}, {"CROP"}, {"SPRITECARDVERTEXFOG"}, {"PACKED_INTERPOLATOR", alias=true},
-              {"ANIMBLEND_OR_MAXLUMFRAMEBLEND1", alias=true}},
-             function (c) return c.PACKED_INTERPOLATOR == 0 or c.ANIMBLEND_OR_MAXLUMFRAMEBLEND1 == 0 end)
-        emit("spritecard", false, {"spritecard_ps20b"},
-             {{"ANIMBLEND", alias=function(c) return c.MAXLUMFRAMEBLEND1 == 1 end},
-              {"MAXLUMFRAMEBLEND1"}, {"COLOR_LERP_PS"}, {"PACKED_INTERPOLATOR", alias=true},
-              {"MOD2X"}, {"ADDSELF"}, {"COLORRAMP"}},
-             function (c)
-                 local packed = c.COLOR_LERP_PS == 1 and c.ANIMBLEND == 0 and c.MAXLUMFRAMEBLEND1 == 0
-                 return (c.PACKED_INTERPOLATOR == 1) == packed
+             {{"ORIENTATION", 3}, {"CROP"}, {"SPRITECARDVERTEXFOG"}, {"PERPARTICLEOUTLINE"},
+              {"HARDWAREFOGBLEND", alias=function(c) return c.SPRITECARDVERTEXFOG == 0 end},
+              {"DUALSEQUENCE"}, {"ZOOM_ANIMATE_SEQ2", alias=function(c) return c.DUALSEQUENCE == 0 end},
+              {"ADDBASETEXTURE2"}, {"EXTRACTGREENALPHA"}, {"USE_INSTANCING", alias=true},
+              {"PACKED_INTERPOLATOR", alias=true}, {"ANIMBLEND_OR_MAXLUMFRAMEBLEND1", alias=true}},
+             function(c)
+                 -- These inputs all occupy TEXCOORD5. Match spritecard_vsxx.fxc SKIP.
+                 return c.PERPARTICLEOUTLINE + c.DUALSEQUENCE + (c.ORIENTATION == 3 and 1 or 0) <= 1
+             end)
+        -- Preserve input signatures, texture declarations and sample counts.
+        -- Remaining arithmetic switches are read from the original PS index at b6.
+        emit("spritecard", false, {"spritecard_ps20", "spritecard_ps20b"},
+             {{"DUALSEQUENCE"}, {"SEQUENCE_BLEND_MODE", 2, alias=true},
+              {"ADDBASETEXTURE2"}, {"MAXLUMFRAMEBLEND1", alias=true}, {"MAXLUMFRAMEBLEND2", alias=true},
+              {"EXTRACTGREENALPHA"}, {"COLORRAMP"}, {"ANIMBLEND", alias=true}, {"ADDSELF", alias=true},
+              {"MOD2X", alias=true}, {"COLOR_LERP_PS", alias=true}, {"PACKED_INTERPOLATOR", alias=true},
+              {"DISTANCEALPHA"}, {"SOFTEDGES", alias=true}, {"OUTLINE"}},
+             function(c)
+                 if c.DISTANCEALPHA == 0 and (c.SOFTEDGES + c.OUTLINE > 0) then return false end
+                 if c.DISTANCEALPHA == 1 and c.DUALSEQUENCE + c.MAXLUMFRAMEBLEND1 + c.MAXLUMFRAMEBLEND2 > 0 then return false end
+                 if c.DUALSEQUENCE == 0 and c.SEQUENCE_BLEND_MODE ~= 0 then return false end
+                 return c.PACKED_INTERPOLATOR == 0 or
+                        c.ANIMBLEND + c.MAXLUMFRAMEBLEND1 + c.EXTRACTGREENALPHA + c.DUALSEQUENCE == 0
              end)
         emit("screen", true, {"motion_blur_vs20"}, {})
         emit("motion_blur", false, {"motion_blur_ps20b"}, {{"D_NUM_BLUR_SAMPLES", 14}})
-        -- A second sequence occupies TEXCOORD5..7, excluding normal alignment.
-        emit("spritecard", true, {"spritecard_vs20"},
-             {{"DUALSEQUENCE", 1, 1}, {"ZOOM_ANIMATE_SEQ2"}, {"ORIENTATION", 2}, {"SPRITECARDVERTEXFOG"},
-              {"ANIMBLEND_OR_MAXLUMFRAMEBLEND1", alias=true}})
-        emit("spritecard", false, {"spritecard_ps20b"},
-             {{"DUALSEQUENCE", 1, 1}, {"SEQUENCE_BLEND_MODE", 2}, {"ANIMBLEND"}, {"ADDSELF"}})
         emit("downsample_nohdr", false, {"downsample_nohdr_ps20b"},
              {{"BLOOMTYPE"}, {"SRGB_ADAPTER"}, {"FLOAT_BACK_BUFFER"}})
-        -- AA is X360-only. Tool, output-adapter and Mac-only paths are absent.
+        -- PC engine_post_ps2x.fxc. Color-space and tool flags use b6.
         emit("engine_post", false, {"engine_post_ps20b"},
-             {{"CONVERT_FROM_LINEAR"}, {"COL_CORRECT_NUM_LOOKUPS", 3}, {"NOISE_ENABLE"}, {"VIGNETTE_ENABLE"},
-              {"LOCAL_CONTRAST_ENABLE"}, {"BLURRED_VIGNETTE_ENABLE"}, {"VOMIT_ENABLE"}},
-             function (c) return c.LOCAL_CONTRAST_ENABLE == 1 or c.BLURRED_VIGNETTE_ENABLE == 0 end)
+             {{"TOOL_MODE", alias=true}, {"LINEAR_INPUT", alias=true}, {"LINEAR_OUTPUT", alias=true},
+              {"CONVERT_FROM_LINEAR"}, {"COL_CORRECT_NUM_LOOKUPS", 3}, {"NOISE_ENABLE"}, {"VIGNETTE_ENABLE"},
+              {"LOCAL_CONTRAST_ENABLE"}, {"BLURRED_VIGNETTE_ENABLE"}, {"VOMIT_ENABLE"},
+              {"CONVERT_TO_LINEAR", alias=true}, {"TV_GAMMA", alias=true}, {"DESATURATEENABLE", alias=true}},
+             function (c)
+                 return (c.LOCAL_CONTRAST_ENABLE == 1 or c.BLURRED_VIGNETTE_ENABLE == 0)
+                    and (c.CONVERT_FROM_LINEAR == 0 or c.LINEAR_INPUT == 0)
+                    and (c.CONVERT_TO_LINEAR == 0 or (c.CONVERT_FROM_LINEAR == 1 and c.LINEAR_OUTPUT == 0))
+                    and (c.TOOL_MODE == 1 or (c.TV_GAMMA + c.DESATURATEENABLE + c.CONVERT_TO_LINEAR == 0))
+             end)
         emit("blurfilter", true, {"blurfilter_vs20"}, {{"KERNEL"}})
         emit("blurfilter", false, {"blurfilter_ps20b"}, {{"KERNEL", 4}, {"CLEAR_COLOR"}, {"APPROX_SRGB_ADAPTER"}},
              function (c) return c.APPROX_SRGB_ADAPTER == 0 or (c.KERNEL > 0 and c.CLEAR_COLOR == 0) end)
@@ -552,6 +592,9 @@ rule("dx11.sm5")
         emit("unlitgeneric", false, {"modulate_ps20b", "modulate_ps30"}, {}, nil, "MODULATE")
         emit("clear_stencil", true, {"bufferclearobeystencil_vs20"}, {{"USESCOLOR"}})
         emit("clear_stencil", false, {"bufferclearobeystencil_ps20b"}, {})
+        import("native_sm5_catalog", {rootdir = dir})(function (family, program, kind, fields, catalog)
+            emit(family, kind:sub(1,9) == "SOURCE_VS", {program}, fields, nil, kind, catalog)
+        end)
         -- Complete validation of the manifest before launching any FXC process.
         if #jobs > 0 then
             runjobs(target:fullname() .. "_sm5", function (i) jobs[i]() end,

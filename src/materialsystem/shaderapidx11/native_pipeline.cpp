@@ -100,9 +100,13 @@ struct PipelineResources
     StateCache<D3D11_DEPTH_STENCIL_DESC, ID3D11DepthStencilState> depth;
     StateCache<D3D11_BLEND_DESC, ID3D11BlendState> blend;
     StateCache<D3D11_SAMPLER_DESC, ID3D11SamplerState> sampler;
-    ComPtr<ID3D11Buffer> viewport, alpha;
+    ComPtr<ID3D11Buffer> viewport, alpha, combo, vertexCombo;
+    std::array<UINT, 4> comboValue{}, vertexComboValue{};
     std::array<float, 4> viewportValue{}, alphaValue{};
 } resources;
+
+template<class T>
+bool UpdateState( ComPtr<ID3D11Buffer> &buffer, std::array<T, 4> &last, const std::array<T, 4> &state );
 
 bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &state,
                    const LayoutKey &key, UINT &comparisonMask, UINT &textureMask )
@@ -130,6 +134,15 @@ bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &st
         }
         it = vs.layouts.emplace( key, std::move( layout ) ).first;
     }
+    if ( !_stricmp( vertex.name.c_str(), "lightmappedgeneric_vs20" ) || !_stricmp( vertex.name.c_str(), "lightmappedgeneric_vs30" ) ||
+         !_stricmp( vertex.name.c_str(), "vertexlit_and_unlit_generic_vs20" ) || !_stricmp( vertex.name.c_str(), "vertexlit_and_unlit_generic_vs30" ) ||
+         !_stricmp( vertex.name.c_str(), "vertexlit_and_unlit_generic_bump_vs20" ) || !_stricmp( vertex.name.c_str(), "vertexlit_and_unlit_generic_bump_vs30" ) )
+    {
+        const UINT packed = UINT( vertex.staticIndex ) + UINT( std::max( state.VertexIndex(), 0 ) );
+        if ( !UpdateState( resources.vertexCombo, resources.vertexComboValue, { packed, 0u, 0u, 0u } ) )
+            return false;
+        Context()->VSSetConstantBuffers( 6, 1, resources.vertexCombo.GetAddressOf() );
+    }
     ID3D11PixelShader *psObject = nullptr;
     if ( p.data )
     {
@@ -139,6 +152,23 @@ bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &st
              FAILED( PerfDetail::Measure<PerfDetail::PS>( [&] { return Device()->CreatePixelShader( p.data, p.size, nullptr, &ps.shader ); } ) ) ) ) return false;
         comparisonMask = ps.comparisonMask;
         textureMask = ps.textureMask;
+        // PassBindings reselects on dynamic index changes even when the
+        // offline lookup returns the same bytecode for both combinations.
+        if ( !_stricmp( pixel.name.c_str(), "lightmappedgeneric_ps20" ) || !_stricmp( pixel.name.c_str(), "lightmappedgeneric_ps20b" ) ||
+             !_stricmp( pixel.name.c_str(), "spritecard_ps20b" ) || !_stricmp( pixel.name.c_str(), "spritecard_ps20" ) ||
+             !_stricmp( pixel.name.c_str(), "engine_post_ps20b" ) ||
+             !_stricmp( pixel.name.c_str(), "vertexlit_and_unlit_generic_ps20" ) ||
+             !_stricmp( pixel.name.c_str(), "vertexlit_and_unlit_generic_bump_ps20" ) ||
+             !_stricmp( pixel.name.c_str(), "vertexlit_and_unlit_generic_bump_ps20b" ) ||
+             !_stricmp( pixel.name.c_str(), "vertexlit_and_unlit_generic_bump_ps30" ) ||
+             !_stricmp( pixel.name.c_str(), "phong_ps30" ) || !_stricmp( pixel.name.c_str(), "phong_ps20b" ) ||
+             !_stricmp( pixel.name.c_str(), "vertexlit_and_unlit_generic_ps30" ) || !_stricmp( pixel.name.c_str(), "vertexlit_and_unlit_generic_ps20b" ) )
+        {
+            const UINT packed = UINT( pixel.staticIndex ) + UINT( state.PixelIndex() );
+            if ( !UpdateState( resources.combo, resources.comboValue, { packed, 0u, 0u, 0u } ) )
+                return false;
+            Context()->PSSetConstantBuffers( 6, 1, resources.combo.GetAddressOf() );
+        }
         psObject = ps.shader.Get();
     }
     auto *ctx = Context();
@@ -231,7 +261,8 @@ bool BindSamplers( const SourceSnapshot &snapshot, const SourceRenderContext &st
     return true;
 }
 
-bool UpdateState( ComPtr<ID3D11Buffer> &buffer, std::array<float, 4> &last, const std::array<float, 4> &state )
+template<class T>
+bool UpdateState( ComPtr<ID3D11Buffer> &buffer, std::array<T, 4> &last, const std::array<T, 4> &state )
 {
     if ( buffer && !std::memcmp( last.data(), state.data(), sizeof( state ) ) ) return true;
     last = state;

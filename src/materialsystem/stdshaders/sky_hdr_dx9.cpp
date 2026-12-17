@@ -47,73 +47,25 @@ BEGIN_VS_SHADER( Sky_HDR_DX9, "Help for Sky_HDR_DX9 shader" )
 	}
 	SHADER_INIT
 	{
-		// First figure out if sampler zero wants to be sRGB
-		int nSamplerZeroFlags = 0;
-		if ( (params[HDRCOMPRESSEDTEXTURE]->IsDefined()) &&	mat_use_compressed_hdr_textures.GetBool() )
-		{
-			nSamplerZeroFlags = 0;
-		}
-		else
-		{
-			if (params[HDRCOMPRESSEDTEXTURE0]->IsDefined())
-			{
-				nSamplerZeroFlags = 0;
-			}
-			else
-			{
-				ITexture *txtr=params[HDRBASETEXTURE]->GetTextureValue();
-				ImageFormat fmt=txtr->GetImageFormat();
-				if ( ( fmt == IMAGE_FORMAT_RGBA16161616F ) || ( fmt == IMAGE_FORMAT_RGBA16161616 ) )
-					nSamplerZeroFlags = 0;
-				else
-					nSamplerZeroFlags = TEXTUREFLAGS_SRGB;
-			}
-		}
+		// HDRBASETEXTURE still holds the VMT path here. Inspect its format
+		// only after LoadTexture, in SHADOW_STATE. Compressed HDR is linear.
+		const int nSamplerZeroFlags = TEXTUREFLAGS_SRGB;
 
-		// Next, figure out which texture will be on sampler zero
-		int nSampler0 = HDRCOMPRESSEDTEXTURE;
 		if ( params[HDRCOMPRESSEDTEXTURE]->IsDefined() && mat_use_compressed_hdr_textures.GetBool() )
 		{
-			nSampler0 = HDRCOMPRESSEDTEXTURE;
+			LoadTexture( HDRCOMPRESSEDTEXTURE, 0 );
 		}
-		else
+		else if ( params[HDRCOMPRESSEDTEXTURE0]->IsDefined() )
 		{
-			if ( params[HDRCOMPRESSEDTEXTURE0]->IsDefined() )
-			{
-				nSampler0 = HDRCOMPRESSEDTEXTURE0;
-			}
-			else
-			{
-				nSampler0 = HDRBASETEXTURE;
-			}
+			LoadTexture( HDRCOMPRESSEDTEXTURE0, 0 );
+			if ( params[HDRCOMPRESSEDTEXTURE1]->IsDefined() )
+				LoadTexture( HDRCOMPRESSEDTEXTURE1, 0 );
+			if ( params[HDRCOMPRESSEDTEXTURE2]->IsDefined() )
+				LoadTexture( HDRCOMPRESSEDTEXTURE2, 0 );
 		}
-
-		// Load the appropriate textures, making sure that the texture set on sampler 0 is sRGB if necessary
-		if ( params[HDRCOMPRESSEDTEXTURE]->IsDefined() && (mat_use_compressed_hdr_textures.GetBool() ) )
+		else if ( params[HDRBASETEXTURE]->IsDefined() )
 		{
-			LoadTexture( HDRCOMPRESSEDTEXTURE, HDRCOMPRESSEDTEXTURE == nSampler0 ? nSamplerZeroFlags : 0 );
-		}
-		else
-		{
-			if (params[HDRCOMPRESSEDTEXTURE0]->IsDefined())
-			{
-				LoadTexture( HDRCOMPRESSEDTEXTURE0, HDRCOMPRESSEDTEXTURE0 == nSampler0 ? nSamplerZeroFlags : 0 );
-				if ( params[HDRCOMPRESSEDTEXTURE1]->IsDefined() )
-				{
-					LoadTexture( HDRCOMPRESSEDTEXTURE1, HDRCOMPRESSEDTEXTURE1 == nSampler0 ? nSamplerZeroFlags : 0 );
-				}
-				if ( params[HDRCOMPRESSEDTEXTURE2]->IsDefined())
-				{
-					LoadTexture( HDRCOMPRESSEDTEXTURE2, HDRCOMPRESSEDTEXTURE2 == nSampler0 ? nSamplerZeroFlags : 0 );
-				}
-			}
-			else
-			{
-				if ( params[HDRBASETEXTURE]->IsDefined() )
-				{
-					LoadTexture( HDRBASETEXTURE, HDRBASETEXTURE == nSampler0 ? nSamplerZeroFlags : 0 );
-				}
-			}
+			LoadTexture( HDRBASETEXTURE, nSamplerZeroFlags );
 		}
 	}
 

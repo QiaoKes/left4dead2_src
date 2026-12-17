@@ -34,11 +34,4 @@ function main(emit)
     emit("refract", false, {"refract_ps20b"}, {{"COLORMODULATE", 1, 1}, {"SPITTERNOISETEXTURE", 1, 1}})
     emit("refract", false, {"refract_ps20b"},
          {{"COLORMODULATE"}, {"MASKED"}, {"REFRACTTINTTEXTURE"}, {"SECONDARY_NORMAL"}})
-    emit("spritecard", true, {"spritecard_vs20"},
-         {{"PERPARTICLEOUTLINE", 1, 1}, {"ORIENTATION", 2}, {"SPRITECARDVERTEXFOG"},
-          {"ANIMBLEND_OR_MAXLUMFRAMEBLEND1", alias=true}})
-    emit("spritecard", false, {"spritecard_ps20b"},
-         {{"DISTANCEALPHA", 1, 1}, {"SOFTEDGES"}, {"OUTLINE"}, {"ANIMBLEND"}})
-    emit("spritecard", false, {"spritecard_ps20b"},
-         {{"DISTANCEALPHA", 1, 1}, {"SOFTEDGES", 1, 1}, {"OUTLINE", 1, 1}, {"ADDSELF", 1, 1}, {"ANIMBLEND"}})
 end

@@ -63,6 +63,11 @@ struct Fixture
         pc[16] = {0,-0.5f,0,0.505f};
         pc[27] = {4,4,4,4};
         pc[28] = {1,1,1,0};
+        if ( s.ps == 7680 )
+        {
+            vc[16] = {0.6f,0,1,0};
+            pc[29] = {0.5f,0.25f,0.75f,0};
+        }
         pc[30] = {1,1,1,1};
         pc[32] = {1.f/W,1.f/W,0,0};
         for ( auto &m : maps ) m.fill( 0xffffffff );
@@ -276,7 +281,9 @@ TEST( NativeInfected, DISABLED_CompareRetail )
     results << "pass\tchanged\tpeak\tcovered\trgbLit\n";
     const Scenario tests[] = {
         {"base",0,0,0,false}, {"blood",0,0,0,true}, {"detail",0,60,0,true},
-        {"wound",4,240,0,false}, {"depth-cutout",12,720,0,false}, {"shadow",0,30,5,false}
+        {"wound",4,240,0,false}, {"depth-cutout",12,720,0,false}, {"shadow",0,30,5,false},
+        {"fog-only",0,7680,0,false}, {"direct",0,15360,0,false},
+        {"direct-wound",4,15600,0,false}, {"detail-alias",0,30780,0,true}
     };
     Image base{};
     // Translate the projected depth edge in half-pixel steps, then return.

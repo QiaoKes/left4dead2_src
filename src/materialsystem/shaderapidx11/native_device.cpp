@@ -744,6 +744,7 @@ static void CheckLocalBudget()
     DXGI_QUERY_VIDEO_MEMORY_INFO info{};
     if ( FAILED( renderer.statsAdapter->QueryVideoMemoryInfo( 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info ) ) ||
          !renderer.pressure.Enter( info.CurrentUsage, info.Budget ) ) return;
+    Textures().TrimIdleSurfaces();
     ComPtr<IDXGIDevice3> dxgi;
     if ( SUCCEEDED( renderer.device.As( &dxgi ) ) )
     {

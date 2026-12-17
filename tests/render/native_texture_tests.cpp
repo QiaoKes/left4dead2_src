@@ -1262,6 +1262,17 @@ TEST_F( NativeTexture, ReusesDetachedSharedDepthSurfaceAfterFullSizePass )
     ASSERT_EQ( S_OK, store.SetTargets( context.Get(), a, depth ) );
     context->OMGetRenderTargets( 1, &second, nullptr );
     EXPECT_EQ( first.Get(), second.Get() );
+    // Budget pressure must leave the current pass untouched.
+    store.TrimIdleSurfaces();
+    ComPtr<ID3D11RenderTargetView> current, afterTrim;
+    context->OMGetRenderTargets( 1, &current, nullptr );
+    EXPECT_EQ( first.Get(), current.Get() );
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), b, depth ) );
+    store.TrimIdleSurfaces();
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), a, depth ) );
+    context->OMGetRenderTargets( 1, &afterTrim, nullptr );
+    ASSERT_NE( nullptr, afterTrim.Get() );
+    EXPECT_NE( first.Get(), afterTrim.Get() );
 }
 
 TEST_F( NativeTexture, ExpandedMrtPreservesOtherSlotOnDestroyAndWritesBackAfterClearState )

@@ -1,6 +1,6 @@
 // 491f7e1 common_vs_fxc.h:259,761-953. PC UBYTE4 stores a normal in
 // the first two bytes, with a tangent in the last two bytes.
-#if USE_STATIC_CONTROL_FLOW || (MODEL_BUMP && SOURCE_VS30)
+#if USE_STATIC_CONTROL_FLOW || (MODEL_BUMP && SOURCE_VS30) || defined(VS_CONTROL_FLOW)
 cbuffer SourceIntegerConstants : register(b1)
 {
     int4 ireg[16];
@@ -67,7 +67,10 @@ float3 LocalLight(int slot, float3 world, float3 normal)
     float3 delta = c[first+2].xyz - world;
     float attenuation = VertexAttenuation(slot, world);
     float ndotl = dot(normal, lerp(normalize(delta), -direction.xyz, color.w));
-#if HALFLAMBERT
+#if defined(VS_HALF_LAMBERT)
+    float halfLambert = ndotl * 0.5f + 0.5f;
+    ndotl = VS_HALF_LAMBERT ? halfLambert * halfLambert : max(0.0f, ndotl);
+#elif HALFLAMBERT
     ndotl = ndotl * 0.5f + 0.5f;
     ndotl *= ndotl;
 #else
@@ -87,6 +90,8 @@ float3 VertexLighting(VertexInput input, BoneRows rows, float3 world)
     float3 n = WorldNormal(input, rows);
 #if SOURCE_VS30
     float count = c[3].x;
+#elif defined(VS_CONTROL_FLOW)
+    int count = VS_CONTROL_FLOW ? ireg[0].x : int(VS_LIGHT_COUNT);
 #elif USE_STATIC_CONTROL_FLOW
     int count = ireg[0].x;
 #else

@@ -15,6 +15,27 @@ namespace
 using DX11::FindSM5;
 using Microsoft::WRL::ComPtr;
 
+TEST( NativeSM5, WorkshopModelCombinationsResolveOffline )
+{
+    ASSERT_TRUE( DX11::EnsureSM5() );
+    for ( int fixed : {120, 680, 720, 740, 760, 31380, 232960, 233000} )
+    {
+        for ( int dynamic : {0, 2, 4} )
+            EXPECT_NE( FindSM5( false, "phong_ps30", fixed, dynamic ).data, nullptr ) << fixed << "/" << dynamic;
+    }
+    for ( int fixed : {232960, 233000} )
+        EXPECT_NE( FindSM5( false, "phong_ps30", fixed, 6 ).data, nullptr );
+    EXPECT_NE( FindSM5( false, "phong_ps30", 31700, 10 ).data, nullptr );
+    const auto generic = FindSM5( false, "vertexlit_and_unlit_generic_ps30", 9830552, 0 );
+    ASSERT_NE( generic.data, nullptr );
+    ComPtr<ID3D11ShaderReflection> reflection;
+    ASSERT_EQ( S_OK, D3DReflect( generic.data, generic.size, IID_PPV_ARGS( &reflection ) ) );
+    D3D11_SHADER_INPUT_BIND_DESC binding{};
+    ASSERT_EQ( S_OK, reflection->GetResourceBindingDescByName( "SourceComboIndex", &binding ) );
+    EXPECT_EQ( binding.BindPoint, 6u );
+    EXPECT_EQ( FindSM5( false, "phong_ps30", 120, 20 ).data, nullptr );
+}
+
 TEST( NativeSM5, ValidatesArchiveAndRejectsDamagedCopies )
 {
     ASSERT_TRUE( DX11::EnsureSM5() );

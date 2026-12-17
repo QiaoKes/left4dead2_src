@@ -17,8 +17,9 @@ float3 WoundPosition(float3 local, float3 center, float3 forward, float3 up, flo
     return float3(dot(side, delta), -dot(up, delta), dot(forward, delta));
 }
 
-Varyings main(VertexInput input)
+Varyings main(VertexInput input, out float aoDepth : TEXCOORD6)
 {
+    aoDepth = 0;
     Varyings result = (Varyings)0;
     BoneRows rows = ModelRows(input);
     float3 world = SkinnedPosition(input, rows);
@@ -26,6 +27,8 @@ Varyings main(VertexInput input)
 #if !DEPTHONLY
     result.worldAndFog.w = max(result.worldAndFog.w, 0.0001f);
     result.worldNormal = WorldNormal(input, rows);
+    // infected_vs20.fxc SHADER_SPECIFIC_CONST_12 is camera direction / far Z.
+    aoDepth = dot(c[12].xyz, world - c[2].xyz);
     result.attenuation = ModelAttenuation(world);
     result.color.rgb = VertexLighting(input, rows, world);
     // The original dot uses a float2 UV, with no translation component.
@@ -54,7 +57,9 @@ SamplerState occlusionSampler : register(s7);
 Texture2D<float4> burnTexture : register(t8);
 SamplerState burnSampler : register(s8);
 
-float4 main(Varyings input) : SV_Target0
+// The offline catalog resolves retail aliases by their complete bytecode.
+// Always use the anchor's constants, never the caller's extra high bits.
+float4 main(Varyings input, float aoDepth : TEXCOORD6) : SV_Target0
 {
     float splatter = 0;
 #if WOUNDED
@@ -66,6 +71,27 @@ float4 main(Varyings input) : SV_Target0
 #if DEPTHONLY
     TestAlpha(c[1].a);
     return float4(1, 1, 1, c[1].a);
+#else
+#if WORLD_NORMAL
+    return float4(normalize(input.worldNormal), aoDepth);
+#elif INFECTED_FOG_ONLY
+#if TRANSLUCENT
+    float alpha = c[1].a;
+#else
+    float alpha = WaterAlpha(c[12].y, input.worldAndFog.z, c[4].w);
+#endif
+    TestAlpha(alpha);
+    return float4(c[29].rgb * (input.worldAndFog.w * input.worldAndFog.w), alpha);
+#else
+#if INFECTED_DIRECT
+    float4 base = baseTexture.Sample(baseSampler, input.uv.xy);
+    float3 low = base.rgb / 12.92f;
+    float3 high = pow(abs((base.rgb + 0.055f) / 1.055f), 2.4f);
+    float3 albedo = float3(base.r <= 0.04045f ? low.r : high.r,
+                           base.g <= 0.04045f ? low.g : high.g,
+                           base.b <= 0.04045f ? low.b : high.b);
+    float mask = max(base.a, 0);
+    float exponent = c[27].z;
 #else
     float4 masks = baseTexture.Sample(baseSampler, input.uv.xy);
     masks.rg = baseTexture.Sample(baseSampler, input.uv.xy * 0.5f + c[10].xy).rg;
@@ -91,33 +117,35 @@ float4 main(Varyings input) : SV_Target0
     float mask = saturate(lerp(saturate(-masks.r), detail.a, detailMask));
     mask = lerp(mask, c[0].a, blood * detail.a);
     float exponent = lerp(lerp(c[27].z, lerp(c[27].y, c[27].x, detailMask), skin), c[27].w, blood);
+#endif
     float3 n = normalize(input.worldNormal);
     float3 eye = normalize(c[11].xyz - input.worldAndFog.xyz);
     float3 diffuse, specular;
     ModelLights(input, n, eye, exponent, diffuse, specular);
     specular *= c[26].rgb * c[19].w * mask * ModelFresnel(n, eye, mask);
-#if EYEGLOW
-    float glow = saturate(-1.1f * masks.g - 0.1f);
+#if EYEGLOW && !INFECTED_DIRECT
+    {
+        float glow = saturate(-1.1f * masks.g - 0.1f);
 #if FLASHLIGHT
-    float ambient = c[6].x;
+        float ambient = c[6].x;
 #else
-    float ambient = 2.0f * dot(diffuse, float3(0.33f, 0.33f, 0.33f));
+        float ambient = 2.0f * dot(diffuse, float3(0.33f, 0.33f, 0.33f));
 #endif
-    specular += glow * c[0].rgb * ambient * pow(saturate(dot(n, eye)), 30.0f);
+        specular += glow * c[0].rgb * ambient * pow(saturate(dot(n, eye)), 30.0f);
+    }
 #endif
     float3 result = specular + albedo * diffuse;
 #if SOURCE_PS30
     result *= lerp(1.0f, occlusion.Sample(occlusionSampler, ModelScreenUV(input.position.xy)).r, c[3].w);
 #endif
-#if TRANSLUCENT
     float alpha = c[1].a;
-#if FLASHLIGHT
-    result *= alpha;
-#endif
-#else
-    float alpha = WaterAlpha(c[12].y, input.worldAndFog.z, c[4].w);
+#if !TRANSLUCENT
+        alpha = WaterAlpha(c[12].y, input.worldAndFog.z, c[4].w);
+#elif FLASHLIGHT
+        result *= alpha;
 #endif
     return FinalOutput(result, alpha, input.worldAndFog.w);
+#endif
 #endif
 }
 #endif

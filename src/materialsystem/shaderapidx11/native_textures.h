@@ -162,6 +162,12 @@ public:
                                  const CopyRect *src = nullptr, const CopyRect *dst = nullptr );
     HRESULT Destroy( ID3D11DeviceContext *context, int handle );
     bool Empty() const { return m_entries.empty(); }
+    // Only detached scratch surfaces can be reclaimed without losing content.
+    void TrimIdleSurfaces()
+    {
+        m_spare = {};
+        m_blitter.ReleaseScratch();
+    }
     void Reset();
 
 private:

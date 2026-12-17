@@ -12,6 +12,9 @@ struct Card
     float4 frame1 : TEXCOORD1;
     float4 parameters : TEXCOORD2;
     float2 corner : TEXCOORD3;
+#if ADDBASETEXTURE2 && !EXTRACTGREENALPHA
+    float4 frame2 : TEXCOORD4;
+#endif
 #if ORIENTATION == 3
     float4 normal : TEXCOORD5;
 #elif PERPARTICLEOUTLINE
@@ -23,7 +26,11 @@ struct Card
 #endif
 };
 
-Varyings main(Card input, out float4 outlineTint : TEXCOORD4)
+Varyings main(Card input, out float4 outlineTint : TEXCOORD4
+#if EXTRACTGREENALPHA
+    , out float4 weightsGA : TEXCOORD5
+#endif
+    )
 {
 #if PERPARTICLEOUTLINE
     outlineTint = float4(pow(abs(input.outline.rgb), 2.2f), input.outline.a);
@@ -60,7 +67,12 @@ Varyings main(Card input, out float4 outlineTint : TEXCOORD4)
     }
     tint *= 1.0f - saturate((d - c[57].x) * c[57].y);
 #if SPRITECARDVERTEXFOG
+#if HARDWAREFOGBLEND
+    float fog = max(c[16].z, c[16].x - distance(world.xy, c[2].xy) * c[16].w);
+    tint.a *= lerp(1.0f, fog, c[55].z);
+#else
     tint.a *= 1.0f - c[55].z * RadialFog(world.xy, c[2].xy, c[16]);
+#endif
 #endif
     radius = tint.a < (1.0f / 255.0f) ? 0.0f : min(radius, c[56].y * d);
 #if ORIENTATION == 0
@@ -92,6 +104,15 @@ Varyings main(Card input, out float4 outlineTint : TEXCOORD4)
 #endif
     SetPosition(result, projected, world);
     result.worldAndFog.w = input.parameters.x;
+#if EXTRACTGREENALPHA
+    // Interpolate the original piecewise vertex weights across the triangle.
+    float f = input.parameters.x * 2.0f;
+    if (f < 0.5f) weightsGA = float4(0.5f - f, 0.5f + f, 0, 0);
+    else if (f < 1.5f) weightsGA = float4(0, 1.5f - f, f - 0.5f, 0);
+    else weightsGA = float4(0, 0, 2.5f - f, f - 1.5f);
+#elif ADDBASETEXTURE2
+    result.worldAndFog.xy = lerp(input.frame2.zw, input.frame2.xy, input.corner);
+#endif
     result.uv.xy = lerp(input.frame0.zw, input.frame0.xy, corner);
     result.uv.zw = lerp(input.frame1.zw, input.frame1.xy, corner);
 #if DUALSEQUENCE
@@ -110,41 +131,59 @@ Varyings main(Card input, out float4 outlineTint : TEXCOORD4)
     return result;
 }
 #else
+#include "combo_index.hlsli"
 #if COLORRAMP
 Texture2D<float4> rampTexture : register(t1);
 SamplerState rampSampler : register(s1);
 #endif
 
 float4 main(Varyings input
-#if OUTLINE
+#if OUTLINE || EXTRACTGREENALPHA
     // The VS exports clip planes before the extra outline interpolator.
     , float4 clip0 : SV_ClipDistance0, float2 clip1 : SV_ClipDistance1
     , float4 outlineTint : TEXCOORD4
 #endif
+#if EXTRACTGREENALPHA
+    , float4 weightsGA : TEXCOORD5
+#endif
     ) : SV_Target0
 {
+    // Generated PC spritecard_ps20{,b}.inc: DUALSEQUENCE has radix two,
+    // then SEQUENCE_BLEND_MODE radix three, then the binary feature flags.
+    uint flags = packedCombo / 6u;
     float4 tint = input.color;
-#if COLOR_LERP_PS
-    tint.rgb = lerp(c[5].rgb, c[6].rgb, saturate(tint.r));
-#endif
+    if (flags & 512u) tint.rgb = tint.rrr;
+    if (flags & 256u) tint.rgb = lerp(c[5].rgb, c[6].rgb, saturate(tint.r));
     float4 value = baseTexture.Sample(baseSampler, input.uv.xy);
-#if ANIMBLEND || MAXLUMFRAMEBLEND1
-    float4 other = baseTexture.Sample(baseSampler, input.uv.zw);
     float f = input.worldAndFog.w;
-#if MAXLUMFRAMEBLEND1
     float3 weights = float3(0.3f, 0.59f, 0.11f);
-    if (dot(weights, value.rgb * (1.0f - f)) <= dot(weights, other.rgb * f)) value = other;
+#if !EXTRACTGREENALPHA
+    [branch] if (flags & 34u)
+#endif
+    {
+        float4 other = baseTexture.Sample(baseSampler, input.uv.zw);
+        if (flags & 2u)
+        {
+            if (dot(weights, value.rgb * (1.0f - f)) <= dot(weights, other.rgb * f)) value = other;
+        }
+#if EXTRACTGREENALPHA
+        else
+        {
+            // The red and blue terms of blendfactor0 also survive the VS.
+            value = dot(float4(value.ga, other.ga), weightsGA) + value.r * f
+#if DUALSEQUENCE
+                  + value.b * input.worldAndFog.z
+#endif
+                  ;
+        }
 #else
-    value = lerp(value, other, f);
+        else value = lerp(value, other, f);
 #endif
-#endif
+    }
 #if DISTANCEALPHA
     float original = value.a;
-#if SOFTEDGES
-    value.a = smoothstep(c[9].y, c[9].x, original);
-#else
-    if (original < 0.5f) value = 0;
-#endif
+    if (flags & 2048u) value.a = smoothstep(c[9].y, c[9].x, original);
+    else if (original < 0.5f) value = 0;
 #if OUTLINE
     value.rgb *= tint.rgb;
     if (original >= c[8].x && original <= c[8].w)
@@ -156,37 +195,54 @@ float4 main(Varyings input
 #endif
 #endif
 #if DUALSEQUENCE
-    float4 sequence = lerp(baseTexture.Sample(baseSampler, input.sequenceUV.xy),
-                           baseTexture.Sample(baseSampler, input.sequenceUV.zw), input.worldAndFog.z);
-#if SEQUENCE_BLEND_MODE == 0
-    value = (value + sequence) * 0.5f;
-#elif SEQUENCE_BLEND_MODE == 1
-    value.rgb = sequence.rgb;
-#else
-    value.rgb = lerp(value.rgb, sequence.rgb, sequence.a);
-#endif
+    float4 a = baseTexture.Sample(baseSampler, input.sequenceUV.xy);
+    float4 b = baseTexture.Sample(baseSampler, input.sequenceUV.zw);
+    float4 sequence = lerp(a, b, input.worldAndFog.z);
+    // spritecard_ps2x.fxc uses the first blend factor for both luminance tests.
+    if (flags & 4u) sequence = dot(weights, a.rgb * (1 - f)) > dot(weights, b.rgb * f) ? a : b;
+    uint mode = (packedCombo / 2u) % 3u;
+    if (mode == 0) value = (value + sequence) * 0.5f;
+    else if (mode == 1) value.rgb = sequence.rgb;
+    else value.rgb = lerp(value.rgb, sequence.rgb, sequence.a);
 #endif
 #if COLORRAMP
     value.rgb = rampTexture.Sample(rampSampler, value.rg).rgb;
 #endif
     value.rgb *= c[0].y;
-#if ADDSELF
+#if ADDBASETEXTURE2
     value.a *= tint.a;
-    value.rgb *= value.a * (1.0f + c[0].z) * tint.rgb;
-#elif MOD2X
-    value.rgb = lerp(c[1].xxx, value.rgb, tint.rgb);
-    value.a *= tint.a;
-#elif OUTLINE
-    value.a *= tint.a;
-#else
-    value *= tint;
+#if !COLORRAMP
+    value.rgb *= value.a;
 #endif
-#if MOD2X
-    value.rgb = lerp(c[1].xxx, value.rgb, value.a);
-    TestAlpha(value.a);
-    return value;
+#if EXTRACTGREENALPHA
+    value.rgb += c[0].x * tint.a * value.rgb;
 #else
+    value.rgb += c[0].y * c[0].x * tint.a * baseTexture.Sample(baseSampler, input.worldAndFog.xy).rgb;
+#endif
+    value.rgb *= tint.rgb;
+#else
+    if (flags & 64u)
+    {
+        value.a *= tint.a;
+        value.rgb *= value.a * (1.0f + c[0].z) * tint.rgb;
+    }
+    else if (flags & 128u)
+    {
+        value.rgb = lerp(c[1].xxx, value.rgb, tint.rgb);
+        value.a *= tint.a;
+    }
+#if OUTLINE
+    else value.a *= tint.a;
+#else
+    else value *= tint;
+#endif
+#endif
+    if (flags & 128u)
+    {
+        value.rgb = lerp(c[1].xxx, value.rgb, value.a);
+        TestAlpha(value.a);
+        return value;
+    }
     return FinalOutput(value.rgb, value.a, 0.0f);
-#endif
 }
 #endif

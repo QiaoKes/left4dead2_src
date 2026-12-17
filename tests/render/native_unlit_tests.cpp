@@ -116,6 +116,39 @@ TEST( NativeUnlit, SwitchesBaseTexturesAndTestsAlphaOnWarp )
                 EXPECT_NEAR( int( image[2][x][i] ), i == 2 ? 0 : int( texel[i] ), 1 ) << x << " channel " << i;
         }
     }
+    // Reuse the same full-screen mesh and two-color framebuffer to verify
+    // post-processing flags shared by one native program through PS b6.
+    const float transform[] = { 0, 0, 1, 1 };
+    const float desaturate[] = { 1, 0, 0, 0 };
+    ASSERT_TRUE( state.SetPixelConstants( 2, transform, 1 ) );
+    ASSERT_TRUE( state.SetPixelConstants( 16, desaturate, 1 ) );
+    ASSERT_EQ( S_OK, store.Bind( ctx.Get(), DX11::TextureStage::Pixel, 1, b, false ) );
+    ctx->PSSetSamplers( 1, 1, ss.GetAddressOf() );
+    ComPtr<ID3D11Buffer> combo;
+    ASSERT_EQ( S_OK, device->CreateBuffer( &cb, nullptr, &combo ) );
+    ctx->PSSetConstantBuffers( 6, 1, combo.GetAddressOf() );
+    for ( UINT index : { 0u, 1024u + 512u, 2048u + 4096u, 8192u + 1024u + 4u, 0u } )
+    {
+        SCOPED_TRACE( index );
+        const auto code = DX11::FindSM5( false, "engine_post_ps20b", index & ~1023u, index & 1023u );
+        ASSERT_TRUE( code.data );
+        ComPtr<ID3D11PixelShader> post;
+        ASSERT_EQ( S_OK, device->CreatePixelShader( code.data, code.size, nullptr, &post ) );
+        ctx->PSSetShader( post.Get(), nullptr, 0 );
+        const UINT flags[] = { index, 0, 0, 0 };
+        ctx->UpdateSubresource( combo.Get(), 0, nullptr, flags, 0, 0 );
+        ASSERT_EQ( S_OK, buffers.BindConstants( ctx.Get(), state, &planes ) );
+        ASSERT_EQ( S_OK, buffers.Submit( ctx.Get(), draw, upload ) );
+        unsigned char image[4][8][4]{};
+        ASSERT_EQ( S_OK, store.ReadPixels( ctx.Get(), { 0, 0, 8, 4 }, 8, 4, &image[0][0][0], IMAGE_FORMAT_RGBA8888, 0 ) );
+        for ( int x : { 1, 6 } )
+        {
+            const auto *color = texels[1] + ( x < 4 ? 0 : 4 );
+            const float gray = 0.30f * color[0] + 0.59f * color[1] + 0.11f * color[2];
+            for ( int i = 0; i < 3; ++i )
+                EXPECT_NEAR( image[2][x][i], index & 512u ? gray : float( color[i] ), 1 );
+        }
+    }
     buffers.ReleaseBindings( ctx.Get() );
 }
 }

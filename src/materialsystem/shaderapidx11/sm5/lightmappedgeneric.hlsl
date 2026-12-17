@@ -1,16 +1,23 @@
 // 491f7e1 lightmappedgeneric_vs20.fxc and lightmappedgeneric_ps2_3_x.h.
 // One or two base textures, non-directional or three directional pages.
 #define LIGHTMAPPED 1
+#if (LIGHTING_PREVIEW || PARALLAX_MAPPING) && !TANGENTSPACE
+#undef TANGENTSPACE
+#define TANGENTSPACE 1
+#endif
 #include "source.hlsli"
 
 #ifdef VERTEX_STAGE
+#if defined(OFFLINE_COMBOS)
+#include "combo_index.hlsli"
+#endif
 #if TANGENTSPACE || SEAMLESS
 float3 WorldAxis(float3 v)
 {
     return float3(dot(v, c[58].xyz), dot(v, c[59].xyz), dot(v, c[60].xyz));
 }
 #endif
-#if SEAMLESS
+#if SEAMLESS && !TANGENTSPACE
 Varyings main(VertexInput input, float3 normal : NORMAL0)
 #else
 Varyings main(VertexInput input)
@@ -23,12 +30,31 @@ Varyings main(VertexInput input)
     result.tangentS = WorldAxis(input.tangentS);
     result.tangentT = WorldAxis(input.tangentT);
     result.worldNormal = WorldAxis(input.normal);
-#if ENVMAP_MASK
+#endif
+#if defined(OFFLINE_COMBOS)
+    // lightmappedgeneric_vs20.inc and vs30.inc use the same bit positions.
+    bool fast = (packedCombo & 1u) != 0;
+    bool bump = (packedCombo & 8u) != 0;
+    bool detail = (packedCombo & 16u) != 0;
+    bool fancy = (packedCombo & 2048u) != 0;
+    bool emissive = (packedCombo & 4096u) != 0;
+    result.uv.xy = fast ? input.uv : TransformUV(input.uv, 48);
+    result.uv.zw = input.uv1;
+    result.detailUV = fast ? input.uv : TransformUV(input.uv, 50);
+    // DETAILORBUMPCOORDS is shared. When detail is enabled the spare
+    // lightmap components take the bump transform or the blend mask.
+    float2 extra = fast ? input.uv : TransformUV(input.uv, 14);
+    result.blendAndBump.yz = !detail ? result.detailUV :
+        (bump && !emissive && !fancy ? extra : result.uv.xy);
+    if (fancy) result.maskUV = extra.yx;
+    if (packedCombo & (2u | 1024u))
+        result.maskUV = fast ? input.uv : TransformUV(input.uv, 52);
+#else
+#if ENVMAP_MASK || BUMPMASK
 #if FASTPATH
     result.maskUV = input.uv;
 #else
     result.maskUV = TransformUV(input.uv, 52);
-#endif
 #endif
 #endif
 #if FASTPATH
@@ -44,11 +70,15 @@ Varyings main(VertexInput input)
     result.detailUV = TransformUV(input.uv, 50);
 #endif
 #endif
+#endif
 #if DIFFUSEBUMPMAP
     // DX9 packs lightmap2.yx then swaps back in ComputeBumpedLightmapCoordinates.
     result.uv.zw += input.pageOffset;
     result.lightmap23.xy = result.uv.zw + input.pageOffset;
     result.lightmap23.zw = result.lightmap23.xy + input.pageOffset;
+#endif
+#if !defined(OFFLINE_COMBOS)
+#if BUMPMAP || DIFFUSEBUMPMAP || NORMALMAPALPHAENVMAPMASK
 #if DETAILTEXTURE && FANCY_BLENDING
     // common_lightmappedgeneric_fxc.h BUMPCOORDS uses base UVs when
     // the blend mask occupies the spare lightmap components.
@@ -69,7 +99,21 @@ Varyings main(VertexInput input)
     result.maskUV = TransformUV(input.uv, 14).yx;
 #endif
 #endif
+#endif
     result.color = float4(1, 1, 1, c[47].a);
+#if defined(OFFLINE_COMBOS)
+#if VERTEXCOLOR || VERTEXALPHATEXBLENDFACTOR
+    if (packedCombo & 64u)
+    {
+        result.color.rgb = input.color.rgb;
+        if (!(packedCombo & 128u)) result.color.a *= input.color.a;
+    }
+    if (packedCombo & 128u) result.blendAndBump.x = input.color.a;
+#endif
+    // Emulate legacy fixed-function fog with the same interpolated factor.
+    if (!(packedCombo & 32768u))
+        result.worldAndFog.w = RadialFog(result.worldAndFog.xy, c[2].xy, c[16]);
+#else
 #if VERTEXCOLOR
     result.color.rgb = input.color.rgb;
 #if !VERTEXALPHATEXBLENDFACTOR
@@ -79,13 +123,25 @@ Varyings main(VertexInput input)
 #if VERTEXALPHATEXBLENDFACTOR
     result.blendAndBump.x = input.color.a;
 #endif
+#endif
 #if SEAMLESS
+#if TANGENTSPACE
+    float3 axis = normalize(result.worldNormal);
+#else
     float3 axis = normalize(WorldAxis(normal));
+#endif
     result.color.rgb = axis * axis;
     result.blendAndBump.yzw = result.worldAndFog.xyz * c[48].x;
 #endif
+#if LIGHTING_PREVIEW == 3
+    result.worldAndFog.w = dot(c[12].xyz, result.worldAndFog.xyz - c[2].xyz);
+#elif LIGHTING_PREVIEW == 2
+    result.worldAndFog.w = Project(position, 4).z;
+#endif
     return result;
 }
+#elif defined(OFFLINE_COMBOS)
+#include "lightmapped_combos.hlsli"
 #else
 Texture2D<float4> lightmap : register(t1);
 SamplerState lightmapSampler : register(s1);
