@@ -314,25 +314,16 @@ void CL4DFrame::OnClose()
 
 	WINDOW_PRIORITY pri = GetWindowPriority();
 	WINDOW_TYPE wt = GetWindowType();
-	bool bLetBaseKnowOnFrameClosed = true;
-
-	if ( wt == WT_GENERICWAITSCREEN )
-	{
-		CL4DFrame *pFrame = CL4DBasePanel::GetSingleton().GetWindow( wt );
-		if ( pFrame && pFrame != this )
-		{
-			// Hack for generic waitscreen closing after another
-			// waitscreen spawned
-			bLetBaseKnowOnFrameClosed = false;
-		}
-	}
-
+	// FinishClose may delete this synchronously when VGUI is shutting down.
+	// A late close must not clear a newer window with the same type.
+	auto *base = CL4DBasePanel::GetSingletonPtr();
+	const bool registered = base && base->GetWindow( wt ) == this;
+	vgui::DHANDLE<CL4DFrame> self;
+	self = this;
 	BaseClass::OnClose();
 
-	if ( bLetBaseKnowOnFrameClosed )
-	{
-		CL4DBasePanel::GetSingleton().OnFrameClosed( pri, wt );
-	}
+	if ( registered && CL4DBasePanel::GetSingletonPtr() == base && base->GetWindow( wt ) == self.Get() )
+		base->OnFrameClosed( pri, wt );
 }
 
 //=============================================================================
@@ -342,43 +333,29 @@ Panel* CL4DFrame::NavigateBack()
 	if ( !CanNavBack() )
 		return NULL;
 
-	CL4DFrame* navBack = GetNavBack();
-	CL4DFrame* mainMenu = CL4DBasePanel::GetSingleton().GetWindow(WT_MAINMENU);
-
-	// fix to cause panels navigating back to the main menu to close without
-	// fading so weird blends do not occur
-	bool bDisableFade = (mainMenu != NULL && GetNavBack() == mainMenu);
-
-	if ( bDisableFade )
-	{
-		SetFadeEffectDisableOverride(true);
-	}
+	vgui::DHANDLE<CL4DFrame> navBack, self;
+	navBack = GetNavBack();
+	self = this;
+	auto *base = CL4DBasePanel::GetSingletonPtr();
+	const bool disableFade = base && navBack.Get() && navBack.Get() == base->GetWindow( WT_MAINMENU );
+	if ( disableFade ) SetFadeEffectDisableOverride( true );
 
 	Close();
 
-	// If our nav back pointer is NULL, that means the thing we are supposed to nav back to has closed.  Just nav back to 
-	// the topmost active window.
-	if ( !navBack )
+	if ( disableFade && self.Get() ) self->SetFadeEffectDisableOverride( false );
+	if ( !base || CL4DBasePanel::GetSingletonPtr() != base ) return nullptr;
+
+	// OnFrameClosed already restores the active lower-priority frame for a
+	// modal. Do not run OnOpen a second time or resurrect a closing parent.
+	auto *target = navBack.Get();
+	if ( !target || base->GetWindow( target->GetWindowType() ) != target )
+		target = base->GetWindow( base->GetActiveWindowType() );
+	if ( target && base->GetWindow( base->GetActiveWindowType() ) != target )
 	{
-		WINDOW_TYPE wt = CL4DBasePanel::GetSingleton().GetActiveWindowType();
-		if ( wt > WT_NONE )
-		{
-			navBack = CL4DBasePanel::GetSingleton().GetWindow( wt );
-		}
+		target->SetVisible( true );
+		base->SetActiveWindow( target );
 	}
-
-	if ( navBack )
-	{
-		navBack->SetVisible( true );
-		CL4DBasePanel::GetSingleton().SetActiveWindow( navBack );
-	}	
-
-	if ( bDisableFade )
-	{
-		SetFadeEffectDisableOverride(false);
-	}
-
-	return navBack;
+	return target;
 }
 
 //=============================================================================
@@ -516,13 +493,11 @@ bool CL4DFrame::GetLowerGarnishEnabled()
 //=============================================================================
 void CL4DFrame::CloseWithoutFade()
 {
-	SetFadeEffectDisableOverride(true);
-
-	FindAndSetActiveControl();
-
+	vgui::DHANDLE<CL4DFrame> self;
+	self = this;
+	SetFadeEffectDisableOverride( true );
 	Close();
-
-	SetFadeEffectDisableOverride(false);
+	if ( self.Get() ) self->SetFadeEffectDisableOverride( false );
 }
 
 //=============================================================================
@@ -700,9 +675,12 @@ void CL4DFrame::PushModalInputFocus()
 			// the topmost window.
 	
 			// maintain a stack of who had modal input focus
-			HPanel handle = vgui::ivgui()->PanelToHandle( vgui::input()->GetAppModalSurface() );
-			if ( handle )
+			VPANEL previous = vgui::input()->GetAppModalSurface();
+			if ( previous == GetVPanel() ) return;
+			if ( previous )
 			{
+				HPanel handle = vgui::ivgui()->PanelToHandle( previous );
+				m_vecModalInputFocusStack.FindAndRemove( handle );
 				m_vecModalInputFocusStack.AddToHead( handle );
 			}
 	
@@ -716,9 +694,10 @@ void CL4DFrame::PushModalInputFocus()
 //=============================================================================
 void CL4DFrame::PopModalInputFocus()
 {
+	m_bDelayPushModalInputFocus = false;
 	// only need to do this if NOT full screen -- if we are full screen then you can't click outside
 	// the topmost window.
-	if ( IsPC() && !m_bIsFullScreen )
+	if ( IsPC() )
 	{
 		// In general we should have modal input focus since we should only pop modal input focus
 		// if we are top most.  However, if all windows get closed at once we can get closed out of 
@@ -751,16 +730,11 @@ void CL4DFrame::PopModalInputFocus()
 				if ( ipanel()->IsVisible( panel ) == false )
 					continue;
 				
-				// found the top panel on the stack, give it the modal input focus
 				vgui::input()->SetAppModalSurface( panel );
-				break;
+				return;
 			}
 
-			// there are no valid panels on the stack to receive modal input focus after us, so set it to NULL
-			if ( m_vecModalInputFocusStack.Count() == 0 )
-			{
-				vgui::input()->SetAppModalSurface( NULL );
-			}			
+			vgui::input()->SetAppModalSurface( NULL );
 		}
 	}
 }

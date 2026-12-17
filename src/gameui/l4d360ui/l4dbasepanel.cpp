@@ -232,9 +232,9 @@ CL4DBasePanel::CL4DBasePanel(): BaseClass(0, "CL4DBasePanel"),
 #if !defined( NO_STEAM )
 	m_bAddOnsCollected = false;
 	m_nNumDownloadsTotal = 0;
-	// Host initialization handles local mounts. No download completion is pending.
-	m_bAddOnsLoaded = CommandLine()->FindParm( "-readonlyaddons" ) != 0;
-	m_pCurrentAddOnDownload = NULL;
+	// Host startup mounts local packages independently of the Steam queue.
+	m_bWorkshopSyncPending = !CommandLine()->FindParm( "-readonlyaddons" ) && !CommandLine()->FindParm( "-localbaseline" );
+	m_currentAddOnId = 0;
 	m_pWorkshopDownloadPanel = new CL4DWorkshopDownPanel( this, "WorkshopDownloadPanel" );
 #endif // !NO_STEAM
 
@@ -810,6 +810,7 @@ bool CL4DBasePanel::IsLevelLoading()
 //=============================================================================
 void CL4DBasePanel::CloseAllWindows( int ePolicyFlags )
 {
+	if ( m_bClosingAllWindows ) return;
 	CAutoPushPop< bool > auto_m_bClosingAllWindows( m_bClosingAllWindows, true );
 
 	if ( UI_IsDebug() )
@@ -839,7 +840,6 @@ void CL4DBasePanel::CloseAllWindows( int ePolicyFlags )
 				}
 
 				continue;
-				m_ActiveWindow[ WPRI_LOADINGPLAQUE ] = WT_NONE;
 			}
 			break;
 
@@ -852,7 +852,6 @@ void CL4DBasePanel::CloseAllWindows( int ePolicyFlags )
 				}
 
 				continue;
-				m_ActiveWindow[ WPRI_MESSAGE ] = WT_NONE;
 			}
 			break;
 
@@ -865,14 +864,15 @@ void CL4DBasePanel::CloseAllWindows( int ePolicyFlags )
 				}
 
 				continue;
-				m_ActiveWindow[ WPRI_BKGNDSCREEN ] = WT_NONE;
 			}
 			break;
 		}
 
-		// Close the window
+		// A replacement opened during OnClose must retain its registration.
+		if ( m_ActiveWindow[nPriority] == i ) m_ActiveWindow[nPriority] = WT_NONE;
+		pFrame->SetNavBack( nullptr );
 		pFrame->Close();
-		m_Frames[i] = NULL;
+		if ( m_Frames[i].Get() == pFrame ) m_Frames[i] = NULL;
 	}
 
 	if ( UI_IsDebug() )
@@ -881,7 +881,6 @@ void CL4DBasePanel::CloseAllWindows( int ePolicyFlags )
 		DbgShowCurrentUIState();
 	}
 
-	m_ActiveWindow[ WPRI_NORMAL ] = WT_NONE;
 }
 
 #if defined( _X360 ) && defined( _DEMO )
@@ -1224,26 +1223,17 @@ void CL4DBasePanel::RunFrame()
 
 #if !defined( NO_STEAM )
 
-	// FIXME: Loading directly into a map will skip this step until it's unsafe to do this work. We need to find an earlier place to do this.
-	// See if we've loaded our addon directory yet or if we're waiting for the Workshop to finish
-	if ( !AddOnsLoaded() )
+	// Online enumeration and downloads never gate the local menu.
+	if ( m_bWorkshopSyncPending && SteamAPI_IsSteamRunning() && workshop )
 	{
-		if ( SteamAPI_IsSteamRunning() )
+		if ( !m_bAddOnsCollected && workshop->AddOnQueryComplete() )
 		{
-			// If we haven't started to monitor the addons for completion state, and we're able to start doing so...
-			if ( m_bAddOnsCollected == false && workshop->AddOnQueryComplete() )
-			{
-				m_bAddOnsCollected = true;
-				workshop->GetAddOnFiles( &m_PendingAddOnDownloads );
-				m_nNumDownloadsTotal = m_PendingAddOnDownloads.Count();
-			}
-
-			// Now, see if we need to monitor the state
-			if ( m_bAddOnsCollected )
-			{
-				UpdateAddOnState();
-			}
+			m_bAddOnsCollected = true;
+			workshop->GetAddOnFiles( &m_PendingAddOnDownloads );
+			m_nNumDownloadsTotal = m_PendingAddOnDownloads.Count();
 		}
+		if ( m_bAddOnsCollected )
+			UpdateAddOnState();
 	}
 #endif // !NO_STEAM
 }
@@ -2842,51 +2832,38 @@ void CL4DBasePanel::SafeNavigateTo( Panel *pExpectedFrom, Panel *pDesiredTo, boo
 #if !defined( NO_STEAM ) 
 
 //-----------------------------------------------------------------------------
+static int AddonMountGeneration()
+{
+	static ConVarRef generation( "addon_mount_generation", true );
+	return generation.IsValid() ? generation.GetInt() : -1;
+}
+
+bool CL4DBasePanel::AddOnsLoaded( void ) const
+{
+	const int generation = AddonMountGeneration();
+	// Isolated runs without an addon source can finish with no generation.
+	return !m_bWorkshopSyncPending || generation > 0;
+}
+
 void CL4DBasePanel::UpdateAddOnState( void )
 {
-	Assert( m_bAddOnsLoaded == false );
-	Assert( m_bAddOnsCollected );
+	Assert( m_bWorkshopSyncPending && m_bAddOnsCollected );
 
-	UGCHandle_t hCurrentDownload = workshop->GetCurrentUGCDownloadHandle();
-
-	// Check the state of each pending download to see if it's completed
+	// The depot may change as subscriptions arrive. Never retain pointers into it.
+	m_currentAddOnId = 0;
+	const UGCHandle_t current = workshop->GetCurrentUGCDownloadHandle();
 	FOR_EACH_VEC_BACK( m_PendingAddOnDownloads, itr )
 	{
-		const PublishedFileInfo_t *pInfo = workshop->GetPublishedFileInfoByID( m_PendingAddOnDownloads[itr] );
-		if ( pInfo )
+		const PublishedFileId_t id = m_PendingAddOnDownloads[itr];
+		const PublishedFileInfo_t *info = workshop->GetPublishedFileInfoByID( id );
+		const auto status = info ? workshop->WorkshopManager()->GetUGCFileRequestStatus( info->m_hFile ) : UGCFILEREQUEST_INVALID;
+		if ( status == UGCFILEREQUEST_FINISHED || status == UGCFILEREQUEST_ERROR || status == UGCFILEREQUEST_INVALID )
 		{
-			// If the download is complete, kick this out of our pending list
-			UGCFileRequestStatus_t status = workshop->WorkshopManager()->GetUGCFileRequestStatus( pInfo->m_hFile );
-			if ( status == UGCFILEREQUEST_FINISHED )
-			{
-				m_PendingAddOnDownloads.FastRemove( itr );
-				m_pCurrentAddOnDownload = NULL;
-				continue;
-			}
-			else if ( status == UGCFILEREQUEST_ERROR )
-			{
-				// If you've hit this, then there was an error downloading the addon from the UGC server
-				Assert( 0 );
-				// Log_Warning( LOG_WORKSHOP, "Encountered error while downloading UGC file (%llu)", pFileInfo->m_hFile );
-				m_PendingAddOnDownloads.FastRemove( itr );
-				m_pCurrentAddOnDownload = NULL;
-				continue;
-			}
-
-			// Check if this is our active download
-			if ( pInfo->m_hFile == hCurrentDownload )
-			{
-				m_pCurrentAddOnDownload = pInfo;
-			}
-		}
-		else
-		{
-			// This means that we've somehow lost our reference to this Workshop file (either an error occurred or it was deleted)
-			Assert( m_pCurrentAddOnDownload != NULL );
 			m_PendingAddOnDownloads.FastRemove( itr );
-			m_pCurrentAddOnDownload = NULL;
 			continue;
 		}
+		if ( info && info->m_hFile == current )
+			m_currentAddOnId = id;
 	}
 
 	// See if we've just finished
@@ -2894,13 +2871,15 @@ void CL4DBasePanel::UpdateAddOnState( void )
 	if ( m_PendingAddOnDownloads.Count() == 0 )
 	{
 		m_nNumDownloadsTotal = 0;
-		m_pCurrentAddOnDownload = NULL;
 
 		// If we're at a point where VPKs can be reloaded, do so
-		if ( MayRefreshVPKs() )
+		if ( MayRefreshVPKs() && !GetWindow( WT_GENERICCONFIRMATION ) )
 		{
-			engine->ExecuteClientCmd( "update_addon_paths; mission_reload" );
-			m_bAddOnsLoaded = true;
+			static ConVarRef uiGeneration( "addon_ui_generation", true );
+			const int before = uiGeneration.IsValid() ? uiGeneration.GetInt() : -1;
+			m_bWorkshopSyncPending = false;
+			engine->ExecuteClientCmd( "sync_addon_paths" );
+			const bool changed = before < 0 || uiGeneration.GetInt() != before;
 
 			// If the add-on window is up, then tell it to refresh and show the new content
 			Addons *pAddonDialog = dynamic_cast<Addons *>(GetWindow( WT_ADDONS ) );
@@ -2911,7 +2890,7 @@ void CL4DBasePanel::UpdateAddOnState( void )
 
 			// If the main menu is up, then tell it to refresh to pick up custom skins
 			MainMenu *pMainMenu = dynamic_cast<MainMenu *>(GetWindow( WT_MAINMENU ) );
-			if ( pMainMenu && pMainMenu->IsVisible() )
+			if ( changed && pMainMenu && pMainMenu->IsVisible() )
 			{
 				PostMessage( pMainMenu, new KeyValues( "AddOnLoadComplete" ) );
 			}
@@ -2939,9 +2918,14 @@ bool CL4DBasePanel::MayRefreshVPKs( void ) const
 //=============================================================================
 void CL4DBasePanel::ReloadAddons( void )
 {
-	m_PendingAddOnDownloads.Purge();	
-	m_bAddOnsLoaded = m_bAddOnsCollected = false;
+	if ( CommandLine()->FindParm( "-readonlyaddons" ) || CommandLine()->FindParm( "-localbaseline" ) )
+		return;
+	m_PendingAddOnDownloads.RemoveAll();
+	m_bWorkshopSyncPending = true;
+	m_bAddOnsCollected = false;
+	m_currentAddOnId = 0;
 	m_nNumDownloadsTotal = 0;
+	m_pWorkshopDownloadPanel->SetVisible( false );
 }
 
 //=============================================================================
@@ -2959,17 +2943,18 @@ bool CL4DBasePanel::GetAddOnDownloadProgress( int *pNumDownloads /*= NULL*/, int
 
 	if ( pDownloadPercentage != NULL || pInfo != NULL )
 	{
-		if ( m_pCurrentAddOnDownload == NULL )
+		const auto *current = m_currentAddOnId ? workshop->GetPublishedFileInfoByID( m_currentAddOnId ) : nullptr;
+		if ( !current )
 			return false;
 
 		if ( pInfo != NULL )
 		{
-			*pInfo = m_pCurrentAddOnDownload;
+			*pInfo = current;
 		}
 
 		if ( pDownloadPercentage != NULL )
 		{
-			*pDownloadPercentage = workshop->WorkshopManager()->GetUGCFileDownloadProgress( m_pCurrentAddOnDownload->m_hFile );
+			*pDownloadPercentage = workshop->WorkshopManager()->GetUGCFileDownloadProgress( current->m_hFile );
 		}
 	}
 

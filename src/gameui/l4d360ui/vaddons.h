@@ -121,11 +121,12 @@ private:
 
 	struct AddonInfo
 	{
-		char szDirectory[60];
+		char szDirectory[MAX_PATH];
 
 		wchar_t szName[128];
 		wchar_t szAuthor[120];
 		wchar_t szDescription[1024];
+		wchar_t szScanDetails[512];
 		wchar_t szVersion[32];
 		bool	bEnabled;
 		wchar_t szTypes[60];
@@ -134,6 +135,7 @@ private:
 		bool	bInConflict;
 		bool	bCampaign;
 		bool	bIsVPK;
+		bool	bUseWorkshopPreview;
 
 // Clearly this makes any cross-definitions of this struct incompatible -- jdw
 #if !defined( NO_STEAM )
@@ -189,7 +191,13 @@ private:
 	KeyValues *m_pAddonList;
 	CUtlVector<Addons::AddonInfo> m_addonInfoList;
 
+	struct ConflictScan;
+	ConflictScan *m_scan = nullptr;
+	bool m_scanQueued = false;
+	bool m_showConflictWarning = false;
 	void ValidateInstalledVPKs( bool bShowWarning );
+	void PollConflictScan();
+	void ShowAddonDescription( const AddonInfo &info );
 	void PopulateAddonListPanel( void );
 
 	// Preview image loading	

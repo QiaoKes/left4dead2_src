@@ -5,6 +5,7 @@
 //=====================================================================================//
 
 #include "vquickjoin.h"
+#include "quickjoin_scroll.h"
 #include "vgenericpanellist.h"
 #include "vhybridbutton.h"
 #include "vmainmenu.h"
@@ -134,8 +135,6 @@ void QuickJoinPanelItem::Update()
 	}
 
 	SetControlString( "LblGamerTag", GetName() );
-
-	SetTall( vgui::scheme()->GetProportionalScaledValue( cl_quick_join_panel_tall.GetInt() ) );
 }
 
 void QuickJoinPanelItem::SetItemTooltip( const char* tooltip )
@@ -155,6 +154,9 @@ void QuickJoinPanelItem::PaintBackground()
 void QuickJoinPanelItem::ApplySettings( KeyValues *inResourceData )
 {
 	BaseClass::ApplySettings( inResourceData );
+
+	if ( !inResourceData->FindKey( "tall" ) || GetTall() <= 0 )
+		SetTall( vgui::scheme()->GetProportionalScaledValue( cl_quick_join_panel_tall.GetInt() ) );
 
 	m_FocusBgColor = inResourceData->GetColor( "focusColor", Color( 128, 0, 0, 255 ) );
 	m_UnfocusBgColor = inResourceData->GetColor( "unfocusColor", Color( 64, 64, 64, 255 ) );
@@ -187,12 +189,35 @@ void QuickJoinPanelItem::PerformLayout()
 //=============================================================================
 // Quick Join Panel
 //=============================================================================
+class L4D360UI::QuickJoinList : public GenericPanelList
+{
+public:
+	using GenericPanelList::GenericPanelList;
+
+	void ApplySettings( KeyValues *data ) override
+	{
+		GenericPanelList::ApplySettings( data );
+		m_hasY = data->FindKey( "ypos" ) != nullptr;
+		int x;
+		GetPos( x, m_originY );
+	}
+
+	int OriginY() const
+	{
+		return m_hasY ? m_originY : vgui::scheme()->GetProportionalScaledValue( cl_quick_join_scroll_offset.GetFloat() );
+	}
+
+private:
+	bool m_hasY = false;
+	int m_originY = 0;
+};
+
 QuickJoinPanel::QuickJoinPanel( vgui::Panel *parent , const char* panelName ):
 BaseClass( parent, panelName )
 {
 	SetProportional( true );
 
-	m_GplQuickJoinList = new GenericPanelList( this, "GplQuickJoinList", GenericPanelList::ISM_PERITEM );
+	m_GplQuickJoinList = new QuickJoinList( this, "GplQuickJoinList", GenericPanelList::ISM_PERITEM );
 	ClearGames();
 
 	m_resFile = NULL;
@@ -291,7 +316,7 @@ int QuickJoinPanel::GetSmoothPanelY( int iCurrentY, int iDesiredY )
 
 void QuickJoinPanel::OnThink()
 {
-	int iNumItems = MIN( m_FriendInfo.Count(), cl_quick_join_scroll_max.GetInt() );
+	int iNumItems = MIN( m_FriendInfo.Count(), QuickJoinScroll::Capacity( cl_quick_join_scroll_max.GetInt() ) );
 
 	const int iItemTallMin = 2;
 	int iItemTall = iItemTallMin;
@@ -316,12 +341,14 @@ void QuickJoinPanel::OnThink()
 
 	iItemTall = MAX( iItemTall, iItemTallMin );
 
-	long lRateValue = ( system()->GetTimeMillis() / cl_quick_join_scroll_rate.GetInt() );
-	int iWrap = ( lRateValue / iItemTall ) + cl_quick_join_scroll_max.GetInt();
+	const auto scroll = QuickJoinScroll::Calculate( static_cast<uint32_t>( system()->GetTimeMillis() ),
+		cl_quick_join_scroll_rate.GetInt(), iItemTall, cl_quick_join_scroll_max.GetInt() );
+	const int iWrap = scroll.wrap;
 
 	if ( iWrap != m_iPrevWrap )
 	{
 		RefreshContents( iWrap );
+		iNumItems = MIN( m_FriendInfo.Count(), QuickJoinScroll::Capacity( cl_quick_join_scroll_max.GetInt() ) );
 		m_iPrevWrap = iWrap;
 
 		UpdateNumGamesFoundLabel();
@@ -329,40 +356,32 @@ void QuickJoinPanel::OnThink()
 		SetVisible( m_FriendInfo.Count() > 0 );
 
 		// Fade out last item completely since we wrapped around and done!
-		pItem = m_GplQuickJoinList->GetPanelItem( ( iNumItems > 1 ) ? ( iNumItems - 1 ) : ( 1 ) );
-		if ( pItem )
-			pItem->SetAlpha( 0.0f );
+		if ( iNumItems >= cl_quick_join_scroll_start.GetInt() )
+		{
+			pItem = m_GplQuickJoinList->GetPanelItem( MAX( 1, iNumItems - 1 ) );
+			if ( pItem ) pItem->SetAlpha( 0 );
+		}
 		return;
 	}
 
+	int iCurrentX, iCurrentY;
+	const bool bScrolling = iNumItems >= cl_quick_join_scroll_start.GetInt();
 	int screenWide, screenTall;
 	vgui::surface()->GetScreenSize( screenWide, screenTall );
-
-	int iYOffset = 110;
-	if ( IsPC() )
-	{
-		iYOffset = 30;
-	}
-
-	bool bScrolling = ( iNumItems >= cl_quick_join_scroll_start.GetInt() );
-
-	int iCurrentX, iCurrentY;
 	GetPos( iCurrentX, iCurrentY );
-	iCurrentY = GetSmoothPanelY( iCurrentY, screenTall
-								 - vgui::scheme()->GetProportionalScaledValue( iYOffset )
-								 - MAX( iNumItems, ( bScrolling ) ? ( 2 ) : ( 1 ) ) * iItemTall );
-	SetPos( iCurrentX, iCurrentY );
+	const int rows = MAX( iNumItems, bScrolling ? 2 : 1 );
+	const int bottom = screenTall - vgui::scheme()->GetProportionalScaledValue( IsPC() ? 30 : 110 );
+	int desiredY = m_hasPanelY ? m_panelY : GetSmoothPanelY( iCurrentY, bottom - rows * iItemTall );
+	// Reserve one line for the scrolling transition, including the fading edge.
+	const int limit = screenTall - m_GplQuickJoinList->OriginY() - ( rows + int( bScrolling ) ) * iItemTall;
+	SetPos( iCurrentX, MIN( desiredY, MAX( 0, limit ) ) );
 
-	if ( iNumItems > cl_quick_join_scroll_start.GetInt() - 1 )
+	m_GplQuickJoinList->GetPos( iCurrentX, iCurrentY );
+	const int offset = bScrolling ? scroll.offset : 0;
+	m_GplQuickJoinList->SetPos( iCurrentX, m_GplQuickJoinList->OriginY() + offset );
+	if ( bScrolling )
 	{
-		// Scrolling list illusion
-		int iTimeOffset = lRateValue % iItemTall;
-
-		float fTimeOffset = iTimeOffset;
-
-		m_GplQuickJoinList->GetPos( iCurrentX, iCurrentY );
-		m_GplQuickJoinList->SetPos( iCurrentX, fTimeOffset + vgui::scheme()->GetProportionalScaledValue( cl_quick_join_scroll_offset.GetFloat() ) );
-
+		const float fTimeOffset = offset;
 		float fListEdgeAlphas = 255.0f * ( fTimeOffset / static_cast<float>( iItemTall ) );
 
 		// Fade in first item
@@ -380,16 +399,12 @@ void QuickJoinPanel::OnThink()
 			pItem->SetAlpha( 255.0f - fListEdgeAlphas );
 		}
 	}
-	else
-	{
-		m_GplQuickJoinList->GetPos( iCurrentX, iCurrentY );
-		m_GplQuickJoinList->SetPos( iCurrentX, vgui::scheme()->GetProportionalScaledValue( cl_quick_join_scroll_offset.GetFloat() ) );
-	}
+
 }
 
 void QuickJoinPanel::AddServersToList( void )
 {
-	int numFakeItems = cl_quick_join_panel_fakecount.GetInt();
+	const int numFakeItems = MIN( 1000, cl_quick_join_panel_fakecount.GetInt() );
 	if ( numFakeItems >= 0 )
 	{
 		for ( int k = 0; k < numFakeItems; ++ k )
@@ -431,7 +446,7 @@ void QuickJoinPanel::RefreshContents( int iWrap )
 	m_FriendInfo.Sort( QuickJoinNameAlphaSort );
 	RemoveDuplicateEntries( m_FriendInfo );
 
-	int iNumItems = MIN( m_FriendInfo.Count(), cl_quick_join_scroll_max.GetInt() );
+	int iNumItems = MIN( m_FriendInfo.Count(), QuickJoinScroll::Capacity( cl_quick_join_scroll_max.GetInt() ) );
 
 	ClearGames();
 
@@ -451,7 +466,7 @@ void QuickJoinPanel::RefreshContents( int iWrap )
 		{
 			for ( int i = 0; i < iNumItems; ++i )
 			{
-				int iWrappedIndex = ( -1 * ( i - iWrap ) ) % m_FriendInfo.Count();
+				const int iWrappedIndex = QuickJoinScroll::FriendIndex( iWrap, i, m_FriendInfo.Count() );
 
 				AddGame( i, m_FriendInfo[ iWrappedIndex ], m_FriendInfo[ iWrappedIndex ].m_szName );
 			}
@@ -467,10 +482,10 @@ void QuickJoinPanel::UpdateNumGamesFoundLabel( void )
 		wchar_t* wFormatString = g_pVGuiLocalize->Find( GetTitle() );
 		if( wFormatString )
 		{
-			char gameCountTxt[ 4 ];
+			char gameCountTxt[ 12 ];
 			V_snprintf( gameCountTxt, sizeof(gameCountTxt), "%d", m_FriendInfo.Count() );
 
-			wchar_t wGameCountTxt[ 4 ];
+			wchar_t wGameCountTxt[ 12 ];
 			g_pVGuiLocalize->ConvertANSIToUnicode( gameCountTxt, wGameCountTxt, sizeof( wGameCountTxt ) );
 
 			wchar_t wMessage[ 256 ];
@@ -554,6 +569,7 @@ QuickJoinPanelItem* QuickJoinPanel::AddGame( int iPanelIndex, QuickInfo const &q
 
 	// Not found, add a new item
 	QuickJoinPanelItem* result = m_GplQuickJoinList->AddPanelItem< QuickJoinPanelItem >( "QuickJoinPanelItem" );
+	if ( !result ) return nullptr;
 	result->SetInfo( qi );
 	result->SetName( name );
 	result->SetItemTooltip( "#L4D360UI_MainMenu_Tooltip_QuickJoinItem" );
@@ -595,6 +611,9 @@ void QuickJoinPanel::OnMousePressed( vgui::MouseCode code )
 void QuickJoinPanel::ApplySettings( KeyValues *inResourceData )
 {
 	BaseClass::ApplySettings( inResourceData );
+	m_hasPanelY = inResourceData->FindKey( "ypos" ) != nullptr;
+	int x;
+	GetPos( x, m_panelY );
 	const char* resFile = inResourceData->GetString( "ResourceFile", NULL );
 	if( resFile )
 	{
@@ -604,7 +623,7 @@ void QuickJoinPanel::ApplySettings( KeyValues *inResourceData )
 		LoadControlSettings( resFile );
 	}
 
-	for ( int i = 0; i < cl_quick_join_scroll_max.GetInt(); ++i )
+	for ( int i = m_GplQuickJoinList->GetPanelItemCount(); i < QuickJoinScroll::Capacity( cl_quick_join_scroll_max.GetInt() ); ++i )
 	{
 		QuickJoinPanelItem* result = m_GplQuickJoinList->AddPanelItem< QuickJoinPanelItem >( "QuickJoinPanelItem" );
 		if ( result )

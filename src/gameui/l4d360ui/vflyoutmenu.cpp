@@ -30,7 +30,7 @@ DECLARE_BUILD_FACTORY( FlyoutMenu );
 // Fix up spacing
 // Everything is tighter spacing on PC
 // Instead of changing all the resources we're going to make the conversion here
-#define FLYOUTMENU_TALL_SCALE ( ( IsPC() ) ? ( 0.7f ) :( 1.0f ) )
+
 
 
 //=============================================================================
@@ -335,27 +335,8 @@ void FlyoutMenu::ApplySchemeSettings( vgui::IScheme* pScheme )
 			int wide, tall;
 			bgPanel->GetSize( wide, tall );
 
-			tall *= FLYOUTMENU_TALL_SCALE;
-
-			int iPanelWide, iPanelTall;
-
-			GetSize( iPanelWide, iPanelTall );
-
-			if ( wide != iPanelWide || tall != iPanelTall )
-			{
+			if ( wide > 0 && tall > 0 )
 				SetSize( wide, tall );
-
-				for( int i = 0; i < GetChildCount(); ++i )
-				{
-					vgui::Button* button = dynamic_cast< vgui::Button* >( GetChild( i ) );
-					if( button )
-					{
-						int iXPos, iYPos;
-						button->GetPos( iXPos, iYPos );
-						button->SetPos( iXPos, iYPos * FLYOUTMENU_TALL_SCALE );
-					}
-				}
-			}
 
 			bgPanel->SetVisible( false );
 		}

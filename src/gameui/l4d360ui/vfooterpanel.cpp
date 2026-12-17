@@ -543,19 +543,14 @@ void CL4DWorkshopDownPanel::Update()
 {
 #if !defined( NO_STEAM )
 	// Update our progress bar
-	bool bDownloading = ( CL4DBasePanel::GetSingleton().AddOnsLoaded() == false );
+	int numDownloads = 0;
+	int numTotalDownloads = 0;
+	float flPercentage = 0.0f;
+	const PublishedFileInfo_t *pFileInfo = NULL;
+	const bool bDownloading = CL4DBasePanel::GetSingleton().GetAddOnDownloadProgress(
+		&numDownloads, &numTotalDownloads, &flPercentage, &pFileInfo );
 	if ( bDownloading )
 	{
-		int numDownloads = 0;
-		int numTotalDownloads = 0;
-		float flPercentage = 0.0f;
-		const PublishedFileInfo_t *pFileInfo = NULL;
-		if ( !CL4DBasePanel::GetSingleton().GetAddOnDownloadProgress( &numDownloads, &numTotalDownloads, &flPercentage, &pFileInfo ) )
-		{
-			SetVisible( false );
-			return;
-		}
-
 		m_pProgressBar->SetProgress( flPercentage );
 
 		if ( m_pDownloadProgress != NULL )

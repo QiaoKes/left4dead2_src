@@ -433,7 +433,7 @@ void L4D360HybridButton::PaintButtonEx()
 	surface()->GetTextSize( m_hTextFont, szUnicode, textWide, textTall );
 
 	textWide = clamp( textWide, 0, wide - m_textInsetX * 2 );
-	textTall = clamp( textTall, 0, tall - m_textInsetX * 2 );
+	textTall = clamp( textTall, 0, MAX( 0, tall - m_textInsetY ) );
 
 	int textInsetX = m_textInsetX;
 	if ( m_nStyle == BUTTON_DIALOG )
@@ -718,6 +718,42 @@ void L4D360HybridButton::OnThink()
 	BaseClass::OnThink();
 }
 
+// Some skins anchor a wide hit target to the right edge. Preserve the
+// resource anchor and use an existing smaller scheme font only on overflow.
+void L4D360HybridButton::FitMenuLabel( vgui::IScheme *scheme )
+{
+	int x, y;
+	GetPos( x, y );
+	const int remaining = GetParent()->GetWide() - x;
+	if ( remaining > 0 && remaining < GetWide() ) SetWide( remaining );
+	wchar_t text[512] = {};
+	GetText( text, sizeof( text ) );
+	if ( !text[0] || !m_hTextFont ) return;
+	int w, h;
+	vgui::surface()->GetTextSize( m_hTextFont, text, w, h );
+	const int available = GetWide() - 2 * m_textInsetX;
+	if ( w <= available && h <= GetTall() ) return;
+	int best = 0;
+	for ( const char *name : { "DefaultBold", "DefaultMedium", "DefaultVerySmall" } )
+	{
+		auto font = scheme->GetFont( name, true );
+		if ( !font ) continue;
+		vgui::surface()->GetTextSize( font, text, w, h );
+		if ( w > available || h > GetTall() || h <= best ) continue;
+		best = h;
+		m_hTextFont = font;
+		char blur[64];
+		V_snprintf( blur, sizeof( blur ), "%sBlur", name );
+		m_hTextBlurFont = scheme->GetFont( blur, true );
+		if ( !m_hTextBlurFont ) m_hTextBlurFont = font;
+	}
+	if ( best )
+	{
+		m_nTextFontHeight = best;
+		SetFont( m_hTextFont );
+	}
+}
+
 void L4D360HybridButton::ApplySettings( KeyValues * inResourceData )
 {
 	BaseClass::ApplySettings( inResourceData );
@@ -855,10 +891,12 @@ void L4D360HybridButton::ApplySettings( KeyValues * inResourceData )
 
 	if ( m_nStyle == BUTTON_GAMEMODE )
 	{
-		// needs to be exact height sized
-		tall = m_nTextFontHeight + m_nHintTextFontHeight;
-		SetSize( wide, tall );
-		m_originalTall = m_nTextFontHeight;
+		if ( !inResourceData->FindKey( "tall" ) || tall <= 0 )
+		{
+			tall = m_nTextFontHeight + m_nHintTextFontHeight;
+			SetTall( tall );
+		}
+		m_originalTall = MIN( tall, m_nTextFontHeight );
 	}
 
 	m_iUsablePlayerIndex = USE_EVERYBODY;

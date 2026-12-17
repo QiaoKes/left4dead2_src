@@ -3,11 +3,17 @@
 // Purpose: 
 //
 //=====================================================================================//
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <thread>
+#include "addon_conflicts.h"
 #include <tier0/platform.h>
 #ifdef IS_WINDOWS_PC
 #include "windows.h"
 #endif
 
+#include "tier0/icommandline.h"
 #include "vaddons.h"
 #include "vgenericpanellist.h"
 #include "vdropdownmenu.h"
@@ -27,7 +33,6 @@
 #include "vgui_controls/label.h"
 #include "vgui_controls/textimage.h"
 #include "utlbuffer.h"
-#include "vpklib/packedstore.h"
 #include "tier2/fileutils.h"
 #include "utldict.h"
 
@@ -162,9 +167,16 @@ void AddonListItem::SetAddonType( const wchar_t* type )
 }
 
 //=============================================================================
+static bool ReadOnlyBrowser()
+{
+	return CommandLine()->FindParm( "-readonlyaddons" ) != 0;
+}
+
 void AddonListItem::SetAddonEnabled( bool bEnabled )
 {
 	m_BtnEnabled->SetSelected( bEnabled );
+	if ( ReadOnlyBrowser() )
+		m_BtnEnabled->SetEnabled( false );
 }
 
 //=============================================================================
@@ -232,7 +244,7 @@ void AddonListItem::OnMessage(const KeyValues *params, vgui::VPANEL ifromPanel)
 	{
 		m_bCurrentlySelected = false;
 	}
-	if ( !V_strcmp( params->GetName(), "CheckButtonChecked") )
+	if ( !ReadOnlyBrowser() && !V_strcmp( params->GetName(), "CheckButtonChecked") )
 	{
 		// Squelch the initial setup message (ugh, this is ugly)
 		if ( m_bSendItemCheckedMessagesToParent == false )
@@ -388,10 +400,103 @@ BaseClass( parent, panelName, false, true )
 }
 
 //=============================================================================
+// The worker owns snapshots only. No VGUI objects or global filesystem
+// searches are touched on the worker, including while Steam replaces a VPK.
+struct Addons::ConflictScan
+{
+	std::vector<AddonConflicts::Package> inputs;
+	std::vector<AddonConflicts::Finding> results;
+	int hits = 0;
+	double elapsed = 0;
+	std::atomic<bool> done = false;
+	std::jthread worker; // destroyed first, requests stop and joins before the snapshots die
+
+	void Run( std::stop_token stop )
+	{
+		using namespace AddonConflicts;
+		auto start = std::chrono::steady_clock::now();
+		// Shared across dialog instances. Only workers take this lock.
+		static std::mutex mutex;
+		static std::unordered_map<std::string, Index> cache;
+		static size_t bytes = 0;
+		std::lock_guard lock( mutex );
+		Owners owners;
+		for ( const auto &item : inputs )
+		{
+			if ( stop.stop_requested() ) break;
+			auto &result = results[item.row];
+			HANDLE file = CreateFileA( item.path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+				nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr );
+			if ( file == INVALID_HANDLE_VALUE )
+			{
+				result.error = "missing_or_busy";
+				continue;
+			}
+			BY_HANDLE_FILE_INFORMATION id{};
+			FILE_BASIC_INFO basic{};
+			if ( !GetFileInformationByHandle( file, &id ) ||
+				!GetFileInformationByHandleEx( file, FileBasicInfo, &basic, sizeof( basic ) ) )
+			{
+				CloseHandle( file );
+				result.error = "stat_failed";
+				continue;
+			}
+			const ReadOnlyAddons::FileStamp stamp = { id.dwVolumeSerialNumber,
+				( uint64_t( id.nFileIndexHigh ) << 32 ) | id.nFileIndexLow,
+				( uint64_t( id.nFileSizeHigh ) << 32 ) | id.nFileSizeLow,
+				uint64_t( basic.LastWriteTime.QuadPart ), uint64_t( basic.ChangeTime.QuadPart ) };
+			auto it = cache.find( item.path );
+			if ( it != cache.end() && it->second.Matches( stamp, item.campaign ) )
+			{
+				++hits;
+				CloseHandle( file );
+			}
+			else
+			{
+				Index index;
+				result.error = ReadDirectory( file, stamp.size, item.campaign, index );
+				CloseHandle( file );
+				if ( result.error ) continue;
+				index.stamp = stamp;
+				if ( it != cache.end() ) bytes -= it->second.bytes;
+				if ( bytes + index.bytes > 64 * 1024 * 1024 || cache.size() >= 4096 )
+				{
+					cache.clear();
+					bytes = 0;
+				}
+				bytes += index.bytes;
+				it = cache.insert_or_assign( item.path, std::move( index ) ).first;
+			}
+			for ( const auto &name : it->second.files )
+			{
+				if ( stop.stop_requested() ) break;
+				owners.Add( name, item.row, results );
+			}
+		}
+		elapsed = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count();
+	}
+
+	static const char *ReadDirectory( HANDLE file, uint64_t length, bool campaign, AddonConflicts::Index &index )
+	{
+		uint32_t header[3]{};
+		DWORD count = 0;
+		if ( !ReadFile( file, header, sizeof( header ), &count, nullptr ) || count != sizeof( header ) )
+			return "short_header";
+		if ( header[0] == 0x04034b50 ) return "zip_not_vpk";
+		if ( auto *error = ReadOnlyAddons::CheckHeader( header, length ) ) return error;
+		std::string tree( header[2], '\0' );
+		if ( !ReadFile( file, tree.data(), header[2], &count, nullptr ) || count != header[2] )
+			return "short_tree";
+		return AddonConflicts::Parse( index, tree, length - sizeof( header ) - header[2], campaign );
+	}
+};
+
 Addons::~Addons()
 {
+	delete m_scan;
 	delete m_GplAddons;
-	m_pAddonList->deleteThis();
+	if ( m_pAddonList )
+		m_pAddonList->deleteThis();
 	GameUI().AllowEngineHideGameUI();
 	
 	ClearPreviewImage();
@@ -460,20 +565,12 @@ void Addons::BuildTagString( AddonInfo &info )
 bool Addons::LoadWorkshopAddOn( const char *lpszAddonName, PublishedFileId_t nFileID, AddonInfo &info )
 {
 	// First, find this in our store
-	const PublishedFileInfo_t *pInfo = workshop->GetPublishedFileInfoByID( nFileID );
-	if ( pInfo == NULL )
-	{
-		Msg("[WORKSHOP] No file info found for file: %s", lpszAddonName );
+	const PublishedFileInfo_t *pInfo = workshop ? workshop->GetPublishedFileInfoByID( nFileID ) : nullptr;
+	if ( !pInfo || workshop->WorkshopManager()->GetUGCFileRequestStatus( pInfo->m_hFile ) != UGCFILEREQUEST_FINISHED )
 		return false;
-	}
 
-	// Make sure we're down on disk
-	if ( workshop->WorkshopManager()->GetUGCFileRequestStatus( pInfo->m_hFile ) != UGCFILEREQUEST_FINISHED )
-	{
-		Msg("[WORKSHOP] File %s not finished downloading at enumeration time.", lpszAddonName );
-		return false;
-	}
-
+	info.bUseWorkshopPreview = true;
+	info.bIsVPK = true;
 	// Grab the directory from 
 	V_strncpy( info.szDirectory, lpszAddonName, sizeof( info.szDirectory ) ); 
 
@@ -563,16 +660,60 @@ void Addons::PopulateAddonListPanel( void )
 
 
 //=============================================================================
+static void AddonSourceDirectory( char (&path)[MAX_PATH] )
+{
+#ifdef IS_WINDOWS_PC
+	if ( ReadOnlyBrowser() )
+	{
+		const char *root = CommandLine()->ParmValue( "-readonlyaddons", "" );
+		DWORD length = GetFullPathNameA( root, sizeof( path ), path, NULL );
+		if ( !length || length + sizeof( ADDONLIST_FILENAME ) + 1 > sizeof( path ) )
+		{
+			path[0] = 0;
+			return;
+		}
+		V_FixSlashes( path );
+		V_AppendSlash( path, sizeof( path ) );
+		return;
+	}
+#endif
+	GetPrimaryModDirectory( path, sizeof( path ) );
+}
+
+// Only list packages accepted by the engine. Never retry rejected packages here.
+static KeyValues *MountedAddons( const CUtlVector<CUtlString> &packages )
+{
+	KeyValues *list = new KeyValues( "AddonList" );
+	char root[MAX_PATH], prefix[MAX_PATH];
+	AddonSourceDirectory( root );
+	if ( !root[0] )
+		return list;
+	V_snprintf( prefix, sizeof( prefix ), "%s%s\\", root, ADDONS_DIRNAME );
+	const int length = V_strlen( prefix );
+	FOR_EACH_VEC( packages, i )
+	{
+		char path[MAX_PATH];
+		V_strncpy( path, packages[i].Get(), sizeof( path ) );
+		V_FixSlashes( path, '\\' );
+		if ( !V_strnicmp( path, prefix, length ) && ReadOnlyAddons::IsVpkName( path + length ) )
+			list->SetInt( path + length, 1 );
+	}
+	return list;
+}
+
+static bool IsMountedVPK( const CUtlVector<CUtlString> &packages, const char *path )
+{
+	FOR_EACH_VEC( packages, i )
+	{
+		if ( !V_stricmp( packages[i].Get(), path ) )
+			return true;
+	}
+	return false;
+}
+
 void Addons::Activate()
 {
 	BaseClass::Activate();
-	
-#if !defined( NO_STEAM )
-
-	// If you hit this assert, then the game hasn't finished downloading its Workshop content but you're trying to browse them
-	Assert( workshop->AddOnQueryComplete() );
-
-#endif // !NO_STEAM
 
 	m_bAddonItemsPopulated = false;
 	m_ActiveControl = m_GplAddons;
@@ -584,21 +725,22 @@ void Addons::Activate()
 	CUtlVector<CUtlString> loadedVPKs;
 	g_pFullFileSystem->GetVPKFileNames( loadedVPKs );
 
-	bool bUnmountVPK = false;
-
 	//
 	// Get the list of addons
 	//
 
 	// Load particular info for each addon
-	if ( LoadAddonListFile( m_pAddonList ) )
+	const bool readOnly = ReadOnlyBrowser();
+	if ( readOnly )
+		m_pAddonList = MountedAddons( loadedVPKs );
+	if ( readOnly || LoadAddonListFile( m_pAddonList ) )
 	{
 		for ( KeyValues *pCur = m_pAddonList->GetFirstValue(); pCur; pCur = pCur->GetNextValue() )
 		{
-			char szAddonDirName[60];
+			char szAddonDirName[MAX_PATH];
 			bool bIsVPK = true;
 
-			Addons::AddonInfo addonInfo;
+			Addons::AddonInfo addonInfo{};
 			
 			// Start out assuming we don't conflict with other VPKs
 			addonInfo.bInConflict = false;
@@ -610,40 +752,23 @@ void Addons::Activate()
 
 #if !defined( NO_STEAM )
 
-			// const char *lpszWorkshopDir = "workshop";
-			char szWorkshopDir[MAX_PATH];
-			V_snprintf( szWorkshopDir, sizeof(szWorkshopDir), "workshop%c", CORRECT_PATH_SEPARATOR );
-			int nDirectoryLength = strlen( szWorkshopDir );
+			// A missing Steam result is not an unsubscribe. Prefer its metadata once
+			// available, otherwise use the installed package until the queue settles.
+			if ( !V_strnicmp( szAddonName, "workshop\\", 9 ) )
+			{
+				if ( !ReadOnlyAddons::IsVpkName( szAddonName ) )
+					continue;
+				const char *id = szAddonName + 9;
+				const size_t digits = strspn( id, "0123456789" );
+				if ( digits && !V_stricmp( id + digits, ".vpk" ) )
+					addonInfo.nWorkshopId = strtoull( id, nullptr, 10 );
 
-			// FIXME: This needs to really be the first few characters of the name, not just in the name
-			if ( !V_strncmp( szAddonName, szWorkshopDir, nDirectoryLength ) )
-			{			
-				PublishedFileId_t nFileID = 0;
-				const char *lpszIDStart = szAddonName + nDirectoryLength;
-				sscanf( lpszIDStart, "%llu.vpk", &nFileID );
-
-				// It must be something we're still subscribed to
-				if ( workshop->GetPublishedFileInfoByID( nFileID ) == NULL )
+				if ( !readOnly && addonInfo.nWorkshopId && LoadWorkshopAddOn( szAddonName, addonInfo.nWorkshopId, addonInfo ) )
 				{
-					pCur->Clear();
+					addonInfo.bEnabled = pCur->GetInt() != 0;
+					m_addonInfoList.AddToTail( addonInfo );
 					continue;
 				}
-
-				// Now, go load this from Workshop instead of doing the rest of the code below
-				if ( LoadWorkshopAddOn( szAddonName, nFileID, addonInfo ) )
-				{
-					// Mark enabled state by our base manifest information
-					addonInfo.bEnabled = pCur->GetInt() != 0;
-
-					m_addonInfoList.AddToTail( addonInfo );
-				}								
-				else
-				{
-					// In this case, there was a problem with the Workshop add-on or it was unsubscribed from
-					pCur->Clear();
-				}
-				
-				continue;
 			}
 
 #endif // !NO_STEAM
@@ -663,24 +788,21 @@ void Addons::Activate()
 
 			// Get the name of this VPK, we're going to need it
 			char modPath[MAX_PATH];
-			GetPrimaryModDirectory( modPath, MAX_PATH );
+			AddonSourceDirectory( modPath );
 
 			char vpkFilename[MAX_PATH];
 			V_snprintf( vpkFilename, sizeof( vpkFilename ), "%s%s%c%s", modPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, szAddonName );
 			
-			// Because we want to scope our file reading to a specific VPK later, it must be mounted into the file system, even if currently disabled
-			bUnmountVPK = false;
-			if ( bIsVPK && loadedVPKs.Find( vpkFilename ) == loadedVPKs.InvalidIndex() )
-			{
-				g_pFullFileSystem->AddVPKFile( vpkFilename );
-				bUnmountVPK = true;
-			}
-
+			// Never mount an engine-rejected package just to display its metadata.
+			// Disabled packages without metadata are identified by their filename.
+			const bool mounted = readOnly || IsMountedVPK( loadedVPKs, vpkFilename );
 			// Copy info to the AddonInfo struct
 			KeyValues *pAddonInfo = new KeyValues( "AddonInfo");
 			KeyValues::AutoDelete autodelete_pAddonInfo( pAddonInfo );
 
-			if ( LoadAddonInfoFile( pAddonInfo, szAddonDirName, bIsVPK ) )
+			// Don't temporarily mount an incomplete download or an engine-rejected
+			// package. Disabled subscriptions can still be toggled by filename.
+			if ( ( bIsVPK && !mounted ) || LoadAddonInfoFile( pAddonInfo, szAddonDirName, bIsVPK ) || bIsVPK )
 			{
 				// If the item is a Workshop item, we need to take a different path
 
@@ -690,13 +812,9 @@ void Addons::Activate()
 				// Copy values from particular keys
 				V_strncpy( addonInfo.szDirectory, szAddonName, sizeof( addonInfo.szDirectory ) ); 
 			
-#if !defined( NO_STEAM )
-				// This didn't come from the Workshop
-				addonInfo.nWorkshopId = 0;
-				addonInfo.nAuthorId = 0;
-#endif // !NO_STEAM
-
 				V_wcsncpy( addonInfo.szName, pAddonInfo->GetWString( "addontitle", g_pVGuiLocalize->Find( "#L4D360UI_Addon_None_Specified" ) ), sizeof( addonInfo.szName ) );
+				if ( bIsVPK && !*pAddonInfo->GetWString( "addontitle", L"" ) )
+					V_UTF8ToUnicode( szAddonName, addonInfo.szName, sizeof( addonInfo.szName ) );
 				V_wcsncpy( addonInfo.szAuthor, pAddonInfo->GetWString( "addonauthor", g_pVGuiLocalize->Find( "#L4D360UI_Addon_None_Specified" ) ), sizeof( addonInfo.szAuthor ) );
 				V_wcsncpy( addonInfo.szDescription, pAddonInfo->GetWString( "addonDescription", g_pVGuiLocalize->Find( "#L4D360UI_Addon_None_Specified" ) ), sizeof( addonInfo.szDescription ) );
 				V_wcsncpy( addonInfo.szVersion, pAddonInfo->GetWString( "addonversion", L"0.0" ), sizeof( addonInfo.szVersion ) );
@@ -722,20 +840,7 @@ void Addons::Activate()
 			}
 			else
 			{
-				// There was an issue with this .VPK
-				pCur->Clear();
-				
-				if ( bUnmountVPK )
-				{
-					g_pFullFileSystem->RemoveVPKFile( vpkFilename );
-				}
-
 				continue;
-			}
-
-			if ( bUnmountVPK )
-			{
-				g_pFullFileSystem->RemoveVPKFile( vpkFilename );
 			}
 
 			m_addonInfoList.AddToTail( addonInfo );
@@ -746,9 +851,11 @@ void Addons::Activate()
 	RestoreEnabledStates();
 
 	// Now, look through the VPKs to detect potential naming collisions
-	ValidateInstalledVPKs( m_bWarnedOfCollision == false );
+	ValidateInstalledVPKs( !readOnly && !m_bWarnedOfCollision );
 
 	PopulateAddonListPanel();
+	if ( CommandLine()->FindParm( "-testscript" ) )
+		Msg( "[GameUI] mounted addons=%d rows=%d\n", m_addonInfoList.Count(), m_GplAddons->GetPanelItemCount() );
 }
 
 //=============================================================================
@@ -903,22 +1010,24 @@ void Addons::ClearEnabledStates( void )
 //=============================================================================
 void Addons::SaveEnabledStates( void )
 {
+	if ( ReadOnlyBrowser() )
+		return;
 	// Start fresh
 	ClearEnabledStates();
 
 	// At this point we need to map filenames to their enabled states, because it's about to change underneath us!
 	FOR_EACH_VEC( m_addonInfoList, idx )
 	{
-		char szName[128];
-		AddonInfo &info = m_addonInfoList[idx];
-		g_pVGuiLocalize->ConvertUnicodeToANSI( info.szName, szName, sizeof(szName) );
-		m_EnabledStates.Insert( szName, info.bEnabled );
+		const AddonInfo &info = m_addonInfoList[idx];
+		m_EnabledStates.Insert( info.szDirectory, info.bEnabled );
 	}
 }
 
 //=============================================================================
 void Addons::RestoreEnabledStates( void )
 {
+	if ( ReadOnlyBrowser() )
+		return;
 	// Early out if we have no saved state
 	if ( m_EnabledStates.Count() == 0 )
 		return;
@@ -926,10 +1035,7 @@ void Addons::RestoreEnabledStates( void )
 	// At this point we need to map filenames to their enabled states, because it's about to change underneath us!
 	FOR_EACH_VEC( m_addonInfoList, itr )
 	{
-		char szName[128];
-		g_pVGuiLocalize->ConvertUnicodeToANSI( m_addonInfoList[itr].szName, szName, sizeof(szName) );
-
-		int index = m_EnabledStates.Find( szName );
+		int index = m_EnabledStates.Find( m_addonInfoList[itr].szDirectory );
 		if ( index != m_EnabledStates.InvalidIndex() )
 		{
 			m_addonInfoList[itr].bEnabled = m_EnabledStates[index];
@@ -948,31 +1054,47 @@ void Addons::OnCommand(const char *command)
 {
 	if( V_strcmp( command, "Back" ) == 0 )
 	{
-		char szAddonName[MAX_PATH];
-
-		// Save our current state
-		FOR_EACH_VEC( m_addonInfoList, idx )
+		if ( !ReadOnlyBrowser() )
 		{
-			// NOTE: We must force the backslash here regardless of platform because keyvalues interprets forward slashes in the key as a key->subkey directive -- jdw
-			AddonInfo &info = m_addonInfoList[idx];
-			V_strncpy( szAddonName, info.szDirectory, sizeof(szAddonName) );
-			V_FixSlashes( szAddonName, '\\' );
-			m_pAddonList->SetInt( szAddonName, info.bEnabled );
-		}
+			char szAddonName[MAX_PATH];
 
-		char szModPath[MAX_PATH];
-		char szAddOnListPath[MAX_PATH];
+			// Merge only user edits into the latest on-disk list. Online sync
+			// may have added or removed entries since this dialog opened.
+			KeyValues *latest = nullptr;
+			const bool loaded = LoadAddonListFile( latest );
+			KeyValues::AutoDelete release( latest );
+			bool changed = false;
+			if ( loaded )
+			{
+				FOR_EACH_VEC( m_addonInfoList, idx )
+				{
+					const AddonInfo &info = m_addonInfoList[idx];
+					V_strncpy( szAddonName, info.szDirectory, sizeof( szAddonName ) );
+					V_FixSlashes( szAddonName, '\\' );
+					if ( ( m_pAddonList->GetInt( szAddonName ) != 0 ) == info.bEnabled )
+						continue;
+					KeyValues *entry = latest->FindKey( szAddonName );
+					if ( entry && ( entry->GetInt() != 0 ) != info.bEnabled )
+					{
+						entry->SetInt( nullptr, info.bEnabled );
+						changed = true;
+					}
+				}
+			}
 
-		GetPrimaryModDirectory( szModPath, MAX_PATH );
-		V_snprintf( szAddOnListPath, sizeof( szAddOnListPath ), "%s%s", szModPath, ADDONLIST_FILENAME );
-		m_pAddonList->SaveToFile( g_pFullFileSystem, szAddOnListPath );
+			if ( changed )
+			{
+				char szModPath[MAX_PATH], szAddOnListPath[MAX_PATH];
+				GetPrimaryModDirectory( szModPath, MAX_PATH );
+				V_snprintf( szAddOnListPath, sizeof( szAddOnListPath ), "%s%s", szModPath, ADDONLIST_FILENAME );
+				if ( latest->SaveToFile( g_pFullFileSystem, szAddOnListPath ) )
+					m_bDirty = true;
+			}
 
-		// Just mark the addons dirty, and the update commands will run when it's next safe to do so.
-		m_bDirty = true;
-
-		if ( m_pDoNotAskForAssociation )
-		{
-			m_pDoNotAskForAssociation->ApplyChanges();
+			if ( m_pDoNotAskForAssociation )
+			{
+				m_pDoNotAskForAssociation->ApplyChanges();
+			}
 		}
 
 		// Act as though 360 back button was pressed
@@ -1153,7 +1275,7 @@ bool Addons::LoadAddonInfoFile( KeyValues *pAddonInfo, const char *pcAddonDir, b
 	char addoninfoFilename[MAX_PATH];
 	char modPath[MAX_PATH];
 
-	GetPrimaryModDirectory( modPath, MAX_PATH );
+	AddonSourceDirectory( modPath );
 
 	if ( bIsVPK )
 	{
@@ -1180,7 +1302,7 @@ void Addons::GetAddonImage( const char *pcAddonDir, const char *pcImageFilename,
 	{
 		// Give us the full path (VPK included). This will scope our file read to the VPK in question.
 		char modPath[MAX_PATH];
-		GetPrimaryModDirectory( modPath, MAX_PATH );
+		AddonSourceDirectory( modPath );
 		V_snprintf( pcImagePath, nImagePathSize, "%s%s%c%s%c%s", modPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, pcAddonDir, CORRECT_PATH_SEPARATOR, pcImageFilename );
 	}
 	else
@@ -1204,7 +1326,7 @@ void Addons::OnMessage(const KeyValues *params, vgui::VPANEL ifromPanel)
 #endif // !NO_STEAM
 	}
 	
-	if ( Q_strcmp( params->GetName(), "ItemChecked" ) == 0 ) 
+	if ( !ReadOnlyBrowser() && Q_strcmp( params->GetName(), "ItemChecked" ) == 0 )
 	{
 		if ( m_bAddonItemsPopulated )
 		{
@@ -1227,23 +1349,20 @@ void Addons::OnMessage(const KeyValues *params, vgui::VPANEL ifromPanel)
 			// Now, revalidate the files in question
 			ValidateInstalledVPKs( m_bWarnedOfCollision == false );
 
-			// Finally, set the conflict state of the results
-			for ( int i = 0; i < m_GplAddons->GetPanelItemCount(); i++ )
-			{
-				AddonListItem *pItem = static_cast<AddonListItem *>(m_GplAddons->GetPanelItem( i ) );
-				if ( pItem != NULL )
-				{
-					int idx = pItem->GetAddonInfoIndex();
-					// If this trips, the list of items has become disjointed from the internal listing
-					Assert( m_addonInfoList.IsValidIndex(idx) );
-					if ( m_addonInfoList.IsValidIndex(idx) )
-					{
-						pItem->SetAddonInConflict( m_addonInfoList[idx].bInConflict );
-					}
-				}
-			}
 		}
 	}
+}
+
+void Addons::ShowAddonDescription( const AddonInfo &info )
+{
+	wchar_t description[1600] = {};
+	if ( info.szScanDetails[0] )
+	{
+		V_wcscat_safe( description, info.szScanDetails );
+		V_wcscat_safe( description, L"\n\n" );
+	}
+	V_wcscat_safe( description, info.szDescription );
+	m_LblDescription->SetText( description );
 }
 
 void Addons::SetDetailsUIForSelectedAddon( void )
@@ -1261,40 +1380,16 @@ void Addons::SetDetailsUIForSelectedAddon( void )
 	m_LblName->SetText( pAddonInfo->szName );
 	m_LblType->SetText( pAddonInfo->szTypes );
 	m_LblAuthor->SetText( wsAuthorLabel );
-	m_LblDescription->SetText( pAddonInfo->szDescription );
+	ShowAddonDescription( *pAddonInfo );
 
 #if !defined( NO_STEAM )
 	// If we were waiting for something else, forget about it
 	m_PendingPreviewImageID = 0;
 
 	// At this point, we need to load the jpeg off the disk (or wait for it to download)
-	if ( pAddonInfo->nWorkshopId == 0 )
+	if ( !pAddonInfo->bUseWorkshopPreview )
 	{
-		char szVPKPath[MAX_PATH] = {0};
-		if ( pAddonInfo->bIsVPK )
-		{
-			// Make sure the vpk is mounted before trying to load the image
-			char szModPath[MAX_PATH];
-			GetPrimaryModDirectory( szModPath, MAX_PATH );
-			V_sprintf_safe( szVPKPath, "%s%s%c%s", szModPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, pAddonInfo->szDirectory );
-
-			CUtlVector<CUtlString> loadedVPKs;
-			g_pFullFileSystem->GetVPKFileNames( loadedVPKs );
-			if ( loadedVPKs.Find( szVPKPath ) == loadedVPKs.InvalidIndex() )
-			{
-				g_pFullFileSystem->AddVPKFile( szVPKPath );
-			}
-		}
-
-		// It's already on disk, just load it
-		// contrary to the name, this image load now executes synchronously on all platforms
 		StartAsyncPreviewImageLoad( pAddonInfo->szImageName );
-
-		// If the addon isn't enabled, remove it now
-		if ( !pAddonInfo->bEnabled && szVPKPath[0] )
-		{
-			g_pFullFileSystem->RemoveVPKFile( szVPKPath );
-		}
 	}
 	else
 	{
@@ -1357,6 +1452,7 @@ void Addons::OnEvent( KeyValues *pEvent )
 void Addons::OnThink()
 {
 	BaseClass::OnThink();
+	PollConflictScan();
 
 	if ( GetLegacyData::IsInstalled() && m_pInstallingSupportPanel && !m_pInstallingSupportPanel->IsVisible() )
 	{
@@ -1437,7 +1533,7 @@ void Addons::OnThink()
 	{
 		const int nAnimFrame = ( uint64 )( Plat_FloatTime() * 10 );
 		m_pGlobalAddonSpinner->SetFrame( nAnimFrame );
-		m_pGlobalAddonSpinner->SetVisible( CL4DBasePanel::GetSingleton().AddOnsLoaded() == false );
+		m_pGlobalAddonSpinner->SetVisible( m_scan || m_scanQueued || !CL4DBasePanel::GetSingleton().AddOnsLoaded() );
 	}
 
 	// See if we're waiting for a preview image to finish downloading
@@ -1468,13 +1564,7 @@ void Addons::Steam_OnPersonaUpdated( PersonaStateChange_t *pPersonaStateChanged 
 // 
 void Addons::AddOnLoadComplete( void )
 {
-	// If there's a "conflict found" window open, we need to close it
-	GenericConfirmation *pConfirmation = static_cast<GenericConfirmation*>( CL4DBasePanel::GetSingleton().GetWindow( WT_GENERICCONFIRMATION ) );
-	if ( pConfirmation != NULL )
-	{
-		pConfirmation->OnClose();
-	}
-
+	// A background sync must never dismiss an unrelated confirmation.
 	SaveEnabledStates();
 	Activate();
 }
@@ -1482,41 +1572,23 @@ void Addons::AddOnLoadComplete( void )
 // Determine if a preview file for a Workshop item is downloaded and load the file if it is
 bool Addons::StartAsyncWorkshopPreviewImageLoad( PublishedFileId_t unWorkshopID )
 {
-	// If this is a Workshop file, we need to first verify that it's down on disk
-	if ( unWorkshopID != 0 )
+	m_PendingPreviewImageID = 0;
+	const auto *info = unWorkshopID ? workshop->GetPublishedFileInfoByID( unWorkshopID ) : nullptr;
+	if ( !info )
+		return false;
+	const auto status = workshop->WorkshopManager()->GetUGCFileRequestStatus( info->m_hPreviewFile );
+	if ( status != UGCFILEREQUEST_FINISHED )
 	{
-		const PublishedFileInfo_t *pFileInfo = workshop->GetPublishedFileInfoByID( unWorkshopID );
-		Assert( pFileInfo );
-		if ( pFileInfo  )
-		{
-			UGCFileRequestStatus_t status = workshop->WorkshopManager()->GetUGCFileRequestStatus( pFileInfo->m_hPreviewFile );
-			if ( status == UGCFILEREQUEST_ERROR )
-			{
-				return false;
-			}
-			else if ( status != UGCFILEREQUEST_FINISHED )
-			{
-				ClearPreviewImage();
-
-				// Reset our image so we're not drawing an invalid texture for a small amount of time
-				m_flTransitionStartTime = 0.0f;
-				m_PendingPreviewImageID = unWorkshopID;
-				return false;
-			}
-			else
-			{
-				// The file is downloaded, so do a normal async load from disk
-				char szPreviewImageFilename[MAX_PATH];
-				workshop->WorkshopManager()->GetUGCFullPath( pFileInfo->m_hPreviewFile, szPreviewImageFilename, sizeof(szPreviewImageFilename) );
-				StartAsyncPreviewImageLoad( szPreviewImageFilename );
-				m_PendingPreviewImageID = 0;
-			}
-		}
+		ClearPreviewImage();
+		m_flTransitionStartTime = 0.0f;
+		if ( status != UGCFILEREQUEST_ERROR && status != UGCFILEREQUEST_INVALID )
+			m_PendingPreviewImageID = unWorkshopID;
+		return false;
 	}
 
-	// Done
-	
-	return true;
+	char path[MAX_PATH] = {};
+	workshop->WorkshopManager()->GetUGCFullPath( info->m_hPreviewFile, path, sizeof( path ) );
+	return StartAsyncPreviewImageLoad( path );
 }
 
 #endif // !NO_STEAM
@@ -1681,146 +1753,112 @@ void Addons::PreviewImageLoaded( const FileAsyncRequest_t &asyncRequest, int nNu
 	}
 }
 
-// Look through each VPK and 
 void Addons::ValidateInstalledVPKs( bool bShowWarning )
 {
-	char szAddonVPKFullPath[MAX_PATH];
-	char szModPath[MAX_PATH];
-	GetPrimaryModDirectory( szModPath, MAX_PATH );
+	// Coalesce checkbox bursts and Workshop notifications. Never display a
+	// previous result after Activate has rebuilt or reordered the list.
+	m_scanQueued = true;
+	m_showConflictWarning = bShowWarning;
+	if ( m_scan ) m_scan->worker.request_stop();
+}
 
-	// A list of files that we consider to be "non-colliding" if found in a VPK file
-	CUtlMap< const char *, char >	mapWhitelist;
-	mapWhitelist.SetLessFunc( CaselessStringLessThan );
-	mapWhitelist.Insert( "addoninfo.txt", 1 );
-	mapWhitelist.Insert( "addonimage.jpg", 1 );
-	mapWhitelist.Insert( "addonimage.vtf", 1 );
-	
-	CUtlMap< const char *, char >	mapExtWhitelist;
-	mapExtWhitelist.SetLessFunc( CaselessStringLessThan );
-	mapExtWhitelist.Insert( "smd", 1 );
-	mapExtWhitelist.Insert( "qc", 1 );
-	mapExtWhitelist.Insert( "qci", 1 );
-
-	// A dictionary of string vectors
-	CUtlDict< CUtlVector< int > *, int > dictFilenames;
-
-	bool bCollisionOccurred = false;
-
-	// Build up a list of every filename each installed VPK has internally
-	// For campaign vpks, only the mission files can conflict because only the active
-	// campaign is loaded during gameplay. So add mission files from campaign vpks first,
-	// then add files from the content vpks and look for conflicts.
-	bool bCheckCampaigns = true;
-	for ( int i = 0; i <= 1; ++i )
+void Addons::PollConflictScan()
+{
+	if ( m_scan && !m_scan->done.load() ) return;
+	if ( m_scanQueued )
 	{
-		FOR_EACH_VEC( m_addonInfoList, itr )
+		delete m_scan;
+		m_scan = nullptr;
+		m_scanQueued = false;
+		m_scan = new ConflictScan;
+		char root[MAX_PATH];
+		AddonSourceDirectory( root );
+		m_scan->results.resize( m_addonInfoList.Count() );
+		FOR_EACH_VEC( m_addonInfoList, i )
 		{
-			// Clear this as a starting point
-			m_addonInfoList[itr].bInConflict = false;
-
-			// Only bother with active VPKs
-			if ( m_addonInfoList[itr].bEnabled == false )
-				continue;
-
-  			if ( m_addonInfoList[itr].bCampaign != bCheckCampaigns )
-  				continue;
-
-			// Construct path to the VPK and create the object
-			V_snprintf( szAddonVPKFullPath, sizeof( szAddonVPKFullPath ), "%s%s%c%s", szModPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, m_addonInfoList[itr].szDirectory );
-			CPackedStore mypack( szAddonVPKFullPath, g_pFullFileSystem );
-			if ( mypack.IsEmpty() == false )
-			{
-				// Pull our file list out of the VPK in question
-				CUtlStringList strFiles;
-				CUtlStringList strMissions;
-				mypack.GetFileList( strFiles, false, true );
-
-				// Handle mission scripts separately, they're the only files in campaign vpks for which we care about conflicts
-				if ( m_addonInfoList[itr].bCampaign )
-				{
-					mypack.GetFileList( "missions/*.txt", strMissions, false, true );
-				}
-
-				// Add the mission scripts first so we can catch conflicts
-				FOR_EACH_VEC( strMissions, iter )
-				{
-					// Add a new entry into the dictionary if it doesn't exist
-					const char *lpszFilename = strMissions[iter];
-					int index = dictFilenames.Find( lpszFilename );
-					if ( index == dictFilenames.InvalidIndex() )
-					{
-						index = dictFilenames.Insert( lpszFilename, new CUtlVector< int > );
-					}
-
-					// Add this VPK name into the list of VPKs with this file
-					dictFilenames[index]->AddToTail( itr );
-				}
-
-				// Add each file into our known dictionary
-				FOR_EACH_VEC( strFiles, strItr )
-				{		
-					// Reject whitelisted files
-					const char *lpszFilename = strFiles[strItr];
-					if ( mapWhitelist.Find( lpszFilename ) != mapWhitelist.InvalidIndex() )
-						continue;
-
-					// Get the file extension type
-					char szFileExt[16];
-					V_ExtractFileExtension( lpszFilename, szFileExt, sizeof(szFileExt) );
-					if ( mapExtWhitelist.Find( szFileExt ) != mapExtWhitelist.InvalidIndex() )
-						continue;
-
-					// Add a new entry into the dictionary if it doesn't exist
-					int index = dictFilenames.Find( lpszFilename );
-					if ( index == dictFilenames.InvalidIndex() )
-					{
-						index = dictFilenames.Insert( lpszFilename, new CUtlVector< int > );
-					}
-
-					if ( !bCheckCampaigns )
-					{
-						// Add this VPK name into the list of VPKs with this file
-						dictFilenames[index]->AddToTail( itr );
-					}
-				}
-				
-				// Clean up the data
-				strFiles.PurgeAndDeleteElements();
-				strMissions.PurgeAndDeleteElements();
-			}
+			const auto &info = m_addonInfoList[i];
+			if ( info.bEnabled && info.bIsVPK && ReadOnlyAddons::IsVpkName( info.szDirectory ) )
+				m_scan->inputs.push_back( { std::string( root ) + "addons\\" + info.szDirectory, i, info.bCampaign } );
 		}
-
-		bCheckCampaigns = false;
+		m_scan->worker = std::jthread( [scan = m_scan]( std::stop_token stop ) {
+			scan->Run( stop );
+			scan->done.store( true );
+		} );
+		return;
 	}
+	if ( !m_scan ) return;
 
-	// Now, look for collisions in the compiled data
-	for ( unsigned int itr = 0; itr < dictFilenames.Count(); itr++ )
+	CUtlVector<CUtlString> mounted;
+	g_pFullFileSystem->GetVPKFileNames( mounted );
+	int conflicts = 0, invalid = 0;
+	FOR_EACH_VEC( m_addonInfoList, i )
 	{
-		// If it's unique, we're happy
-		if ( dictFilenames[itr]->Count() <= 1 )
-			continue;
-
-		bCollisionOccurred = true;
-
-		// We've found a collision!
-		Msg("File %s collides in VPKs:\n", dictFilenames.GetElementName(itr), dictFilenames[itr]->Count() );
-		
-		// List every VPK that's in collision with another
-		for ( int i = 0; i < dictFilenames[itr]->Count(); i++ )
+		const auto &finding = m_scan->results[i];
+		auto &info = m_addonInfoList[i];
+		info.bInConflict = finding.other >= 0 || finding.error;
+		info.szScanDetails[0] = 0;
+		if ( finding.error )
 		{
-			// const char *lpszVPKName = dictFilenames[itr]->Element( i );
-			int nAddonIndex = dictFilenames[itr]->Element( i );
-			char szANSIName[128];
-			g_pVGuiLocalize->ConvertUnicodeToANSI( m_addonInfoList[nAddonIndex].szName, szANSIName, sizeof(szANSIName) );
-			Msg( "%s\n", szANSIName );
-
-			// Mark that there's a conflict here
-			m_addonInfoList[nAddonIndex].bInConflict = true;
+			++invalid;
+			const std::string diagnostic = std::string( "[! " ) + finding.error + "] " + info.szDirectory;
+			V_UTF8ToUnicode( diagnostic.c_str(), info.szScanDetails, sizeof( info.szScanDetails ) );
+			Warning( "[GameUI] Invalid addon %s (%s)\n", info.szDirectory, finding.error );
+		}
+		else if ( finding.other >= 0 )
+		{
+			++conflicts;
+			// Resolve through GAME so a loose override or a third provider wins
+			// exactly as it would when the engine opens this asset.
+			char *resolved = nullptr;
+			auto file = g_pFullFileSystem->OpenEx( finding.example.c_str(), "rb", 0, "GAME", &resolved );
+			if ( file ) g_pFullFileSystem->Close( file );
+			std::string source = resolved ? resolved : "?";
+			free( resolved );
+			auto shortName = []( const char *path ) {
+				const char *root = V_stristr( path, "\\addons\\" );
+				return root ? root + 8 : path;
+			};
+			if ( source.size() > finding.example.size() )
+				source.resize( source.size() - finding.example.size() - 1 );
+			auto rank = [&]( int row ) {
+				for ( const auto &item : m_scan->inputs )
+					if ( item.row == row )
+						FOR_EACH_VEC( mounted, j )
+							if ( !V_stricmp( mounted[j].Get(), item.path.c_str() ) ) return j + 1;
+				return 0;
+			};
+			auto label = [&]( int row ) {
+				const int pos = rank( row );
+				return ( pos ? std::string( "#" ) + std::to_string( pos ) : std::string( "-" ) ) +
+					" " + m_addonInfoList[row].szDirectory;
+			};
+			const std::string diagnostic = finding.example + "\n" + label( i ) + "\n" + label( finding.other );
+			V_UTF8ToUnicode( diagnostic.c_str(), info.szScanDetails, sizeof( info.szScanDetails ) );
+			wchar_t winner[MAX_PATH];
+			V_UTF8ToUnicode( shortName( source.c_str() ), winner, sizeof( winner ) );
+			V_wcscat_safe( info.szScanDetails, L"\n\u5f53\u524d\u751f\u6548: " );
+			V_wcscat_safe( info.szScanDetails, winner );
+			Msg( "[GameUI] conflict file=%s winner=%s candidates=%s, %s\n", finding.example.c_str(),
+				source.c_str(), label( i ).c_str(), label( finding.other ).c_str() );
 		}
 	}
+	for ( int i = 0; i < m_GplAddons->GetPanelItemCount(); ++i )
+	{
+		auto *item = static_cast<AddonListItem *>( m_GplAddons->GetPanelItem( i ) );
+		if ( item && m_addonInfoList.IsValidIndex( item->GetAddonInfoIndex() ) )
+			item->SetAddonInConflict( m_addonInfoList[item->GetAddonInfoIndex()].bInConflict );
+	}
+	if ( auto *selected = GetCurrentlySelectedAddonInfo() )
+		ShowAddonDescription( *selected );
+	Msg( "[GameUI] addon scan packages=%d hits=%d conflicting=%d invalid=%d elapsed=%.2f ms\n",
+		int( m_scan->inputs.size() ), m_scan->hits, conflicts, invalid, m_scan->elapsed );
+	delete m_scan;
+	m_scan = nullptr;
 
-	// Give an "all clear" message if things are in a good state
-	if ( bCollisionOccurred && bShowWarning )
+	auto &panel = CL4DBasePanel::GetSingleton();
+	if ( conflicts && m_showConflictWarning && !m_bWarnedOfCollision && IsVisible() &&
+		panel.GetActiveWindowType() == WT_ADDONS && !panel.GetWindow( WT_GENERICCONFIRMATION ) &&
+		!( CommandLine()->FindParm( "-testscript" ) && CommandLine()->FindParm( "-testworkshop" ) ) )
 	{
 		// Save our current state because we're about to mess it up
 		if ( m_bAddonItemsPopulated )
@@ -1844,8 +1882,6 @@ void Addons::ValidateInstalledVPKs( bool bShowWarning )
 		}
 	}
 
-	// Clean up our dynamic memory
-	dictFilenames.PurgeAndDeleteElements();
 }
 
 class CJpegSourceMgr : public jpeg_source_mgr
@@ -2019,4 +2055,17 @@ Addons::ConversionErrorType ImgUtl_ReadJPEGAsRGBA( CUtlBuffer &srcBuf, CUtlBuffe
 	errcode = CE_SOURCE_FILE_FORMAT_NOT_SUPPORTED;
 	return NULL;
 #endif
+}
+
+CON_COMMAND( Test_Addons, "Open or close the addon browser in an isolated test." )
+{
+	if ( ( !ReadOnlyBrowser() && !CommandLine()->FindParm( "-testworkshop" ) ) ||
+		!CommandLine()->FindParm( "-testscript" ) || args.ArgC() != 2 )
+		return;
+	auto &panel = CL4DBasePanel::GetSingleton();
+	auto *dialog = static_cast<Addons *>( panel.GetWindow( WT_ADDONS ) );
+	if ( !dialog && !V_stricmp( args[1], "open" ) )
+		panel.OpenWindow( WT_ADDONS, panel.GetWindow( panel.GetActiveWindowType() ), true );
+	else if ( dialog && !V_stricmp( args[1], "back" ) )
+		dialog->OnCommand( "Back" );
 }

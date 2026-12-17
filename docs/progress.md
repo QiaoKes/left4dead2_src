@@ -2,7 +2,13 @@
 
 ## 当前状态
 
-- x64 片头、背景播放、菜单与确认框已接入，保留 -novid。用户已验收确认框，保留当前布局。
+- Workshop 本轮四项收尾完成。实际混合包单次更新后模型、纹理、音频读取校验通过，刷新 28.79 毫秒。附件详情提供冲突样例和当前来源。异常战役及粒子清单按[兼容策略](official-compatibility.md#workshop-启动与重复加载)处理。
+
+- [Workshop 本地加载及更新](official-compatibility.md#workshop-启动与重复加载)已实现并发查询、完整暂存包重启恢复、单包分类刷新和附件异步扫描。隔离副本 74 个 VPK 与 1 个散装目录就绪约 3 秒，2 个 ZIP 已识别。20HUD 独立菜单及官方菜单分别验收。
+
+- 已修复五处 UI 布局覆盖和只读附件列表。2K 简中实测引擎挂载 74 个包，附件页显示 74 行。
+
+- x64 片头、背景播放、菜单与确认框已接入，保留 -novid。确认框沿用[资源布局](official-compatibility.md#资源布局审查)，官方简中与 20HUD 两套 2K 对照通过。
 
 - 已实现[动态三角形分批、纹理预热修复、预算和异常定位](mod-stability.md#动态网格容量)。modfour1 实机确认分批，DX11 提交失败与拒绝批次均为 0。
 
@@ -23,6 +29,8 @@
 
 ## 下一步
 
+- 本轮 UI 与 Workshop 收尾。后续兼容性回归时再检查 4K、真实断网与退订、大包和多包更新，不阻塞主线。
+
 - 使用真实 Workshop 高模和高清纹理验证自然超限与显存压力，记录连续贴花、缓存回收和异常资源降级。眼球及曲面细分专用路径仍单独验收。
 - 核对 Windows 构建及下载包，再比较同一镜像上首次构建和后续缓存命中耗时。下次正式打标签时比对 Release 附件和构建产物摘要。
 
@@ -30,6 +38,29 @@
 2. 共存版需补测 Steam 启动与双端切换，确认共享按键和 Mod 状态。冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
 
 ## 开发记录
+
+### 2026-12-17 · 混合包更新、冲突定位及异常资源收尾
+
+- xmake build -j 12 runtime_tests、xmake run runtime_tests 通过 57 项，git diff --check 通过。隔离 ws19 使用 build/ws21fixture.py 仅修改 2944274917 副本中 MDL、VTF、WAV 各一个字节并重算条目 CRC，用 build/ws19.ps1 -name ws21mixed -Map 触发真实 Steam 替换。更新前后 GAME 读取 6 次 CRC 全部匹配、整包 SHA256 恢复、顺序保持、到达 WORKSHOP_MAP。首次 2194.20 毫秒，按变动文件刷新后 28.79 毫秒，本地就绪 2980 毫秒。只验证引擎读取，没有逐帧或波形对照。
+- scripts/test-workshop-ui.ps1 的 Hud 模式 2560×1440 通过。audit_fb56bff32a 中发现 10 个冲突包和 2 个 ZIP，冲突示例输出实际来源。confusedregret.txt 内存补尾后未再报 EOF。3470004819 清单 553 条缺失引用按来源汇总。另有第三方 bo7 武器 VMT 缺少左括号，未改写。
+
+### 2026-12-17 · Workshop 更新与菜单验收
+
+- 真实 Steam 枚举 42 项，按本地启用顺序挂载，合并启动刷新。ws19fast 从开始挂载到资源就绪 3190.90 毫秒，4090.27 毫秒发出开局命令并通过 FinishedMapLoad。进 c1m1_hotel 后另四个非当前战役包依会话规则移除。计时不含进程启动前段和读图。
+- 完整 .ready 文件重启重验，失败退避重试。build/ugcmock/build.bat 离线双进程模拟恢复、损坏、版本变化与退订。隔离副本调旧 2901479678 时间后真实下载，ws20b 模型刷新 4.54 毫秒且顺序一致。ws20a 混合包 2944274917 全量刷新 2316.62 毫秒。未真实断网或更改订阅。
+- 修复快速加入非法参数、密码回调时序和焦点恢复。20HUD 独立按钮按命令检查，约束右侧点击区域及溢出字体。xmake build -j 12 runtime_tests、xmake run runtime_tests 通过 56 项。脚本 scripts/test-workshop-ui.ps1 -GameRoot 'build/perf/ws19/Game Root' 分别使用 Direct 和 Official 2560×1440，Hud 2520×1080 通过，ws20b 1920×1080 通过。20 个独立按钮未见越界、重叠或文字超限。叠窗直接退出正常，历史卡死未复现。3440×1440 和 3840×2160 实际均为 2560×1440，脚本按失败处理。超宽窗口实测附件扫描 76 包，首次 4.59 毫秒，再开 3.03 毫秒，74 个命中、2 个 ZIP。未扫描散装目录内部冲突。
+
+### 2026-12-17 · 资源布局与只读附件
+
+- 完成[布局审查](official-compatibility.md#资源布局审查)中密码框、弹出菜单、视频、快速加入、游戏模式和附件页修改。修复 VPK 内缺少预览图时截断路径导致读取整个包的问题。
+- xmake build -j 12 gameui、xmake build -j 12 filesystem_stdio、xmake build -j 12 runtime_tests 和 xmake run runtime_tests 通过，43 项通过。隔离 smfull3 简中 2560×1440，Test_Addons open/back 记录 accepted=74 skipped=3、rows=74。Steam 清单 SHA256 前后相同，缺图未再出现 VPK 头误读为 JPEG。
+- Test_UILayout 验证视频折叠、展开、过滤菜单、密码框和取消返回。首轮视频上叠密码框直接退出未结束，手动结束测试进程。单独密码框直接退出和先关闭视频再打开密码框均正常退出。6 个模拟好友发现末行越界，增加边界限制后 u18estock_b.jpg 可见四行。未验证真实好友、手柄及自定义密码框。
+
+### 2026-12-17 · 确认框资源布局
+
+- 参考 Mac-Port f09f0c2，删除紧凑布局和强制字体，保留按钮命令和鼠标操作。首轮发现背景菜单与按钮叠字，退出时隐藏主菜单。扩大静态审查至 L4D360UI。
+- xmake build -j 12 gameui、xmake build -j 12 runtime_tests、xmake run runtime_tests --gtest_filter=ConfirmationLayout.* 通过，两项布局测试通过。build/ui17test.ps1 b 在 smfull3 使用隔离官方资源和单独的 3752206250.vpk，简中 2560×1440 两轮 Test_Confirmation 控件边界、确认和取消回调通过，截图为 ui17bstock_dialog.jpg 和 ui17bhud_dialog.jpg。恢复测试包 DLL 并核对摘要。未测实际断线、手柄及其他皮肤。
+
 
 ### 2026-12-16 · 界面与视频提交验收
 

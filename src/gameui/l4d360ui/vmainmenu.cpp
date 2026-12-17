@@ -393,13 +393,6 @@ void MainMenu::OnCommand( const char *command )
 	}
 	else if ( !Q_stricmp( command, "PlayChallenge" ) )
 	{
-#if !defined( NO_STEAM )
-		if ( CL4DBasePanel::GetSingleton().AddOnsLoaded() == false )
-		{
-			// ForceAddonWaitScreen( command );
-			// return;
-		}
-#endif // !NO_STEAM
 
 		KeyValues *kvGameMode = g_pIMatchExtL4D->GetGameModeInfo( GetCurrentCustomMode() );
 		if ( !kvGameMode )
@@ -654,7 +647,7 @@ void MainMenu::OnCommand( const char *command )
 		if ( IsPC() )
 		{
 			GenericConfirmation* confirmation = 
-				static_cast< GenericConfirmation* >( CL4DBasePanel::GetSingleton().OpenWindow( WT_GENERICCONFIRMATION, this, false ) );
+				static_cast< GenericConfirmation* >( CL4DBasePanel::GetSingleton().OpenWindow( WT_GENERICCONFIRMATION, this, true ) );
 
 			GenericConfirmation::Data_t data;
 
@@ -869,13 +862,6 @@ void MainMenu::OnCommand( const char *command )
 	}
 	else if( !Q_strcmp( command, "Addons" ) )
 	{
-#if !defined( NO_STEAM )
-		if ( CL4DBasePanel::GetSingleton().AddOnsLoaded() == false )
-		{
-			// ForceAddonWaitScreen( command );
-			// return;
-		}
-#endif // !NO_STEAM
 		
 		CL4DBasePanel::GetSingleton().OpenWindow( WT_ADDONS, this, true );
 	}
@@ -960,7 +946,9 @@ void MainMenu::OnCommand( const char *command )
 				if ( !bFound )
 				{
 					L4D360HybridButton *hybrid = dynamic_cast<L4D360HybridButton *>( GetChild( iChild ) );
-					if ( hybrid && hybrid->GetCommand() && !Q_strcmp( hybrid->GetCommand()->GetString( "command"), command ) )
+					if ( hybrid && hybrid->IsVisible() && hybrid->GetCommand() &&
+						( !Q_stricmp( hybrid->GetCommand()->GetString( "command" ), command ) ||
+						  !Q_stricmp( hybrid->GetCommand()->GetString( "command" ), pchCommand ) ) )
 					{
 						hybrid->NavigateFrom();
 						// open the menu next to the button that got clicked
@@ -1410,6 +1398,16 @@ void MainMenu::ApplySchemeSettings( IScheme *pScheme )
 	SetControlVisible( "BtnQuit", engine->IsDemoHostedFromShell() );
 #endif
 
+	if ( !FindChildByName( "BtnGameModes" ) )
+	{
+		for ( int i = 0; i < GetChildCount(); ++i )
+		{
+			auto *button = dynamic_cast<L4D360HybridButton *>( GetChild( i ) );
+			if ( button && button->IsVisible() && button->GetCommand() )
+				button->FitMenuLabel( pScheme );
+		}
+	}
+
 	// The official Simplified Chinese update translates Add-ons and Extras
 	// identically. Keep both actions and respect distinct labels from mods.
 	auto *addons = dynamic_cast< Button* >( FindChildByName( "BtnAddons" ) );
@@ -1668,15 +1666,114 @@ void MainMenu::OnDeferredCommand( const char *lpszCommand )
 #endif // !NO_STEAM
 
 #ifndef _X360
+// Resource skins can expose actions as standalone buttons without GameModes.
+static Button *MenuAction( Panel *menu, const char *action )
+{
+	for ( int i = 0; menu && i < menu->GetChildCount(); ++i )
+	{
+		auto *button = dynamic_cast<Button *>( menu->GetChild( i ) );
+		if ( button && button->IsVisible() && button->IsEnabled() && button->GetCommand() &&
+			!V_stricmp( button->GetCommand()->GetString( "command" ), action ) )
+			return button;
+	}
+	return nullptr;
+}
+
+static void AuditMenuButtons( Panel *menu )
+{
+	int checked = 0, clipped = 0, overlap = 0, truncated = 0;
+	int sw, sh;
+	vgui::surface()->GetScreenSize( sw, sh );
+	for ( int i = 0; i < menu->GetChildCount(); ++i )
+	{
+		auto *button = dynamic_cast<L4D360HybridButton *>( menu->GetChild( i ) );
+		if ( !button || !button->IsVisible() || !button->GetCommand() ) continue;
+		++checked;
+		int x, y, w, h;
+		button->GetBounds( x, y, w, h );
+		int sx = 0, sy = 0;
+		button->LocalToScreen( sx, sy );
+		if ( sx < 0 || sy < 0 || w <= 0 || h <= 0 || sx + w > sw || sy + h > sh )
+		{
+			++clipped;
+			Msg( "[GameUI] bounds %s %d,%d %dx%d\n", button->GetName(), sx, sy, w, h );
+		}
+		wchar_t text[512] = {};
+		button->GetText( text, sizeof( text ) );
+		if ( text[0] && button->GetLabelFont() )
+		{
+			int tw, th;
+			vgui::surface()->GetTextSize( button->GetLabelFont(), text, tw, th );
+			if ( tw > w - button->GetLabelInset() * 2 || th > h )
+			{
+				++truncated;
+				Msg( "[GameUI] text risk %s %dx%d in %dx%d\n", button->GetName(), tw, th, w, h );
+			}
+		}
+		for ( int j = 0; j < i; ++j )
+		{
+			auto *other = dynamic_cast<L4D360HybridButton *>( menu->GetChild( j ) );
+			if ( !other || !other->IsVisible() || !other->GetCommand() ) continue;
+			int a, b, c, d;
+			other->GetBounds( a, b, c, d );
+			if ( x < a + c && a < x + w && y < b + d && b < y + h )
+			{
+				++overlap;
+				Msg( "[GameUI] overlap %s %s\n", button->GetName(), other->GetName() );
+			}
+		}
+	}
+	Msg( "[GameUI] audit %dx%d buttons=%d bounds=%d overlap=%d text=%d\n", sw, sh, checked, clipped, overlap, truncated );
+}
+
+CON_COMMAND( Test_MenuAction, "Exercise resource-defined buttons in an isolated menu test." )
+{
+	if ( !CommandLine()->FindParm( "-testscript" ) || !CommandLine()->FindParm( "-testworkshop" ) || args.ArgC() != 2 ) return;
+	auto &base = CL4DBasePanel::GetSingleton();
+	auto *menu = base.GetWindow( WT_MAINMENU );
+	if ( !V_stricmp( args[1], "check" ) )
+	{
+		auto *active = FlyoutMenu::GetActiveMenu();
+		Msg( "[GameUI] flyout=%s video=%d addons=%d\n", active ? active->GetName() : "none",
+			base.GetWindow( WT_VIDEO ) && base.GetWindow( WT_VIDEO )->IsVisible(),
+			base.GetWindow( WT_ADDONS ) && base.GetWindow( WT_ADDONS )->IsVisible() );
+		FlyoutMenu::CloseActiveMenu();
+		return;
+	}
+	if ( !menu || !menu->IsVisible() ) return;
+	for ( const char *action : { "FlmCampaignFlyout", "Video", "Addons" } )
+		if ( !V_stricmp( action, args[1] ) )
+			if ( auto *button = MenuAction( menu, action ) )
+				button->DoClick();
+}
+
 // Resolve real menu controls without opening an online session or changing focus.
 CON_COMMAND( Test_MainMenuControls, "Check loaded main-menu labels and dynamic game mode flyouts." )
 {
-	if ( !CommandLine()->FindParm( "-localbaseline" ) || !CommandLine()->FindParm( "-testscript" ) )
+	if ( ( !CommandLine()->FindParm( "-localbaseline" ) && !CommandLine()->FindParm( "-testworkshop" ) ) || !CommandLine()->FindParm( "-testscript" ) )
 		return;
 	auto *menu = CL4DBasePanel::GetSingleton().GetWindow( WT_MAINMENU );
 	if ( !menu || !menu->IsVisible() )
 	{
 		Warning( "[GameUI] menu controls=fail missing main menu\n" );
+		return;
+	}
+
+	AuditMenuButtons( menu );
+	if ( !menu->FindChildByName( "BtnGameModes" ) && CommandLine()->FindParm( "-testworkshop" ) )
+	{
+		int actions = 0;
+		for ( const char *command : { "Addons", "Video", "QuitGame", "FlmCampaignFlyout" } )
+		{
+			auto *button = MenuAction( menu, command );
+			wchar_t label[128] = {};
+			if ( button ) button->GetText( label, sizeof( label ) );
+			if ( label[0] ) ++actions;
+			else Warning( "[GameUI] missing action %s\n", command );
+		}
+		auto *campaign = dynamic_cast<FlyoutMenu *>( menu->FindChildByName( "FlmCampaignFlyout" ) );
+		Msg( "[GameUI] menu controls=%s layout=standalone actions=%d\n",
+			actions == 4 && campaign && campaign->GetChildCount() ? "pass" : "fail", actions );
 		return;
 	}
 

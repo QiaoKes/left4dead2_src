@@ -59,6 +59,7 @@ namespace L4D360UI {
 		virtual void OnKeyCodeTyped( vgui::KeyCode code );
 #endif
 		virtual void OnOpen();
+		void ApplySettings( KeyValues *data ) override;
 		virtual void LoadLayout();
 		virtual void PaintBackground();
 
@@ -78,7 +79,9 @@ namespace L4D360UI {
 
 		static int sm_currentUsageId;
 
-		bool	m_bNeedsMoveToFront;
+		bool m_hasResourceSize = false;
+		bool m_hasResourcePosition = false;
+		bool m_bNeedsMoveToFront = false;
 	};
 
 };

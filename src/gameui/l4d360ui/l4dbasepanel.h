@@ -186,7 +186,7 @@ namespace L4D360UI
 		void SafeNavigateTo( Panel *pExpectedFrom, Panel *pDesiredTo, bool bAllowStealFocus );
 
 #if !defined( NO_STEAM )
-		bool AddOnsLoaded( void ) const { return m_bAddOnsLoaded; }
+		bool AddOnsLoaded( void ) const;
 		bool GetAddOnDownloadProgress( int *pNumDownloads = NULL, int *pTotalDownloads =NULL, float *pDownloadPercentage = NULL, const PublishedFileInfo_t **pInfo =NULL );
 #endif // !NO_STEAM
 
@@ -272,10 +272,10 @@ namespace L4D360UI
 		void MaintainAddonSpinner( void );
 		void ReloadAddons( void );
 
-		bool m_bAddOnsLoaded;
+		bool m_bWorkshopSyncPending;
 		bool m_bAddOnsCollected;
 		CUtlVector< PublishedFileId_t>	m_PendingAddOnDownloads;
-		const PublishedFileInfo_t *m_pCurrentAddOnDownload;
+		PublishedFileId_t m_currentAddOnId;
 		int	m_nNumDownloadsTotal;
 
 		L4D360UI::CL4DWorkshopDownPanel *m_pWorkshopDownloadPanel;

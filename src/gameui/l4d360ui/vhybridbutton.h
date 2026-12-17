@@ -59,6 +59,9 @@ public:
 	virtual ~L4D360HybridButton();
 
 	State			GetCurrentState();
+	void FitMenuLabel( vgui::IScheme *scheme );
+	vgui::HFont GetLabelFont() const { return m_hTextFont; }
+	int GetLabelInset() const { return m_textInsetX; }
 	int				GetOriginalTall() { return m_originalTall; }
 	ButtonStyle_t	GetStyle() { return m_nStyle; }
 	

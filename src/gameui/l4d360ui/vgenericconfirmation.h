@@ -47,7 +47,6 @@ public:
 	};
 
 	int  SetUsageData( const Data_t & data );     // returns the usageId, different number each time this is called
-	bool UsesResourceDialog() const { return m_bResourceDialog; }
 	int  GetUsageId() const { return m_usageId; }
 
 	// 
@@ -66,11 +65,7 @@ protected:
 	virtual void LoadLayout();
 	virtual void PaintBackground();
 
-	vgui::Label	*m_pLblOkButton;
-	vgui::Label *m_pLblOkText;
-	vgui::Label *m_pLblCancelButton;
-	vgui::Label *m_pLblCancelText;
-	vgui::Panel *m_pPnlLowerGarnish;
+	void UpdateFooter();
 	vgui::CvarToggleCheckButton<CGameUIConVarRef> *m_pCheckBox;
 
 private:
@@ -83,10 +78,6 @@ private:
 	static int sm_currentUsageId;
 
 	bool	m_bNeedsMoveToFront;
-	bool	m_bResourceDialog;
-
-	vgui::HFont		m_hTitleFont;
-	vgui::HFont		m_hMessageFont;
 };
 
 };

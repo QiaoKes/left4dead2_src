@@ -5,7 +5,7 @@
 
 namespace L4D360UI
 {
-	class GenericPanelList;
+	class QuickJoinList;
 	class QuickJoinPanelItem;
 
 	class QuickJoinPanel : public vgui::EditablePanel
@@ -63,7 +63,9 @@ namespace L4D360UI
 
 	protected:
 		char *m_resFile;
-		GenericPanelList* m_GplQuickJoinList;
+		QuickJoinList* m_GplQuickJoinList;
+		bool m_hasPanelY = false;
+		int m_panelY = 0;
 
 		CUtlVector< QuickInfo > m_FriendInfo;
 		int m_iPrevWrap;

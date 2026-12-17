@@ -1519,42 +1519,46 @@ void Video::ApplySchemeSettings( vgui::IScheme *pScheme )
 	SetPaintBackgroundEnabled( true );
 	SetupAsDialogStyle();
 
-	// Collapse the buttons under the advance options button
-	int iAdvancedPos = 0;
+	// Capture the expanded layout even when a skin omits the expander.
+	int x;
+	if ( m_btnUseRecommended ) m_btnUseRecommended->GetPos( x, iBtnUseRecommendedYPos );
+	if ( m_btnCancel ) m_btnCancel->GetPos( x, iBtnCancelYPos );
+	if ( m_btnDone ) m_btnDone->GetPos( x, iBtnDoneYPos );
+	if ( !m_btnAdvanced || !m_btnAdvanced->IsVisible() )
+		return;
 
-	if ( m_btnAdvanced )
+	int advancedY;
+	m_btnAdvanced->GetPos( x, advancedY );
+	int lastRow = advancedY;
+	DropDownMenu *rows[] = { m_drpAntialias, m_drpFiltering, m_drpVSync, m_drpShaderDetail,
+		m_drpCPUDetail, m_drpModelDetail, m_drpQueuedMode,
+#ifndef POSIX
+		m_drpPagedPoolMem,
+#endif
+	};
+	for ( auto *row : rows )
 	{
-		int iXPos;
-		m_btnAdvanced->GetPos( iXPos, iAdvancedPos );
+		if ( !row ) continue;
+		int y;
+		row->GetPos( x, y );
+		if ( row->IsVisible() ) return;
+		lastRow = MAX( lastRow, y );
 	}
 
-	int iButtonSpacing = vgui::scheme()->GetProportionalScaledValue( 20 );
-	int iNextButtonPos = iAdvancedPos + iButtonSpacing;
-
-	if ( m_btnUseRecommended )
+	// Only collapse a vertical stack. Keep the gap after the final row.
+	L4D360HybridButton *buttons[] = { m_btnUseRecommended, m_btnCancel, m_btnDone };
+	for ( auto *button : buttons )
 	{
-		int iXPos;
-		m_btnUseRecommended->GetPos( iXPos, iBtnUseRecommendedYPos );
-		m_btnUseRecommended->SetPos( iXPos, iNextButtonPos );
-
-		iNextButtonPos += iButtonSpacing;
+		if ( !button ) continue;
+		int y;
+		button->GetPos( x, y );
+		if ( y <= lastRow ) return;
 	}
-
-	if ( m_btnCancel )
+	for ( auto *button : buttons )
 	{
-		int iXPos;
-		m_btnCancel->GetPos( iXPos, iBtnCancelYPos );
-		m_btnCancel->SetPos( iXPos, iNextButtonPos );
-
-		iNextButtonPos += iButtonSpacing;
-	}
-
-	if ( m_btnDone )
-	{
-		int iXPos;
-		m_btnDone->GetPos( iXPos, iBtnDoneYPos );
-		m_btnDone->SetPos( iXPos, iNextButtonPos );
-
-		iNextButtonPos += iButtonSpacing;
+		if ( !button ) continue;
+		int y;
+		button->GetPos( x, y );
+		button->SetPos( x, y - ( lastRow - advancedY ) );
 	}
 }
