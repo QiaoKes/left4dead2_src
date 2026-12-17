@@ -1,10 +1,50 @@
 # 官方版本兼容性专项
 
-> 基础分支保留工程机制。涉及增强画质、旧样例及旧测量数据的段落仅作历史参考，当前执行范围见[迁移清单](foundation.md)。
+本页保留专项方法和历史证据。验收顺序见[路线](roadmap.md#开发顺序)，实际状态见[进度页](progress.md#当前状态)。
 
 首轮使用 Steam App 550 的 Build `26770911`、PatchVersion `2.2.4.3`。版本取自安装清单和 `steam.inf`。客户端日志中的引擎 Build 是另一个编号。验收进度见[开发记录](progress.md)。
 
+## 导演与游戏行为对照
+
+本基线保留服务器 [director.cpp](../src/game/server/terror/director.cpp) 中的原有节奏逻辑。后续若调整调用时序，先为确定性规则补转换边界、随机调用和通知次数的测试。真实强度输入、地图脚本、生成位置与网络时序由集成测试覆盖。
+
+1. **正常游玩。** 在同补丁 Steam 原版和项目隔离副本选同一官方路线，保持导演及机器人正常运行。固定模式、难度、队伍、地图、Mod 顺序和输入。记录初始状态与可取得的随机种子，按 Tick 对齐移动、开火、弹药、命中、伤害、击退、尸潮、特感生成、物资与脚本事件。
+2. **引擎改造前后。** 用相同初态、种子和输入复放，核对命令号、服务端消费、预测修正、随机数调用顺序及导演决策，定位首个差异。原版不可观测的内部状态单列为未验证。无法控制随机性的实玩需重复采集可见事件，不能据单局结果宣称完全一致。
+3. **固定负载。** 另跑[训练图压力测试](performance.md#训练图室外空地)。停用导演、固定生成或冻结机器人时，结果仅用于指定负载的性能对照。移动、射击、Tick 或敌人负载异常即剔除样本，保留失败日志。
+
+可复现的行为偏移阻断改造合入。原版基线、项目串行基线和候选版分别存证，保留构建、配置、输入、事件时间线和差异说明。
+
+### 2026-12-17 旅途开场动作对照
+
+隔离版 Steam x86 DX9 和项目 x64 DX11，官方 c2m1_highway、合作普通难度、无附加包。使用相同的[输入脚本](../tests/runtime/behavior.txt)和[事件观察脚本](../tests/runtime/behavior.nut)，保留导演和机器人。开启 sv_cheats 供脚本观察，未发放装备、强制生成或传送。两端等开场结束，向前走 7 秒，手枪点射三次。采样结束后另观察 20 秒。
+
+| 样本 | 水平位移 | 相对开火 Tick | 离开起始区 Tick | 弹药 | 末次普通感染者数 |
+|---|---:|---|---:|---|---:|
+| behaviorA03 | 834.05 | 60、91、121 | 137 | 15 → 12 | 7 |
+| behaviorC03 | 834.05 | 60、91、121 | 137 | 15 → 12 | 6 |
+
+两端退出 0。A01/C01 输入过早，A01 还缺少 GetMapName。A02/C02 的弹药读取方式不同，最终以 A03/C03 为准。没有固定随机种子，没有采到命中、伤害、特感生成或尸潮，无法证明导演决策等价。
+
+仅在隔离副本把两个脚本分别放入 left4dead2/testscripts 和 left4dead2/scripts/vscripts。以 `-insecure -testscript behavior.txt -condebug +sv_lan 1` 采集。执行 `python scripts/behavior_audit.py build/perf/behaviorA03/console.log build/perf/behaviorC03/console.log` 检查动作。脚本用 200 单位作明显停滞筛选，具体轨迹与事件仍需对照。加 `--yard` 检查旧训练图两次横移，缺少开火事件时仅报告移动，不能据此通过战斗验收。
+
+### 2026-12-17 高速公路延伸路线
+
+当前脚本沿用上述开场，随后固定转向、跳跃、前进，分四轮各点射 12 发并换弹，最后观察 18 秒。保留导演与机器人，不生成目标。运行 `python scripts/behavior_audit.py --combat build/perf/behaviorA05/console.log build/perf/behaviorC05/console.log`。核对 18 个采样点、移动、四轮弹药、开枪和 Tick 间隔。动作通过只证明输入生效，玩家命中另看 hostDamageDealtObserved。
+
+| 样本 | 动作检查 | 特感生成事件（类别 ID） | 玩家受伤事件值 | 普通感染者采样峰值 |
+|---|---|---|---|---:|
+| A05 原版 | 48 发通过 | 6、2、3 | 无 | 31 |
+| C05 x64 | 48 发通过 | 6、5、2 | 10 | 10 |
+| C06 x64 | 48 发通过 | 2、1 | 2、2、2 | 30 |
+| A06 原版 | 剔除，部分 60 Tick 段实测 64～66 | 不参与比较 | 不参与比较 | — |
+
+06 增加队友命中观察。C06 队友命中普通感染者 60 次，玩家血量 100 到 97，事件值不能直接相加替代净扣血。有效样本均未观察到玩家造成伤害或 create_panic_event。普通感染者数量增长不能证明尸潮触发。两端未对齐随机种子，不能由不同的生成序列判断行为偏移。A04/C04 为较短的探路脚本，不纳入对照。
+
 ## 界面源码对照
+
+在仓库根目录执行 `node scripts/compare-ui-source.cjs > build/ui-reference.json`。[脚本](../scripts/compare-ui-source.cjs)在 build/ui-reference.git 单独读取 WOA 和 Mac-Port 开发分支，记录提交号。加 `--offline` 复用上次抓取结果。基于共同提交 c6e36f8 比较 GameUI、VGUI2 和 VGuiMatSurface 的 C/C++ 文件，包含本地未提交改动。用 `git -C build/ui-reference.git diff c6e36f8 woa -- src/gameui/l4d360ui/vgenericconfirmation.cpp` 查看具体变动，将 woa 换成 mac 可查看另一端。
+
+报告中 review 标记参考分支有改动且内容与本地不同的文件。agreement 标记两端改动后的文件内容一致且与本地不同。移植平台、换行、目录调整也会引入差异。社区分支仅作候选方案，最终仍需核对官方资源和同场景行为。
 
 ### 资源布局审查
 
@@ -21,6 +61,37 @@
 | 游戏模式 | 优先使用资源高度，缺省时按字体计算。 |
 | 主菜单与局内菜单 | 保留模式相关可见性和离开时隐藏上层菜单的逻辑。 |
 | 附件 | -readonlyaddons 按指定目录下实际挂载的包显示，禁止切换和写回。缺少元数据时用文件名。普通模式沿用原清单。 |
+
+## 菜单与视频快检
+
+用 Node 22 在仓库根目录运行[只读脚本](../scripts/audit-gameui.cjs)。传入两个含 left4dead2 子目录的根路径，末尾按实际启动命令填写视频开关。脚本不启动游戏。
+
+```powershell
+node scripts/audit-gameui.cjs $SteamRoot $TestRoot -novid > build/gameui-audit.json
+node scripts/audit-gameui.cjs $SteamRoot $TestRoot --trace $X64Trace > build/gameui-trace.json
+```
+
+按 update、DLC3 至 DLC1、本体、hl2 顺序比较 pak01 中的 L4D360UI 布局和 PC 播放清单，另列测试目录同名散装文件。对清单视频和五段背景计算 SHA-256。模块名与命令字符串只作线索，动态菜单可按控件名分派。console.log 可含多次启动的记录。脚本不模拟 Mod、语言包或实际挂载，不验证播放和点击。
+
+实机对照用两个隔离目录，保持分辨率、语言、输入设备和插件选择一致。移除跳过开关，用 `-background 1` 固定背景。分段记录启动、主菜单、暂停和离开确认。对照文件打开记录、播放器接口、首帧与后续帧、控件最终矩形及点击结果。随机候选资源无需在一次运行中全部打开。
+
+提供完整的 `--trace` 记录时，`traceCheck.matchingMisses` 列出始终未命中但在基准目录能找到的同名路径。结果含个人配置，不能据此直接覆盖文件。检查菜单时可在隔离版 `-localbaseline -testscript` 场景中调用 `Test_MainMenuControls`，再分别执行 `Test_Confirmation open` 和 `Test_Confirmation cancel`，重新打开后执行 `Test_Confirmation ok`。各步之间等待一秒，查看控件边界和测试回调日志。测试按钮不触发实际断开。
+
+## 双端资源访问对照
+
+在两个隔离目录执行相同场景，固定背景、语言、地图、操作和 Mod。两端加 `-condebug -conclearlog -background 1 +fs_warning_level 3`，将记录开关放在 `+map` 前面。每轮先保留旧日志，正常退出后分别取 `left4dead2/console.log`。控制台记录开销较大，仅用于短场景。
+
+x64 可另加 `-traceresources x64-opens.tsv`。相对路径基于进程工作目录，目标文件须尚不存在。该开关默认关闭。[文件系统](../src/filesystem/basefilesystem.cpp)在最终搜索返回时记录请求路径、路径 ID、线程类型、命中结果和实际来源，不重复查找。正常关闭后文件末尾有 `# end`。
+
+```powershell
+node scripts/compare-resource-opens.cjs $X86Log $X64Log $X64Trace > build/resource-diff.json
+node scripts/compare-resource-opens.cjs --trace $X64Trace > build/resource-x64.json
+node --test tests/resources/compare-resource-opens.test.cjs
+```
+
+[对照脚本](../scripts/compare-resource-opens.cjs)允许省略最后一个 TSV 参数。两端 `---FS` 日志仅比较成功打开的物理文件，含写操作。它看不到 VPK 内部名称、开关生效前或绕过文件系统的访问。兼容开发版 `Open( ... )` 主线程请求，发行版隐藏 `fs_report_sync_opens`。任一端无有效记录时退出码为 2，暂停差异判断，也可用 `--trace` 单独检查 x64。按逻辑路径汇总的 `x86Only` 与 `x64Only` 仅表示本轮单侧观测，需回看具体场景。
+
+另看 `x64Reads` 和 `rows[].reads`，它们包含开关生效前的启动阶段及工作线程经 `OpenForRead` 的记录。`onlyMisses` 表示所有读取尝试均未打开，`mixed` 表示同一路径既有成功也有失败，常见于可选配置和回退搜索。查看 `winners` 核实实际命中的散装文件或 VPK。直接由解码器打开的视频可能不走该接口。文件打开后仍需单独检查解码、绘制、播放与交互。
 
 ## 原版 Workshop 与自建社区服
 
@@ -104,7 +175,7 @@ Windows x64 客户端按本地启用清单先挂载，PostInit 统一刷新资�
 
 ## 来源和取舍
 
-对照共同基线 `c6e36f8`、[WOA 1f95502](https://github.com/stephen-cusi/left4dead2_src/commit/1f95502c9fff172142a6ab2b7be8c6f8131df305)、[Mac-Port f09f0c2](https://github.com/smounives/l4d2_mac-port/commit/f09f0c2bb764faf9fbd0f3baa508720c8812ed84) 和本仓库 `bfac1f5`。仅复用适合 Windows x64 的实现，沿用 Xmake、IVP 及 Steamworks，当前默认 DX11，手动选择 DX9 作对照。无需手动检出两个参考仓库。IVP 和 VPhysics 仍由[准备脚本](../src/ivp/prepare-physics.ps1)从固定的 WOA 提交取得。1.4 随相关改动验证，[第四阶段](roadmap.md#第四阶段--兼容性与稳定性)汇总兼容性结果。以下离线步骤只覆盖本地脚本和场景，真实订阅和自建非 VAC 服需单独验证。
+对照共同基线 `c6e36f8`、[WOA 1f95502](https://github.com/stephen-cusi/left4dead2_src/commit/1f95502c9fff172142a6ab2b7be8c6f8131df305)、[Mac-Port f09f0c2](https://github.com/smounives/l4d2_mac-port/commit/f09f0c2bb764faf9fbd0f3baa508720c8812ed84) 和本仓库 `bfac1f5`。仅复用适合 Windows x64 的实现，沿用 Xmake、IVP 及 Steamworks，当前默认 DX11，手动选择 DX9 作对照。无需手动检出两个参考仓库。IVP 和 VPhysics 仍由[准备脚本](../src/ivp/prepare-physics.ps1)从固定的 WOA 提交取得。随相关改动验证，[最终交付](roadmap.md#开发顺序)汇总兼容性结果。以下离线步骤只覆盖本地脚本和场景，真实订阅和自建非 VAC 服需单独验证。
 
 | 来源 | 已接入 | 尚需验证或暂缓 |
 | --- | --- | --- |

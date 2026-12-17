@@ -2,44 +2,129 @@
 
 ## 当前状态
 
-- Workshop 374 包隔离压测本地就绪 6.11～6.94 秒，菜单命令有超时样本。5 包恢复后合并刷新 47.48 毫秒。
+**辅助贴图修复基线 · opttex1 恢复版。** 以[双后端验收](#2026-12-17--辅助贴图局部降级)为目标，保留 VTF 兼容、重 Mod 和材质修复。恢复原有导演实现，撤回此后引入的限帧、帧末探针、DX11 提交、动画及快照重构。独立分析工具和历史记录继续保留。
 
-- Workshop 本轮四项收尾完成。实际混合包单次更新后模型、纹理、音频读取校验通过，刷新 28.79 毫秒。附件详情提供冲突样例和当前来源。异常战役及粒子清单按[兼容策略](official-compatibility.md#workshop-启动与重复加载)处理。
-
-- [Workshop 本地加载及更新](official-compatibility.md#workshop-启动与重复加载)已实现并发查询、完整暂存包重启恢复、单包分类刷新和附件异步扫描。隔离副本 74 个 VPK 与 1 个散装目录就绪约 3 秒，2 个 ZIP 已识别。20HUD 独立菜单及官方菜单分别验收。
-
-- 已修复五处 UI 布局覆盖和只读附件列表。2K 简中实测引擎挂载 74 个包，附件页显示 74 行。
-
-- x64 片头、背景播放、菜单与确认框已接入，保留 -novid。确认框沿用[资源布局](official-compatibility.md#资源布局审查)，官方简中与 20HUD 两套 2K 对照通过。
-
-- 已实现[动态三角形分批、纹理预热修复、预算和异常定位](mod-stability.md#动态网格容量)。modfour1 实机确认分批，DX11 提交失败与拒绝批次均为 0。
-
-- [共存版 CI](build.md#github-actions-打包) 已触发，新增编译、SM5 和依赖三类缓存。云端热缓存耗时及标签发布待验。
-
-- 共存包 coexist17 已通过中文路径隔离安装、覆盖升级和重启读回。旧 deliver16 会替换原版入口，请勿混用。六个真实社区包混合测试发现的 Phong 组合缺失已修复，复测通过。第三方战役三张地图可加载。手电测试移出截图回调后正常退出，特感阵列和全员死亡探针仍未通过。
-- 渲染细节专项收尾。14 个战役 57 张图完成分批出生和移动检查。首轮 53 张通过，第三战役 Witch 缺失着色器已修复，换包后单独复测 4 张通过。尚未达到 3.7 冻结条件。
-
-- 沼泽水面和街道手电各完成双端 6 帧转角对照，烟火爆炸完成 8 帧对照。普通水花首帧在视锥外。移动水花拖尾零通过样本、粒子演化和阴影穿透仍待核实，严格日志对照未通过。
-- 灯塔固定机位未见墙体退化。Infected 的 624 个登记键已核实常量绑定，严格指令对照仍未通过。
-
-- 已补齐 9 个特殊感染者 Phong 组合。24 份历史日志的 237 个请求键全部登记。Render Lab 支持定位首个状态差异和 Unlit 序列首个颜色超差。字体硬件回放通过独立参考，零容差与 WARP 仍存在差异。
-
-- `v0.3.0-dx11-native` 标记原生 DX11 主体移植完成。[3.7 基础画面冻结](dx11-rebuild.md#37-基础画面冻结)另行验收。
-
-- 原生 DX11 默认启用。DX9 仅用于手动对照。原版 MSAA 2×、4×、8× 已按硬件能力接入，离屏与隔离实机脚本通过，专项已收尾。基础画面未冻结。
-- [性能专项](performance.md)已按用户决定收尾，保留现有优化。独立服、8 人 16 特和无回退尚未验证，未达到全部帧率目标。这些限制不触发续测或重构。
+- [函数采样](performance.md#函数级采样)与[训练图复测](performance.md#2026-12-17-快照动画与实例化)属于后续实验，不能作为本基线的性能数据。
+- [重 Mod](mod-stability.md)及[共存 ZIP](runtime-paths.md#zip-装配与验收)已有隔离验证，长稳、完整兼容与交付仍未通过。原版 73 包进图退出 100，原因未明。
 
 ## 下一步
 
+1. 在本基线复测模型法线、高光和自发光遮罩缺失及完整重载。通过条件为基础材质正确、有效贴图保留、补齐后恢复。
+2. 性能工作先用同场景对照测量 CPU、GPU 与慢帧，确认可节省的帧时间和行为一致性。
+
+### 后续专项复验
+
+- 追踪仍有的 `running out of space: block size 16`，复测时保留相同挂载顺序和清场计数。gpu_level 与 mat_specular 的实际读回留到原版兼容专项。
 - Workshop 发布前仍需验证真实断网、退订、大包中途断流和数百真实订阅，确认旧包可用、重连恢复和无脚本等待的菜单可操作时间稳定在 7 秒内。UI 另待 4K 回归。
-
-- 使用真实 Workshop 高模和高清纹理验证自然超限与显存压力，记录连续贴花、缓存回收和异常资源降级。眼球及曲面细分专用路径仍单独验收。
+- 对照剩余 Infected 高位的材质选择、采样器和灯光行为，排查 SpriteCard 的 TEXCOORD5 冲突并补充粒子像素对照。以原生 HLSL、原版编号及离屏画面对照通过为准。
+- 继续验证单批顶点自然超限、连续模型贴花跨 LOD 回收、显存预算触发和重复解码次数。眼球及曲面细分专用路径仍单独验收。
+- 在隔离目录重跑相同菜单和旅馆场景，核对双端物理打开差异和实际显示。正式分发前核实 FFmpeg 对应源码及依赖提供方式。
+- 后续隔离联机测试仍显式指定 `-insecure`，仅连接指定自建非 VAC 服，核对直启时有无超时。
 - 核对 Windows 构建及下载包，再比较同一镜像上首次构建和后续缓存命中耗时。下次正式打标签时比对 Release 附件和构建产物摘要。
-
-1. 优先确认重复进图的资源增长及实际游玩影响。特感阵列和团灭探针保留失败证据，复现时记录实际角色状态。无可见退化证据时暂停逐像素追踪，保留[动态对照](render-lab.md#动态对照)工具。
-2. 共存版需补测 Steam 启动与双端切换，确认共享按键和 Mod 状态。冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
+- 确认重复进图的资源增长及实际游玩影响。特感阵列和团灭探针保留失败证据，复现时记录实际角色状态。无可见退化证据时暂停逐像素追踪，保留[动态对照](render-lab.md#动态对照)工具。
+- 共存版需补测 Steam 启动与双端切换，确认共享按键和 Mod 状态。冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
 
 ## 开发记录
+
+### 2026-12-17 · 恢复并复验辅助贴图修复版
+
+- 标签 `snapshot/opttex1-restored-20261217`。原验收无独立提交，按备份、差异及历史记录恢复。新旧 SM5 归档一致，部分 DLL 机器码不同，未证明源码或画面逐字节一致。后续实验记录仅供追溯。
+- `xmake build -j 10 game_runtime` 和同配置 runtime_tests、foundation_tests、resource_tests 构建通过。运行 Release 测试程序分别通过 57、21、14 项，资源测试设置 L4D2_CONTENT。运行 `./scripts/check-renderlab.ps1 -Python $py -WithTests` 通过 WARP、渲染 170 项（另 3 项禁用）、Python 121 和 39 项。
+- `./scripts/package-runtime.ps1 -Run opt309 -PrepareGame` 验证 39 个条目。隔离脚本 `./build/tg75.ps1 -Run opt309` 与 `./build/roof9.ps1 -Run opt309` 归档 tgxl_fd0c005ac4 和 tgxl_7ac9bfb71b，各只读接受 74 项，退出 0。按原阈值用 build/opt309/pixels.py 对照 tg75v1，DX11 顶棚粉紫像素由 14291 降至 0，DX9 由 14522 降至 0。DX11 提交 400903 次，失败和拒绝均为 0。未做长稳或全场景验收。
+
+### 2026-12-17 · 训练图函数采样
+
+- 打开 perf_symbols 后用 `xmake build -j 10 game_runtime` 构建，9 组符号核对通过。本机 `./build/yard307.ps1 ABC CPK307 CMPK307`，用 `scripts/stacks.py build/perf/yardCPK307 build/symbols307 --yard` 等解析，双场景动作通过。恢复普通构建配置。性能工具 39 项通过。
+- 战斗主线程平均等回放约 0.95 / 1.11 ms，已定位渲染线程热点，驱动和 GPU 内部仍未分离。详见[函数级采样](performance.md#函数级采样)。
+
+### 2026-12-17 · 快照、动画与实例化验收
+
+- 未变化实体按最多七个一组领取任务，保留原打包判断，SSE2 按原顺序输出变化属性。骨骼预处理保留依赖链并限制工作线程。DX11 合并连续同范围感染者，修复离屏测试发现的实例编号寄存器错位，跳过重复 b0 上传。
+- 分别用 `xmake build -j 8` 构建 game_runtime、runtime_tests、foundation_tests。直接运行 release 下两个测试程序，运行时 63 项、基础 24 项通过，姿态用 build/phase.pose。`./scripts/check-renderlab.ps1 -Python $py -WithTests` 通过，渲染 175 项、Render Lab Python 121 项、性能脚本 38 项，另有 3 项禁用。
+- 本机隔离脚本 build/ref301.ps1 的 BASE 和 ABC 轮次见性能页。`./build/beh301.ps1 ABC C306` 和 `scripts/behavior_audit.py --combat build/perf/behaviorC306/console.log` 通过，官方开场 3 发、延伸 48 发，特感类别 6、3，未观察到玩家伤害或恐慌事件。未验证完整导演等价、联机或长稳。
+
+### 2026-12-17 · 导演节奏回归和 DX11 批次重构
+
+- 服务器 UpdateTempo 函数体原样移入共享文件，核对与 HEAD 一致。新增四项单测。DX11 在批次校验时区分换流、复用流和重复范围，多 Pass 共用分类，逐实例数据和 DrawIndexed 顺序保持不变。
+- `xmake build -j 8 runtime_tests` 和 `xmake run runtime_tests` 61 项通过。`xmake build -j 8 game_runtime` 和 `./scripts/check-renderlab.ps1 -Python $py -WithTests` 通过，渲染 173 项、Render Lab Python 121 项、性能工具 37 项。未测实机性能，未合并绘制。
+
+### 2026-12-17 · 连续射击与特感事件
+
+- 本地运行 `./build/behavior.ps1 ABC A05 C05` 和 `./build/behavior.ps1 ABC C06 A06`。隔离模块和配置已还原。新增 `behavior_audit.py --combat` 检查，结果与剔除条件见[延伸路线](official-compatibility.md#2026-12-17-高速公路延伸路线)。`python -B -m unittest discover -s tests/performance` 37 项通过。未改游戏逻辑。
+
+### 2026-12-17 · 开场行为采样与异常筛选
+
+- 运行本地 `./build/behavior.ps1 ABC A03 C03`，两端输入和观察脚本哈希一致。隔离配置、附加包和模块已还原。结果见[官方路线对照](official-compatibility.md#2026-12-17-旅途开场动作对照)。
+- `python scripts/behavior_audit.py --yard` 对 C204、CT205、CM206 仅确认移动，对 CH207、CH208、CMH209、CHT210 全部拒绝。`python -B -m unittest discover -s tests/performance` 36 项通过。未修改游戏逻辑。
+
+### 2026-12-17 · 统一引擎改造路线
+
+- 将原版导演和游戏行为验证放在引擎重构之前，区分正常游玩与固定负载压测。同步协作指南、架构、专项和文档索引，清理旧冻结顺序。仅更新文档，检查本地链接、标题锚点和 `git diff --check`，未新增实机结果。
+
+### 2026-12-17 · 引擎选型调研
+
+- 比对 Steam 应用清单、Valve SDK、社区接口头和本地命令结构，记录[移植成本与限制](engine-options.md)。运行本地 `python build/engine-review/ticks.py` 对 CP201、CPT202 分组。CP201 同绘制量区间内跨 Tick / 其他帧平均派发空档为 1.189 / 0.029 ms。未构建其他分支或新增实机样本，未验证跨引擎性能。
+
+### 2026-12-17 · 模型组批、骨骼任务及模拟对齐
+
+- 同模型数组内复用相邻等价网格描述，DX11 连续骨骼一次写入，重映射先验证再按顺序写入。新增隔离 `-perfparallelbones`、Xmake `--dx11_draw_profile=y` 及 queue-audit.py 的派发 Tick 统计。
+- 运行本地 `./build/deep.ps1 TRACE CP201 CPT202`、`BASE C203`、`ABC C204 CT205 CM206`。用 build/deepstats.py、build/p0stats2.py 和 queue-audit.py 核对[结论与排除样本](performance.md#2026-12-17-实例提交与模拟慢帧)。未实现跨实例合并 Draw，未做整场逐像素或长稳验收。
+- 恢复 `xmake f -y --game=y --tests=y --sdk_checks=y --dx11_draw_profile=n`。撤回异步实验后 `xmake build -j 8 game_runtime`、runtime_tests 57 项通过。另跑 `./scripts/check-renderlab.ps1 -Python $py -WithTests`，WARP、173 项渲染和 121 项 Render Lab Python 通过。补充派发对齐测试后 `python -B -m unittest discover -s tests/performance` 34 项通过。
+
+### 2026-12-17 · DX11 状态、常量、骨骼和静态绑定
+
+- 缓存 Shader 组合标记，减少采样器和渲染目标查询。D3D11.1 同时更新 VS/PS 时合并 Map，保留独立范围与旧路径。Quaternion48 使用 SSE2 解码，65536 组逐位核对。相邻同一 Pass 内相同静态三角列表复用绑定，保留各自 DrawIndexed。
+- `xmake build -j 8 game_runtime`、`./scripts/check-renderlab.ps1 -Python $py -WithTests` 通过，WARP、172 项渲染、121 项 Render Lab Python 和 33 项性能测试通过，3 项禁用。构建运行 runtime_tests 57 项通过。用 `scripts/mod-pose.py build/yardpacks/real/addons/y036.vpk build/phase.pose` 提取两个模型，设置 L4D2_POSE_CASES 后 foundation_tests 22 项通过。
+- 本地 `./build/phasebaseline.ps1 C101 CM101`、`./build/phaserun.ps1 ABC C102 CM102 CP102` 及 B、AB、C 分项，`./build/phasefinal.ps1 ABC C106 CM106 CP106`，再跑 CM107、基线 CM108。通过 build/p0stats2.py、build/p0queue.py 分析[实测与局限](performance.md#2026-12-17-训练图提交优化复测)。隔离 DLL 与配置已还原。未做重 Mod 长稳、官方路线或整场逐帧画质验收。
+
+### 2026-12-17 · P0 帧末队列归因
+
+- 材质队列探针支持只读 Mod 测试。主机 CSV 追加客户端通知结束和材质收尾开始时间，queue-audit.py 按 EndFrame 匹配上一任务。未改同步策略。
+- `xmake build -j 8 game_runtime` 通过。隔离脚本 `./build/runqueue.ps1 BP06 CP06` 临时启用自动队列，结束恢复配置和 DLL，校验 DLL 哈希。以 `python build/p0stats2.py BP06 CP06`、`python build/p0queue.py BP06 CP06` 和 queue-audit.py 的 frame_end 核对，见[结果与限制](performance.md#2026-12-17-训练图帧末拆分)。本地脚本与原始采集保留在 build 下。
+- 对 runtime_tests 和 render_tests 分别执行 `xmake build -j 8` 与 `xmake run`，57 和 170 项通过，3 项禁用。`python -B -m unittest discover -s tests/performance` 33 项通过。未做无探针提速验收。
+
+### 2026-12-17 · P0 限帧修复与帧末诊断
+
+- 启动与本地开图共同处理显式解限。允许已有 perf_detail_phase 和 DX11 详细计时在只读挂载测试下运行，保留 -insecure、-testscript、-perfmonitor 和 -perfdetail 条件。未更改默认画质、模拟和队列。
+- 执行 `xmake build -j 8 game_runtime`、`./scripts/package-runtime.ps1 -Run yardp0 -PrepareGame`，分别构建运行 runtime_tests、render_tests，57 和 170 项通过，另有 3 项渲染测试禁用。本地脚本 `python build/p0.py CP01 BP01`、`python build/p0fix.py CP02 BP02 B03p C03p CD02`、`python build/p0controlled.py CP04 CZ04 CS04`，用 build/p0stats2.py 汇总 build/perf/yard 加编号的证据。未做重 Mod 复验和多轮统计。
+
+### 2026-12-17 · 训练图移动战斗首次三组采样
+
+- 本地脚本 `python build/yard7.py A07 B07 C07 CM7 BM7 AM7` 和 `python build/yard8.py A08 AM8`。A07 自动启用额外订阅，改用 A08。结果见[性能记录](performance.md#2026-12-17-首轮室外对照)。原始证据在 build/perf/yard 加样本编号的目录，汇总为 build/perf/yard-summary.csv。仅隔离测试，未改游戏实现。后续需复测同步、实际负载并定位耗时。
+
+### 2026-12-17 · 恢复原版 DX9 对照入口
+
+- 经用户授权，robocopy 备份游戏、安装清单与用户数据，SHA-256 核对 60153 个文件。通过 Steam 的 steam://validate/550 验证，BuildID 26770911 扫描 59193 个文件，修复 4 项，结果 No Error。Steam 目录中额外的第三方文件保留。
+- 同步恢复的入口及相关文件至 build/perf/ui-x86-16，使用上次预检参数执行 left4dead2.exe，进程加载隔离 bin 下 shaderapidx9.dll 和系统 d3d9.dll，退出 0。记录见 repaired-modules.json。仅验证启动，下一步按同一训练图路线分段采样。
+
+### 2026-12-17 · 原版性能基线预检
+
+- 用 Get-FileHash 核对 build/perf/ui-x86-16 与 Steam 2.2.4.3 安装的入口、launcher、engine、client、steam_api 和 shaderapidx9，所查文件均一致。dumpbin /headers 确认为 x86。入口包含 left4neko.dll 字符串，隔离目录无此文件。隔离执行 `left4dead2.exe -game left4dead2 -insecure -novid -windowed -w 1280 -h 720 -nojoy -condebug -nobreakpad +quit` 出现 Launcher Error，关闭后退出 -1，无控制台日志。未取得 FPS。build/visual-1440/steam 中另一入口来源未核实，未用作原版。
+
+### 2026-12-17 · 精简交付范围与移动战斗验收
+
+- 路线合并为基础兼容、重 Mod 稳定性、移动战斗性能和最终交付。画质扩展暂缓。用 Python 只读核对 Workshop 包的 addoninfo.txt 和 BSP 名称，确认训练图有昼夜两个版本。用 rg 检查路线引用，校验本地链接、锚点及 git diff --check。未运行游戏或性能长测。下一项先取得室外两种挂载下的分段帧时间。
+
+### 2026-12-17 · 辅助贴图局部降级
+
+- LightmappedGeneric、WorldVertexTransition、VertexLitGeneric 和 Phong 在选择材质组合时排除失败的辅助纹理。反射遮罩缺失时关闭依赖它的反射，Phong 缺失法线使用平坦法线。保留动态 env_cubemap、底图错误标识和文件诊断。被清除的参数需完整重载 VMT 才能恢复。
+- `./scripts/check-renderlab.ps1 -Run optionaltex01 -Python $py -WithTests` 通过 WARP 和两组 Python 测试（121、32 项）。模型改动合入后执行 `xmake build -j 8 game_runtime`、`xmake build -j 8 render_tests`、`xmake run render_tests`，170 项通过，3 项禁用。
+- `./scripts/package-runtime.ps1 -Run opttex1 -PrepareGame` 后运行本地 `./build/tg75.ps1 -Run opttex1` 和 `./build/roof9.ps1 -Run opttex1`，分别归档 tgxl_afa0a3add5、tgxl_9f5a0596c3。只读接受 74 项，两端退出 0。DX11 提交 850969 次，失败和拒绝均为 0。nuke2 仍缺失，metal_generic_002 读取成功。build/optstats.py 对照 tg75v1 同机位左上 260×260，R、B 均大于 150 且 G 小于 80 的像素在 DX11 从 14291 降至 0，DX9 从 14522 降至 0。墙面与顶面存在亮度差，未证明有效反射逐像素一致。
+
+### 2026-12-17 · 顶棚 DX9 对照
+
+- 本地 `./build/roof9.ps1 -Run tg75v1` 档案 tgxl_3aaa53971d，进程加载 shaderapidx9.dll，退出 0，nuke2 缺失和粉紫均复现。build/findnuke.py 检查 Steam 散装纹理与 80 个 VPK 目录，未找到 nuke2。Steam video.txt 保存 setting.gpu_level 0，隔离 video_x64.txt 缺该项。`./build/rooflow.ps1 -Run tg75v1` 档案 tgxl_815ba25bf0，启动和控制台均报未知 gpu_level，不能计作低档对照。LightmappedGeneric 在禁用高光且有基础纹理时移除环境贴图，尚未证实原版此处实际走该分支。
+
+### 2026-12-17 · tgxl_day 顶棚反射定位
+
+- 本地脚本 `./build/roof.ps1 -Run tg75v1` 和 `./build/roof2.ps1 -Run tg75v1` 的 before.jpg 分别保存在 tgxl_b6c23fff7c 和 tgxl_9746e27e27。mat_specular 命令未识别，未用其结果判断。hr_metal_corrugated_001 的底色、法线均命中，反射 environment maps/nuke2.vtf 未命中并生成棋盘格。仅在隔离目录用 3780462090 包内 7.5 的 metal_generic_002.vtf 临时补该路径，粉紫消失，红色保留。已移除测试文件。BSP 对应红色面使用 custom/colors/glow/glow_red，VMT 为 UnlitGeneric 自发光。未修改引擎和源包。
+
+### 2026-12-17 · 真实 Mod 高模与换图验收
+
+- 分别对 game_runtime、resource_tests、render_tests、runtime_tests 执行 `xmake build -j 8 <目标>`，后三项执行 `xmake run <目标>`。设置 L4D2_CONTENT 后资源 14、渲染 167、运行时 57 项通过，另有 3 项渲染测试禁用。核对 tg75v1 入口、DLL 和 SM5 包哈希。以下为 build/perf/install-tg75v1 本地档案，脚本在 build 下，未随仓库分发。
+- `./build/accept.ps1 -Run tg75v1` 首轮 tgxl_b6cdedae0b 真实列表接受 74 项，跳过 2 个签名不符的包和 1 项不支持的条目。自定义地图 3780462090 的 metal_generic_002.vtf 有打开记录。room.jpg 有粉紫及纯红区域，未定位对应材质。r_lod 命令无效，未强制 LOD。返回地图失败后终止等待进程，不计正常退出。
+- `./build/accept-repro.ps1 -Run tg75v1` 复测 tgxl_e2d6553ea4。tgxl_day 转 c1m2_streets 后按 0、24、96、192 生成武器，来源 3270358085、3389512579、3410771582、3446341257、3641448202、3716295002。清零后另加 768 辆购物车，总实体 1798，脚本预留槽位后清零。模型表峰值 682/2048，声音 19090/20000。DX11 提交 5687912 次，失败和拒绝均为 0，退出 0。直接 changelevel 返回时 GAME 查找 BSP 未命中，status 仍在街道。[会话挂载逻辑](../src/engine/filesystem_engine.cpp) 在客户端移除非活动战役，保留该规则。
+- `./build/accept-cycle.ps1 -Run tg75v1` 对照 tgxl_d436992ad4。同进程街道 24 辆购物车，地面贴花逐次 0 至 6 再清零。disconnect 后 map tgxl_day coop 成功。两次 ModelMesh 均为 367 项 218.88 MB，总缓存 312.52 至 314.72 MB。私有内存采样峰值 5620 MiB，本地显存采样峰值 2437 MiB。DX11 提交 1895691 次，失败和拒绝均为 0，退出 0。11 条不同的 RESOURCE_FAILURE 含动态纹理，另有 ssjj2 材质语法错误。单轮往返不能判定泄漏或重复解码，未测在线更新和联机。
 
 ### 2026-12-17 · 多包恢复及启动压力
 
@@ -70,6 +155,36 @@
 - xmake build -j 12 gameui、xmake build -j 12 runtime_tests、xmake run runtime_tests --gtest_filter=ConfirmationLayout.* 通过，两项布局测试通过。build/ui17test.ps1 b 在 smfull3 使用隔离官方资源和单独的 3752206250.vpk，简中 2560×1440 两轮 Test_Confirmation 控件边界、确认和取消回调通过，截图为 ui17bstock_dialog.jpg 和 ui17bhud_dialog.jpg。恢复测试包 DLL 并核对摘要。未测实际断线、手柄及其他皮肤。
 
 
+### 2026-12-17 · 统一原生 DX11 着色器
+
+- 移除转译兼容包、第二套查询路径和配套打包入口，保留离线分析与对照。原生 Infected 新增 112,560 键，SpriteCard 新增 10,454 键，engine_post_ps20b 新增 3,072 键。python -B scripts/shader_vcs_coverage.py --strict 仍因 58,246 个未覆盖编号等问题返回 1，未发现多登记编号。Infected 剩 24,592，SpriteCard VS 剩 3,072。未验证所有粒子输出和后处理组合。
+- xmake build -j 14 render_tests、scripts/check-renderlab.ps1 -Run native17final -WithTests、xmake build -j 14 game_runtime 通过。渲染测试 165 项通过、3 项默认禁用，Render Lab Python 121 项和性能工具 32 项通过。python -B scripts/infected_replay.py --out build/native-infected-final17 单独执行原版对照，10 组最大通道误差 1/255，新增四组完全一致。
+- build/native-run.ps1 在隔离包 smfull3 临时换入本次原生 DLL 和着色器包，native_9ef6690b41 挂载 6 个 Workshop 包，生成 144 只，镜头前方两次采样均为 144，6 对 Infected 组合提交，未见 DX11 绘制失败，退出码 0。测试后恢复隔离包并核对摘要。
+
+
+### 2026-12-17 · 离线转译与实机尸群
+
+- 按[工具步骤](shader-migration.md#离线转译与绘制验收)构建。python -B scripts/shader_translate.py --out build/vcs-verify --compiler build/vcs-final.exe --jobs 10 在骨骼输入修正前记录 12,417 / 12,420 份通过 WARP 创建，关联 184,326 个键，存在 6 键缺口，返回 1。全量结果只表示可编译。修正后重编 Infected VS30，未重新编译其他族。
+- 新增 Infected PS30 和 PS20b 共 498 份非恒色通过。扩至 PS20、PS20b、PS30 全部缺失字节码后 1,094 / 1,122 非恒色，28 份纯色。4 个 VS30 分别与 722 份 PS30 链接，签名通过。蒙皮索引改用 DX9 D3DCOLOR 和 DX11 R8G8B8A8_UINT 后，b5cd294a 配 722 份有 718 份非恒色通过，4 份纯色。
+- scripts/check-renderlab.ps1 -Run vcs17verify -WithTests 通过 Render Lab、165 项渲染测试、115 项 Render Lab Python 和 32 项性能工具测试，3 项渲染测试禁用。另跑 python -B -m unittest discover -s tests/renderlab -p 'test_shader*.py' 通过 30 项，python -B tests/renderlab/test_vcs_bindings.py 通过 3 项。
+- build/ground.ps1 -Run smfull3 首次未挂载，排除该结果。补入六个本机 Workshop 包后 density_7b17247605 确认读取六包并生成 192 个模型。发现第三方 midori_original_halo.vmt 解析报错。build/vcs-crowd.ps1 -Run smfull3 复用 perf_crowd.nut，基线 vcs_66f7b7482a 命中 12 对。临时 build/vcs-game.py 和 build/vcs-pack.py 用原编号替换隔离包的 Infected 普通 VS30 和 PS30，保持深度专用 VS，build/vcs-live.ps1 -Run smfull3 首轮 vcs_eb77fb3f1f 姿态异常。修正骨骼索引后 vcs_15577837d3 创建 144 只，前方区域两次均为 144，命中 10 对，正常退出。复原原包并核对 SHA256。随机外观与动作不同，未进行逐像素实机对照。此实验只替换已登记编号，未验证高位选择，未增加生产覆盖。
+
+### 2026-12-17 · 离线转译候选
+
+- 在 build/translator-research 运行 compile.cmd，在仓库根目录运行 python -B build/translator-research/check.py。首次 582/598，修正 HLSL 别名后 598/598。仅编译和创建对象，未证明视觉一致性。未修改游戏源码和生产覆盖率。
+
+### 2026-12-17 · 离线 SM5 组合扩展
+
+- 生成 Phong、Generic、Bump、LightmappedGeneric 和部分 Infected 组合，支持 VS / PS 独立 b6 编号。原始注册 15,309 个，扩展至 1,047,921 个。隔离目录 hl2/shaders 的 341 个程序中 98 个编号完整、33 个部分、210 个未登记。6 个布局未确认，184,332 个编号仍缺失，其中 Infected 两套 PS 缺 135,648 个。其他目录第三方程序未计入分母。
+- 运行 python -B scripts/shader_model_catalog.py build/windows/x64/release/game/hl2/shaders/fxc --check、xmake build -j 14 game_runtime、scripts/check-renderlab.ps1、xmake run render_tests 和 python -B -m unittest discover -s tests/renderlab -p 'test_shader*.py'。165 项渲染测试和 27 项 Python 测试通过，3 个禁用用例未运行。python -B scripts/shader_vcs_coverage.py --strict 按缺口返回 1。
+- 隔离包 smfull3 验证 39 个条目。复跑 build/ground.ps1 -Run smfull3，density_41572a338d 读取同一批 6 个 Workshop 包，0、24、96、192 实例分档后清理，7,275 帧共 5,050,524 次提交，失败和拒绝均为 0。尚未与同版本原版逐像素验证全部雾效、光照和预览输出。
+
+
+### 2026-12-16 · 本地 Workshop 实例和场景实体分档
+
+- 隔离目录运行 build/ground.ps1 -Run modfour1，density_54e9445d5e。只读挂载 6 个已启用 VPK，opens.tsv 确认模型三件套来源。0、24、96、192 实例各采图，192 档 300 帧采样 p50 17.58 ms、p99 34.70 ms。整轮提交 5,449,473，失败 2,031,079，44 类均 missing PS，拒绝批次 0。不能将测量当作完整渲染性能。
+- 移除高模后分批增加 768 个视野外普通道具，脚本计数 1,028→1,796→1,028。脚本预留余量，未触发 ED_Alloc 耗尽。计数不等于网络槽位占用。未改 Steam 源包。
+
 ### 2026-12-16 · 界面与视频提交验收
 
 - 使用隔离包 modfour1 的 media 运行 xmake run video_tests，3 项通过。xmake run runtime_tests 按 ConfirmationLayout.* 和 GameSettingsLifetime.* 筛选，7 项通过。node --test tests/runtime/check-runtime-layout.test.cjs 通过 9 项。用户确认当前效果，结束确认框截图对照。
@@ -84,6 +199,37 @@
 
 - scripts/check-c1-highmesh.ps1 -Run modstable17 运行 density_05414f2ec4。LOD0 原版模型 VVD 33,418 个源顶点，实例 0→96→96→0，退出码 0，拒绝批次 0，仍有 4 次预加载绘制失败。实例总量不等于单批提交量。
 - xmake build -j 12 render_tests 后 xmake run render_tests --gtest_filter=NativeMesh.WarpFullDynamicGroupsRejectOverrunsAndRecover:StudioDecal.* 通过 4 项。WARP 首次读回图元编号不符，改为在顶点内直接写入唯一图元标签，8 批 65,535 顶点和索引逐像素通过，中途三种越界被拒并恢复。测试 DLL 使用合成几何走生产回收逻辑，双 LOD 的顶点和索引各超限 64 轮。未验证实际 Mod 的连续投射。
+
+### 2026-12-16 · Mod 容量保护与资源回收
+
+- 采用 [WOA 和 Mac-Port 通用修复](port-audit.md)，交叉审查后补充排队几何临时分配、跨 LOD 贴花回收、眼球条带范围、快照句柄复用和无效地图贴花隔离。保持协议、模型格式和 16 位索引。未引入自动分批、动态显存预算或扩大实体表。
+- 执行 src/ivp/prepare-physics.ps1、scripts/check-renderlab.ps1 和 xmake build -j 12 game_runtime。xmake run 的 render_tests 159、resource_tests 9、runtime_tests 45、vphysics_tests 6 项通过。node --test tests/runtime/c1-density-evidence.test.cjs 通过 4 项。
+- scripts/package-runtime.ps1 -Run modstable17 -PrepareGame 通过 39 项文件核对。scripts/check-c1-density.ps1 -Run modstable17 使用原版购物车和地面贴花，非高模极限。首轮 modstable16 重启视角偏移，测试加 -nomouse 保持镜位，保留原判定阈值。modstable17 的 density_659fdc1d75 换图和重启画面检查通过，两进程拒绝批次均为 0，仍有 16 和 4 次 DX11 失败，含 engine/preloadtexture。实际高模和模型贴花上限未覆盖。
+
+### 2026-12-16 · 两分支逐提交移植清单
+
+- 用 git ls-remote --heads、git rev-list --reverse、git diff --no-renames --numstat 和 --name-only -z 核对两仓库。共 1,678 个去重路径，逐提交文件列表匹配。详见[清单](port-audit.csv)。
+- 只做静态审查，未改游戏代码或运行游戏。四项 P0 需通过模型修正表、贴花容量、顶点格式和材质回退测试。
+
+### 2026-12-16 · 界面源码对照
+
+- `node scripts/compare-ui-source.cjs` 与 `--offline` 输出哈希一致。以 c6e36f8 为共同基线，[WOA](https://github.com/stephen-cusi/left4dead2_src/tree/d7c62f7277297198c5dea3ac0491a4ac4436b1c2) 和 [Mac-Port](https://github.com/smounives/l4d2_mac-port/tree/b941ba4cf5d04adf58c1c705edb9eaa755062f77) 共筛出 64 个候选文件，其中本地 45 个未改动。WOA 的 PC 按钮高度直接取像素值，Mac-Port 更多依赖 GenericConfirmation.res。未移植社区实现，未启动游戏。
+
+### 2026-12-16 · x64 视频、确认框和资源访问
+
+- 新增 valve_avi 和 FFmpeg 共享库，保留原始 BIK。确认框根据实际文字计算按钮宽度并约束到可见区域，区分简中同名菜单，接入 Steam Input 配置入口。手柄变量不可用时禁用相应选择，未改变联网策略和玩法。文件系统按需记录跨线程读取结果及命中路径。
+- `./scripts/check-renderlab.ps1 -Run ui-media16`、`xmake build -j 8 launcher_install`、`./scripts/package-runtime.ps1 -Run ui16c -PrepareGame` 通过，ZIP 校验 39 项。分别用 `xmake build -j 6` 和 `xmake run` 运行 render_tests、runtime_tests、resource_tests、video_tests，154、38、7、3 项通过，渲染另有 3 项禁用。`node --test tests/runtime/check-runtime-layout.test.cjs tests/resources/compare-resource-opens.test.cjs` 通过 13 项。
+- 隔离启动用 `-localbaseline -profile -background 1 -insecure -testscript full.txt -traceresources full.tsv +fs_warning_level 3`。早期 ui16b 的 210 秒超时不足，ui16c 放宽到 340 秒后通过。中文 1280×720 完整播放 303 和 4175 帧，PCM 入队量等于解码量，未人工听音。背景 360 帧循环。三个动态菜单和两个按钮测试回调通过，随后本地加载 c1m1_hotel 并正常退出。英文 1440×810 带 `-novid` 复查菜单通过。未在联机中执行断开，未实测手柄、QuickMatchServer_any 或独立对照字体。
+- `node scripts/compare-resource-opens.cjs --trace full.tsv` 归并 6807 个路径，6435 个至少打开一次。其余 372 个按 `audit-gameui.cjs --trace` 对照基础包，无同名 VPK 命中，散装命中 autoexec.cfg、game_instructor_counts.txt 和 whitelist.cfg。未复制个人文件。原版入口要求 left4neko.dll，临时 StockProbe 首次缺少 -game 参数，改用 -game left4dead2 后退出码 1，无可用对照日志。
+
+### 2026-12-16 · 菜单与片头只读排查
+
+- `node --check scripts/audit-gameui.cjs` 通过。运行 `node scripts/audit-gameui.cjs "D:/software/steam/steamapps/common/Left 4 Dead 2" "build/perf/install-optin16live/Game Root" -novid`，218 份布局、1 份清单和 7 个视频一致。模拟隐藏 valve.bik 可检出缺失。9 条命令字符串差异未确认功能缺失。
+- 当前进程未传 `-nomenuvid`。x64 launcher 未登记 valve_avi，bin64 无该模块，engine 允许缺少 VBik001。未重启游戏或修改客户端，未验证实际播放、控件位置和交互。
+
+### 2026-12-16 · 客户端启动选项
+
+- 移除启动器在缺少 `-steam` 时自动追加 `-insecure` 的逻辑，保留手动选项、警告与连接检查。`xmake build -j 8 launcher_install`、`./scripts/package-runtime.ps1 -Run optin16live -PrepareGame` 通过，`xmake build -j 8 runtime_tests` 和 `xmake run runtime_tests` 通过 35 项。隔离版启动未传 `-insecure`，窗口实测 2560×1440，`-fps_max 0` 日志回读为 0。未测试 VAC 或联网。
 
 ### 2026-12-16 · Windows CI 缓存
 

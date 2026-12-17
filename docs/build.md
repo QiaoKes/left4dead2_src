@@ -36,7 +36,7 @@ $env:Path = "$env:LOCALAPPDATA\l4d2-build\xmake\xmake;$env:Path"
 
 ## 一键构建
 
-下方命令仅生成当前隔离开发目录。最终[共存 ZIP](architecture.md#压缩包里有什么)新增 `left4dead2_x64.exe`，自带模块改用两处 `bin64/`。当前装配与加载仍使用下表中的 `bin/`，尚未完成[路径迁移和验收](runtime-paths.md#41-实施与通过条件)。禁止把现有输出直接覆盖到 Steam 目录。
+下方命令仅生成当前隔离开发目录。最终[共存 ZIP](architecture.md#压缩包里有什么)新增 `left4dead2_x64.exe`，自带模块改用两处 `bin64/`。开发装配使用下表的 `bin/`，安装版另按[共存路径验收](runtime-paths.md#实施与通过条件)。禁止把现有输出直接覆盖到 Steam 目录。
 
 在仓库根目录使用 PowerShell 7、Git for Windows 和 Windows 自带的 tar.exe。首次运行需要联网获取依赖。脚本会初始化缺失的 `src/lib`，准备 SDK 和物理源码，然后调用 Xmake。若 Xmake 不在 PATH 中，可传 `-Xmake <xmake.exe 的完整路径>`。
 
@@ -104,7 +104,7 @@ Select-String -Path build/dx11-window.log -Pattern 'ShaderAPI:|DX11:'
 
 [共存装配与升级](runtime-paths.md#zip-装配与验收)使用独立隔离目录。`check-addon-refresh.ps1` 和 `check-c1-addon-cycle.ps1` 使用 PowerShell 7 和支持 `node:zlib.crc32` 的 Node.js，分别在新安装样板执行。完整增强预览和画质档位操作见 `git show a2468fb:docs/build.md`。
 
-## DX11 材质预览
+## DX11 材质对照
 
 历史步骤见 `git show 3b18b7c:docs/build.md`。原生分支已删除 `-dx11preview` 和 `-dx11snapshot` 专用循环。材质对照使用上方固定视角及 [Render Lab](render-lab.md)。
 
@@ -191,7 +191,7 @@ xmake run tier0_tests --gtest_filter=Tier0.AtomicOperationsCross32BitBoundary
 
 - Windows x64 复用参考提交的部分数学函数、CPUID、64 位对齐、线程与内存适配。没有引入 ARM64 专用依赖。与原 VPC 一样，`tier0` 不编入 `memoverride.cpp`。
 - x64 下关闭旧小块堆和 dlmalloc，使用动态 CRT（Release 用 MD，Debug 用 MDd）。后续模块需保持同一配置下的运行库一致，并验证跨 DLL 分配释放。
-- 使用 Windows SDK 资源头。第一阶段关闭 RAD Telemetry 和 ETW，Pentium 4 性能计数器使用现有空实现。保留断言对话框和小型转储，只有 `minidump.cpp` 使用 `/EHa`。
+- 使用 Windows SDK 资源头。当前构建关闭 RAD Telemetry 和 ETW，Pentium 4 性能计数器使用现有空实现。保留断言对话框和小型转储，只有 `minidump.cpp` 使用 `/EHa`。
 - 在 VS 开发者终端运行以下命令。预期机器类型为 `8664`，映像为 PE32+，测试框架不应出现在 DLL 依赖中。
 
 ```powershell
