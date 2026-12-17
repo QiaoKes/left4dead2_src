@@ -1,0 +1,297 @@
+Test_Wait 10
+Test_SendKey \r
+Test_Wait 2
+map c2m1_highway coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+Test_SendKey \r
+Test_Wait 1
+gameui_hide
+sv_cheats 1
+unpause
+z_difficulty Normal
+Test_Wait 3
+Test_Wait 28
+gameui_hide
+script_execute behavior
+Test_Wait 3
+z_difficulty
+mat_configcurrent
+status
+echo BE_BEGIN
+script BaselinePoint()
++forward
+Test_Wait 2
+script BaselinePoint()
++attack
+Test_Wait 0.25
+-attack
+Test_Wait 0.75
+script BaselinePoint()
++attack
+Test_Wait 0.25
+-attack
+Test_Wait 0.75
+script BaselinePoint()
++attack
+Test_Wait 0.25
+-attack
+Test_Wait 0.75
+script BaselinePoint()
+Test_Wait 2
+-forward
+script BaselinePoint()
+Test_Wait 2
+script BaselinePoint()
+echo BE_END
+echo BE_COMBAT
+setang_exact 4 -104 0
++forward
+Test_Wait 2.2
++jump
+Test_Wait 0.3
+-jump
+script BaselinePoint()
+setang_exact 5 -132 0
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++jump
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
+-jump
+script BaselinePoint()
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
+script BaselinePoint()
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
+script BaselinePoint()
++reload
+Test_Wait 0.3
+-reload
+Test_Wait 2.7
+script BaselinePoint()
+setang_exact 5 -95 0
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++jump
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
+-jump
+script BaselinePoint()
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
+script BaselinePoint()
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
+script BaselinePoint()
++reload
+Test_Wait 0.3
+-reload
+Test_Wait 2.7
+script BaselinePoint()
+setang_exact 5 -155 0
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++jump
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
+-jump
+script BaselinePoint()
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
+script BaselinePoint()
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
+script BaselinePoint()
++reload
+Test_Wait 0.3
+-reload
+Test_Wait 2.7
+script BaselinePoint()
+setang_exact 5 175 0
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++jump
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
+-jump
+script BaselinePoint()
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
+script BaselinePoint()
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.3
+script BaselinePoint()
++reload
+Test_Wait 0.3
+-reload
+Test_Wait 2.7
+script BaselinePoint()
+-forward
+Test_Wait 18
+script BaselinePoint()
+echo BE_COMBAT_END
+disconnect
+Test_Wait 1
+quit

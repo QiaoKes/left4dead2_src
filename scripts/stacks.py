@@ -6,6 +6,7 @@ import ctypes as c
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 import sys
 
@@ -65,11 +66,48 @@ def windows(rows):
     return intervals, {r[0] for r in slow}
 
 
-def report(folder, root):
+def yard_windows(folder):
+    from behavior_audit import yard
+    text = (folder/'console.log').read_text(errors='replace')
+    if yard(text)['status'] != 'actions_observed':
+        raise ValueError('missing combat evidence')
+    focus = re.findall(r'^PERF_FOCUS (.*)', text.split('YD_STILL')[-1].split('YD_END')[0], re.M)
+    if not focus or any('active=1 foreground=1 minimized=0 waits=0 ' not in line for line in focus):
+        raise ValueError('unfocused yard capture')
+    if not re.search(r'^exit 0 ', (folder/'meta.txt').read_text(), re.M):
+        raise ValueError('game exit')
+    marks = json.loads((folder/'marks.json').read_text())
+    return yard_intervals(read(folder/'detail.csv'), marks)
+
+
+def yard_intervals(rows, marks):
+    # Exclude spawn, turn and stationary periods from both the reference and the tail.
+    return windows([r for r in rows if (
+        r['phase'] == '1' and marks['YD_MOVE'] <= int(r['qpc']) < marks['YD_TURN'] or
+        r['phase'] == '2' and marks['YD_FIGHT'] <= int(r['qpc']) < marks['YD_END'])])
+
+
+def report(folder, root, yard_mode=False):
+    if yard_mode:
+        spans, slow = yard_windows(folder)
+        if {s[2] for s in spans} != {1, 2}:
+            raise ValueError('missing yard intervals')
+        freq = int((folder/'frequency.txt').read_text().strip())
+    else:
+        spans, slow, freq = scenario_windows(folder)
+    write_report(folder, root, spans, slow, freq)
+
+
+def scenario_windows(folder):
     run = json.loads((folder/'run.json').read_text(encoding='utf-8-sig'))
     summary = json.loads((folder/'summary.json').read_text(encoding='utf-8-sig'))
     if run['LostEvents'] or run['GameExit'] or summary['LostFocusPolls'] or summary['EngineFocusLosses'] or not summary['CameraAligned']:
         raise ValueError('incomplete or unfocused capture')
+    spans, slow = windows(read(folder/'host-detail.csv'))
+    return spans, slow, run['Frequency']
+
+
+def write_report(folder, root, spans, slow, freq):
     images, raw, addresses = {}, [], set()
     with (folder/'stacks.csv').open(encoding='utf8') as f:
         reader = csv.reader(f)
@@ -85,11 +123,9 @@ def report(folder, root):
         raise ValueError('missing or truncated samples')
     hashes = {Path(r['Path']).name.lower():r['Hash'].lower() for r in read(folder/'hashes.csv')}
     names = resolve(images, addresses, root, hashes)
-    spans, slow = windows(read(folder/'host-detail.csv'))
     starts = [s[0] for s in spans]
     groups, tids = defaultdict(Counter), Counter()
     events = []
-    freq = run['Frequency']
     for qpc, tid, stack in raw:
         i = bisect_right(starts,qpc)-1
         if i < 0 or qpc >= spans[i][1]:
@@ -141,4 +177,4 @@ def report(folder, root):
 
 
 if __name__ == '__main__':
-    report(Path(sys.argv[1]),Path(sys.argv[2]))
+    report(Path(sys.argv[1]), Path(sys.argv[2]), '--yard' in sys.argv[3:])

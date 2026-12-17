@@ -16,7 +16,7 @@ $scenario="$mod/testscripts/$id.txt"
 $nut="$mod/scripts/vscripts/$id.nut"
 $template=Get-Content -Raw "$PSScriptRoot/../tests/runtime/c1_density.txt"
 $template=$template.Trim().Replace('SCRIPT_NAME',$id).Replace('jpeg ',"jpeg $($id)_")
-$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats +sv_lan 1"
+$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nomouse -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats +sv_lan 1"
 $command | Set-Content "$dir/args.txt"
 Write-Output $dir
 if ((Test-Path $scenario) -or (Test-Path $nut)) { throw 'Scenario name collision' }

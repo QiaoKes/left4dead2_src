@@ -48,3 +48,9 @@ test('pixel gates reject invisible marks, missing model coverage and residual de
     for (const [to,from] of [['marked','dense'],['empty','dense'],['clear','marked']])
         assert.throws(()=>compare({...frames,['initial_'+to]:frames['initial_'+from]},'initial'));
 });
+
+test('native shutdown reports failures and rejects dropped batches',()=>{
+    const native='ShaderAPI: connected shaderapidx11.dll\nDX11: device stopped, frames 100, submitted 888, failed 2, distinct failures 1, rejected batches 0.';
+    assert.equal(inspectPass(cycle,native,'','0','cycle')[0].processFailures,2);
+    assert.throws(()=>inspectPass(cycle,native.replace('batches 0','batches 1'),'','0','cycle'),/rejected batches/);
+});

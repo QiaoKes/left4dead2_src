@@ -118,6 +118,68 @@ def attach_exclusive(jobs, text):
         raise ValueError('unmatched PERF_REPLAY')
 
 
+def frame_end(rows, jobs, freq, start, stop):
+    # EndFrame joins the preceding render job. Match by join time, not by
+    # frame index or dispatch time. Exclude temporary material locks.
+    joins = [job for job in jobs if not job.get('lock')]
+    times = [job['wait_qpc'] for job in joins]
+    samples = []
+    previous = 0
+    for row in rows:
+        f, r, m, e = (int(row[key + '_qpc']) for key in
+                      ('finish', 'render_end', 'material_begin', 'end'))
+        if not start <= f < stop or e > stop:
+            continue
+        if not previous <= f <= r <= m <= e:
+            raise ValueError('invalid frame end timestamps')
+        previous = e
+        i = bisect_right(times, m - 1)
+        if i >= len(joins) or joins[i]['joined_qpc'] > e or (i+1 < len(times) and times[i+1] < e):
+            raise ValueError('expected one EndFrame join per frame')
+        job = joins[i]
+        wait = job['joined_qpc'] - times[i] if job['waited'] else 0
+        samples.append(dict(notify=r-f, cleanup=m-r, materialOther=e-m-wait, wait=wait, total=e-f))
+    if not samples:
+        raise ValueError('missing frame end samples')
+    return dict(frames=len(samples), meanMs={
+        k: mean(row[k] for row in samples)*1000/freq for k in samples[0]})
+
+
+def dispatch_ticks(rows, jobs, times, freq, start, stop):
+    """Link the Present to the host that dispatched its job, not the later join."""
+    hosts = [r for r in rows if int(r['material_begin_qpc'])]
+    begins = [int(r['material_begin_qpc']) for r in hosts]
+    if any(a >= b for a, b in zip(begins, begins[1:])):
+        raise ValueError('non-monotonic dispatch windows')
+    samples = []
+    for index, job in enumerate(jobs):
+        d = job['dispatch_qpc']
+        if not index or job.get('lock') or d < start or job['joined_qpc'] > stop:
+            continue
+        h = bisect_right(begins, d) - 1
+        if h < 1 or d > int(hosts[h]['end_qpc']):
+            continue
+        i = bisect_right(times, job['replay_qpc'] - 1)
+        if not i or i >= len(times) or times[i-1] < start or times[i] > job['end_qpc']:
+            continue
+        if i+1 < len(times) and times[i+1] <= job['end_qpc']:
+            continue
+        samples.append(dict(intervalMs=(times[i]-times[i-1])*1000/freq,
+                            tick=int(hosts[h]['tick']) != int(hosts[h-1]['tick']),
+                            serverMs=float(hosts[h]['server_ms']),
+                            replayMs=(job['end_qpc']-job['replay_qpc'])*1000/freq,
+                            gapMs=(d-jobs[index-1]['end_qpc'])*1000/freq))
+
+    def summary(group):
+        return dict(frames=len(group), ticks=sum(x['tick'] for x in group),
+                    **{k: mean(x[k] for x in group) for k in group[0] if k.endswith('Ms')})
+
+    if not samples:
+        return None
+    samples.sort(key=lambda x: -x['intervalMs'])
+    return dict(all=summary(samples), slowest1pct=summary(samples[:math.ceil(len(samples)/100)]))
+
+
 def analyze(folder):
     run = json.loads((folder/'run.json').read_text(encoding='utf-8-sig'))
     summary = json.loads((folder/'summary.json').read_text(encoding='utf-8-sig'))
@@ -143,6 +205,15 @@ def analyze(folder):
     overlap = present_intervals(frames, freq)
     windows = [('before', a, b), ('horde', b, c), ('first4s', b, b+4*freq)]
     result = {label: phase(jobs, times, overlap, freq, start, stop) for label, start, stop in windows}
+    host = folder/'host-detail.csv'
+    if host.exists():
+        with host.open(encoding='utf-8-sig', newline='') as stream:
+            reader = csv.DictReader(stream)
+            if 'material_begin_qpc' in (reader.fieldnames or []):
+                rows = list(reader)
+                for label, start, stop in windows:
+                    result[label]['frameEnd'] = frame_end(rows, jobs, freq, start, stop)
+                    result[label]['dispatchTicks'] = dispatch_ticks(rows, jobs, times, freq, start, stop)
     draws = [{k: float(v) for k, v in re.findall(r'(\w+)=([\d.]+)', line)}
              for line in text.splitlines() if line.startswith('PERF_DRAW ')]
     for label, start, stop in windows:

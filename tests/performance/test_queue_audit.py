@@ -16,6 +16,28 @@ def line(t, wait=1, waited=1):
 
 
 class QueueAuditTests(unittest.TestCase):
+    def test_tick_is_at_dispatch_and_slow_interval_has_matching_present(self):
+        jobs = audit['parse_jobs'](line(100) + line(140) + line(170))
+        rows = [dict(material_begin_qpc=t-1, end_qpc=t+1, tick=tick, server_ms=ms)
+                for t, tick, ms in [(100, 4, 0), (140, 5, 3), (170, 5, 0)]]
+        result = audit['dispatch_ticks'](rows, jobs, [110, 150, 180], 1000, 100, 200)
+        self.assertEqual(result['all']['frames'], 2)
+        self.assertEqual(result['slowest1pct'], dict(frames=1, ticks=1, intervalMs=40,
+                                                    serverMs=3, replayMs=15, gapMs=20))
+        self.assertIsNone(audit['dispatch_ticks'](rows, jobs, [110, 150, 152], 1000, 100, 200))
+
+    def test_frame_end_includes_finished_jobs_and_excludes_locks(self):
+        jobs = audit['parse_jobs'](line(100, 10) + line(130, 10, 0))
+        rows = [dict(finish_qpc=t+5, render_end_qpc=t+7, material_begin_qpc=t+10,
+                     end_qpc=t+25) for t in (100, 130)]
+        report = audit['frame_end'](rows, jobs, 1000, 105, 155)
+        self.assertEqual(report['frames'], 2)
+        self.assertEqual(report['meanMs'], dict(notify=2, cleanup=3, materialOther=8.5,
+                                                wait=6.5, total=20))
+        jobs[0]['lock'] = 1
+        with self.assertRaises(ValueError):
+            audit['frame_end'](rows, jobs, 1000, 105, 155)
+
     def test_replay_has_no_unattributed_ticks(self):
         jobs = audit['parse_jobs'](line(100))
         record = ('PERF_REPLAY dispatch_qpc=100 commands=4 queue=1 external=2 dynamic=0 '

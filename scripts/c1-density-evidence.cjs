@@ -8,7 +8,9 @@ const shots = ['empty','dense','marked','clear','removed'];
 function inspectPass(log,stdout,stderr,exit,phase) {
     assert.equal(exit.trim(),'0','Unsuccessful exit');
     assert.match(stdout,/ShaderAPI: connected shaderapidx11\.dll/);
-    assert.match(stdout,/DX11: static uploads \d+ bytes, stream cache hits \d+/,'Missing DX11 shutdown');
+    const stopped=stdout.match(/DX11: device stopped, frames ([1-9]\d*), submitted ([1-9]\d*), failed (\d+), distinct failures (\d+), rejected batches (\d+)\./);
+    if (stopped) assert.equal(Number(stopped[5]),0,'DX11 rejected batches');
+    else assert.match(stdout,/DX11: static uploads \d+ bytes, stream cache hits \d+/,'Missing DX11 shutdown');
     assert.doesNotMatch([log,stdout,stderr].join('\n'),/fatal error|out of memory|unhandled exception|DXGI_ERROR_DEVICE_(?:REMOVED|HUNG|RESET)|AN ERROR HAS OCCURR?ED|column = \(\d+\) : error |DX11: cannot upload texture|^Unknown command: |^PBR_(?:PACK|DDS) |Too many indices|Too many vertices/im);
     const lines=log.split(/\r?\n/).map(x=>x.trim());
     const visits=phase==='cycle' ? ['initial','return'] : ['restart'];
@@ -40,7 +42,7 @@ function inspectPass(log,stdout,stderr,exit,phase) {
             const match=line.match(/^PERF_SUBMIT frames=(\d+) draws=(\d+) /);
             if (match) submissions.push(Math.round(Number(match[2])/Number(match[1])*100)/100);
         }
-        return {visit,counts,decals,positions:positions.size,vramMiB:vram,drawsPerFrame:submissions};
+        return {visit,processFailures:stopped?Number(stopped[3]):null,counts,decals,positions:positions.size,vramMiB:vram,drawsPerFrame:submissions};
     });
 }
 
