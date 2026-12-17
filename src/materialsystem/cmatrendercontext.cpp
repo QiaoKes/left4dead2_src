@@ -1810,6 +1810,11 @@ void CMatRenderContext::SetRenderTargetEx( int nRenderTargetID, ITexture *pNewTa
 		// If we're going to render to the back buffer
 		if ( pNewTarget == NULL )
 		{
+			// NOTE: The render target must be bound *before* the viewport is committed.
+			// CShaderAPIDx8::SetViewports() clamps the viewport to m_ViewportMaxWidth/Height,
+			// which still describes the previously bound (possibly 1024x1024 shadow) target,
+			// otherwise the full-screen viewport is silently truncated to the old target size.
+			g_pShaderAPI->SetRenderTargetEx( nRenderTargetID ); // No parameter here indicates back buffer
 			if ( nRenderTargetID == 0)						// reset viewport on set of rt 0
 			{
 				m_Viewport.m_nTopLeftX = 0;
@@ -1817,22 +1822,12 @@ void CMatRenderContext::SetRenderTargetEx( int nRenderTargetID, ITexture *pNewTa
 				g_pShaderAPI->GetBackBufferDimensions( m_Viewport.m_nWidth, m_Viewport.m_nHeight ); 
 				g_pShaderAPI->SetViewports( 1, &m_Viewport ); 
 			}
-			g_pShaderAPI->SetRenderTargetEx( nRenderTargetID ); // No parameter here indicates back buffer
 		}
 		else
 		{
 			// If we're going to render to a texture
 			// Make sure the texture is a render target...
 			bool reset = true;
-			if ( nRenderTargetID == 0 )
-			{
-				// reset vp on change of rt#0
-				m_Viewport.m_nTopLeftX = 0;
-				m_Viewport.m_nTopLeftY = 0;
-				m_Viewport.m_nWidth = pNewTarget->GetActualWidth();
-				m_Viewport.m_nHeight = pNewTarget->GetActualHeight();
-				g_pShaderAPI->SetViewports( 1, &m_Viewport ); 
-			}
 
 			ITextureInternal *pTexInt = static_cast<ITextureInternal*>(pNewTarget);
 			if ( pTexInt )
@@ -1842,6 +1837,17 @@ void CMatRenderContext::SetRenderTargetEx( int nRenderTargetID, ITexture *pNewTa
 				{
 					g_pShaderAPI->SetRenderTargetEx( nRenderTargetID );
 				}
+			}
+
+			// NOTE: Bind first, then set the viewport (see note above).
+			if ( nRenderTargetID == 0 )
+			{
+				// reset vp on change of rt#0
+				m_Viewport.m_nTopLeftX = 0;
+				m_Viewport.m_nTopLeftY = 0;
+				m_Viewport.m_nWidth = pNewTarget->GetActualWidth();
+				m_Viewport.m_nHeight = pNewTarget->GetActualHeight();
+				g_pShaderAPI->SetViewports( 1, &m_Viewport );
 			}
 
 			if ( pNewTarget && ( ( pNewTarget->GetImageFormat() == IMAGE_FORMAT_RGBA16161616F ) || ( pNewTarget->GetImageFormat() == IMAGE_FORMAT_RGBA32323232F ) ) )
@@ -2068,8 +2074,9 @@ int CMatRenderContext::CompareMaterialCombos( IMaterial *pMaterial1, IMaterial *
 	if ( dLightmap )
 		return dLightmap;
 
-	return ( reinterpret_cast<uintptr_t>( pMat1 ) > reinterpret_cast<uintptr_t>( pMat2 ) )
-		- ( reinterpret_cast<uintptr_t>( pMat1 ) < reinterpret_cast<uintptr_t>( pMat2 ) );
+	if ( pMat1 < pMat2 ) return -1;
+	if ( pMat1 > pMat2 ) return 1;
+	return 0;
 }
 
 
@@ -2897,6 +2904,26 @@ void CMatRenderContext::EndBatch()
 {
 	m_pBatchIndices = NULL;
 	m_pBatchMesh = NULL;
+}
+
+void CMatRenderContext::DestroyStaticMesh( IMesh *pMesh )
+{
+	if ( m_pMaterialSystem )
+	{
+		m_pMaterialSystem->DestroyStaticMesh( pMesh );
+	}
+	else if ( pMesh )
+	{
+		g_pShaderDevice->DestroyStaticMesh( pMesh );
+	}
+}
+
+void CMatRenderContext::DestroyStaticMeshImmediate( IMesh *pMesh )
+{
+	if ( pMesh )
+	{
+		g_pShaderDevice->DestroyStaticMesh( pMesh );
+	}
 }
 
 bool CMatRenderContext::OnDrawMesh( IMesh *pMesh, int firstIndex, int numIndices )

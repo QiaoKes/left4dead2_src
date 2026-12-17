@@ -348,6 +348,7 @@ protected:
 	// Initializes/shuts down the texture
 	void Init( int w, int h, int d, ImageFormat fmt, int iFlags, int iFrameCount, bool bPaired );
 	void Shutdown();
+	void ClearFileMetadata();
 
 	// Sets the texture name
 	void SetName( const char* pName );
@@ -973,8 +974,9 @@ void CTexture::Init( int w, int h, int d, ImageFormat fmt, int iFlags, int iFram
 //-----------------------------------------------------------------------------
 // Shuts down the texture
 //-----------------------------------------------------------------------------
-void CTexture::Shutdown()
+void CTexture::ClearFileMetadata()
 {
+	m_LowResImageWidth = m_LowResImageHeight = 0;
 	// Clean up the low-res texture
 #if !defined( _X360 )
 	delete[] m_pLowResImage;
@@ -989,7 +991,11 @@ void CTexture::Shutdown()
 		pDataChunk->Deallocate();
 	}
 	m_arrDataChunks.RemoveAll();
+}
 
+void CTexture::Shutdown()
+{
+	ClearFileMetadata();
 	// Frees the texture regen class
 	if ( m_pTextureRegenerator )
 	{
@@ -1036,12 +1042,16 @@ int CTexture::GetOptimalReadBuffer( FileHandle_t hFile, int nSize, CUtlBuffer &o
 	int minSize = IsX360() ? 0 : 2 * 1024 * 1024;	// 360 has no min, PC uses 2MB min to avoid fragmentation
 	nSize = MAX(nSize, minSize);
 	int nBytesOptimalRead = g_pFullFileSystem->GetOptimalReadSize( hFile, nSize );
+	if ( nBytesOptimalRead < nSize )
+		return 0;
 	if ( nBytesOptimalRead > s_nOptimalReadBufferSize )
 	{
 		FreeOptimalReadBuffer( 0 );
 
-		s_nOptimalReadBufferSize = nBytesOptimalRead;
 		s_pOptimalReadBuffer = g_pFullFileSystem->AllocOptimalReadBuffer( hFile, nSize );
+		if ( !s_pOptimalReadBuffer )
+			return 0;
+		s_nOptimalReadBufferSize = nBytesOptimalRead;
 		if ( mat_spewalloc.GetBool() )
 		{
 			Msg( "Allocated optimal read buffer of %d bytes @ 0x%8.8X\n", s_nOptimalReadBufferSize, s_pOptimalReadBuffer );
@@ -3101,6 +3111,9 @@ IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppR
 
 	IVTFTexture *pVTFTexture = GetScratchVTFTexture( bPaired );
 
+	if ( !bPaired )
+		ClearFileMetadata();
+
 	CUtlBuffer buf;
 	FileHandle_t fileHandle = FILESYSTEM_INVALID_HANDLE;
 	auto fail = [&]( const char *reason ) {
@@ -3157,20 +3170,28 @@ IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppR
 	int nBytesOptimalRead;	// GCC needs this extra newline due to goto
 	int nBytesRead;			// GCC needs this extra newline due to goto
 
-	// restrict read to the header only!
-	// header provides info to avoid reading the entire file
-	nBytesOptimalRead = GetOptimalReadBuffer( fileHandle, nHeaderSize, buf );
-	nBytesRead = g_pFullFileSystem->ReadEx( buf.Base(), nBytesOptimalRead, nHeaderSize, fileHandle );
+	// Small VTFs fit in the existing scratch buffer. Larger ones still use
+	// a header probe to skip high-resolution mip levels when appropriate.
+	const int diskSize = (int)g_pFullFileSystem->Size( fileHandle );
+	const int probeSize = IsPC() && diskSize <= 64 * 1024 ? diskSize : MIN( nHeaderSize, diskSize );
+	if ( probeSize < (int)sizeof( VTFFileBaseHeader_t ) ||
+		( nBytesOptimalRead = GetOptimalReadBuffer( fileHandle, probeSize, buf ) ) < probeSize )
+	{
+		g_pFullFileSystem->Close( fileHandle );
+		return fail( "invalid VTF size or unavailable read buffer" );
+	}
+	nBytesRead = g_pFullFileSystem->ReadEx( buf.Base(), nBytesOptimalRead, probeSize, fileHandle );
 	if ( nBytesRead < (int)sizeof( VTFFileBaseHeader_t ) ||
+		nBytesRead != probeSize ||
 		((VTFFileBaseHeader_t *)buf.Base())->headerSize < (int)sizeof( VTFFileBaseHeader_t ) ||
+		((VTFFileBaseHeader_t *)buf.Base())->headerSize > nHeaderSize ||
 		((VTFFileBaseHeader_t *)buf.Base())->headerSize > nBytesRead )
 	{
 		g_pFullFileSystem->Close( fileHandle );
 		return fail( "truncated or invalid VTF header size" );
 	}
-	nBytesRead = nHeaderSize = ((VTFFileBaseHeader_t *)buf.Base())->headerSize;
-	g_pFullFileSystem->Seek( fileHandle, nHeaderSize, FILESYSTEM_SEEK_HEAD );
-	buf.SeekPut( CUtlBuffer::SEEK_HEAD, nBytesRead );
+	nHeaderSize = ((VTFFileBaseHeader_t *)buf.Base())->headerSize;
+	buf.SeekPut( CUtlBuffer::SEEK_HEAD, nHeaderSize );
 
 	// Unserialize the header only
 	// need the header first to determine remainder of data
@@ -3218,6 +3239,8 @@ IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppR
 		pVTFTexture->FrameCount(),
 		bPaired );
 
+	if ( IsPC() && !bPaired && !( pVTFTexture->Flags() & TEXTUREFLAGS_ENVMAP ) )
+		m_nFlags &= ~TEXTUREFLAGS_ENVMAP;
 	VectorCopy( pVTFTexture->Reflectivity(), m_vecReflectivity );
 
 #if defined( _X360 )
@@ -3278,19 +3301,27 @@ IVTFTexture *CTexture::LoadTextureBitsFromFile( char *pCacheFileName, char **ppR
 
 	// Legacy VTFs may store fewer faces or mips than the decoded texture.
 	// Bound the read and let Unserialize check the required stored bytes.
-	nFileSize = MIN( nFileSize, (int)g_pFullFileSystem->Size( fileHandle ) );
-	if ( nFileSize <= 0 )
+	nFileSize = MIN( nFileSize, diskSize );
+	if ( nFileSize < nHeaderSize )
 	{
 		g_pFullFileSystem->Close( fileHandle );
 		return fail( "truncated VTF image" );
 	}
 
 	// Read only the portion of the file that we care about
-	g_pFullFileSystem->Seek( fileHandle, 0, FILESYSTEM_SEEK_HEAD );
-	nBytesOptimalRead = GetOptimalReadBuffer( fileHandle, nFileSize, buf );
-	nBytesRead = g_pFullFileSystem->ReadEx( buf.Base(), nBytesOptimalRead, nFileSize, fileHandle );
+	if ( nFileSize > nBytesRead )
+	{
+		g_pFullFileSystem->Seek( fileHandle, 0, FILESYSTEM_SEEK_HEAD );
+		nBytesOptimalRead = GetOptimalReadBuffer( fileHandle, nFileSize, buf );
+		if ( nBytesOptimalRead < nFileSize ||
+			g_pFullFileSystem->ReadEx( buf.Base(), nBytesOptimalRead, nFileSize, fileHandle ) != nFileSize )
+		{
+			g_pFullFileSystem->Close( fileHandle );
+			return fail( "VTF image read failed" );
+		}
+	}
 	g_pFullFileSystem->Close( fileHandle );
-	buf.SeekPut( CUtlBuffer::SEEK_HEAD, nBytesRead );
+	buf.SeekPut( CUtlBuffer::SEEK_HEAD, nFileSize );
 
 	// NOTE: Skipping mip levels here will cause the size to be changed...
 #if !defined( _X360 )
@@ -3806,7 +3837,11 @@ void CTexture::ReconstructTexture()
 		if ( !IsX360() || !( m_nInternalFlags & TEXTUREFLAGSINTERNAL_TEMPRENDERTARGET ) )
 		{
 			if ( !AllocateShaderAPITextures() )
+			{
+				free( pResolvedFilename );
+				FreeOptimalReadBuffer( IsX360() ? 32*1024 : 4*1024*1024 );
 				return;
+			}
 		}
 	}
 

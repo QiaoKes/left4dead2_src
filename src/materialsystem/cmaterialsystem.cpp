@@ -592,6 +592,7 @@ CMaterialSystem::CMaterialSystem()
 	m_nAllocatingRenderTargets = false;
 	m_pRenderContext = &m_HardwareRenderContext;
 	m_iCurQueuedContext = 0;
+	m_nCallQueuedDepth = 0;
 	m_bThreadingNotAvailable =  false;
 	m_bGeneratedConfig = false;
 	m_pActiveAsyncJob = NULL;
@@ -1040,7 +1041,12 @@ CreateInterfaceFn CMaterialSystem::Init( char const* pShaderAPIDLL,
 
 void CMaterialSystem::Shutdown( )
 {
+	if ( ThreadInMainThread() )
+	{
+		ForceSingleThreaded();
+	}
 	DestroyMatQueueThreadPool();
+	FlushDeferredDestroyStaticMeshes( NULL );
 
 	m_HardwareRenderContext.Shutdown();
 
@@ -1406,6 +1412,8 @@ void CMaterialSystem::ForceSingleThreaded()
 
 		m_bForcedSingleThreaded = true;
 	}
+
+	FlushDeferredDestroyStaticMeshes( NULL );
 }
 
 static bool IsNativeDX11( const char *dll )
@@ -1816,7 +1824,7 @@ static ConVar mat_vsync(			"mat_vsync", "1", 0, "Force sync to vertical retrace"
 #ifdef _X360 // The code that reads this out of moddefaults.txt is #if'd out for the 360, so force aniso to 2 here.
 	static ConVar mat_forceaniso( "mat_forceaniso", "2" ); // 0 = Bilinear, 1 = Trilinear, 2+ = Aniso
 #elif defined ( OSX )
-	static ConVar mat_forceaniso( "mat_forceaniso", "1", 0, "Filtering level", true, 0, true, 8 ); // 0 = Bilinear, 1 = Trilinear, 2+ = Aniso
+	static ConVar mat_forceaniso( "mat_forceaniso", "1", 0, "Filtering level", true, 0, true, 16 ); // 0 = Bilinear, 1 = Trilinear, 2+ = Aniso
 #else
 	static ConVar mat_forceaniso( "mat_forceaniso", "1" ); // 0 = Bilinear, 1 = Trilinear, 2+ = Aniso
 #endif
@@ -2531,6 +2539,7 @@ bool CMaterialSystem::OnDrawMeshModulated( IMesh *pMesh, const Vector4D &diffuse
 
 void CMaterialSystem::OnThreadEvent( uint32 threadEvent )
 {
+	AUTO_LOCK( m_ThreadEventsMutex );
 	m_threadEvents.AddToTail( threadEvent );
 }
 
@@ -2724,6 +2733,14 @@ ITexture *CMaterialSystem::FindTexture( char const *pTextureName, const char *pT
 {
  	ITextureInternal *pTexture = TextureManager()->FindOrLoadTexture( pTextureName, pTextureGroupName, nAdditionalCreationFlags );
 	Assert( pTexture );
+	if ( !pTexture )
+	{
+		if ( bComplain )
+		{
+			DevWarning( "Failed to create texture '%s', will replace with error texture at usage time.\n", pTextureName );
+		}
+		return NULL;
+	}
 	if ( pTexture->IsError() )
 	{
 		if ( IsPC() )
@@ -2824,15 +2841,18 @@ void CMaterialSystem::UncacheUnusedMaterials( bool bRecomputeStateSnapshots )
 
 	// We need two loops to make sure we don't reset the snapshots if nothing got removed,
 	// otherwise the snapshot recomputation is expensive and avoided at load time
-	bool bDidUncacheMaterial = false;
+	bool bDidUncacheMaterial = m_bPendingSnapshotRebuild;
 	for ( MaterialHandle_t i = FirstMaterial(); i != InvalidMaterial(); i = NextMaterial(i) )
 	{
 		IMaterialInternal *pMatInternal = GetMaterialInternal( i );
 		Assert( pMatInternal->GetReferenceCount() >= 0 );
 		if ( pMatInternal->GetReferenceCount() <= 0 )
 		{
-			bDidUncacheMaterial = true;
-			pMatInternal->Uncache();
+			// Vars-only materials still need cleanup, but have no render snapshots.
+			const bool wasPrecached = pMatInternal->IsPrecached();
+			bDidUncacheMaterial |= wasPrecached;
+			if ( wasPrecached || pMatInternal->IsPrecachedVars() )
+				pMatInternal->Uncache();
 		}
 	}
 
@@ -2843,6 +2863,7 @@ void CMaterialSystem::UncacheUnusedMaterials( bool bRecomputeStateSnapshots )
 		bDidUncacheMaterial = true;
 	}
 
+	m_bPendingSnapshotRebuild = bDidUncacheMaterial && !bRecomputeStateSnapshots;
 	if ( bDidUncacheMaterial && bRecomputeStateSnapshots )
 	{
 		// Clear the state snapshots since we are going to rebuild all of them.
@@ -3591,6 +3612,7 @@ void CMaterialSystem::EndFrame( void )
 			SafeRelease( m_pActiveAsyncJob );
 
 			CMatQueuedRenderContext *pPrevContext = &m_QueuedRenderContexts[m_iCurQueuedContext];
+			FlushDeferredDestroyStaticMeshes( pPrevContext );
 
 			m_iCurQueuedContext = ( ( m_iCurQueuedContext + 1 ) % ARRAYSIZE( m_QueuedRenderContexts) );
 			m_QueuedRenderContexts[m_iCurQueuedContext].BeginQueue( pPrevContext );
@@ -3707,7 +3729,12 @@ void CMaterialSystem::EndFrame( void )
 		}
 	}
 
-	if ( m_threadEvents.Count()	)
+	CUtlVector<uint32> threadEvents;
+	{
+		AUTO_LOCK( m_ThreadEventsMutex );
+		threadEvents.Swap( m_threadEvents );
+	}
+	if ( threadEvents.Count() )
 	{
 		nextThreadMode = MATERIAL_SINGLE_THREADED;
 	}
@@ -3794,15 +3821,19 @@ void CMaterialSystem::EndFrame( void )
 			}
 			break;
 		}
+
+		if ( m_ThreadMode == MATERIAL_SINGLE_THREADED )
+		{
+			FlushDeferredDestroyStaticMeshes( NULL );
+		}
 	}
 
 	if ( m_ThreadMode == MATERIAL_SINGLE_THREADED )
 	{
-		for ( int i = 0; i < m_threadEvents.Count(); i++ )
+		for ( int i = 0; i < threadEvents.Count(); i++ )
 		{
-			g_pShaderDevice->HandleThreadEvent(m_threadEvents[i]);
+			g_pShaderDevice->HandleThreadEvent( threadEvents[i] );
 		}
-		m_threadEvents.RemoveAll();
 	}
 	Assert( m_bInFrame );
 	m_bInFrame = false;
@@ -4866,6 +4897,58 @@ void CMaterialSystem::UnbindMaterial( IMaterial *pMaterial )
 	if ( m_HardwareRenderContext.GetCurrentMaterial() == pMaterial )
 	{
 		m_HardwareRenderContext.Bind( g_pErrorMaterial, NULL );
+	}
+}
+
+void CMaterialSystem::DestroyStaticMesh( IMesh *pMesh )
+{
+	if ( !pMesh )
+	{
+		return;
+	}
+
+	// Never delete a static IMesh immediately while queued rendering is active,
+	// while a queued call list is executing (e.g. CacheUnlock -> DataCache eviction),
+	// or from a background thread where queued contexts may still hold raw IMesh* functors.
+	if ( m_ThreadMode != MATERIAL_SINGLE_THREADED || m_nCallQueuedDepth > 0 || !ThreadInMainThread() )
+	{
+		AUTO_LOCK( m_DeferredDestroyMeshesMutex );
+		if ( m_DeferredDestroyStaticMeshes.Find( pMesh ) == -1 )
+		{
+			m_DeferredDestroyStaticMeshes.AddToTail( pMesh );
+		}
+		return;
+	}
+
+	g_pShaderDevice->DestroyStaticMesh( pMesh );
+}
+
+void CMaterialSystem::DestroyStaticMeshImmediate( IMesh *pMesh )
+{
+	if ( pMesh )
+	{
+		g_pShaderDevice->DestroyStaticMesh( pMesh );
+	}
+}
+
+void CMaterialSystem::FlushDeferredDestroyStaticMeshes( CMatQueuedRenderContext *pTargetContext )
+{
+	CUtlVector< IMesh * > pending;
+	{
+		AUTO_LOCK( m_DeferredDestroyMeshesMutex );
+		pending.Swap( m_DeferredDestroyStaticMeshes );
+	}
+
+	for ( int i = 0; i < pending.Count(); ++i )
+	{
+		if ( pTargetContext )
+		{
+			pTargetContext->DestroyStaticMesh( pending[i] );
+		}
+		else
+		{
+			g_pShaderDevice->DestroyStaticMesh( pending[i] );
+		}
 	}
 }
 
