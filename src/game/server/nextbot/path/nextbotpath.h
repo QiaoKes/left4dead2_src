@@ -9,6 +9,7 @@
 #include "nextbotinterface.h"
 
 #include "tier0/vprof.h"
+#include "perf_sim.h"
 
 class INextBot;
 class CNavArea;
@@ -24,6 +25,10 @@ class IPathCost
 {
 public:
 	virtual float operator()( CNavArea *area, CNavArea *fromArea, const CNavLadder *ladder, const CFuncElevator *elevator, float length ) const = 0;
+	virtual float FloorCost( CNavArea *area, CNavArea *fromArea, float length, float deltaZ ) const
+	{
+		return (*this)( area, fromArea, NULL, NULL, length );
+	}
 };
 
 
@@ -189,7 +194,11 @@ public:
 		//
 		Vector startPos = bot->GetEntity()->GetAbsOrigin();
 		CNavArea *closestArea = NULL;
-		bool pathResult = NavAreaBuildPath( startArea, subjectArea, &startPos, &subjectPos, costFunc, &closestArea, maxPathLength, bot->GetEntity()->GetTeamNumber() );
+		bool pathResult;
+		{
+			PerfTrace::WorkScope search( SimTrace::astar );
+			pathResult = NavAreaBuildPath( startArea, subjectArea, &startPos, &subjectPos, costFunc, &closestArea, maxPathLength, bot->GetEntity()->GetTeamNumber() );
+		}
 
 		//
 		// Build actual path by following parent links back from subject area
@@ -312,7 +321,11 @@ public:
 		//
 		Vector startPos = bot->GetEntity()->GetAbsOrigin();
 		CNavArea *closestArea = NULL;
-		bool pathResult = NavAreaBuildPath( startArea, goalArea, &startPos, &goal, costFunc, &closestArea, maxPathLength, bot->GetEntity()->GetTeamNumber() );
+		bool pathResult;
+		{
+			PerfTrace::WorkScope search( SimTrace::astar );
+			pathResult = NavAreaBuildPath( startArea, goalArea, &startPos, &goal, costFunc, &closestArea, maxPathLength, bot->GetEntity()->GetTeamNumber() );
+		}
 
 		//
 		// Build actual path by following parent links back from goal area

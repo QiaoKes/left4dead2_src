@@ -14,6 +14,7 @@
 #include "nav_mesh.h"
 #include "nav_node.h"
 #include "nav_pathfind.h"
+#include "nav_open_order.h"
 #include "nav_colors.h"
 #include "fmtstr.h"
 #include "props_shared.h"
@@ -237,6 +238,7 @@ CNavArea::CNavArea( void )
 
 void CNavArea::ComputeMinMaxCornerZ()
 {
+	NavGeometry::ready = false;
 	float flHighestCorner = m_neZ;
 	float flLowestCorner = m_neZ;
 	m_highestCorner = NORTH_EAST;
@@ -608,6 +610,7 @@ CNavArea::~CNavArea()
  */
 void CNavArea::ConnectElevator( CFuncElevator* elevator, Extent &elevatorExtent )
 {
+	ChaseSearch::Reset();
 	m_elevator = NULL;
 	m_attributeFlags &= ~NAV_MESH_HAS_ELEVATOR;
 	m_elevatorAreas.RemoveAll();
@@ -813,6 +816,7 @@ void CNavArea::OnDestroyNotify( CNavLadder *dead )
  */
 void CNavArea::ConnectTo( CNavArea *area, NavDirType dir )
 {
+	ChaseSearch::Reset();
 	// don't allow self-referential connections
 	if ( area == this )
 		return;
@@ -867,6 +871,7 @@ void CNavArea::ConnectTo( CNavArea *area, NavDirType dir )
  */
 void CNavArea::ConnectTo( CNavLadder *ladder )
 {
+	ChaseSearch::Reset();
 	float center = (ladder->m_top.z + ladder->m_bottom.z) * 0.5f;
 
 	Disconnect( ladder ); // just in case
@@ -887,6 +892,7 @@ void CNavArea::ConnectTo( CNavLadder *ladder )
  */
 void CNavArea::Disconnect( CNavArea *area )
 {
+	ChaseSearch::Reset();
 	NavConnect connect;
 	connect.area = area;
 
@@ -918,6 +924,7 @@ void CNavArea::Disconnect( CNavArea *area )
  */
 void CNavArea::Disconnect( CNavLadder *ladder )
 {
+	ChaseSearch::Reset();
 	NavLadderConnect con;
 	con.ladder = ladder;
 
@@ -3518,44 +3525,21 @@ void CNavArea::AddToOpenListTail( void )
 }
 
 //--------------------------------------------------------------------------------------------------------------
-/**
- * A smaller value has been found, update this area on the open list
- * @todo "bubbling" does unnecessary work, since the order of all other nodes will be unchanged - only this node is altered
- */
+// Nonnegative chase costs cannot improve a settled chain below this bound.
+bool CNavArea::FrontierCanImprove( float cost )
+{
+	for ( CNavArea *area = m_openList; area; area = area->m_nextOpen )
+		if ( area->GetCostSoFar() < cost )
+			return true;
+	return false;
+}
+
 void CNavArea::UpdateOnOpenList( void )
 {
-	// since value can only decrease, bubble this area up from current spot
-	while( m_prevOpen && this->GetTotalCost() < m_prevOpen->GetTotalCost() )
-	{
-		// swap position with predecessor
-		CNavArea *other = m_prevOpen;
-		CNavArea *before = other->m_prevOpen;
-		CNavArea *after  = this->m_nextOpen;
-
-		this->m_nextOpen = other;
-		this->m_prevOpen = before;
-
-		other->m_prevOpen = this;
-		other->m_nextOpen = after;
-
-		if ( before )
-		{
-			before->m_nextOpen = this;
-		}
-		else
-		{
-			m_openList = this;
-		}
-
-		if ( after )
-		{
-			after->m_prevOpen = other;
-		}
-		else
-		{
-			m_openListTail = this;
-		}
-	}
+	NavOpenOrder::Decrease( this, m_openList, m_openListTail,
+		[]( CNavArea *area ) -> CNavArea *& { return area->m_prevOpen; },
+		[]( CNavArea *area ) -> CNavArea *& { return area->m_nextOpen; },
+		[]( CNavArea *area ) { return area->GetTotalCost(); } );
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -4613,6 +4597,7 @@ void CNavArea::PlaceOnGround( NavCornerType corner, float inset )
  */
 void CNavArea::Shift( const Vector &shift )
 {
+	NavGeometry::ready = false;
 	m_nwCorner += shift;
 	m_seCorner += shift;
 	

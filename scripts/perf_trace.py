@@ -17,6 +17,8 @@ def parse(lines, pid=None):
     events, ledger, counts = [], Ledger(), Counter()
     for kind, row in records(lines, pid):
         counts[kind] += 1
+        if kind == 'CUT_CHECK' and row.get('equal') != 1:
+            counts['CUT_MISMATCH'] += 1
         if kind in ('ASSET', 'MAP', 'RESOURCE'):
             ledger.accept(kind, row)
             continue

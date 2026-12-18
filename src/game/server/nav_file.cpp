@@ -11,6 +11,7 @@
 
 #include "cbase.h"
 #include "nav_mesh.h"
+#include "tier0/icommandline.h"
 #include "datacache/imdlcache.h"
 #include "func_elevator.h"
 #include "tier1/lzmadecoder.h"
@@ -1803,6 +1804,33 @@ NavErrorType CNavMesh::Load( void )
 	// Bind pointers, etc
 	//
 	NavErrorType loadResult = PostLoad( version );
+
+	// Cache only directed floor geometry after all areas and attributes are final.
+	if ( loadResult == NAV_OK && !IsGenerating() && !nav_edit.GetBool() &&
+		 CommandLine()->FindParm( "-localbaseline" ) && CommandLine()->FindParm( "-insecure" ) &&
+		 CommandLine()->FindParm( "-perfnavgeometry" ) )
+	{
+		int count = 0;
+		FOR_EACH_VEC( TheNavAreas, i )
+		{
+			CNavArea *from = TheNavAreas[i];
+			for ( int dir = 0; dir < NUM_DIRECTIONS; ++dir )
+			{
+				NavConnectVector &edges = from->m_connect[dir];
+				FOR_EACH_VEC( edges, j )
+				{
+					NavConnect &edge = edges[j];
+					if ( edge.area )
+					{
+						edge.deltaZ = from->GetZDeltaAtEdgeToArea( *edge.area );
+						++count;
+					}
+				}
+			}
+		}
+		NavGeometry::ready = true;
+		Msg( "PERF_NAV_GEOMETRY edges=%d\n", count );
+	}
 
 	WarnIfMeshNeedsAnalysis();
 

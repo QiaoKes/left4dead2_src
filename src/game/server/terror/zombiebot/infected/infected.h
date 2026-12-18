@@ -451,6 +451,16 @@ public:
 
 	float operator() ( CNavArea *area, CNavArea *fromArea, const CNavLadder *ladder, const CFuncElevator *elevator, float length ) const
 	{
+		return EvaluateCost( area, fromArea, ladder, elevator, length, NavGeometry::unknown );
+	}
+
+	float FloorCost( CNavArea *area, CNavArea *fromArea, float length, float deltaZ ) const override
+	{
+		return EvaluateCost( area, fromArea, NULL, NULL, length, deltaZ );
+	}
+
+	float EvaluateCost( CNavArea *area, CNavArea *fromArea, const CNavLadder *ladder, const CFuncElevator *elevator, float length, float cachedDelta ) const
+	{
 		// check if we can use this area
 		if ( m_mover->IsAreaTraversable( area ) )
 		{
@@ -484,7 +494,7 @@ public:
 			}
 			else
 			{
-				float deltaZ = fromArea->GetZDeltaAtEdgeToArea( *area );
+				float deltaZ = cachedDelta != NavGeometry::unknown && NavGeometry::ready ? cachedDelta : fromArea->GetZDeltaAtEdgeToArea( *area );
 				
 				if ( deltaZ > m_mover->GetMaxJumpHeight() )
 				{

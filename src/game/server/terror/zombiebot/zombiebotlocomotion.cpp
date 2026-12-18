@@ -1735,7 +1735,8 @@ bool ZombieBotLocomotion::IsAreaTraversable( const CNavArea *baseArea ) const
 		return false;
 	}
 
-	if ( area->IsBlocked( TEAM_ZOMBIE ) )
+	// Non-flow zombie traversal only uses the live team bit (see CNavArea::IsBlocked).
+	if ( area->IsBlockedRaw( TEAM_ZOMBIE ) )
 	{
 		return false;
 	}

@@ -135,6 +135,7 @@ inline bool ChasePath::IsRepathNeeded( INextBot *bot, CBaseEntity *subject ) con
  */
 inline void ChasePath::RefreshPath( INextBot *bot, CBaseEntity *subject, const IPathCost &cost, Vector *pPredictedSubjectPos )
 {
+	PerfTrace::WorkScope refresh( SimTrace::repath );
 	VPROF_BUDGET( "ChasePath::RefreshPath", "NextBot" );
 
 	ILocomotion *mover = bot->GetLocomotionInterface();

@@ -15,6 +15,11 @@ def stream(rows):
 
 
 class TraceTest(unittest.TestCase):
+    def test_chase_check_flags_mismatches_and_missing_results(self):
+        counts = trace['parse'](stream(['PERF_CUT_CHECK equal=1', 'PERF_CUT_CHECK equal=0',
+                                        'PERF_CUT_CHECK nodes=4']))[-1]
+        self.assertEqual(counts['CUT_MISMATCH'], 2)
+
     def test_queued_host_delayed_gpu_and_cluster(self):
         lines = [
             'PERF_CPU frame=9 tick=5 qpc=90 begin_qpc=70 frequency=1000',
@@ -73,7 +78,7 @@ class TraceTest(unittest.TestCase):
             'PERF_MAP generation=2 name=b',
             'PERF_RESOURCE frame=2 id=7 op=release kind=texture bytes=32 name=example_a',
             'PERF_WAIT begin_qpc=7 end_qpc=13 kind=event',
-            'PERF_SIM bot_n=23 path_ms=4',
+            'PERF_SIM bot_n=23 path_ms=4 repath_ms=7 astar_n=2 astar_ms=6',
             'PERF_CPU frame=10 begin_qpc=11 qpc=14 frequency=1000'])
         host, _, events, ledger, _ = trace['parse'](lines)
         self.assertEqual(ledger.items[7]['survived_to'],2)
@@ -84,3 +89,4 @@ class TraceTest(unittest.TestCase):
             trace['timeline'](host,events,Path(tmp))
         self.assertEqual([r['wait_thread_ms'] for r in host],[3,2])
         self.assertEqual(host[0]['sim_bot_n'],23)
+        self.assertEqual([host[0]['sim_'+k] for k in ('path_ms','repath_ms','astar_n','astar_ms')], [4,7,2,6])

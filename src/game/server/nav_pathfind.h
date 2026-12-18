@@ -15,8 +15,19 @@
 #include "tier0/vprof.h"
 #include "mathlib/ssemath.h"
 #include "nav_area.h"
+#ifdef TERROR
+#include "terror/terrorshared.h"
+#endif
 
 extern int g_DebugPathfindCounter;
+
+namespace ChaseSearch
+{
+    extern const void *activeCost;
+    bool CanFinish( CNavArea *start, CNavArea *target, const Vector &goal, CNavArea *closest, float distance );
+    void Record( CNavArea *start, CNavArea *closest, int expanded );
+    void Reset();
+}
 
 
 //-------------------------------------------------------------------------------------------------------------------
@@ -112,7 +123,17 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector* st
 	if (startArea == NULL)
 		return false;
 
-	if (goalArea != NULL && goalArea->IsBlocked( teamID, ignoreNavBlockers ))
+	// Only ordinary zombie queries can bypass the flow and survivor policy.
+	const auto blocked = [teamID, ignoreNavBlockers]( CNavArea *candidate )
+	{
+#ifdef TERROR
+		if ( teamID == TEAM_ZOMBIE && !ignoreNavBlockers )
+			return candidate->IsBlockedRaw( TEAM_ZOMBIE );
+#endif
+		return candidate->IsBlocked( teamID, ignoreNavBlockers );
+	};
+
+	if (goalArea != NULL && blocked( goalArea ))
 		goalArea = NULL;
 
 	if (goalArea == NULL && goalPos == NULL)
@@ -153,6 +174,10 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector* st
 		*closestArea = startArea;
 	float closestAreaDist = startArea->GetTotalCost();
 
+	// Only unbounded common-infected chase searches use the partial-path proof.
+	const bool partial = goalPos && closestArea && !isDebug && !ignoreNavBlockers &&
+		maxPathLength == 0.0f && ChaseSearch::activeCost == static_cast<const void *>( &costFunc );
+	int expanded = 0;
 	// do A* search
 	while( !CNavArea::IsOpenListEmpty() )
 	{
@@ -165,7 +190,7 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector* st
 		}
 
 		// don't consider blocked areas
-		if ( area->IsBlocked( teamID, ignoreNavBlockers ) )
+		if ( blocked( area ) )
 			continue;
 
 		// check if we have found the goal area or position
@@ -201,6 +226,7 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector* st
 		while( true )
 		{
 			CNavArea *newArea = NULL;
+			float edgeDeltaZ = NavGeometry::unknown;
 			NavTraverseType how;
 			const CNavLadder *ladder = NULL;
 			const CFuncElevator *elevator = NULL;
@@ -236,6 +262,7 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector* st
 
 				const NavConnect &floorConnect = floorList->Element( searchIndex );
 				newArea = floorConnect.area;
+				edgeDeltaZ = floorConnect.deltaZ;
 				
 				//If this iteration doesn't originate from the start area or end in the goal area, use the length from the connection
 				if( area != startArea && newArea != goalArea )
@@ -382,10 +409,10 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector* st
 				continue;
 
 			// don't consider blocked areas
-			if ( newArea->IsBlocked( teamID, ignoreNavBlockers ) )
+			if ( blocked( newArea ) )
 				continue;
 
-			float newCostSoFar = costFunc( newArea, area, ladder, elevator, length );
+			float newCostSoFar = NavGeometry::Evaluate( costFunc, newArea, area, ladder, elevator, length, edgeDeltaZ );
 			
 			// check if cost functor says this area is a dead-end
 			if ( newCostSoFar < 0.0f )
@@ -445,7 +472,16 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector* st
 
 		// we have searched this area
 		area->AddToClosedList();
+		if ( partial && (++expanded == 64 || expanded == 256 || expanded == 768 || expanded == 1536) &&
+			ChaseSearch::CanFinish( startArea, goalArea, actualGoalPos, *closestArea, closestAreaDist ) )
+		{
+			// Discard the remaining frontier without advancing the global search marker.
+			while ( CNavArea::PopOpenList() ) {}
+			return false;
+		}
 	}
+	if ( partial && !result && expanded >= 64 )
+		ChaseSearch::Record( startArea, *closestArea, expanded );
 
 	return result;
 }

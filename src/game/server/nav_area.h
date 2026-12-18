@@ -13,6 +13,7 @@
 #define _NAV_AREA_H_
 
 #include "nav_ladder.h"
+#include "nav_geometry.h"
 #include "tier1/memstack.h"
 
 // BOTPORT: Clean up relationship between team index and danger storage in nav areas
@@ -63,6 +64,7 @@ struct NavConnect
 	};
 
 	mutable float length;
+	float deltaZ = NavGeometry::unknown; // x64 tail padding, never serialized
 
 	bool operator==( const NavConnect &other ) const
 	{
@@ -290,10 +292,10 @@ public:
 	int GetIndex( void ) const		{ Assert( TheNavAreas[m_index] == this ); return m_index; }
 	void SetIndex( int index )			{ Assert( TheNavAreas[index] == this ); m_index = index; }
 
-	void SetAttributes( int bits )			{ m_attributeFlags = bits; }
+	void SetAttributes( int bits )			{ if ( ( m_attributeFlags ^ bits ) & NAV_MESH_MOSTLY_FLAT ) NavGeometry::ready = false; m_attributeFlags = bits; }
 	int GetAttributes( void ) const			{ return m_attributeFlags; }
 	bool HasAttributes( int bits ) const	{ return ( m_attributeFlags & bits ) ? true : false; }
-	void RemoveAttributes( int bits )		{ m_attributeFlags &= ( ~bits ); }
+	void RemoveAttributes( int bits )		{ SetAttributes( m_attributeFlags & ~bits ); }
 
 	void SetPlace( Place place )		{ m_place = place; }	// set place descriptor
 	Place GetPlace( void ) const		{ return m_place; }		// get place descriptor
@@ -435,6 +437,7 @@ public:
 	void UpdateOnOpenList( void );								// a smaller value has been found, update this area on the open list
 	void RemoveFromOpenList( void );
 	static bool IsOpenListEmpty( void );
+	static bool FrontierCanImprove( float cost );
 	static CNavArea *PopOpenList( void );						// remove and return the first element of the open list													
 
 	bool IsClosed( void ) const;								// true if on "closed list"

@@ -17,6 +17,8 @@
 
 #include "infected.h"
 #include "infectedattack.h"
+#include "tier0/icommandline.h"
+#include "nav_pathfind.h"
 
 #include "nextbotpathfollow.h"
 #include "nextbotutil.h"
@@ -38,6 +40,8 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+
+#include "chase_search.inl"
 
 extern ConVar ZombieForceAttackFromSoundRange;
 extern ConVar ZombieDoorPoundDamage;
@@ -425,7 +429,10 @@ ZombieActionResult ChaseVictim::Update( Infected *me, float interval )
 	me->GetLocomotionInterface()->Run();
 
 	InfectedPathCost cost( me );
-	m_chasePath.Update( me, victim, cost );
+	{
+		ChaseSearch::Scope scope( me, cost );
+		m_chasePath.Update( me, victim, cost );
+	}
 
 	// avoid other zombies so we don't "antline"
 	AvoidNeighbors( me, victim, &m_chasePath );
