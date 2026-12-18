@@ -1078,7 +1078,7 @@ void SetupSingleBoneMatrix(
 //-----------------------------------------------------------------------------
 // Purpose: Find and decode a sub-frame of animation, remapping the skeleton bone indexes
 //-----------------------------------------------------------------------------
-static void CalcVirtualAnimation( virtualmodel_t *pVModel, const CStudioHdr *pStudioHdr, Vector *pos, Quaternion *q, 
+static void CalcVirtualAnimation( PoseChannels &map, virtualmodel_t *pVModel, const CStudioHdr *pStudioHdr, Vector *pos, Quaternion *q,
 	mstudioseqdesc_t &seqdesc, int sequence, int animation,
 	float cycle, int boneMask )
 {
@@ -1162,25 +1162,15 @@ static void CalcVirtualAnimation( virtualmodel_t *pVModel, const CStudioHdr *pSt
 	float *pweight = seqdesc.pBoneweight( 0 );
 	pbone = pStudioHdr->pBone( 0 );
 
-	int nBoneList[MAXSTUDIOBONES];
-	int nBoneListCount = 0;
-	for (i = 0; i < pStudioHdr->numbones(); i++)
-	{
-		if (pStudioHdr->boneFlags(i) & boneMask)
-		{
-			int j = pSeqGroup->boneMap[i];
-			if (j >= 0 && pweight[j] > 0.0f)
-			{
-				nBoneList[nBoneListCount++] = i;
-			}
-		}
-	}
+	map.Prepare( pStudioHdr->numbones(), pSeqGroup->boneMap.Base(), pweight,
+		[&]( int bone ) { return pStudioHdr->boneFlags( bone ) & boneMask; } );
+	const int nBoneListCount = map.count;
 
 	if ( animdesc.flags & STUDIO_DELTA )
 	{
 		for ( i = 0; i < nBoneListCount; i++ )
 		{
-			int nBone = nBoneList[i];
+			int nBone = map.channels[i].master;
 			q[nBone].Init( 0.0f, 0.0f, 0.0f, 1.0f );
 			pos[nBone].Init( 0.0f, 0.0f, 0.0f );
 		}
@@ -1191,8 +1181,8 @@ static void CalcVirtualAnimation( virtualmodel_t *pVModel, const CStudioHdr *pSt
 		const Vector *pLinearPos = (Vector *)(((byte *)pSeqLinearBones) + pSeqLinearBones->posindex);
 		for ( i = 0; i < nBoneListCount; i++ )
 		{
-			int nBone = nBoneList[i];
-			int j = pSeqGroup->boneMap[nBone];
+			int nBone = map.channels[i].master;
+			int j = map.channels[i].local;
 			q[nBone] = pLinearQuat[j];
 			pos[nBone] = pLinearPos[j];
 		}
@@ -1201,8 +1191,8 @@ static void CalcVirtualAnimation( virtualmodel_t *pVModel, const CStudioHdr *pSt
 	{
 		for ( i = 0; i < nBoneListCount; i++ )
 		{
-			int nBone = nBoneList[i];
-			int j = pSeqGroup->boneMap[nBone];
+			int nBone = map.channels[i].master;
+			int j = map.channels[i].local;
 			q[nBone] = pSeqbone[j].quat;
 			pos[nBone] = pSeqbone[j].pos;
 		}
@@ -1219,37 +1209,25 @@ static void CalcVirtualAnimation( virtualmodel_t *pVModel, const CStudioHdr *pSt
 // 		byte *pFrameData = pFrameanim->pFrameData( iLocalFrame );
 // 		int framelength = pFrameanim->framelength;
 
-		if (s > 0.0)
+		for (i = 0; i < pAnimStudioHdr->numbones; i++)
 		{
-			for (i = 0; i < pAnimStudioHdr->numbones; i++)
+			if ( BoneFrame::FourRotationChannels( pBoneFlags, pAnimGroup->masterBone.Base() + i,
+					pAnimStudioHdr->numbones - i, pStudioHdr->numbones(),
+					[&]( int bone ) { return pStudioHdr->boneFlags( bone ) & boneMask; } ) )
 			{
-				j = pAnimGroup->masterBone[i];
-				if ( j >= 0 && ( pStudioHdr->boneFlags(j) & boneMask ) )
-				{
-					pFrameData = ExtractTwoFrames( *pBoneFlags, s, pFrameData, pConstantData, framelength, q[j], pos[j] );
-				}
-				else
-				{
-					pFrameData = SkipBoneFrame( *pBoneFlags, pFrameData, pConstantData );
-				}
-				pBoneFlags++;
+				BoneFrame::ExtractFour48( *pBoneFlags, pFrameData, pConstantData, framelength, s, q + pAnimGroup->masterBone[i] );
+				pBoneFlags += 4;
+				i += 3;
+				continue;
 			}
-		}
-		else
-		{
-			for (i = 0; i < pAnimStudioHdr->numbones; i++)
-			{
-				j = pAnimGroup->masterBone[i];
-				if ( j >= 0 && ( pStudioHdr->boneFlags(j) & boneMask ) )
-				{
-					pFrameData = ExtractSingleFrame( *pBoneFlags, pFrameData, pConstantData, q[j], pos[j] );
-				}
-				else
-				{
-					pFrameData = SkipBoneFrame( *pBoneFlags, pFrameData, pConstantData );
-				}
-				pBoneFlags++;
-			}
+			j = pAnimGroup->masterBone[i];
+			if ( j < 0 || !(pStudioHdr->boneFlags(j) & boneMask) )
+				pFrameData = SkipBoneFrame( *pBoneFlags, pFrameData, pConstantData );
+			else if ( s > 0.0f )
+				pFrameData = ExtractTwoFrames( *pBoneFlags, s, pFrameData, pConstantData, framelength, q[j], pos[j] );
+			else
+				pFrameData = ExtractSingleFrame( *pBoneFlags, pFrameData, pConstantData, q[j], pos[j] );
+			pBoneFlags++;
 		}
 	}
 	else if (panim)
@@ -1320,7 +1298,7 @@ static void CalcVirtualAnimation( virtualmodel_t *pVModel, const CStudioHdr *pSt
 //-----------------------------------------------------------------------------
 // Purpose: Find and decode a sub-frame of animation
 //-----------------------------------------------------------------------------
-void CalcAnimation( const CStudioHdr *pStudioHdr, Vector *pos, Quaternion *q, 
+void CalcAnimation( PoseChannels &map, const CStudioHdr *pStudioHdr, Vector *pos, Quaternion *q,
 	mstudioseqdesc_t &seqdesc,
 	int sequence, int animation,
 	float cycle, int boneMask )
@@ -1334,7 +1312,7 @@ void CalcAnimation( const CStudioHdr *pStudioHdr, Vector *pos, Quaternion *q,
 
 	if (pVModel)
 	{
-		CalcVirtualAnimation( pVModel, pStudioHdr, pos, q, seqdesc, sequence, animation, cycle, boneMask );
+		CalcVirtualAnimation( map, pVModel, pStudioHdr, pos, q, seqdesc, sequence, animation, cycle, boneMask );
 		return;
 	}
 

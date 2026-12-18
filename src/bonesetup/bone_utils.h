@@ -50,7 +50,9 @@ extern CBoneSetupMemoryPool<matrix3x4_t> g_MatrixPool;
 
 void CalcDecompressedAnimation( const mstudiocompressedikerror_t *pCompressed, int iFrame, float fraq, Vector &pos, Quaternion &q );
 void QuaternionAccumulate( const Quaternion &p, float s, const Quaternion &q, Quaternion &qt );
-void CalcAnimation( const CStudioHdr *pStudioHdr, Vector *pos, Quaternion *q, mstudioseqdesc_t &seqdesc, int sequence, int animation, float cycle, int boneMask );
+#include "bone_frame_batch.h"
+using PoseChannels = BoneFrame::SequenceChannels<MAXSTUDIOBONES>;
+void CalcAnimation( PoseChannels &map, const CStudioHdr *pStudioHdr, Vector *pos, Quaternion *q, mstudioseqdesc_t &seqdesc, int sequence, int animation, float cycle, int boneMask );
 void BlendBones( const CStudioHdr *pStudioHdr, QuaternionAligned q1[MAXSTUDIOBONES], Vector pos1[MAXSTUDIOBONES], mstudioseqdesc_t &seqdesc, int sequence, const QuaternionAligned q2[MAXSTUDIOBONES], const Vector pos2[MAXSTUDIOBONES], float s, int boneMask );
 void ScaleBones( const CStudioHdr *pStudioHdr, Quaternion q1[MAXSTUDIOBONES], Vector pos1[MAXSTUDIOBONES], int sequence, float s, int boneMask );
 
