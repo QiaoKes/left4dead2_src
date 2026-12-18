@@ -24,7 +24,7 @@
 
 
 // Resource counts;
-#define MAX_MODEL_INDEX_BITS	11   // sent as a short TERROR: increasing to 11
+#define MAX_MODEL_INDEX_BITS	12   // Match SP_MODEL_INDEX_BITS in public/const.h.
 #define	MAX_MODELS				(1<<MAX_MODEL_INDEX_BITS)
 
 #define MAX_GENERIC_INDEX_BITS	9

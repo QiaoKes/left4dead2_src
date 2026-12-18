@@ -56,6 +56,7 @@ CWeaponSpawn::CWeaponSpawn( void )
 {
 	TheWeaponSpawns.AddToTail( this );
 	m_weaponID = WEAPON_NONE;
+	m_flGlowRange = 0.0f;
 	m_bConverted = false;
 }
 
@@ -599,6 +600,7 @@ IMPLEMENT_SERVERCLASS_ST(CWeaponSpawn, DT_WeaponSpawn)
 	//--------------------------------------------------------------------------------------------------------
 
 	SendPropInt	( SENDINFO(m_weaponID), 8, 0 ),
+	SendPropFloat( SENDINFO( m_flGlowRange ), 0, SPROP_NOSCALE ),
 END_SEND_TABLE()
 
 //-----------------------------------------------------------------------------

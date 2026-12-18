@@ -26,6 +26,16 @@ IMPLEMENT_CLIENTCLASS_DT( C_BaseButton, DT_BaseButton, CBaseButton )
 	RecvPropBool( RECVINFO( m_usable ) ),
 END_RECV_TABLE()
 
+class C_ScriptBaseButton : public C_BaseButton
+{
+public:
+	DECLARE_CLASS( C_ScriptBaseButton, C_BaseButton );
+	DECLARE_CLIENTCLASS();
+};
+
+IMPLEMENT_CLIENTCLASS_DT( C_ScriptBaseButton, DT_ScriptBaseButton, CScriptBaseButton )
+END_RECV_TABLE()
+
 
 //--------------------------------------------------------------------------------------------------------
 bool C_BaseButton::IsPotentiallyUsable( void )

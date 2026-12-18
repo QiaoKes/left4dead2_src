@@ -10,6 +10,11 @@
 #include "runtime_paths.h"
 #include "tier1/interface.h"
 #include "vaudio/ivaudio.h"
+#include "eiface.h"
+#include "cdll_int.h"
+#include "server_class.h"
+#include "client_class.h"
+#include "qlimits.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -59,6 +64,96 @@ protected:
         return Library(handle, FreeLibrary);
     }
 };
+
+template<class Table>
+auto FindField(Table* table, std::string_view name) -> decltype(table->GetProp(0))
+{
+    if (table) {
+        for (int i = 0; i < table->GetNumProps(); ++i) {
+            auto prop = table->GetProp(i);
+            if (name == prop->GetName()) return prop;
+        }
+    }
+    return nullptr;
+}
+
+// Compared against the 2.2.4.3 Windows server's registered tables, before flattening.
+TEST_F(Runtime, RetailNetworkClassesAndFields)
+{
+    auto server = Open("server.dll");
+    auto client = Open("client.dll");
+    ASSERT_TRUE(server && client);
+    auto serverFactory = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(server.get(), CREATEINTERFACE_PROCNAME));
+    auto clientFactory = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(client.get(), CREATEINTERFACE_PROCNAME));
+    ASSERT_TRUE(serverFactory && clientFactory);
+    auto game = static_cast<IServerGameDLL*>(serverFactory(INTERFACEVERSION_SERVERGAMEDLL, nullptr));
+    auto view = static_cast<IBaseClientDLL*>(clientFactory(CLIENT_DLL_INTERFACE_VERSION, nullptr));
+    ASSERT_TRUE(game && view);
+    auto classes = game->GetAllServerClasses();
+    auto receivers = view->GetAllClasses();
+    // LinkClasses compares both class and table names case-insensitively.
+    auto receiverFor = [&](const char* name) -> ClientClass* {
+        for (auto r = receivers; r; r = r->m_pNext)
+            if (!_stricmp(r->m_pNetworkName, name)) return r;
+        return nullptr;
+    };
+    int count = 0;
+    for (auto entry = classes; entry; entry = entry->m_pNext) {
+        SCOPED_TRACE(entry->m_pNetworkName);
+        ++count;
+        auto receiver = receiverFor(entry->m_pNetworkName);
+        ASSERT_NE(receiver, nullptr);
+        ASSERT_STRCASEEQ(entry->m_pTable->GetName(), receiver->m_pRecvTable->GetName());
+    }
+    EXPECT_EQ(count, 278);
+    EXPECT_EQ(MAX_MODELS, 4096);
+    struct Field {
+        const char* networkClass;
+        const char* nested;
+        const char* name;
+        SendPropType type;
+        int bits;
+        int flags;
+    };
+    const Field fields[] = {
+        {"CBaseEntity", nullptr, "m_nModelIndex", DPT_Int, 12, 0},
+        {"CBasePlayer", nullptr, "m_hLastWeapon", DPT_Int, 21, SPROP_UNSIGNED | SPROP_NOSCALE},
+        {"CWeaponSpawn", nullptr, "m_flGlowRange", DPT_Float, 0, SPROP_NOSCALE},
+        {"CTerrorGameRulesProxy", "terror_gamerules_data", "m_bWaterSlowdownEnabled", DPT_Int, 1, SPROP_UNSIGNED},
+        {"CTEEffectDispatch", "m_EffectData", "m_nAttachmentIndex", DPT_Int, 5, 0},
+        {"CBaseCombatCharacter", nullptr, "m_hMyWeapons", DPT_DataTable, 0, 0},
+        {"CScriptBaseButton", nullptr, "baseclass", DPT_DataTable, 0, 0},
+    };
+    for (auto& field : fields) {
+        SCOPED_TRACE(field.name);
+        auto s = classes;
+        auto r = receiverFor(field.networkClass);
+        while (s && strcmp(s->m_pNetworkName, field.networkClass)) s = s->m_pNext;
+        ASSERT_TRUE(s && r);
+        auto send = s->m_pTable;
+        auto recv = r->m_pRecvTable;
+        if (field.nested) {
+            auto sp = FindField(send, field.nested);
+            auto rp = FindField(recv, field.nested);
+            ASSERT_TRUE(sp && rp);
+            send = sp->GetDataTable();
+            recv = rp->GetDataTable();
+        }
+        auto sp = FindField(send, field.name);
+        auto rp = FindField(recv, field.name);
+        ASSERT_TRUE(sp && rp);
+        EXPECT_EQ(sp->GetType(), field.type);
+        EXPECT_EQ(rp->m_RecvType, field.type);
+        if (field.type != DPT_DataTable) {
+            EXPECT_EQ(sp->m_nBits, field.bits);
+            EXPECT_EQ(sp->GetFlags() & (SPROP_UNSIGNED | SPROP_NOSCALE), field.flags);
+        } else if (std::string_view(field.name) == "m_hMyWeapons") {
+            ASSERT_TRUE(sp->GetDataTable() && rp->GetDataTable());
+            EXPECT_EQ(sp->GetDataTable()->GetNumProps(), 56);
+            EXPECT_EQ(rp->GetDataTable()->GetNumProps(), 56);
+        }
+    }
+}
 
 TEST_F(Runtime, LauncherImportsComeFromTheStagedEngineDirectory)
 {

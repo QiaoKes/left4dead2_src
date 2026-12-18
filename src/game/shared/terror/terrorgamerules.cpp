@@ -158,6 +158,7 @@ BEGIN_NETWORK_TABLE_NOBASE( CTerrorGameRules, DT_TerrorGameRules )
 		RecvPropBool( RECVINFO( m_bIsTransitioningToNextMap ) ),
 		RecvPropBool( RECVINFO( m_bIsVersusVoteRestarting ) ),
 		RecvPropBool( RECVINFO( m_bChallengeModeActive ) ),
+		RecvPropBool( RECVINFO( m_bWaterSlowdownEnabled ) ),
 		RecvPropInt( RECVINFO( m_iSacrificeEscapees ) ),
 		RecvPropFloat( RECVINFO( m_flHoldoutCooldownEndTime ) ),
 		RecvPropArray3( RECVINFO_ARRAY( m_iScriptedHUDInts ), RecvPropInt( RECVINFO( m_iScriptedHUDInts[0] ) ) ),
@@ -207,6 +208,7 @@ BEGIN_NETWORK_TABLE_NOBASE( CTerrorGameRules, DT_TerrorGameRules )
 		SendPropBool( SENDINFO( m_bIsTransitioningToNextMap ) ),
 		SendPropBool( SENDINFO( m_bIsVersusVoteRestarting ) ),		
 		SendPropBool( SENDINFO( m_bChallengeModeActive ) ),
+		SendPropBool( SENDINFO( m_bWaterSlowdownEnabled ) ),
 		SendPropInt( SENDINFO( m_iSacrificeEscapees ), -1, SPROP_UNSIGNED ),
 		SendPropFloat( SENDINFO( m_flHoldoutCooldownEndTime ) ),
 		SendPropArray3( SENDINFO_ARRAY3( m_iScriptedHUDInts ), SendPropInt( SENDINFO_ARRAY( m_iScriptedHUDInts ), 16 ) ),
@@ -480,6 +482,7 @@ CTerrorGameRules::CTerrorGameRules()
 #endif
 {
 #ifdef GAME_DLL
+	m_bWaterSlowdownEnabled = true; // Existing movement rules apply wading slowdown.
 	m_flRestartRoundTime = 0.0f; // Don't actually restart the round
 
 	m_hSurvivalExploiter = NULL;

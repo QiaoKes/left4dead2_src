@@ -90,6 +90,16 @@ IMPLEMENT_SERVERCLASS_ST( CBaseButton, DT_BaseButton )
 	SendPropBool( SENDINFO( m_usable ) ),
 END_SEND_TABLE()
 
+class CScriptBaseButton : public CBaseButton
+{
+public:
+	DECLARE_CLASS( CScriptBaseButton, CBaseButton );
+	DECLARE_SERVERCLASS();
+};
+
+IMPLEMENT_SERVERCLASS_ST( CScriptBaseButton, DT_ScriptBaseButton )
+END_SEND_TABLE()
+
 
 void CBaseButton::Precache( void )
 {
