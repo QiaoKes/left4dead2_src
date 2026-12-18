@@ -1,0 +1,31 @@
+# 工具速查
+
+仓库根目录运行。点击文件名查参数与输入格式。PowerShell 用 `Get-Command ./scripts/measure-perf.ps1 -Syntax`，Python 命令行工具用 `python scripts/perf_review.py --help`。Node 工具先核对入口的参数顺序。辅助模块由上层入口调用。
+
+**优先顺序**　已有证据离线重放 → 受影响的单测或 Render Lab → 单个相关实机场景。需要对照真实硬件、挂载或联机时才启动相应专项。所有游戏操作限隔离目录。
+
+| 目的 | 脚本 | 怎么用 |
+|---|---|---|
+| 构建与装配 | [build-win64.ps1](../scripts/build-win64.ps1) · [prepare-video.ps1](../scripts/prepare-video.ps1) · [update-clice.ps1](../scripts/update-clice.ps1) | 首次构建、视频依赖、编辑器索引，见[构建](build.md) |
+| 快速回归 | [check-analysis.ps1](../scripts/check-analysis.ps1) · [check-renderlab.ps1](../scripts/check-renderlab.ps1) | 默认离线。加 -RenderLab 或 -Capture 复验已有样本 |
+| 隔离内容 | [prepare-runtime.ps1](../scripts/prepare-runtime.ps1) · [stage-campaign-maps.ps1](../scripts/stage-campaign-maps.ps1) | 开发副本用 -Install，追加官图用 -MapSource |
+| 发布 | [package-runtime.ps1](../scripts/package-runtime.ps1) · [check-runtime-layout.cjs](../scripts/check-runtime-layout.cjs) · [check-install-entry.ps1](../scripts/check-install-entry.ps1) · [check-installed-runtime.ps1](../scripts/check-installed-runtime.ps1) | 共用 -Run 名称，布局检查传 release，见[ZIP](runtime-paths.md) |
+| 采集与复验 | [measure-perf.ps1](../scripts/measure-perf.ps1) · [perf_review.py](../scripts/perf_review.py) · [analyze-presentmon.py](../scripts/analyze-presentmon.py) | 采集用 -Scene，重放传目录和 --replay，外部 CSV 可单独分析 |
+| 性能专项 | [client-probe.py](../scripts/client-probe.py) · [queue-audit.py](../scripts/queue-audit.py) · [bone-probe.py](../scripts/bone-probe.py) · [tracy-zones.py](../scripts/tracy-zones.py) | 传入采集目录，按需提供骨骼或 Tracy 明细 |
+| 采样与负载 | [stacks.py](../scripts/stacks.py) · [scheduler-probe.py](../scripts/scheduler-probe.py) · [check-perf-symbols.ps1](../scripts/check-perf-symbols.ps1) · [mod-pose.py](../scripts/mod-pose.py) · [behavior_audit.py](../scripts/behavior_audit.py) | 按工具核对所需符号、调用栈、模型或控制台日志 |
+| 固定场景 | [check-dx11-map.ps1](../scripts/check-dx11-map.ps1) · [check-visual.ps1](../scripts/check-visual.ps1) · [check-msaa.ps1](../scripts/check-msaa.ps1) | 实机。双地图、单镜头、采样档位分别验证 |
+| 采集与重放 | [capture-render-pair.ps1](../scripts/capture-render-pair.ps1) · [build-render-replay.ps1](../scripts/build-render-replay.ps1) · [replay-render-frames.ps1](../scripts/replay-render-frames.ps1) | 采集用 -Run，重放传入采集目录及输出目录，见[离屏验证](render-lab.md) |
+| 图像比较 | [compare-render-captures.py](../scripts/compare-render-captures.py) · [render-diff.py](../scripts/render-diff.py) · [parity_validator.py](../scripts/parity_validator.py) | 比较采集记录、截图或输入夹具 |
+| 输入与连续帧 | [input_replay.py](../scripts/input_replay.py) · [sequence_replay.py](../scripts/sequence_replay.py) · [infected_replay.py](../scripts/infected_replay.py) · [infected_sequence.py](../scripts/infected_sequence.py) · [font_reference.py](../scripts/font_reference.py) | 输入记录、动画序列、感染者及字体专项 |
+| 材质回放 | [replay_material.py](../scripts/replay_material.py) · [material_temporal.py](../scripts/material_temporal.py) | 定位指定材质和连续帧差异 |
+| Shader 排查 | [shader_scan.py](../scripts/shader_scan.py) · [shader_audit.py](../scripts/shader_audit.py) · [combo_analyzer.py](../scripts/combo_analyzer.py) · [check-shader-pairs.py](../scripts/check-shader-pairs.py) | 源码清单、VCS 键、组合与配对，见[组合审计](dx11-shaders.md#组合审计) |
+| 离线候选 | [material_exec.py](../scripts/material_exec.py) · [material_review.py](../scripts/material_review.py) · [shader_infected.py](../scripts/shader_infected.py) · [shader_migrate.py](../scripts/shader_migrate.py) | 核对材质选择、组合覆盖，生成离线候选 |
+| 界面和资源 | [audit-gameui.cjs](../scripts/audit-gameui.cjs) · [compare-ui-source.cjs](../scripts/compare-ui-source.cjs) · [compare-resource-opens.cjs](../scripts/compare-resource-opens.cjs) | 原版与隔离副本的界面和实际打开记录 |
+| Mod 审计 | [inspect-vpk.cjs](../scripts/inspect-vpk.cjs) · [audit-addon-state.cjs](../scripts/audit-addon-state.cjs) · [audit-mod-materials.cjs](../scripts/audit-mod-materials.cjs) | 离线核对包优先级、选择状态、材质代理及纹理，见[资源诊断](mod-stability.md) |
+| 真实场景 | [check-campaign-visual.ps1](../scripts/check-campaign-visual.ps1) · [run-campaign-review.ps1](../scripts/run-campaign-review.ps1) · [review-campaign.py](../scripts/review-campaign.py) · [sample-render-load.ps1](../scripts/sample-render-load.ps1) | 单场景优先，批量复验和离线报告按需运行 |
+| 安装版场景 | [check-c1-addon-cycle.ps1](../scripts/check-c1-addon-cycle.ps1) · [check-addon-refresh.ps1](../scripts/check-addon-refresh.ps1) · [check-c1-density.ps1](../scripts/check-c1-density.ps1) · [measure-c1-density.ps1](../scripts/measure-c1-density.ps1) · [check-c1-highmesh.ps1](../scripts/check-c1-highmesh.ps1) · [check-c2-save-rejection.ps1](../scripts/check-c2-save-rejection.ps1) | 按专项使用已装配的 -Run 样本。密度分析读 -Directory |
+| 稳定性 | [check-local-stability.ps1](../scripts/check-local-stability.ps1) · [check-mod-stability.ps1](../scripts/check-mod-stability.ps1) · [run-mod-cycle.ps1](../scripts/run-mod-cycle.ps1) · [check-mod-cycle.ps1](../scripts/check-mod-cycle.ps1) · [test-workshop-ui.ps1](../scripts/test-workshop-ui.ps1) | 区分游戏运行与已有证据复核。Workshop UI 限隔离 -GameRoot |
+| 装配辅助 | [runtime.lua](../scripts/runtime.lua) · [runtime-files.ps1](../scripts/runtime-files.ps1) · [prepare-runtime.cjs](../scripts/prepare-runtime.cjs) · [addon-fixtures.ps1](../scripts/addon-fixtures.ps1) · [embed_nut.lua](../scripts/embed_nut.lua) | 由构建、打包或测试脚本调用 |
+| 证据解析 | [c1-addon-evidence.cjs](../scripts/c1-addon-evidence.cjs) · [c1-campaign-evidence.cjs](../scripts/c1-campaign-evidence.cjs) · [c1-density-evidence.cjs](../scripts/c1-density-evidence.cjs) · [c1-stability.cjs](../scripts/c1-stability.cjs) · [campaign-visual.cjs](../scripts/campaign-visual.cjs) · [vpk-index.cjs](../scripts/vpk-index.cjs) | 由 Node 测试与对应的场景脚本使用 |
+| 分析辅助 | [perf_trace.py](../scripts/perf_trace.py) · [perf_session.py](../scripts/perf_session.py) · [stacks.html](../scripts/stacks.html) | 由性能采集、报告或调用栈工具使用 |
+| 渲染辅助 | [material_effects.py](../scripts/material_effects.py) · [material_pair.py](../scripts/material_pair.py) · [material_passes.py](../scripts/material_passes.py) · [material_exec.cpp](../scripts/material_exec.cpp) · [shader_model_catalog.py](../scripts/shader_model_catalog.py) · [shader_pack.py](../scripts/shader_pack.py) · [shader_translate.py](../scripts/shader_translate.py) · [shader_vcs_coverage.py](../scripts/shader_vcs_coverage.py) · [shader_vcs.py](../scripts/shader_vcs.py) · [renderdoc-1.47.sha256](../scripts/renderdoc-1.47.sha256) | 材质分析、编译打包、VCS 读取与工具摘要 |

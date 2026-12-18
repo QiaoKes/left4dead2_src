@@ -1,23 +1,30 @@
-# L4D2 专用 Source 1 引擎现代化
+# 新会话入口
 
-[路线与验收条件](roadmap.md#开发顺序) · [架构与改造边界](architecture.md) · [原版行为对照](official-compatibility.md#导演与游戏行为对照) · [原生 DX11 设计](dx11-rebuild.md)
+目标是在原生 L4D2 Source 1 上改进 Windows x64 性能和重 Mod 稳定性，默认 DX11。只在隔离目录构建和测试。
 
-新会话先读[当前状态](progress.md#当前状态)和[下一步](progress.md#下一步)。待办只维护在进度页。
+1. 读 [协作规则](../AGENTS.md) 和 [当前状态、下一步](progress.md)。用户只说“继续”时接第一项未完成工作。
+2. 读 [架构与源码入口](architecture.md) 和 [本阶段验收](roadmap.md)。按下表选择专题，无需通读历史。
+3. 在仓库根目录核对工作区。上次测试只证明当时的构建。
 
-- [引擎路线评估](engine-options.md) · [WOA 与 Mac-Port 移植审查](port-audit.md) · [逐提交文件清单](port-audit.csv)
-- [DX9 接口与绘制链](dx11-interfaces.md) · [Shader 清单](dx11-shaders.md) · [资源扫描与组合分析](shader-scan.md) · [组合审计与离线迁移](shader-migration.md) · [DX11 依赖与替代覆盖](dx11-dependencies.md)
-- [构建与测试](build.md) · [Render Lab](render-lab.md) · [输入级回放与校验](render-lab.md#输入级回放与校验) · [双端采集与重放](render-lab.md#双端采集) · [街道双端对照](build.md#固定视角画面对照)
-- [运行路径和 ZIP 升级](runtime-paths.md) · [原版兼容](official-compatibility.md) · [Mod 稳定性](mod-stability.md) · [性能工具](performance.md)
-- [协作指南](../AGENTS.md) · [历史开发记录](progress.md#开发记录)
+```powershell
+git status --short --branch
+git log -3 --oneline
+git diff --stat
+git diff --cached --stat
+```
 
-## 历史参考
+## 按任务找工具
 
-[旧底座迁移清单](foundation.md)及下列资料仅供追溯。旧命令、分工和验收结果只适用于对应历史版本。增强实验工具见 `a2468fb`。
+| 要做什么 | 先看哪里 | 常用入口 |
+|---|---|---|
+| 配环境、编译、选测试 | [构建与测试](build.md) | `build-win64.ps1`、`check-analysis.ps1` |
+| 决定引擎重构范围 | [跨分支架构审查](engine-review.md) | 查源码证据、关键路径、工时和停止条件 |
+| 查卡顿、资源、故障 | [性能工具](performance.md) | `measure-perf.ps1` 采集，`perf_review.py` 离线重放 |
+| 查画面差异 | [Render Lab](render-lab.md) | `check-renderlab.ps1`，必要时双端采集 |
+| 修复材质和 Shader | [渲染调用链与组合](dx11-shaders.md) | `shader_scan.py`、`shader_audit.py` |
+| 游戏逻辑、脚本、联机 | [原版行为对照](official-compatibility.md) | `behavior_audit.py`、双地图检查 |
+| 缺贴图、Mod 覆盖、容量 | [Mod 稳定性](mod-stability.md) | `inspect-vpk.cjs`、`audit-mod-materials.cjs` |
+| 路径、升级与发布 | [共存 ZIP](runtime-paths.md) | `package-runtime.ps1`、`check-installed-runtime.ps1` |
+| 查询全部脚本 | [工具速查](tools.md) | 按目录和用途查调用条件 |
 
-- [DX11 画质功能验收记录](dx11-acceptance.md)
-- [DX11 模型材质绑定](dx11-material-binding.md)
-- [全战役画质计划](visual-upgrade.md)
-- [PBR 材质规范 v1 与独立增强包](pbr-materials.md)
-- [庭院完整材质样板](courtyard-surface.md)
-- [RTX Base Mod 离线对齐](remix-alignment.md)
-- [DX11 SMAA 1x 接入方案](smaa.md)
+当前任务只维护在[进度页](progress.md#下一步)。
