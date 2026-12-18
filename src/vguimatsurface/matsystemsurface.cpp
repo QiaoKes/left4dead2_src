@@ -43,6 +43,8 @@ ILauncherMgr *g_pLauncherMgr = NULL;
 #include <vgui/ivgui.h>
 #include "vgui_surfacelib/fontmanager.h"
 #include "fonttexturecache.h"
+#include "user_fonts_internal.h"
+#include "vgui/user_fonts.h"
 
 #if !defined( _X360 )
 #include <html/ichromehtmlwrapper.h>
@@ -308,6 +310,10 @@ void CMatSystemSurface::Disconnect()
 //-----------------------------------------------------------------------------
 void *CMatSystemSurface::QueryInterface( const char *pInterfaceName )
 {
+	// GameUI uses the app system factory, which queries the surface directly.
+	if ( !Q_strcmp( pInterfaceName, GAME_FONTS_INTERFACE_VERSION ) )
+		return Sys_GetFactoryThis()( pInterfaceName, nullptr );
+
 	// We also implement the IMatSystemSurface interface
 	if (!Q_strncmp(	pInterfaceName, MAT_SYSTEM_SURFACE_INTERFACE_VERSION, Q_strlen(MAT_SYSTEM_SURFACE_INTERFACE_VERSION) + 1))
 		return (IMatSystemSurface*)this;
@@ -481,6 +487,7 @@ InitReturnVal_t CMatSystemSurface::Init( void )
 //-----------------------------------------------------------------------------
 void CMatSystemSurface::Shutdown( void )
 {
+	ShutdownGameFonts();
 	for ( int i = m_FileTypeImages.First(); i != m_FileTypeImages.InvalidIndex(); i = m_FileTypeImages.Next( i ) )
 	{
 		delete m_FileTypeImages[ i ];
@@ -1834,7 +1841,7 @@ HFont CMatSystemSurface::CreateFont()
 //-----------------------------------------------------------------------------
 bool CMatSystemSurface::SetFontGlyphSet(HFont font, const char *windowsFontName, int tall, int weight, int blur, int scanlines, int flags, int nRangeMin, int nRangeMax)
 {
-	return FontManager().SetFontGlyphSet(font, windowsFontName, tall, weight, blur, scanlines, flags, nRangeMin, nRangeMax);
+	return GameFontSet(font, windowsFontName, tall, weight, blur, scanlines, flags, nRangeMin, nRangeMax);
 }
 
 //-----------------------------------------------------------------------------
@@ -2822,6 +2829,17 @@ void CMatSystemSurface::ReloadSchemes()
 }
 
 // Causes fonts to get reloaded, etc.
+void InvalidateGameFont(vgui::HFont preview)
+{
+	if (preview)
+		g_FontTextureCache.InvalidateFont(preview);
+	else if (vgui::scheme() && g_pMaterialSystem)
+	{
+		g_FontTextureCache.ReleaseGlyphPages();
+		g_MatSystemSurface.ResetFontCaches();
+	}
+}
+
 void CMatSystemSurface::ResetFontCaches()
 {
 	// Don't do this on x360!!!

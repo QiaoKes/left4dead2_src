@@ -102,6 +102,33 @@ void CFontManager::ClearAllFonts()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+bool CFontManager::PreferUserFace(HFont font, const char *face, int tall, int weight, int blur, int scanlines, int flags)
+{
+	font_t *preferred = CreateOrFindWin32Font(face, tall, weight, blur, scanlines,
+		flags | CWin32Font::UserFace | vgui::ISurface::FONTFLAG_ANTIALIAS);
+	if (!preferred)
+		return false;
+	m_FontAmalgams[font].Prefer(preferred);
+	return true;
+}
+
+void CFontManager::ReleaseUnusedFaces()
+{
+	for (int i=m_Win32Fonts.Count()-1; i>=0; --i)
+	{
+		if (m_Win32Fonts[i]->GetFlags() & vgui::ISurface::FONTFLAG_BITMAP)
+			continue;
+		bool live = false;
+		for (int j=0; j<m_FontAmalgams.Count() && !live; ++j)
+			live = m_FontAmalgams[j].References(m_Win32Fonts[i]);
+		if (!live)
+		{
+			delete m_Win32Fonts[i];
+			m_Win32Fonts.FastRemove(i);
+		}
+	}
+}
+
 vgui::HFont CFontManager::CreateFont()
 {
 	int i = m_FontAmalgams.AddToTail();

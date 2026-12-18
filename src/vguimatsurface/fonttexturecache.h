@@ -40,6 +40,8 @@ public:
 
 	// clears the cache
 	void Clear();
+	void InvalidateFont(vgui::HFont font);
+	void ReleaseGlyphPages();
 
 private:
 	// NOTE: If you change this, change s_pFontPageSize

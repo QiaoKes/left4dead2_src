@@ -73,6 +73,24 @@ void CFontAmalgam::RemoveAll()
 //-----------------------------------------------------------------------------
 // Purpose: returns the font for the given character
 //-----------------------------------------------------------------------------
+void CFontAmalgam::Prefer(font_t *font)
+{
+	AddFont(font, 0, 0xffff);
+	for (int i=m_Fonts.Count()-1; i>0; --i)
+	{
+		TFontRange temp = m_Fonts[i];
+		m_Fonts[i] = m_Fonts[i-1];
+		m_Fonts[i-1] = temp;
+	}
+}
+
+bool CFontAmalgam::References(font_t *font) const
+{
+	for (int i=0; i<m_Fonts.Count(); ++i)
+		if (m_Fonts[i].pWin32Font == font) return true;
+	return false;
+}
+
 font_t *CFontAmalgam::GetFontForChar(int ch)
 {
 	for (int i = 0; i < m_Fonts.Count(); i++)
@@ -83,6 +101,11 @@ font_t *CFontAmalgam::GetFontForChar(int ch)
 		if ( ch >= m_Fonts[i].lowRange && ch <= m_Fonts[i].highRange )
 #endif
 		{
+			#if defined(_WIN32) && !defined(_X360)
+			if (i == 0 && m_Fonts.Count() > 1 && (m_Fonts[i].pWin32Font->GetFlags() & CWin32Font::UserFace)
+				&& !m_Fonts[i].pWin32Font->ContainsGlyph((wchar_t)ch))
+				continue;
+#endif
 			Assert( m_Fonts[i].pWin32Font->IsValid() );
 			return m_Fonts[i].pWin32Font;
 		}

@@ -66,6 +66,10 @@ public:
 	// returns the flags used to make this font
 	virtual int GetFlags();
 
+	// Internal flags used by the font manager; keep ISurface ABI unchanged.
+	enum { UserFace = 0x1000, ThickOutline = 0x2000 };
+	bool ContainsGlyph(wchar_t ch);
+
 	// returns true if this font is underlined
 	bool GetUnderlined() { return m_bUnderlined; }
 
@@ -87,6 +91,7 @@ private:
 
 #if !defined( _X360 )
 	HFONT			m_hFont;
+	unsigned char *m_coverage = nullptr;
 	HDC				m_hDC;
 	HBITMAP			m_hDIB;
 #else
@@ -111,7 +116,7 @@ protected:
 	unsigned int	m_iMaxCharWidth : 8;
 	unsigned int	m_iAscent : 8;
 	unsigned int	m_iDropShadowOffset : 1;
-	unsigned int	m_iOutlineSize : 1;
+	unsigned int	m_iOutlineSize : 2;
 	unsigned int	m_bAntiAliased : 1;
 	unsigned int	m_bRotary : 1;
 	unsigned int	m_bAdditive : 1;
@@ -121,9 +126,9 @@ private:
 	// abc widths
 	struct abc_t
 	{
-		short b;
-		char a;
-		char c;
+		int b;
+		int a;
+		int c;
 	};
 
 	struct abc_cache_t

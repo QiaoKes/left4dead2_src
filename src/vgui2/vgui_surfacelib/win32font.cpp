@@ -76,10 +76,12 @@ CWin32Font::CWin32Font() : m_ExtendedABCWidthsCache(256, 0, &ExtendedABCWidthsCa
 //-----------------------------------------------------------------------------
 CWin32Font::~CWin32Font()
 {
-	if ( m_hFont )
-		::DeleteObject( m_hFont );
+	delete[] m_coverage;
+	// A selected font cannot be deleted. Release the DC before the font.
 	if ( m_hDC )
 		::DeleteDC( m_hDC );
+	if ( m_hFont )
+		::DeleteObject( m_hFont );
 	if ( m_hDIB )
 		::DeleteObject( m_hDIB );
 }
@@ -114,7 +116,7 @@ bool CWin32Font::Create(const char *windowsFontName, int tall, int weight, int b
 	m_bAntiAliased = (flags & vgui::ISurface::FONTFLAG_ANTIALIAS) ? 1 : 0;
 	m_bUnderlined = (flags & vgui::ISurface::FONTFLAG_UNDERLINE) ? 1 : 0;
 	m_iDropShadowOffset = (flags & vgui::ISurface::FONTFLAG_DROPSHADOW) ? 1 : 0;
-	m_iOutlineSize = (flags & vgui::ISurface::FONTFLAG_OUTLINE) ? 1 : 0;
+	m_iOutlineSize = (flags & ThickOutline) ? 2 : (flags & vgui::ISurface::FONTFLAG_OUTLINE) ? 1 : 0;
 	m_iBlur = blur;
 	m_iScanLines = scanlines;
 	m_bRotary = (flags & vgui::ISurface::FONTFLAG_ROTARY) ? 1 : 0;
@@ -155,7 +157,20 @@ bool CWin32Font::Create(const char *windowsFontName, int tall, int weight, int b
 	}
 #endif
 
-	m_hFont = ::CreateFontA(tall, 0, 0, 0, 
+	if (flags & UserFace)
+	{
+		wchar_t face[LF_FACESIZE];
+		if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, windowsFontName, -1, face, LF_FACESIZE))
+			return false;
+		m_hFont = ::CreateFontW(tall, 0, 0, 0, m_iWeight,
+			flags & vgui::ISurface::FONTFLAG_ITALIC, flags & vgui::ISurface::FONTFLAG_UNDERLINE,
+			flags & vgui::ISurface::FONTFLAG_STRIKEOUT, DEFAULT_CHARSET,
+			OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, face);
+		if (!m_hFont)
+			return false;
+	}
+	else
+		m_hFont = ::CreateFontA(tall, 0, 0, 0,
 								m_iWeight, 
 								flags & vgui::ISurface::FONTFLAG_ITALIC, 
 								flags & vgui::ISurface::FONTFLAG_UNDERLINE, 
@@ -187,6 +202,12 @@ bool CWin32Font::Create(const char *windowsFontName, int tall, int weight, int b
 		return false;
 	}
 
+	// One decorative glyph can inflate tmMaxCharWidth for the entire face.
+	if (flags & UserFace)
+	{
+		if (tm.tmHeight > 240 || tm.tmHeight <= 0) return false;
+		if (tm.tmMaxCharWidth > 255) tm.tmMaxCharWidth = 255;
+	}
 	m_iHeight = tm.tmHeight + m_iDropShadowOffset + 2 * m_iOutlineSize;
 	m_iMaxCharWidth = tm.tmMaxCharWidth;
 	m_iAscent = tm.tmAscent;
@@ -205,6 +226,7 @@ bool CWin32Font::Create(const char *windowsFontName, int tall, int weight, int b
 	header.biCompression = BI_RGB;
 
 	m_hDIB = ::CreateDIBSection(m_hDC, (BITMAPINFO*)&header, DIB_RGB_COLORS, (void**)(&m_pBuf), NULL, 0);
+	if (!m_hDIB || !m_pBuf) return false;
 	::SelectObject(m_hDC, m_hDIB);
 
 	return true;
@@ -258,16 +280,16 @@ void CWin32Font::GetCharRGBA(wchar_t ch, int rgbaWide, int rgbaTall, unsigned ch
 	// only antialias latin characters, since it essentially always fails for asian characters
 	if (bShouldAntialias)
 	{
-		// try and get the glyph directly
+		// ch is UTF-16. The ANSI API would reinterpret Latin accents in the system code page.
 		::SelectObject(m_hDC, m_hFont);
-		bytesNeeded = ::GetGlyphOutline(m_hDC, ch, GGO_GRAY8_BITMAP, &glyphMetrics, 0, NULL, &mat2);
+		bytesNeeded = ::GetGlyphOutlineW(m_hDC, ch, GGO_GRAY8_BITMAP, &glyphMetrics, 0, NULL, &mat2);
 	}
 
 	if (bytesNeeded > 0)
 	{
 		// take it
 		unsigned char *lpbuf = (unsigned char *)_alloca(bytesNeeded);
-		::GetGlyphOutline(m_hDC, ch, GGO_GRAY8_BITMAP, &glyphMetrics, bytesNeeded, lpbuf, &mat2);
+		::GetGlyphOutlineW(m_hDC, ch, GGO_GRAY8_BITMAP, &glyphMetrics, bytesNeeded, lpbuf, &mat2);
 
 		// rows are on DWORD boundaries
 		wide = glyphMetrics.gmBlackBoxX;
@@ -277,7 +299,7 @@ void CWin32Font::GetCharRGBA(wchar_t ch, int rgbaWide, int rgbaTall, unsigned ch
 		}
 
 		// see where we should start rendering
-		int pushDown = m_iAscent - glyphMetrics.gmptGlyphOrigin.y;
+		int pushDown = m_iAscent - glyphMetrics.gmptGlyphOrigin.y + m_iOutlineSize;
 
 		// set where we start copying from
 		int xstart = 0;
@@ -295,7 +317,7 @@ void CWin32Font::GetCharRGBA(wchar_t ch, int rgbaWide, int rgbaTall, unsigned ch
 			{
 				int x = i - xstart + m_iBlur + m_iOutlineSize;
 				int y = j + pushDown;
-				if ((x < rgbaWide) && (y < rgbaTall))
+				if (x >= 0 && y >= 0 && x < rgbaWide && y < rgbaTall)
 				{
 					unsigned char grayscale = lpbuf[(j*wide+i)];
 
@@ -437,6 +459,30 @@ void CWin32Font::GetCharRGBA(wchar_t ch, int rgbaWide, int rgbaTall, unsigned ch
 //-----------------------------------------------------------------------------
 // Purpose: returns true if the font is equivalent to that specified
 //-----------------------------------------------------------------------------
+bool CWin32Font::ContainsGlyph(wchar_t ch)
+{
+	// Two bits per queried code unit. Only a preferred face needs coverage.
+	if (!m_coverage)
+		m_coverage = new unsigned char[16384]();
+	unsigned char &bits = m_coverage[ch >> 2];
+	const int shift = (ch & 3) * 2;
+	if (!(bits & (3 << shift)))
+	{
+		WORD glyph;
+		bool present = GetGlyphIndicesW(m_hDC, &ch, 1, &glyph, GGI_MARK_NONEXISTING_GLYPHS) == 1
+			&& glyph != 0xffff && glyph != 0;
+		if (present)
+		{
+			int a, b, c;
+			GetCharABCWidths(ch, a, b, c);
+			const int width = m_bUnderlined ? a + b + c : b;
+			present = width >= 0 && width <= 256 && b <= 256;
+		}
+		bits |= (present ? 2 : 1) << shift;
+	}
+	return (bits & (2 << shift)) != 0;
+}
+
 bool CWin32Font::IsEqualTo(const char *windowsFontName, int tall, int weight, int blur, int scanlines, int flags)
 {
 	if ( !stricmp(windowsFontName, m_szName.String() ) 
@@ -521,6 +567,10 @@ void CWin32Font::GetCharABCWidths(int ch, int &a, int &b, int &c)
 	finder.abc.b = b + ((m_iBlur + m_iOutlineSize) * 2) + m_iDropShadowOffset;
 	finder.abc.c = c - m_iBlur - m_iDropShadowOffset - m_iOutlineSize;
 	m_ExtendedABCWidthsCache.Insert(finder);
+	// First measurement and cache hits must include identical effect padding.
+	a = finder.abc.a;
+	b = finder.abc.b;
+	c = finder.abc.c;
 }
 
 //-----------------------------------------------------------------------------

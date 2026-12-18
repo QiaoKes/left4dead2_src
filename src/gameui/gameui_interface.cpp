@@ -76,9 +76,40 @@
 #include "tier0/dbg.h"
 #include "engine/ienginesound.h"
 #include "gameui_util.h"
+#include "vgui/user_fonts.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+// Apply once after a batch of config.cfg or menu edits, outside paint.
+// Do not scan the font directory every frame or during normal stock startup.
+static IGameFonts *s_gameFonts = nullptr;
+IGameFonts *GameFonts() { return s_gameFonts; }
+
+static bool s_fontsDirty = false;
+static void FontSettingChanged( IConVar *, const char *, float )
+{
+    s_fontsDirty = true;
+}
+static const int fontFlags = FCVAR_ARCHIVE | FCVAR_SERVER_CANNOT_QUERY;
+static ConVar cl_font_id( "cl_font_id", "", fontFlags, "Local font ID. Empty uses the scheme.", FontSettingChanged );
+static ConVar cl_font_scale( "cl_font_scale", "100", fontFlags, "Text size in percent.", true, 80, true, 150, FontSettingChanged );
+static ConVar cl_font_weight( "cl_font_weight", "0", fontFlags, "Text weight (0 scheme, 400, 500, 700).", true, 0, true, 700, FontSettingChanged );
+static ConVar cl_font_min_tall( "cl_font_min_tall", "-1", fontFlags, "Minimum pixel height (-1 auto, 0 off).", true, -1, true, 32, FontSettingChanged );
+static ConVar cl_font_outline( "cl_font_outline", "-1", fontFlags, "Outline (-1 scheme, 0 off, 1 thin, 2 thick).", true, -1, true, 2, FontSettingChanged );
+
+static void ApplyFontSettings()
+{
+    if ( !s_fontsDirty || !s_gameFonts ) return;
+    s_fontsDirty = false;
+    const int w = cl_font_weight.GetInt();
+    const int weight = (w == 400 || w == 500 || w == 700) ? w : 0;
+    if ( !s_gameFonts->Apply( cl_font_id.GetString(), cl_font_scale.GetInt(), weight, cl_font_outline.GetInt(), cl_font_min_tall.GetInt() ) )
+    {
+        Warning( "Selected font unavailable, using the original scheme.\n" );
+        s_gameFonts->Apply( "", 100, 0, -1, -1 );
+    }
+}
 
 IGameUIFuncs *gameuifuncs = NULL;
 IEngineVGui *enginevguifuncs = NULL;
@@ -250,6 +281,8 @@ void CGameUI::Initialize( CreateInterfaceFn factory )
 	bool bFailed = false;
 	enginevguifuncs = (IEngineVGui *)factory( VENGINE_VGUI_VERSION, NULL );
 	enginesurfacefuncs = (vgui::ISurface *)factory(VGUI_SURFACE_INTERFACE_VERSION, NULL);
+    s_gameFonts = static_cast<IGameFonts *>(factory(GAME_FONTS_INTERFACE_VERSION, nullptr));
+    s_fontsDirty = true;
 	gameuifuncs = (IGameUIFuncs *)factory( VENGINE_GAMEUIFUNCS_VERSION, NULL );
 	xboxsystem = (IXboxSystem *)factory( XBOXSYSTEM_INTERFACE_VERSION, NULL );
 #ifdef _X360
@@ -564,6 +597,7 @@ bool CGameUI::FindPlatformDirectory(char *platformDir, int bufferSize)
 //-----------------------------------------------------------------------------
 void CGameUI::Shutdown()
 {
+    s_gameFonts = nullptr;
 	// notify all the modules of Shutdown
 	g_VModuleLoader.ShutdownPlatformModules();
 
@@ -693,6 +727,7 @@ void CGameUI::OnGameUIHidden()
 //-----------------------------------------------------------------------------
 void CGameUI::RunFrame()
 {
+    ApplyFontSettings();
 	if ( IsX360() && m_bOpenProgressOnStart )
 	{
 		StartProgressBar();

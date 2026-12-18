@@ -46,6 +46,8 @@ public:
 	void ClearAllFonts();
 
 	HFont CreateFont();
+	bool PreferUserFace(HFont font, const char *face, int tall, int weight, int blur, int scanlines, int flags);
+	void ReleaseUnusedFaces();
 	bool SetFontGlyphSet(HFont font, const char *windowsFontName, int tall, int weight, int blur, int scanlines, int flags);
 	bool SetFontGlyphSet(HFont font, const char *windowsFontName, int tall, int weight, int blur, int scanlines, int flags, int nRangeMin, int nRangeMax);
 	bool SetBitmapFontGlyphSet(HFont font, const char *windowsFontName, float scalex, float scaley, int flags);

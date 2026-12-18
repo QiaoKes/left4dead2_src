@@ -29,6 +29,8 @@ public:
 
 	// returns the font for the given character
 	font_t *GetFontForChar(int ch);
+	void Prefer(font_t *font);
+	bool References(font_t *font) const;
 
 	// returns the max height of the font set
 	int GetFontHeight();
