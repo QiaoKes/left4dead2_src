@@ -1,4 +1,4 @@
-set_project("left4dead2_src")
+set_project("L4D2-Reborn")
 set_allowedplats("windows")
 set_allowedarchs("windows|x64")
 set_defaultarchs("windows|x64")
