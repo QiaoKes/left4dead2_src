@@ -3,7 +3,7 @@ L4D2 Reborn minimap navigation
 L4D2 Reborn contributors adapted the navigation code in guidance.h, nav.h
 and nav_incremental.h from the Skeeto contributors' work at commit
 d1be947468bc16166e99fe81ebc54a982bd868c3, based on RagDoll's
-L4N_Minimap 0.1.19. See the repository README for the attribution term
+L4N_Minimap 0.1.19. See the root NOTICE file for the attribution term
 on the Reborn contributions. Upstream rights and notices remain intact.
 
 Original Skeeto notice

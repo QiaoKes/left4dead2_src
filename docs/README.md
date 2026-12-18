@@ -13,6 +13,8 @@ git diff --stat
 git diff --cached --stat
 ```
 
+许可范围与署名要求见 [NOTICE](../NOTICE)，GPLv3 正文见 [LICENSE](../LICENSE)。
+
 ## 按任务找工具
 
 | 要做什么 | 先看哪里 | 常用入口 |
