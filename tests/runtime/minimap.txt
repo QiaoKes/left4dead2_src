@@ -1,0 +1,89 @@
+Test_Wait 7
+Test_SendKey \r
+Test_Wait 2
+Test_MinimapMenu open
+Test_Wait 2
+jpeg minimap_options 95
+Test_Wait 1
+Test_MinimapMenu BtnMinimap
+Test_Wait 1
+Test_MinimapMenu enable
+Test_Wait 0.6
+Test_MinimapMenu size
+Test_Wait 1
+jpeg minimap_menu 95
+Test_Wait 1
+Test_MinimapMenu square
+Test_Wait 0.6
+Test_MinimapMenu drag
+Test_Wait 1
+jpeg minimap_square 95
+Test_Wait 0.6
+Test_MinimapMenu BtnDefaults
+Test_Wait 0.6
+jpeg minimap_defaults 95
+Test_Wait 0.5
+cl_minimap_range
+cl_minimap_opacity
+Test_MinimapMenu BtnCancel
+Test_Wait 1
+cl_minimap_size
+cl_minimap_enable
+cl_minimap_x
+cl_minimap_y
+cl_minimap_round
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+unpause
+cl_minimap_enable 1
+cl_minimap_size 260
+cl_minimap_x 2
+cl_minimap_y 4
+cl_minimap_round 1
+cl_minimap_range 1100
+Test_Wait 10
+jpeg minimap_a 95
+Test_Wait 1
+Test_SendKey M
+Test_Wait 2
+jpeg minimap_full 95
+Test_Wait 1
+Test_SendKey M
+Test_Wait 1
+cl_minimap_size 280
+cl_minimap_x 91
+cl_minimap_y 4
+cl_minimap_rotate 0
+cl_minimap_round 0
+cl_minimap_range 850
+Test_Wait 2
+jpeg minimap_b 95
+Test_Wait 1
+bind "p" "toggle_fullmap"
+Test_SendKey P
+Test_Wait 1
+jpeg minimap_custom 95
+Test_Wait 1
+Test_SendKey P
+echo MINIMAP_END
+disconnect
+Test_Wait 3
+unbind "p"
+Test_MinimapMenu keys
+Test_Wait 2
+Test_MinimapMenu findkey
+Test_Wait 1
+jpeg minimap_keys 95
+Test_Wait 0.6
+Test_MinimapMenu change
+Test_Wait 0.6
+Test_SendKey P
+Test_Wait 1
+jpeg minimap_rebind 95
+Test_Wait 0.5
+Test_MinimapMenu save
+Test_Wait 1
+bind p
+bind m
+quit

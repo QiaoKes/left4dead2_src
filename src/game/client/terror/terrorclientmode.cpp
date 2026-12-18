@@ -3480,6 +3480,8 @@ int	TerrorClientMode::HudElementKeyInput( int down, ButtonCode_t keynum, const c
  		}
  	}
 
+	extern bool HandleMinimapKey(int,ButtonCode_t,const char*);
+	if(HandleMinimapKey(down,keynum,pszCurrentBinding)) return 0;
 	return BaseClass::HudElementKeyInput( down, keynum, pszCurrentBinding );
 }
 

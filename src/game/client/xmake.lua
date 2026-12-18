@@ -213,7 +213,7 @@ target("client")
               "../shared/terror/abilities/spit.cpp", "terror/effects/clientinferno.cpp",
               "terror/effects/proxybloodyhands.cpp", "terror/effects/proxyburn.cpp",
               "terror/effects/proxyit.cpp")
-    add_files("terror/effects/proxyplayerteam.cpp", "terror/hud/abilitytimer.cpp",
+    add_files("terror/effects/proxyplayerteam.cpp", "terror/hud/abilitytimer.cpp", "terror/hud/hud_minimap.cpp",
               "terror/hud/buildablecostpanel.cpp", "terror/hud/finalemeter.cpp",
               "terror/hud/frustration.cpp", "terror/hud/healingprogressbar.cpp",
               "terror/hud/healthpanel.cpp", "terror/hud/hud_damageindicator.cpp",
