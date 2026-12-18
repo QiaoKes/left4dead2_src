@@ -18,6 +18,11 @@
 #include "engineinterface.h"
 #include "filesystem.h"
 #include "fmtstr.h"
+#include "vgui_controls/sectionedlistpanel.h"
+#include "tier0/icommandline.h"
+#include "minimap_settings.h"
+#include "font_settings.h"
+
 
 #include "materialsystem/materialsystem_config.h"
 
@@ -234,6 +239,48 @@ void Multiplayer::UpdateFooter( bool bEnableCloud )
 
 		footer->SetShowCloud( bEnableCloud );
 	}
+}
+
+CL4DFrame* L4D360UI::CreateFontSettings(vgui::Panel* parent)
+{
+	return new font_ui::Settings(parent);
+}
+
+KeyValues *FontFlyoutLayout(const char* path,const char* id,KeyValues* loaded,const char* name)
+{
+	return font_ui::BuildFlyout(path,id,loaded,name);
+}
+
+CL4DFrame* L4D360UI::CreateMinimapSettings(vgui::Panel* parent)
+{
+	return new minimap_ui::Settings(parent);
+}
+
+KeyValues *MinimapOptionsLayout(const char* path,const char* id,KeyValues* loaded)
+{
+	auto *layout=minimap_ui::Layout(path,id,loaded);
+	auto *first=layout->FindKey("BtnVideo");
+	if(!first || layout->FindKey("BtnMinimap")) return layout;
+	int y=first->GetInt("ypos"),step=first->GetInt("tall",20);
+	auto *entry=minimap_ui::Clone(layout,first,"BtnMinimap");
+	minimap_ui::Caption(entry,minimap_ui::Chinese()?L"\u5c0f\u5730\u56fe":L"Minimap");
+	entry->SetString("command","MinimapSettings");
+	entry->SetString("navDown","BtnFonts");
+	auto *fonts=minimap_ui::Clone(layout,first,"BtnFonts");
+	minimap_ui::Caption(fonts,minimap_ui::Chinese()?L"\u5b57\u4f53\u8bbe\u7f6e":L"Font settings");
+	fonts->SetString("command","FontSettings");
+	fonts->SetInt("ypos",y+step);
+	fonts->SetString("navUp","BtnMinimap");
+	fonts->SetString("navDown",first->GetName());
+	if(auto *prev=layout->FindKey(first->GetString("navUp","BtnCloud")))
+		prev->SetString("navDown","BtnMinimap");
+	first->SetString("navUp","BtnFonts");
+	for(auto *row=layout->GetFirstTrueSubKey();row;row=row->GetNextTrueSubKey())
+		if(row!=entry && row!=fonts && row->FindKey("command") && row->GetInt("ypos",-1)>=y)
+			row->SetInt("ypos",row->GetInt("ypos")+2*step);
+	if(auto *bg=layout->FindKey("PnlBackground"))
+		bg->SetInt("tall",bg->GetInt("tall")+2*step);
+	return layout;
 }
 
 void Multiplayer::OnThink()
@@ -682,4 +729,102 @@ void Multiplayer::ApplySchemeSettings( vgui::IScheme *pScheme )
 	// required for new style
 	SetPaintBackgroundEnabled( true );
 	SetupAsDialogStyle();
+}
+
+// Isolated UI regression exercise. Only drive controls owned by this dialog.
+CON_COMMAND( Test_MinimapMenu, "Exercise minimap options in a local test script." )
+{
+	if ( !CommandLine()->FindParm("-localbaseline") || !CommandLine()->FindParm("-testscript") || args.ArgC()!=2 ) return;
+	auto &base = CL4DBasePanel::GetSingleton();
+	if ( !V_stricmp(args[1],"open") )
+	{
+		if ( auto *menu = base.GetWindow(WT_MAINMENU) )
+			if ( auto *b=dynamic_cast<vgui::Button*>(menu->FindChildByName("BtnOptions")) ) b->DoClick();
+		return;
+	}
+	auto *page = base.GetWindow(WT_MAINMENU);
+	if ( !page ) return;
+	if ( !V_stricmp(args[1],"keys") )
+	{
+		base.OpenKeyBindingsDialog(page);
+		return;
+	}
+	if ( !V_stricmp(args[1],"change") || !V_stricmp(args[1],"save") )
+	{
+		const char *target=!V_stricmp(args[1],"change")?"ChangeKeyButton":"OKButton";
+		if(auto *b=dynamic_cast<vgui::Button*>(page->FindChildByName(target,true))) b->DoClick();
+		return;
+	}
+	if ( !V_stricmp(args[1],"findkey") )
+	{
+		auto *list=dynamic_cast<vgui::SectionedListPanel*>(page->FindChildByName("listpanel_keybindlist",true));
+		if(!list) return;
+		for(int i=0;i<list->GetItemCount();++i)
+		{
+			int row=list->GetItemIDFromRow(i);
+			if(Q_stricmp(list->GetItemData(row)->GetString("Binding"),"toggle_fullmap")) continue;
+			list->SetSelectedItem(row);
+			list->ScrollToItem(row);
+			Msg("Minimap keyboard row %d key %s\n",row,list->GetItemData(row)->GetString("Key"));
+			break;
+		}
+		return;
+	}
+	if ( !V_stricmp(args[1],"BtnFonts") )
+	{
+		if ( auto *fly=FlyoutMenu::GetActiveMenu() )
+			if ( auto *b=fly->FindChildButtonByCommand("FontSettings") ) b->DoClick();
+		return;
+	}
+	if ( auto *fonts=dynamic_cast<font_ui::Settings*>(base.GetWindow(WT_FONTSETTINGS)) )
+	{
+		if ( !V_stricmp(args[1],"fontlist") )
+		{
+			if(auto *row=dynamic_cast<DropDownMenu*>(fonts->FindChildByName("DrpFontFace")))
+				row->OnCommand("FlmUserFontFace");
+		}
+		else if ( !V_stricmp(args[1],"fontselect") ) fonts->TestSelect();
+		else if ( !V_stricmp(args[1],"fontstyle") ) fonts->TestStyle();
+		else if ( !V_stricmp(args[1],"BtnCancel") || !V_stricmp(args[1],"BtnDefaults") )
+			if(auto *b=dynamic_cast<vgui::Button*>(fonts->FindChildByName(args[1]))) b->DoClick();
+		return;
+	}
+	if ( !V_stricmp(args[1],"BtnMinimap") )
+	{
+		if ( auto *fly=FlyoutMenu::GetActiveMenu() )
+			if ( auto *b=fly->FindChildButtonByCommand("MinimapSettings") ) b->DoClick();
+		return;
+	}
+	auto *dialog = base.GetWindow(WT_MINIMAP);
+	if ( dialog && (!V_stricmp(args[1],"square") || !V_stricmp(args[1],"enable")) )
+	{
+		bool shape=!V_stricmp(args[1],"square");
+		if ( auto *row=dynamic_cast<DropDownMenu*>(dialog->FindChildByName(shape?"cl_minimap_round":"cl_minimap_enable")) )
+		{
+			row->OnCommand(nullptr);
+			if ( auto *fly=row->GetCurrentFlyout() )
+				if ( auto *btn=fly->FindChildButtonByCommand(shape?"MapSwitch40":"MapSwitch01") ) btn->DoClick();
+		}
+		return;
+	}
+	if ( dialog && !V_stricmp(args[1],"drag") )
+	{
+		if ( auto *view=dynamic_cast<minimap_ui::Preview*>(dialog->FindChildByName("MinimapPreview")) )
+		{
+			view->OnMousePressed(MOUSE_LEFT);
+			view->OnCursorMoved(view->GetWide()*3/4,view->GetTall()/3);
+			view->OnMouseReleased(MOUSE_LEFT);
+		}
+		return;
+	}
+	if ( !V_stricmp(args[1],"size") && dialog )
+	{
+		if ( auto *slider = dynamic_cast<SliderControl*>(dialog->FindChildByName("cl_minimap_size")) )
+			slider->SetCurrentValue(310);
+		return;
+	}
+	for ( const char *name : { "BtnCancel", "BtnDefaults" } )
+		if ( !V_stricmp(args[1],name) )
+			if ( auto *button = dynamic_cast<vgui::Button*>((dialog?dialog:page)->FindChildByName(name,true)) )
+				button->DoClick();
 }

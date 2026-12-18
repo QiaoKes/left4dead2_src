@@ -791,6 +791,16 @@ void MainMenu::OnCommand( const char *command )
 			CL4DBasePanel::GetSingleton().OpenWindow(WT_KEYBOARDMOUSE, this, true );
 		}
 	}
+	else if (!Q_strcmp(command, "FontSettings"))
+	{
+		if ( m_ActiveControl ) m_ActiveControl->NavigateFrom();
+		CL4DBasePanel::GetSingleton().OpenWindow(WT_FONTSETTINGS,this,true);
+	}
+	else if (!Q_strcmp(command, "MinimapSettings"))
+	{
+		if ( m_ActiveControl ) m_ActiveControl->NavigateFrom();
+		CL4DBasePanel::GetSingleton().OpenWindow(WT_MINIMAP,this,true);
+	}
 	else if (!Q_strcmp(command, "MultiplayerSettings"))
 	{
 		if ( ui_old_options_menu.GetBool() )

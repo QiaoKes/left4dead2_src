@@ -318,6 +318,8 @@ void FlyoutMenu::ApplySettings( KeyValues* inResourceData )
 	m_offsetY = 0;
 
 	const char* initFocus = inResourceData->GetString( "InitialFocus", NULL );
+	if ( !Q_stricmp(GetName(),"FlmOptionsFlyout") && FindChildByName("BtnMinimap") )
+		initFocus = "BtnMinimap";
 
 	// If explicitly overriding by code, honor code request
 	if ( m_szInitialSelection[0] )
@@ -452,6 +454,16 @@ void FlyoutMenu::LoadControlSettings( const char *dialogResourceName, const char
 		pFlMenuSettings->deleteThis();
 	}
 
+	if ( !Q_stricmp(GetName(),"FlmOptionsFlyout") )
+	{
+		extern KeyValues *MinimapOptionsLayout(const char*,const char*,KeyValues*);
+		rDat=MinimapOptionsLayout(dialogResourceName,pathID,rDat);
+	}
+	else if ( !Q_strnicmp(GetName(),"FlmUserFont",11) )
+	{
+		extern KeyValues *FontFlyoutLayout(const char*,const char*,KeyValues*,const char*);
+		rDat=FontFlyoutLayout(dialogResourceName,pathID,rDat,GetName());
+	}
 	BaseClass::LoadControlSettings( dialogResourceName, pathID, rDat, pConditions );
 	if ( rDat != pPreloadedKeyValues )
 	{

@@ -28,6 +28,9 @@ class DropDownMenu;
 class SliderControl;
 class L4D360HybridButton;
 
+CL4DFrame *CreateMinimapSettings(vgui::Panel *parent);
+CL4DFrame *CreateFontSettings(vgui::Panel *parent);
+
 class Multiplayer : public CL4DFrame, public FlyoutMenuListener
 {
 	DECLARE_CLASS_SIMPLE( Multiplayer, CL4DFrame );

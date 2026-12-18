@@ -270,6 +270,19 @@ void COptionsSubKeyboard::ParseActionDescriptions( void )
 			}
 		}
 	}
+	// Extend the active kb_act.lst without replacing Workshop bindings.
+	if(sectionIndex && !GetItemForBinding("toggle_fullmap"))
+	{
+		char lang[64]={};
+		engine->GetUILanguage(lang,sizeof(lang));
+		auto *map=new KeyValues("Item");
+		map->SetWString("Action",!Q_stricmp(lang,"schinese")?
+			L"\u5c55\u5f00 / \u6536\u8d77\u5168\u5c4f\u5730\u56fe":L"Toggle full-screen map");
+		map->SetString("Binding","toggle_fullmap");
+		map->SetString("Key","");
+		m_pKeyBindList->AddItem(sectionIndex,map);
+		map->deleteThis();
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -444,6 +457,10 @@ void COptionsSubKeyboard::FillInCurrentBindings( void )
 		if ( !binding )
 			continue;
 
+		// M is a contextual shortcut. Preserve the original team command on disk.
+		if(bc==KEY_M && !Q_stricmp(binding,"chooseteam") && CGameUIConVarRef("cl_minimap_enable").GetBool()
+			&& CGameUIConVarRef("cl_minimap_default_m").GetBool() && !engine->Key_LookupBinding("toggle_fullmap"))
+			binding="toggle_fullmap";
 		// See if there is an item for this one?
 		KeyValues *item = GetItemForBinding( binding );
 		if ( item )
@@ -544,6 +561,17 @@ void COptionsSubKeyboard::ApplyAllBindings( void )
 	for (int i = 0; i < m_KeysToUnbind.Count(); i++)
 	{
 		ButtonCode_t bc = m_KeysToUnbind[ i ];
+		if(bc==KEY_M)
+		{
+			const char *old=gameuifuncs->GetBindingForButtonCode(bc);
+			auto *map=GetItemForBinding("toggle_fullmap");
+			if(old && !Q_stricmp(old,"chooseteam") && map && CGameUIConVarRef("cl_minimap_enable").GetBool())
+			{
+				CGameUIConVarRef fallback("cl_minimap_default_m");
+				fallback.SetValue(int(map->GetString("Key")[0]!=0));
+				continue;
+			}
+		}
 		UnbindKey( bc );
 	}
 	m_KeysToUnbind.RemoveAll();
@@ -575,7 +603,14 @@ void COptionsSubKeyboard::ApplyAllBindings( void )
 			}
 
 			// Tell the engine
-			BindKey( code, binding );
+			const char *old=code==KEY_M?gameuifuncs->GetBindingForButtonCode(code):nullptr;
+			if(code==KEY_M && !Q_stricmp(binding,"toggle_fullmap")){
+				CGameUIConVarRef fallback("cl_minimap_default_m");
+				fallback.SetValue(1);
+			}
+			if(!(code==KEY_M && old && !Q_stricmp(old,"chooseteam") && !Q_stricmp(binding,"toggle_fullmap") &&
+				CGameUIConVarRef("cl_minimap_enable").GetBool()))
+				BindKey( code, binding );
             if ( code != BUTTON_CODE_INVALID )
 			{
 				m_Bindings[ code ].binding = UTIL_CopyString( binding );
@@ -639,6 +674,8 @@ void COptionsSubKeyboard::FillInDefaultBindings( void )
 				continue;
 
 			// Find item
+			if(!Q_stricmp(szKeyName,"m") && !Q_stricmp(szBinding,"chooseteam") && CGameUIConVarRef("cl_minimap_enable").GetBool())
+				Q_strncpy(szBinding,"toggle_fullmap",sizeof(szBinding));
 			KeyValues *item = GetItemForBinding( szBinding );
 			if ( item )
 			{

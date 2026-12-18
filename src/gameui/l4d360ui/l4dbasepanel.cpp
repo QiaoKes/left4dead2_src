@@ -442,6 +442,14 @@ CL4DFrame* CL4DBasePanel::OpenWindow(const WINDOW_TYPE & wt, CL4DFrame * caller,
 			m_Frames[wt] = new MainMenu(this, "MainMenu");
 			break;
 
+		case WT_FONTSETTINGS:
+			m_Frames[wt] = CreateFontSettings(this);
+			break;
+
+		case WT_MINIMAP:
+			m_Frames[wt] = CreateMinimapSettings(this);
+			break;
+
 		case WT_MULTIPLAYER:
 			m_Frames[wt] = new Multiplayer(this, "Multiplayer");
 			break;
