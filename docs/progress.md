@@ -2,6 +2,10 @@
 
 ## 当前状态
 
+- 战役下拉菜单按父面板可见范围上移，保留原行距和按钮位置。定位前先应用隐藏菜单的布局。隔离版 1440p 连续两次展开均为 y=525、高 915。关闭 Mod 仍能在 c14m1_junkyard 复现普通感染者白模，尚未修改渲染。
+
+- [小地图](architecture.md#原生小地图)已改为默认开启、选项首行。底图采用分层渐变、双层轮廓和缓存门户路线，M 全图保持正交并避开血条。[统一字体](architecture.md#统一字体)支持本地 TTF 和 OTF。已按字族替换、逐字检查宽度。隔离版同时包含战役下拉修复，1440p 实机确认萝莉体在主菜单、子菜单、暂停菜单和预览中生效。GPLv3 仅覆盖有权授权的部分，合并客户端未作分发许可确认。
+
 - Windows x64 仅在推送新标签时打包发布。V4 后的标签构建通过 Actions 独立存档复用编译缓存，主线不再重复构建。
 
 - 已冻结 v0.4.0 开发里程碑，覆盖 x64 联机兼容和重 Mod 加载提速。冻结前复跑 79 项测试全部通过。真实跨图、长稳和共存 ZIP 仍待验收。
@@ -22,6 +26,10 @@
 - **暂缓** 74 项挂载的两次刷新分析。训练图首开曾测得单图 7.90 秒、只读 74 项 15.74 秒，未清系统缓存，也未实施刷新合并。
 
 ## 下一步
+
+用 C14 农村感染者核对 $disablevariation 和直接采样分支，比较手电开关、受伤与普通二代感染者的着色。单人战役下拉已复验展开位置，末两项的鼠标命中仍待单独核对。
+
+复验字体切换、最小字号、保存重启、恢复默认与救援和保护提示中的 Tag mig hånden，再复验 1440p 菜单首项、恢复默认与街道全图朝向，确认终点位于左上、血条无遮挡。在相同前台视角交替测小地图开关的帧时间。再查首次显示开销、跨图清理、第三方战役多层导航与分发权限。
 
 下次推送新标签时确认仅运行一次打包，检查缓存存档及发布页的 ZIP 和 SHA-256 校验文件。再下次同工具链发版时核对跨标签命中和编译耗时。
 
@@ -48,6 +56,63 @@
 - 共存版需补测 Steam 启动与双端切换，确认共享按键和 Mod 状态。冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
 
 ## 开发记录
+
+### 2026-12-19 首次展开战役与 C14 白模排查
+
+- 隐藏菜单首次定位时尚未按 PnlBackground 定尺寸。FlyoutMenu 在下拉按钮定位前调用 MakeReadyForUse。运行 `./scripts/check-renderlab.ps1`（指定本机 Python）、`xmake build -j 6 render_tests`、`xmake build -j 6 game_runtime`、`xmake run render_tests`，Render Lab 通过，指定本机萝莉体后 193 项通过、3 项禁用。
+- 将 tests/runtime/campaign_flyout.txt 放到隔离版 left4dead2/testscripts，运行 `left4dead2.exe -game left4dead2 -localbaseline -windowed -noborder -w 2560 -h 1440 -novid -nojoy -testscript campaign_flyout.txt -condebug -perfbackground -nomouse`。首次模拟按钮未打开列表，改为调用行控件的 FlmMission 命令，首次和再次展开均记录 y=525 height=915 bottom=1440，campaign_first 和 campaign_second 截图均见末两项。旧客户端关闭期间出现 004155 转储，gameui.dll +0x127e78 访问冲突，原因未定，后续测试未新增转储。
+- 同样启动参数加 `+sv_lan 1`，本机 c14close.txt 在 c14m1_junkyard 出生区复现灰白模型，附近模型为 common_female_rural01。核对 update 包共享材质含 $DISABLEVARIATION 1，上衣、下装、头部均有 DXT1 贴图。infected.cpp 未声明此参数，SM5 有 INFECTED_DIRECT 分支。尚未抓取该次绘制的实际组合或做修复对照，手电切换后目标离开视野。
+
+### 2026-12-19 大字号替换与菜单合并验证
+
+- 1440p、87% 下 MainBold 约 52 像素，DefaultMedium 约 37 像素。萝莉体 45 像素时 GDI 报最大宽度 279，旧逻辑超过 250 就放弃整个字号。改用实际字形宽度回退，统一首次测量和缓存命中的效果边距，按已知字族替换。设置页提供跟随原版、常规、加粗及随字号缩放的描边、最小字号和双字号预览。
+- `./scripts/check-renderlab.ps1`（指定本机 Python）、`xmake build -j 6 render_tests`、`xmake build -j 6 game_runtime` 成功。设置 `L4D2_TEST_LOLITA_TTF` 指向隔离版字体后 `xmake run render_tests` 193 项通过，含字形回退、37–90 像素中文绘制和两项战役下拉布局，另 3 项禁用。
+- 隔离目录直接运行 `left4dead2.exe -game left4dead2 -localbaseline -windowed -noborder -w 2560 -h 1440 -novid -nojoy -testscript fontmap_ui.txt -condebug -perfbackground -nomouse`，另用 `fontmap_pause.txt` 加 `+sv_lan 1` 进 c1m2_streets。截图见本机 screenshots/fontmap_*.jpg。核对 gameui、vgui2、vguimatsurface 均从隔离 bin 加载且 SHA-256 与产物一致。原选择保留 87%，115% 加粗细描边仅预览。未验证战役末行点击、第三方 HUD 和真实聊天事件。
+
+### 2026-12-19 战役菜单底部越界
+
+- 核对 update 包内 GameSettings.res 与 DropDownMission.res。PC 列表高 305 个布局单位，截图中从 675 像素处展开，高 915 像素。FlyoutMenu 打开下拉菜单时按父面板裁剪范围调整实际位置，左边框缺口跟随原按钮。1440p 样例上移 150 像素。
+- ./scripts/check-renderlab.ps1、xmake build -j 6 gameui、xmake build -j 6 render_tests、xmake build -j 6 game_runtime 成功，隔离目录 gameui.dll 哈希与产物一致。xmake run render_tests 首轮 192 通过、1 跳过，指定 L4D2_TEST_LOLITA_TTF 后 193 通过，另有 3 项禁用。两项 FlyoutLayout 覆盖末行、扩展列表及裁剪边界。未启动游戏验证鼠标命中。
+
+### 2026-12-18 字体接口与预览缓存收尾
+
+- 为 CMatSystemSurface::QueryInterface 补上 IGameFonts001 转发，让 GameUI 通过应用系统工厂获取接口。合入预览缓存清理和测试脚本下拉命令调整。
+- xmake build -j 6 vguimatsurface、xmake build -j 6 gameui 均成功。按用户要求未继续跑测试。需下次进游戏确认外部字体可选、预览及配置读回。
+
+### 2026-12-18 地图美化与统一字体
+
+- 地图加入按楼层分层渐变、双层轮廓、门户路线平滑和路线修订缓存。真实街道 NAV 底图重建中位数 176.4 微秒，全图 369.1 微秒，缓存命中和导航约 0.15 微秒。
+- 外部字体支持 left4dead2/fonts 下的 TTF 和 OTF，使用 DirectWrite 读取字体族、私有注册和 VGUI 字形缓存。统一作用于菜单、HUD 和聊天，保留图标字体与缺字回退。已用萝莉体.ttf 确认字体族和 å 字形。
+- 字体设置支持字体、80 到 150% 大小、字重、描边、预览和恢复默认。首轮实机能打开页面，但下拉和预览空白，配置未变化，不能据此认定保存和恢复默认通过。
+- client、gameui、render_tests 构建成功，188 项渲染测试通过，3 项禁用，街道离线地图基准通过。
+
+
+
+### 2026-12-18 VGUI 昵称重音字符
+
+- 旧版 vguimatsurface.dll 导入 GetGlyphOutlineA，抗锯齿路径误将宽字符按系统代码页解释。改用 GetGlyphOutlineW 查询和读取字形，撤回无效的提示层转换改动。未改玩家名、配置或网络数据。
+- xmake build -j 6 client 成功。render_tests.exe --gtest_filter=VGui.* 在旧版复现 å、é 像素差异，新版与 Windows Unicode 字形一致。scripts/check-renderlab.ps1 -WithTests 使用 Python 3.11，186 项通过、3 项禁用，Python 121 和 47 项通过。
+- 运行中的隔离游戏未替换 DLL。需装配后复验实际中文 HUD。
+
+
+### 2026-12-18 恢复纯色底图与正交全图
+
+- 核查旧版仍为区域中心连线和单层描边，纠正此前门户路线和双层高光的记录。撤回渐变填充，全图按主轴选择四向之一，沿用同一正方形范围，给原生血条留空。
+- 运行 xmake build -j 6 client 和 scripts/check-renderlab.ps1 -WithTests（Python 3.11），渲染 185 项通过、3 项禁用，Python 121 和 47 项通过。build/minimap-axis/axis.exe 离线验证街道朝向 180°，路线 275 区域。
+- 旧进程切回后台，PresentMon 未完成开关对照，无法判断掉帧原因。未中断用户对局，待实机复验布局和帧时间。
+
+### 2026-12-18 小地图默认值和全图朝向
+
+- 客户端默认值采用用户截图，菜单恢复默认读取 ConVar。选项首行与导航焦点同步。M 全图锁定关卡轴，缺少可靠目标时回退朝北，独立于视角跟随。
+- `xmake build -j 6 client`、`xmake build -j 6 gameui` 成功。系统 Python 不可用后用 Python 3.11 运行 `scripts/check-renderlab.ps1 -WithTests -Python <python.exe>`，WARP 通过，184 项渲染测试通过、3 项禁用，Python 套件 121 和 47 项通过。单独装配新 DLL 后 `build/minimap-axis/runtime/runtime_tests.exe` 60 项通过，`resource_tests.exe` 15 项通过。
+- 用隔离版街道与旅馆 NAV 运行本地离线探针。街道无出生标记，按起始安全屋附近坐标识别，路线含 275 个区域，轴向约 −135.62°。旧版 2K 验收进程仍运行，未关闭或替换其模块。新增脚本截图检查待重启后执行，未复验新菜单及画面。
+
+### 2026-12-18 原生小地图与全屏地图
+
+- 参考 Skeeto d1be9474，移植增量 NAV 解析、空间索引和寻路，原生 HUD 独立缓存底图与边框。复用 OptionsFlyout 和 Multiplayer 布局。README 保留原作者署名和授权范围。
+- Xmake 构建 game_runtime、render_tests、runtime_tests、resource_tests。渲染 182、资源 15 通过，渲染另有 3 项禁用。验收进程占用 EXE 后 xmake run 无法重复装配，直接运行已构建的 runtime_tests.exe，60 项通过。Render Lab WARP 通过。11 张第三方图离线解析通过，8 张生成候选路线，未核实通关。
+- 隔离 -localbaseline -testscript 测试主菜单、切换形状、拖动、街道 HUD、M 与 P 开合、键位编辑。mini223109 记录改绑 P 后 M 仍为 chooseteam。关卡全图下方可能与原血条重叠。测试后还原隔离配置，另开 2560×1440 DX11 验收。
+- 临时 CPU 计时已移除。mini222023 街道小地图转向阶段两个 300 帧窗口 Paint 中位数 16.2 和 16.0 微秒，首组峰值 67.56 毫秒。之后将启用时的首块读取提前到 LevelInit，峰值待复测。未测 GPU 帧时间、与原插件同场对照、联机及跨图。
 
 ### 2026-12-18 跨标签构建缓存
 
