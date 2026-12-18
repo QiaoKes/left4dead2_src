@@ -29,6 +29,8 @@
 #include "cdll_int.h"
 #include "tier2/fileutils.h"
 #include "tier0/client_trace.h"
+#include "tier0/perf_trace.h"
+#include "tier0/perf_events.h"
 #include "tier0/replay_trace.h"
 #if defined( _X360 )
 #include "xbox/xbox_console.h"
@@ -3432,17 +3434,9 @@ class CThreadAcquire : public CJob
 #if defined( _WIN64 )
 namespace
 {
-// Main-thread queue aggregates and a separate timeline for the worker.
+// Main-thread handoff intervals. The joined worker reports its own timestamps.
 struct MatQueueProbe
 {
-	static bool Enabled()
-	{
-		static const bool enabled = CommandLine()->FindParm( "-perfdetail" ) &&
-			CommandLine()->FindParm( "-perfmonitor" ) && CommandLine()->FindParm( "-localbaseline" ) &&
-			CommandLine()->FindParm( "-insecure" ) && CommandLine()->FindParm( "-testscript" );
-		return enabled;
-	}
-
 	static int64 Now()
 	{
 		LARGE_INTEGER value;
@@ -3470,22 +3464,9 @@ struct MatQueueProbe
 			QueryPerformanceFrequency( &freq );
 			return 1000.0 / freq.QuadPart;
 		}();
-		static int samples, waits, acquires;
-		static int64 waitTicks, handoffTicks;
-		waits += waited;
-		acquires += acquired;
-		waitTicks += joined - start;
-		handoffTicks += end - joined;
-		if ( ( end - start ) * ms >= 1.0 )
-			Msg( "PERF_MAT_QUEUE qpc=%lld start_qpc=%lld samples=1 slow=1 waits=%d acquires=%d wait_ms=%.4f handoff_ms=%.4f\n",
-				end, start, int( waited ), int( acquired ), ( joined - start ) * ms, ( end - joined ) * ms );
-		if ( ++samples == 120 )
-		{
-			Msg( "PERF_MAT_QUEUE qpc=%lld samples=120 slow=0 waits=%d acquires=%d wait_ms=%.4f handoff_ms=%.4f\n",
-				end, waits, acquires, waitTicks * ms, handoffTicks * ms );
-			samples = waits = acquires = 0;
-			waitTicks = handoffTicks = 0;
-		}
+		PerfTrace::Emit( "PERF_MAT_QUEUE qpc=%lld start_qpc=%lld samples=1 slow=%d waits=%d acquires=%d wait_ms=%.4f handoff_ms=%.4f",
+			end, start, int( ( end - start ) * ms >= 1.0 ), int( waited ), int( acquired ),
+			( joined - start ) * ms, ( end - joined ) * ms );
 	}
 };
 
@@ -3504,10 +3485,10 @@ struct MatPlaybackSample
 	{
 #ifdef L4D2_REPLAY_TRACE
 		const auto *t = detail.ticks;
-		Msg( "PERF_REPLAY dispatch_qpc=%lld commands=%u queue=%lld external=%lld dynamic=%lld instances=%lld state=%lld targets=%lld copy=%lld studio=%lld draw=%lld present=%lld\n",
+		PerfTrace::Emit( "PERF_REPLAY dispatch_qpc=%lld commands=%u queue=%lld external=%lld dynamic=%lld instances=%lld state=%lld targets=%lld copy=%lld studio=%lld draw=%lld present=%lld\n",
 			dispatch, detail.commands, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9] );
 #endif
-		Msg( "PERF_MAT_JOB dispatch_qpc=%lld worker_qpc=%lld replay_qpc=%lld end_qpc=%lld "
+		PerfTrace::Emit( "PERF_MAT_JOB dispatch_qpc=%lld worker_qpc=%lld replay_qpc=%lld end_qpc=%lld "
 			"wait_qpc=%lld joined_qpc=%lld worker_tid=%lu main_tid=%lu replay_cycles=%llu wait_cycles=%llu waited=%d lock=%d\n",
 			dispatch, worker, replay, end, start, joined, workerTid, GetCurrentThreadId(),
 			replayCycles, waitCycles, int( waited ), int( lock ) );
@@ -3587,7 +3568,7 @@ void CMaterialSystem::EndFrame( void )
 			}
 
 #if defined( _WIN64 )
-			const bool probe = MatQueueProbe::Enabled();
+			const bool probe = PerfTrace::Enabled();
 			const ULONG64 waitStartCycles = probe ? MatQueueProbe::Cycles() : 0;
 			const int64 start = probe ? MatQueueProbe::Now() : 0;
 #endif
@@ -3632,7 +3613,7 @@ void CMaterialSystem::EndFrame( void )
 				JobStatus_t DoExecute() override
 				{
 #if defined( _WIN64 )
-					const bool probe = MatQueueProbe::Enabled();
+					const bool probe = PerfTrace::Enabled();
 					if ( probe )
 					{
 						sample.worker = MatQueueProbe::Now();
@@ -4762,7 +4743,7 @@ MaterialLock_t CMaterialSystem::Lock()
 	if ( pCurContext != &m_HardwareRenderContext && m_pActiveAsyncJob )
 	{
 #if defined( _WIN64 )
-		if ( MatQueueProbe::Enabled() )
+		if ( PerfTrace::Enabled() )
 		{
 			const ULONG64 cycles = MatQueueProbe::Cycles();
 			const int64 start = MatQueueProbe::Now();

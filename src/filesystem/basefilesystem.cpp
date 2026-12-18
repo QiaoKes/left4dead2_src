@@ -12,6 +12,7 @@
 #include "tier1/convar.h"
 #include "tier1/keyvalues.h"
 #include "tier0/icommandline.h"
+#include "tier0/perf_events.h"
 #include "generichash.h"
 #include "tier1/utllinkedlist.h"
 #include "filesystem/iqueuedloader.h"
@@ -3715,14 +3716,23 @@ FileHandle_t CBaseFileSystem::FindFileInSearchPaths(
 FileHandle_t CBaseFileSystem::OpenForRead( const char *pFileName, const char *pOptions, unsigned flags, const char *pathID, char **ppszResolvedFilename )
 {
 	VPROF( "CBaseFileSystem::OpenForRead" );
-	if ( !m_pResourceTrace )
+	if ( !m_pResourceTrace && !PerfTrace::Active() )
 		return FindFileInSearchPaths( pFileName, pOptions, pathID, flags, ppszResolvedFilename, true );
 
 	// Ask the existing search for the winning path, without a second lookup.
 	char *resolved = NULL;
 	char **out = ppszResolvedFilename ? ppszResolvedFilename : &resolved;
 	FileHandle_t handle = FindFileInSearchPaths( pFileName, pOptions, pathID, flags, out, true );
-	fprintf( m_pResourceTrace, "%s\t%s\t%s\t%s\t%s\n",
+	// Keep the original winner; never resolve again after the mount stack changes.
+	if ( handle && *out && PerfTrace::Active() )
+	{
+		const char *ext = V_GetFileExtension( pFileName );
+		if ( ext && ( !V_stricmp( ext, "vtf" ) || !V_stricmp( ext, "vmt" ) ||
+			!V_stricmp( ext, "mdl" ) || !V_stricmp( ext, "bsp" ) || !V_stricmp( ext, "wav" ) ) )
+			PerfTrace::Emit( "PERF_ASSET request=%s\tresolved=%s", pFileName, *out );
+	}
+	if ( m_pResourceTrace )
+		fprintf( m_pResourceTrace, "%s\t%s\t%s\t%s\t%s\n",
 		ThreadInMainThread() ? "main" : "worker", handle ? "opened" : "miss",
 		pathID ? pathID : "", pFileName, ( handle && *out ) ? *out : "" );
 	free( resolved );

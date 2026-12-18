@@ -4,6 +4,7 @@
 //
 //=============================================================================//
 
+#include "tier0/perf_work.h"
 #include "cbase.h"
 #include <ctype.h>
 #include <keyvalues.h>
@@ -737,6 +738,8 @@ public:
 
 	void EmitSound( IRecipientFilter& filter, int entindex, const EmitSound_t & ep )
 	{
+		CLIENT_TRACE_ZONE( "Sound.Emit" );
+		PerfTrace::WorkScope measured( PerfTrace::sound );
 		VPROF( "CSoundEmitterSystem::EmitSound (calls engine)" );
 		if ( ep.m_pSoundName && 
 			( Q_stristr( ep.m_pSoundName, ".wav" ) || 

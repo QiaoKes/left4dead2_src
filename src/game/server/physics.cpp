@@ -1,4 +1,4 @@
-#include "tier0/client_trace.h"
+#include "perf_sim.h"
 //===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: Interface layer for ipion IVP physics.
@@ -1758,9 +1758,12 @@ void PhysFrame( float flDeltaTime )
 	int activeCount = 0;
 	if( physenv )
 	{
-		physenv->Simulate( flDeltaTime );
-
+		{
+			PerfTrace::WorkScope measured( SimTrace::physics );
+			physenv->Simulate( flDeltaTime );
+		}
 		activeCount = physenv->GetActiveObjectCount();
+		SimTrace::Count( SimTrace::active, activeCount );
 		IPhysicsObject **pActiveList = NULL;
 		if ( activeCount )
 		{

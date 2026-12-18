@@ -2,6 +2,8 @@
 #define NOMINMAX
 #include "native_perf_detail.h"
 #include "native_mesh.h"
+#include "native_resource_trace.h"
+#include "native_api_trace.h"
 #include "native_matrix.h"
 #include <cstring>
 #include <algorithm>
@@ -30,6 +32,7 @@ HRESULT DynamicMeshBuffers::Upload( ID3D11Device *device, ID3D11DeviceContext *c
         ComPtr<ID3D11Buffer> replacement;
         const HRESULT hr = PerfDetail::Measure<PerfDetail::Buffer>( [&] { return device->CreateBuffer( &desc, nullptr, &replacement ); } );
         if ( FAILED( hr ) ) return hr;
+        ResourceTrace::Buffer( replacement.Get(), desc );
         buffer.Swap( replacement );
         if ( page )
         {
@@ -54,6 +57,13 @@ HRESULT DynamicMeshBuffers::Upload( ID3D11Device *device, ID3D11DeviceContext *c
     if ( FAILED( hr ) ) return hr;
     std::memcpy( static_cast<std::byte *>( mapped.pData ) + start, data.data(), data.size() );
     context->Unmap( buffer.Get(), 0 );
+    if ( ApiTrace::Enabled() )
+    {
+        auto &f = ApiTrace::current;
+        ++( append ? f.append : f.discard );
+        ( append ? f.appendBytes : f.discardBytes ) += data.size();
+        ResourceTrace::BufferUpload( buffer.Get(), data.size() );
+    }
     if ( page )
     {
         page->offset = start;
@@ -176,14 +186,17 @@ HRESULT DynamicMeshBuffers::SubmitValidated( ID3D11DeviceContext *context, const
             auto found = m_resident.find( key );
             if ( found != m_resident.end() )
             {
+                if ( ApiTrace::Enabled() ) ++ApiTrace::current.cacheHits;
                 m_recent.splice( m_recent.begin(), m_recent, found->second );
                 buffer = found->second->buffer;
                 return S_OK;
             }
+            if ( ApiTrace::Enabled() ) ++ApiTrace::current.cacheMisses;
             while ( m_residentBytes + bytes.size() > budget || m_recent.size() >= 8192 )
             {
                 m_residentBytes -= m_recent.back().key.size;
                 m_resident.erase( m_recent.back().key );
+                if ( ApiTrace::Enabled() ) ++ApiTrace::current.evicted;
                 m_recent.pop_back();
             }
             D3D11_BUFFER_DESC desc{};
@@ -194,6 +207,8 @@ HRESULT DynamicMeshBuffers::SubmitValidated( ID3D11DeviceContext *context, const
             ComPtr<ID3D11Buffer> created;
             if ( SUCCEEDED( PerfDetail::Measure<PerfDetail::Cache>( [&] { return m_device->CreateBuffer( &desc, &initial, &created ); } ) ) )
             {
+                ResourceTrace::Buffer( created.Get(), desc );
+                ResourceTrace::BufferUpload( created.Get(), desc.ByteWidth );
                 m_recent.push_front( { key, created } );
                 m_resident.emplace( key, m_recent.begin() );
                 m_residentBytes += bytes.size();
@@ -242,9 +257,20 @@ HRESULT DynamicMeshBuffers::SubmitValidated( ID3D11DeviceContext *context, const
                              upload.flex.vertices.empty() ? nullptr : m_flex.Get() };
     const UINT strides[]{ upload.stride, upload.color.stride, upload.flex.stride };
     const UINT offsets[]{ starts[0], starts[1] + upload.color.offset, starts[2] + upload.flex.offset };
+    if ( ApiTrace::Enabled() )
+    {
+        uintptr_t key = 0;
+        for ( int i = 0; i < 3; ++i )
+            key = ApiTrace::Mix( ApiTrace::Mix( ApiTrace::Mix( key, uintptr_t( streams[i] ) ), strides[i] ), offsets[i] );
+        ApiTrace::current.state[ApiTrace::VB].Record( key );
+        ApiTrace::Bind( ApiTrace::IB, m_indices.Get(), ApiTrace::Mix( starts[3], indices32.empty() ) );
+    }
     context->IASetVertexBuffers( 0, 3, streams, strides, offsets );
     context->IASetIndexBuffer( m_indices.Get(), indices32.empty() ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT, starts[3] );
     context->IASetPrimitiveTopology( Topology( draw.primitiveType ) );
+    if ( ApiTrace::Enabled() )
+        ApiTrace::current.Draw( draw.primitiveType == MATERIAL_TRIANGLES ? draw.indexCount / 3 :
+            draw.primitiveType == MATERIAL_TRIANGLE_STRIP && draw.indexCount >= 3 ? draw.indexCount - 2 : 0 );
     context->DrawIndexed( draw.indexCount, draw.primitiveFirstIndex, draw.vertexBase );
     return S_OK;
 }
@@ -275,24 +301,26 @@ HRESULT DynamicMeshBuffers::BindConstants( ID3D11DeviceContext *context, SourceR
     const bool setVS = !continuePass || !m_vsConstants || state.VertexConstantsDirty();
     const bool setPS = !continuePass || !m_psConstants || state.PixelConstantsDirty();
     // The offline shader binding contract reserves b0 independently per stage.
-    auto bind = [&]( const auto &registers, bool dirty, ComPtr<ID3D11Buffer> &buffer, Page &page, BankPool &pool ) -> HRESULT {
-        if ( buffer && !dirty ) return S_OK;
+    auto bind = [&]( std::span<const std::byte> data, bool dirty, ComPtr<ID3D11Buffer> &buffer, Page &page, BankPool &pool ) -> HRESULT {
+        if ( buffer && !dirty ) { PerfDetail::Constant( 0 ); return S_OK; }
         page.size = 65536;
-        if ( m_ranges && page.end + sizeof( registers ) > page.size )
+        if ( m_ranges && page.end + data.size() > page.size )
         {
             buffer.Swap( pool.spare[pool.next] );
             pool.next = ( pool.next + 1 ) % std::size( pool.spare );
             page.end = 0;
         }
         const HRESULT hr = Upload( m_device.Get(), context, D3D11_BIND_CONSTANT_BUFFER,
-                                   std::as_bytes( std::span( registers ) ), buffer, m_ranges ? &page : nullptr );
+                                   data, buffer, m_ranges ? &page : nullptr );
         if ( FAILED( hr ) ) buffer.Reset();
+        else PerfDetail::Constant( UINT( data.size() ) );
         return hr;
     };
-    HRESULT hr = bind( state.VertexRegisters(), state.VertexConstantsDirty(), m_vsConstants, m_pages[4], m_banks[0] );
+    HRESULT hr = bind( std::as_bytes( std::span( state.VertexRegisters() ) ), state.VertexConstantsDirty(), m_vsConstants, m_pages[4], m_banks[0] );
     if ( FAILED( hr ) ) return hr;
-    hr = bind( state.PixelRegisters(), state.PixelConstantsDirty(), m_psConstants, m_pages[5], m_banks[1] );
+    hr = bind( std::as_bytes( std::span( state.PixelRegisters() ) ), state.PixelConstantsDirty(), m_psConstants, m_pages[5], m_banks[1] );
     if ( FAILED( hr ) ) return hr;
+    constexpr UINT pixelCount = SourceRenderContext::MaxConstantRegisters;
     if ( planes )
     {
         static_assert( sizeof( MatrixClipPlanes ) % 16 == 0 );
@@ -304,19 +332,24 @@ HRESULT DynamicMeshBuffers::BindConstants( ID3D11DeviceContext *context, SourceR
             if ( FAILED( hr ) ) { m_planes.Reset(); return hr; }
             m_lastPlanes = *planes;
         }
+        PerfDetail::Constant( changed ? sizeof( *planes ) : 0 );
+        if ( changed || !continuePass ) ApiTrace::Bind( ApiTrace::VCb, m_planes.Get(), 3 );
         if ( changed || !continuePass ) context->VSSetConstantBuffers( 3, 1, m_planes.GetAddressOf() );
     }
     if ( m_ranges )
     {
         constexpr UINT bank = SourceRenderContext::MaxConstantRegisters;
-        static_assert( bank % 16 == 0 && bank <= 4096 );
         const UINT vs = m_pages[4].offset / 16, ps = m_pages[5].offset / 16;
+        if ( setVS ) ApiTrace::Bind( ApiTrace::VCb, m_vsConstants.Get(), ApiTrace::Mix( 0, vs ) );
         if ( setVS ) m_ranges->VSSetConstantBuffers1( 0, 1, m_vsConstants.GetAddressOf(), &vs, &bank );
-        if ( setPS ) m_ranges->PSSetConstantBuffers1( 0, 1, m_psConstants.GetAddressOf(), &ps, &bank );
+        if ( setPS ) ApiTrace::Bind( ApiTrace::PCb, m_psConstants.Get(), ApiTrace::Mix( pixelCount, ps ) );
+        if ( setPS ) m_ranges->PSSetConstantBuffers1( 0, 1, m_psConstants.GetAddressOf(), &ps, &pixelCount );
     }
     else
     {
+        if ( setVS ) ApiTrace::Bind( ApiTrace::VCb, m_vsConstants.Get(), 0 );
         if ( setVS ) context->VSSetConstantBuffers( 0, 1, m_vsConstants.GetAddressOf() );
+        if ( setPS ) ApiTrace::Bind( ApiTrace::PCb, m_psConstants.Get(), 0 );
         if ( setPS ) context->PSSetConstantBuffers( 0, 1, m_psConstants.GetAddressOf() );
     }
     state.ClearConstantDirtyFlags();

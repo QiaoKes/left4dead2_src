@@ -2,6 +2,7 @@
 // The ZombieManager updates all Zombies
 // Author: Michael Booth, Copyright 2005 Turtle Rock Studios, Inc.
 
+#include "perf_sim.h"
 #include "cbase.h"
 
 #include "zombiemanager.h"
@@ -1346,6 +1347,7 @@ public:
  */
 void ZombieManager::SpawnMob( int count )
 {
+	SimTrace::Count( SimTrace::mobs );
 	if ( IsExternalArtBuild() )
 	{
 		return;
@@ -3395,6 +3397,7 @@ CBaseCombatCharacter *ZombieManager::SpawnCommonZombie( TerrorNavArea *spawnArea
 	
 		CL4D_GameStats.Event_SpawnZombie( ZOMBIE_NORMAL, 1 );
 		m_commonInfectedSpawnDirective = DIRECTIVE_NONE;
+		SimTrace::Count( SimTrace::spawned );
 		return bot;
 	}
 

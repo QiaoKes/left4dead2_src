@@ -109,15 +109,16 @@ public:
     HRESULT InitializeFormats( ID3D11Device *device );
     const TextureFormats &Formats() const { return m_formats; }
     HRESULT CreateFromSource( ID3D11Device *device, const TextureDesc &requested, int &handle,
-                              bool vertexTexture = false, bool unfilterableOK = false );
+                              bool vertexTexture = false, bool unfilterableOK = false, const char *traceName = nullptr );
     HRESULT CreateFrames( ID3D11Device *device, std::span<int> handles, int width, int height, int depth,
                           ImageFormat format, int levels, int copies, int flags, const char *name, const char *group );
     HRESULT CreatePairedDepth( ID3D11Device *device, int &handle, ImageFormat color, int width, int height,
                                const char *name, bool sampleable );
     const TextureIdentity *Identity( int handle ) const;
+    uint64_t TraceId( int handle ) const;
     ImageFormat RequestedFormat( int handle ) const;
     // Allocate an already resolved physical format. Tests also exercise native RGBA storage directly.
-    HRESULT Create( ID3D11Device *device, const TextureDesc &desc, int &handle );
+    HRESULT Create( ID3D11Device *device, const TextureDesc &desc, int &handle, const char *traceName = nullptr );
     const TextureDesc *Describe( int handle ) const;
     HRESULT Modify( int handle );
     int ModifiedHandle() const { return m_modified; }
@@ -197,7 +198,7 @@ private:
         bool switchNeeded = false;
         void BeginWrite( ID3D11DeviceContext *context );
     };
-    static HRESULT Allocate( ID3D11Device *device, const TextureDesc &desc, Storage &storage );
+    static HRESULT Allocate( ID3D11Device *device, const TextureDesc &desc, Storage &storage, const char *traceName );
     Entry *Find( int handle );
     const Entry *Find( int handle ) const;
     HRESULT Publish( ID3D11Device *device, Entry &&entry, int &handle );

@@ -7,8 +7,9 @@
 #endif
 #include "native_mesh.h"
 #include "native_pass_bindings.h"
-#ifdef L4D2_CLIENT_TRACE
 #include "native_perf_detail.h"
+#include "native_fault_trace.h"
+#ifdef L4D2_CLIENT_TRACE
 #include "tier0/replay_trace.h"
 #endif
 #include "native_device_base.h"
@@ -45,8 +46,8 @@ void NativeDeviceBase::DrawMeshBatch( const MeshSubmission *batch, int count, bo
 {
 #ifdef L4D2_CLIENT_TRACE
     REPLAY_SCOPE( Draw );
-    PerfDetail::Scope timing( PerfDetail::Batch );
 #endif
+    PerfDetail::Scope timing( PerfDetail::Batch );
     if ( IsDeactivated() || g_pShaderUtil->GetConfig().m_bSuppressRendering ) return;
     if ( !m_material || m_batch || !batch || count <= 0 )
     {
@@ -260,28 +261,58 @@ void NativeDeviceBase::RenderPass( const unsigned char *commands, int pass, int 
             m_upload = &entry.upload;
             m_vertexFormat = entry.format;
             state.SetMeshDraw( entry.draw );
-#ifdef L4D2_CLIENT_TRACE
             PerfDetail::Scope timing( PerfDetail::Prepare );
-#endif
             if ( state.PassState().bindingFailed || !PreparePass( *snapshot, m_vertexFormat, *m_instance, commands, bindings ) ||
                  state.PassState().bindingFailed )
             {
                 ReportFailedPass( *snapshot, E_FAIL );
                 break;
             }
-#ifdef L4D2_CLIENT_TRACE
+            if ( timing.start ) PerfDetail::decisions.Pass( bindings.programs, bindings.fixed, bindings.samplers, bindings.views );
             timing.Next( PerfDetail::Bind );
-#endif
             HRESULT hr = bindings.views ? BindViews( state, *snapshot ) : S_OK;
             const MatrixClipPlanes disabled{};
             const auto *planes = Pipeline().clearingQuad ? &disabled : &MatrixPlanes();
             if ( SUCCEEDED( hr ) ) hr = MeshBuffers().BindConstants( Context(), state, planes, !bindings.first );
             if ( SUCCEEDED( hr ) && bindings.first && !BindExtraConstants() ) hr = E_FAIL;
-#ifdef L4D2_CLIENT_TRACE
             timing.Next( PerfDetail::Submit );
-#endif
             // The batch was range-checked before entering the material. Submit
             // exactly the checked range, including for multi-pass materials.
+            if ( SUCCEEDED( hr ) && ApiTrace::Enabled() )
+            {
+                const auto *material = m_material->GetName();
+                const int handle = state.TextureBindings()[0];
+                const auto *base = Textures().Identity( handle );
+                auto &f = ApiTrace::current;
+                const auto *ps = snapshot->pixelProgram.name.c_str();
+                f.infected += !_strnicmp( ps, "infected", 8 );
+                f.survivors += !_strnicmp( material, "models/survivors/", 17 );
+                f.flashlight += InFlashlightMode();
+                if ( f.stage == ApiTrace::Stage::Shadow )
+                    ++( !_strnicmp( material, "models/", 7 ) ? f.shadowModels : f.shadowWorld );
+
+                FaultTrace::Draw draw{};
+                draw.frame = ResourceTrace::frame.load();
+                draw.hostFrame = PerfDetail::decisions.hostFrame;
+                draw.stage = unsigned( f.stage );
+                draw.first = entry.draw.primitiveFirstIndex;
+                draw.count = entry.draw.indexCount;
+                draw.pass = pass;
+                draw.bones = m_instance->m_nBoneCount;
+                draw.vertexBase = entry.draw.vertexBase;
+                draw.vertices = entry.draw.vertexCount;
+                draw.vsStatic = snapshot->vertexProgram.staticIndex;
+                draw.psStatic = snapshot->pixelProgram.staticIndex;
+                draw.vs = state.VertexIndex();
+                draw.ps = state.PixelIndex();
+                draw.target = state.PassState().color;
+                draw.texture = Textures().TraceId( handle );
+                FaultTrace::Copy( draw.material, material );
+                FaultTrace::Copy( draw.vertex, snapshot->vertexProgram.name.c_str() );
+                FaultTrace::Copy( draw.pixel, ps );
+                FaultTrace::Copy( draw.base, base ? base->name.c_str() : nullptr );
+                FaultTrace::Record( draw );
+            }
             if ( SUCCEEDED( hr ) ) hr = MeshBuffers().SubmitValidated( Context(), entry.draw, entry.upload );
             if ( FAILED( hr ) )
             {

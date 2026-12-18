@@ -1,4 +1,5 @@
 target("vscript")
+    if has_config("simulation_trace") then add_rules("client.trace") end
     set_kind("shared")
     add_defines("_USRDLL", "DLLNAME=vscript", "MEMOVERRIDE_MODULE=vscript", "VSCRIPT_DLL_EXPORT")
     add_deps("tier0", "tier1", "vstdlib", "mathlib")

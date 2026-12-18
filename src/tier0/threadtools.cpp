@@ -5,6 +5,7 @@
 //=============================================================================
 
 #include "pch_tier0.h"
+#include "tier0/perf_events.h"
 #include "tier1/strtools.h"
 #if defined( _WIN32 ) && !defined( _X360 )
 #define WIN32_LEAN_AND_MEAN
@@ -450,8 +451,40 @@ ASSERT_INVARIANT( TW_FAILED == WAIT_FAILED );
 ASSERT_INVARIANT( TW_TIMEOUT  == WAIT_TIMEOUT );
 ASSERT_INVARIANT( WAIT_OBJECT_0 == 0 );
 
+#ifdef _WIN64
+namespace
+{
+// Use the tier0 state directly. CommandLine and the engine thread library
+// can both take these locks, including during startup and teardown.
+class WaitSample
+{
+	const char *kind;
+	const volatile void *object;
+	LARGE_INTEGER start{};
+public:
+	WaitSample( const char *what, const volatile void *which ) : kind( what ), object( which )
+	{
+		if ( PerfTrace::Active() ) QueryPerformanceCounter( &start );
+	}
+	~WaitSample()
+	{
+		if ( !start.QuadPart ) return;
+		LARGE_INTEGER end, frequency;
+		QueryPerformanceCounter( &end );
+		QueryPerformanceFrequency( &frequency );
+		if ( end.QuadPart - start.QuadPart >= frequency.QuadPart / 20000 )
+			PerfTrace::Emit( "PERF_WAIT kind=%s object=%llu begin_qpc=%lld end_qpc=%lld",
+				kind, reinterpret_cast<uintptr_t>( object ), start.QuadPart, end.QuadPart );
+	}
+};
+}
+#endif
+
 int ThreadWaitForObjects( int nEvents, const HANDLE *pHandles, bool bWaitAll, unsigned timeout )
 {
+#ifdef _WIN64
+	WaitSample wait( "multiple", pHandles );
+#endif
 	return VCRHook_WaitForMultipleObjects( nEvents, pHandles, bWaitAll, timeout );
 }
 #endif
@@ -539,6 +572,9 @@ bool CThreadSyncObject::Wait( uint32 dwTimeout )
    AssertUseable();
 #endif
 #ifdef _WIN32
+#ifdef _WIN64
+   WaitSample wait( "event", m_hSyncObject );
+#endif
    return ( VCRHook_WaitForSingleObject( m_hSyncObject, dwTimeout ) == WAIT_OBJECT_0 );
 #elif defined(POSIX)
     pthread_mutex_lock( &m_Mutex );
@@ -1235,6 +1271,9 @@ void TrapMutexTimings( uint32 probableBlocker, uint32 thisThread, volatile CThre
 
 void CThreadFastMutex::Lock( const uint32 threadId, unsigned nSpinSleepTime ) volatile 
 {
+#ifdef _WIN64
+	WaitSample wait( "fast_mutex", this );
+#endif
 #ifdef THREAD_FAST_MUTEX_TIMINGS
 	CAverageCycleCounter sleepTimer;
 	CFastTimer spikeTimer;

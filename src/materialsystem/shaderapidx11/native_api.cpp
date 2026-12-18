@@ -6,6 +6,8 @@
 #include <cstdarg>
 #include <cstring>
 #include "native_device.h"
+#include "tier0/icommandline.h"
+#include "dx11_timing.h"
 #include "native_sm5.h"
 #include "native_gpu_capture.h"
 #ifdef L4D2_RENDER_CAPTURE
@@ -14,6 +16,7 @@ ConVar RenderCapture::ready( "mat_lab_capture_ready", "0", FCVAR_RELEASE | FCVAR
 #endif
 #include "native_debug.h"
 #include "native_device_base.h"
+#include "native_perf_detail.h"
 #include "native_mesh.h"
 #include "native_profile.h"
 #include "native_textures.h"
@@ -386,7 +389,7 @@ void NativeDeviceBase::OnPresent()
         SetViewports( 1, &viewport );
     }
 }
-void NativeDeviceBase::FlushHardware() { if ( Context() ) Context()->Flush(); }
+void NativeDeviceBase::FlushHardware() { if ( Context() ) { PerfDetail::Scope timing( PerfDetail::Flush ); Context()->Flush(); } }
 void NativeDeviceBase::EvictManagedResources()
 {
     if ( !OnOwnerThread() ) Post( SHADER_THREAD_EVICT_RESOURCES );
@@ -471,8 +474,18 @@ void NativeDeviceBase::EndPIXEvent()
     if ( auto events = Annotation() ) events->EndEvent();
     --m_pixDepth;
 }
-void NativeDeviceBase::SetPIXMarker( uint32, const char *name )
+void NativeDeviceBase::SetPIXMarker( uint32 color, const char *name )
 {
+    if ( name && !std::strcmp( name, PerfTrace::HostMarker ) )
+    {
+        PerfDetail::decisions.hostFrame = static_cast<int>( color );
+        return;
+    }
+    if ( name && !std::strcmp( name, PerfTrace::GpuMarker ) )
+    {
+        GpuMarker( color );
+        return;
+    }
     if ( auto events = Annotation() )
     {
         wchar_t wide[512]{};

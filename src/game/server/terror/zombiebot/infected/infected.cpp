@@ -1,4 +1,4 @@
-#include "tier0/client_trace.h"
+#include "perf_sim.h"
 // Infected.cpp
 // A common infected zombie
 // Author: Michael Booth, April 2005
@@ -854,6 +854,7 @@ void Infected::Upkeep()
 void Infected::Update( void )
 {
 	CLIENT_TRACE_ZONE( "Sim.Infected" );
+	PerfTrace::WorkScope measured( SimTrace::infected );
 	VPROF_BUDGET( "Infected::Update", "NextBot" );
 
 	BaseClass::Update();

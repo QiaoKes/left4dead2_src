@@ -79,7 +79,7 @@ if has_config("client_trace") then
         add_defines("L4D2_REPLAY_TRACE")
         add_defines("TRACY_ENABLE", "TRACY_EXPORTS", "TRACY_ON_DEMAND", "TRACY_ONLY_LOCALHOST",
                     "TRACY_MANUAL_LIFETIME", "TRACY_DELAYED_INIT",
-                    "TRACY_NO_BROADCAST", "TRACY_NO_SYSTEM_TRACING", "TRACY_NO_SAMPLING")
+                    "TRACY_NO_BROADCAST", "TRACY_NO_SYSTEM_TRACING", "TRACY_NO_SAMPLING", "TRACY_NO_CALLSTACK")
         add_syslinks("ws2_32", "dbghelp", "advapi32", "user32")
     target_end()
 end
@@ -92,9 +92,9 @@ rule("client.trace")
         local files = {["launcher.cpp"]=true, ["host.cpp"]=true, ["cmaterialsystem.cpp"]=true, ["native_device.cpp"]=true,
                        ["studiorender.cpp"]=true, ["native_draw.cpp"]=true,
                        ["cdll_client_int.cpp"]=true, ["clientleafsystem.cpp"]=true,
-                       ["c_baseanimating.cpp"]=true, ["modelrendersystem.cpp"]=true, ["viewrender.cpp"]=true}
+                       ["c_baseanimating.cpp"]=true, ["modelrendersystem.cpp"]=true, ["viewrender.cpp"]=true, ["soundemittersystem.cpp"]=true}
         if has_config("simulation_trace") then
-            for _, name in ipairs({"sv_main.cpp","sv_packedentities.cpp","gameinterface.cpp","physics.cpp","nextbotpathfollow.cpp","nextbot.cpp","infected.cpp","zombiebotlocomotion.cpp","zombiebotbody.cpp","zombiebotvision.cpp"}) do files[name] = true end
+            for _, name in ipairs({"sv_main.cpp","sv_packedentities.cpp","vsquirrel3.cpp","gameinterface.cpp","physics.cpp","nextbotpathfollow.cpp","nextbot.cpp","infected.cpp","zombiebotlocomotion.cpp","zombiebotbody.cpp","zombiebotvision.cpp"}) do files[name] = true end
         end
         for _, file in ipairs(target:sourcefiles()) do
             if files[path.filename(file)] then

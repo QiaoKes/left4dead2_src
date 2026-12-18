@@ -6,6 +6,9 @@
 
 #include "cbase.h"
 #include "tier0/client_trace.h"
+#include "tier0/perf_trace.h"
+#include "perf_gpu_scope.h"
+#include "perf_client.h"
 #include "view.h"
 #include "iviewrender.h"
 #include "view_shared.h"
@@ -85,33 +88,6 @@ static void testfreezeframe_f( void )
 }
 static ConCommand test_freezeframe( "test_freezeframe", testfreezeframe_f, "Test the freeze frame code.", FCVAR_CHEAT );
 
-// Send sampled boundaries through the same material queue as geometry. The
-// marker's color carries the client frame number without allocating strings.
-static int s_orderFrame = -1;
-static void TraceRenderOrder( const char *stage )
-{
-	if ( s_orderFrame < 0 || s_orderFrame != gpGlobals->framecount )
-		return;
-	CMatRenderContextPtr context( materials );
-	context->SetPIXMarker( (unsigned long)s_orderFrame, stage );
-}
-
-static void SampleRenderOrder()
-{
-	static const bool enabled = CommandLine()->FindParm( "-dx11order" ) != 0;
-	if ( !enabled || s_orderFrame == gpGlobals->framecount || !engine->IsInGame() )
-		return;
-	static char lastLevel[MAX_PATH] = {};
-	const char *level = engine->GetLevelNameShort();
-	if ( !level || !level[0] )
-		return;
-	if ( s_orderFrame >= 0 && gpGlobals->framecount >= s_orderFrame &&
-	     gpGlobals->framecount - s_orderFrame < 600 && !V_stricmp( level, lastLevel ) )
-		return;
-	V_strncpy( lastLevel, level, sizeof( lastLevel ) );
-	s_orderFrame = gpGlobals->framecount;
-	TraceRenderOrder( "DX11_ORDER:frame" );
-}
 
 //-----------------------------------------------------------------------------
 
@@ -650,6 +626,7 @@ public:
 		}
 		void Draw()
 		{
+			GpuScope gpuStage( GpuStage::Reflection );
 			TransformFromWorldToSkyboxSpace( *m_pSky3dParams, origin, origin );
 
 			Enable3dSkyboxFog();
@@ -1403,6 +1380,7 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel )
 	if ( !bShouldDrawPlayerViewModel && !bShouldDrawToolViewModels )
 		return;
 
+	GpuScope gpuStage( GpuStage::Viewmodel );
 	CMatRenderContextPtr pRenderContext( materials );
 	MDLCACHE_CRITICAL_SECTION();
 
@@ -2680,7 +2658,6 @@ void PositionHudPanels( CUtlVector< vgui::VPANEL > &list, const CViewSetup &view
 // This renders the entire 3D view.
 void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewSetup, int nClearFlags, int whatToDraw )
 {
-	SampleRenderOrder();
 	m_UnderWaterOverlayMaterial.Shutdown();					// underwater view will set
 
 
@@ -2921,6 +2898,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 			{
 				pRenderContext.GetFrom( materials );
 				{
+					GpuScope gpuStage( GpuStage::Post );
 					PIXEVENT( pRenderContext, "DoDepthOfField()" );
 					DoDepthOfField( view );
 				}
@@ -2931,6 +2909,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 			{
 				pRenderContext.GetFrom( materials );
 				{
+					GpuScope gpuStage( GpuStage::Post );
 					PIXEVENT( pRenderContext, "DoImageSpaceMotionBlur()" );
 					DoImageSpaceMotionBlur( view );
 				}
@@ -2949,7 +2928,6 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		GetClientMode()->PreRenderViewModels( &view );
 
 		// Now actually draw the viewmodel
-		TraceRenderOrder( "DX11_ORDER:viewmodels" );
 		DrawViewModels( view, whatToDraw & RENDERVIEW_DRAWVIEWMODEL );
 
 		DrawUnderwaterOverlay();
@@ -3012,7 +2990,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 				{
 					bFlashlightIsOn = pLocal->IsEffectActive( EF_DIMLIGHT );
 				}
-				TraceRenderOrder( "DX11_ORDER:engine_post" );
+				GpuScope gpuStage( GpuStage::Post );
 				DoEnginePostProcessing( view.x, view.y, view.width, view.height, bFlashlightIsOn );
 			}
 			pRenderContext.SafeRelease();
@@ -3161,6 +3139,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 	pRenderContext = materials->GetRenderContext();
 	if ( true )
 	{
+		GpuScope gpuStage( GpuStage::UI );
 		PIXEVENT( pRenderContext, "2D Client Rendering" );
         tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "2D Client Rendering" );
 
@@ -3170,7 +3149,6 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 
 		if ( whatToDraw & RENDERVIEW_DRAWHUD )
 		{
-			TraceRenderOrder( "DX11_ORDER:hud" );
 			VPROF_BUDGET( "VGui_DrawHud", VPROF_BUDGETGROUP_OTHER_VGUI );
             tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "VGui_DrawHud" );
 
@@ -4235,6 +4213,7 @@ void CRendering3dView::DrawWorld( float waterZAdjust )
 
 	unsigned long engineFlags = BuildEngineDrawWorldListFlags( m_DrawFlags );
 
+	GpuScope gpuStage( m_DrawFlags & DF_SKIP_WORLD ? GpuStage::Decals : GpuStage::World );
 	render->DrawWorldLists( m_pWorldRenderList, engineFlags, waterZAdjust );
 }
 
@@ -4592,6 +4571,7 @@ static void DrawOpaqueRenderables_DrawStaticProps( int nCount, CClientRenderable
 {
 	if ( nCount == 0 )
 		return;
+	GpuScope gpuStage( GpuStage::StaticProps );
 
 	float one[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 	render->SetColorModulation(	one );
@@ -4656,28 +4636,16 @@ static void	DrawOpaqueRenderables_NPCs( int nCount, CClientRenderablesList::CEnt
 // measures the main view's workload, not the number of depth-tested pixels.
 static void SampleInfectedSubmissions( CClientRenderablesList::CEntry **entries, int count )
 {
-	static const bool enabled = CommandLine()->FindParm( "-perfdetail" ) &&
-		CommandLine()->FindParm( "-localbaseline" ) && CommandLine()->FindParm( "-perfmonitor" ) &&
-		CommandLine()->FindParm( "-insecure" ) && CommandLine()->FindParm( "-testscript" );
-	if ( !enabled || CurrentViewID() != VIEW_MAIN )
+	if ( !PerfTrace::Enabled() || CurrentViewID() != VIEW_MAIN )
 		return;
 
-	// Report on the following frame so repeated main passes and split-screen
-	// views all contribute to the same set of distinct entity indices.
-	static int sampleFrame = -1, submitted = 0;
+	// Accumulate one set across all main views. FrameStageNotify emits
+	// the set at render end, including the last frame before a transition.
 	static bool seen[MAX_EDICTS];
-	const int frame = gpGlobals->framecount;
-	if ( sampleFrame != frame )
+	if ( ClientWork::sampleFrame != gpGlobals->framecount )
 	{
-		if ( sampleFrame >= 0 )
-		{
-			Msg( "PERF_INFECTED frame=%d opaque_unique=%d\n", sampleFrame, submitted );
-			sampleFrame = -1;
-		}
-		if ( frame % 120 != 0 )
-			return;
-		sampleFrame = frame;
-		submitted = 0;
+		ClientWork::sampleFrame = gpGlobals->framecount;
+		ClientWork::opaque = 0;
 		memset( seen, 0, sizeof( seen ) );
 	}
 
@@ -4694,12 +4662,13 @@ static void SampleInfectedSubmissions( CClientRenderablesList::CEntry **entries,
 		if ( !type || !type->m_pNetworkName || V_strcmp( type->m_pNetworkName, "Infected" ) != 0 )
 			continue;
 		seen[index] = true;
-		++submitted;
+		++ClientWork::opaque;
 	}
 }
 
 void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 {
+	GpuScope gpuStage( GpuStage::Models );
 	CLIENT_TRACE_ZONE( "Client.Opaque" );
 	VPROF("CViewRender::DrawOpaqueRenderables" );
 
@@ -4844,7 +4813,10 @@ void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 	// Ropes and particles
 	//
 	RopeManager()->DrawRenderCache( bShadowDepth );
-	g_pParticleSystemMgr->DrawRenderCache( bShadowDepth );
+	{
+		GpuScope particles( GpuStage::Particles );
+		g_pParticleSystemMgr->DrawRenderCache( bShadowDepth );
+	}
 }
 
 
@@ -4965,7 +4937,10 @@ void CRendering3dView::DrawTranslucentRenderablesNoWorld( bool bInSkybox )
 		return;
 
 	// Draw the particle singletons.
-	DrawParticleSingletons( bInSkybox );
+	{
+		GpuScope particles( GpuStage::Particles );
+		DrawParticleSingletons( bInSkybox );
+	}
 
 	bool bShadowDepth = (m_DrawFlags & DF_SHADOW_DEPTH_MAP ) != 0;
 
@@ -5187,7 +5162,10 @@ void CRendering3dView::DrawTranslucentRenderables( bool bInSkybox, bool bShadowD
 	{
 		MDLCACHE_CRITICAL_SECTION();
 		// Draw the particle singletons.
-		DrawParticleSingletons( bInSkybox );
+		{
+			GpuScope particles( GpuStage::Particles );
+			DrawParticleSingletons( bInSkybox );
+		}
 
 		int nTranslucentRenderableCount = m_pRenderablesList->m_RenderGroupCounts[RENDER_GROUP_TRANSLUCENT];
 		CClientRenderablesList::CEntry *pEntities = m_pRenderablesList->m_RenderGroups[RENDER_GROUP_TRANSLUCENT];
@@ -5620,7 +5598,6 @@ void CSkyboxView::DrawInternal( view_id_t iSkyBoxViewID, bool bInvokePreAndPostR
 
 	// Store off view origin and angles
 	SetupCurrentView( origin, angles, iSkyBoxViewID );
-	TraceRenderOrder( "DX11_ORDER:view.skybox" );
 
 #if defined( _X360 )
 	CMatRenderContextPtr pRenderContext( materials );
@@ -5657,7 +5634,6 @@ void CSkyboxView::DrawInternal( view_id_t iSkyBoxViewID, bool bInvokePreAndPostR
 	CGlowOverlay::UpdateSkyOverlays( zFar, m_bCacheFullSceneState );
 
 	PixelVisibility_EndCurrentView();
-	TraceRenderOrder( "DX11_ORDER:view.end" );
 
 	// restore old area bits
 	*areabits = savebits;
@@ -6054,7 +6030,7 @@ void CShadowDepthView::Draw()
 	engine->Sound_ExtraUpdate();	// Make sure sound doesn't stutter
 
 	m_DrawFlags = m_pMainView->GetBaseDrawFlags() | DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER | DF_SHADOW_DEPTH_MAP;	// Don't draw water surface...
-	TraceRenderOrder( "DX11_ORDER:view.shadow" );
+	GpuScope gpuStage( GpuStage::Shadow );
 
 	{
 		VPROF_BUDGET( "DrawWorld", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
@@ -6073,7 +6049,6 @@ void CShadowDepthView::Draw()
 	modelrender->ForcedMaterialOverride( 0 );
 
 	m_DrawFlags = 0;
-	TraceRenderOrder( "DX11_ORDER:view.end" );
 
 	pRenderContext.GetFrom( materials );
 
@@ -6461,11 +6436,6 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 
 	Begin360ZPass();
 	m_DrawFlags |= DF_SKIP_WORLD_DECALS_AND_OVERLAYS;
-	TraceRenderOrder( viewID == VIEW_REFLECTION || ( m_DrawFlags & DF_RENDER_REFLECTION ) ? "DX11_ORDER:view.reflection" :
-	                  viewID == VIEW_REFRACTION || ( m_DrawFlags & DF_RENDER_REFRACTION ) ? "DX11_ORDER:view.refraction" :
-	                  viewID == VIEW_MONITOR ? "DX11_ORDER:view.monitor" :
-	                  viewID == VIEW_MAIN && !m_bDrawWorldNormal && ( m_DrawFlags & DF_DRAW_ENTITITES ) ?
-	                  "DX11_ORDER:view.main" : "DX11_ORDER:view.other" );
 	DrawWorld( waterZAdjust );
 	m_DrawFlags &= ~DF_SKIP_WORLD_DECALS_AND_OVERLAYS;
 
@@ -6488,11 +6458,10 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 	m_DrawFlags |= DF_SKIP_WORLD;
 	DrawWorld( waterZAdjust );
 	m_DrawFlags &= ~DF_SKIP_WORLD;
-	TraceRenderOrder( "DX11_ORDER:opaque_decals_done" );
 	
 	if ( m_DrawFlags & DF_ABOVEWATER_RENDERING_HACK )
 	{
-		TraceRenderOrder( "DX11_ORDER:water_copy" );
+		GpuScope waterStage( GpuStage::Water );
 		pRenderContext.GetFrom( materials );
 		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_WRITE_FOG_FACTOR_TO_DEST_ALPHA, 0 );
 
@@ -6531,7 +6500,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 
 	if ( !m_bDrawWorldNormal )
 	{
-		TraceRenderOrder( "DX11_ORDER:translucent_begin" );
+		GpuScope translucentStage( GpuStage::Translucent );
 		if ( m_DrawFlags & DF_DRAW_ENTITITES )
 		{
 			DrawTranslucentRenderables( false, false );
@@ -6542,10 +6511,8 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 			// Draw translucent world brushes only, no entities
 			DrawTranslucentWorldInLeaves( false );
 		}
-		TraceRenderOrder( "DX11_ORDER:translucent_end" );
 	}
 
-	TraceRenderOrder( "DX11_ORDER:view.end" );
 	// issue the pixel visibility tests for sub-views
 	if ( !IsMainView( CurrentViewID() ) && CurrentViewID() != VIEW_INTRO_CAMERA )
 	{
@@ -6835,6 +6802,7 @@ void CAboveWaterView::CReflectionView::Setup( bool bReflectEntities, bool bRefle
 //-----------------------------------------------------------------------------
 void CAboveWaterView::CReflectionView::Draw()
 {
+	GpuScope gpuStage( GpuStage::Reflection );
 #ifdef PORTAL
 	g_pPortalRender->WaterRenderingHandler_PreReflection();
 #endif
@@ -7205,6 +7173,7 @@ void CReflectiveGlassView::PopView( )
 //-----------------------------------------------------------------------------
 void CReflectiveGlassView::Draw()
 {
+	GpuScope gpuStage( GpuStage::Reflection );
 	VPROF( "CReflectiveGlassView::Draw" );
 
 	CMatRenderContextPtr pRenderContext( materials );

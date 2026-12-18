@@ -1,6 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "native_perf_detail.h"
+#include "native_resource_trace.h"
+#include "native_api_trace.h"
 #include <d3d11_1.h>
 #include "native_textures.h"
 #include "shaderapi/ishaderapi.h"
@@ -309,7 +311,7 @@ HRESULT TextureStore::InitializeFormats( ID3D11Device *device )
 }
 
 HRESULT TextureStore::CreateFromSource( ID3D11Device *device, const TextureDesc &requested, int &handle,
-                                        bool vertexTexture, bool unfilterableOK )
+                                        bool vertexTexture, bool unfilterableOK, const char *traceName )
 {
     handle = 0;
     const HRESULT hr = InitializeFormats( device );
@@ -324,7 +326,7 @@ HRESULT TextureStore::CreateFromSource( ID3D11Device *device, const TextureDesc 
         desc.depthStencil = true;
         desc.renderTarget = false;
     }
-    const HRESULT result = Create( device, desc, handle );
+    const HRESULT result = Create( device, desc, handle, traceName );
     if ( SUCCEEDED( result ) ) Find( handle )->requested = requested.format;
     return result;
 }
@@ -393,7 +395,7 @@ HRESULT TextureStore::CreateFrames( ID3D11Device *device, std::span<int> handles
                 ? Publish( device, std::move( entry ), handles[frame] ) : E_OUTOFMEMORY;
         }
         else hr = CreateFromSource( device, request, handles[frame],
-            ( flags & TEXTURE_CREATE_VERTEXTEXTURE ) != 0, ( flags & TEXTURE_CREATE_UNFILTERABLE_OK ) != 0 );
+            ( flags & TEXTURE_CREATE_VERTEXTEXTURE ) != 0, ( flags & TEXTURE_CREATE_UNFILTERABLE_OK ) != 0, name );
         if ( FAILED( hr ) )
         {
             // No new frame is visible to a caller until this batch returns.
@@ -421,7 +423,7 @@ HRESULT TextureStore::CreatePairedDepth( ID3D11Device *device, int &handle, Imag
     if ( m_formats.Nearest( color, { false, true, false } ) == IMAGE_FORMAT_UNKNOWN ) return DXGI_ERROR_UNSUPPORTED;
     // The input describes the paired color target. The native stencil mode is D24S8.
     TextureDesc depth{ UINT( width ), UINT( height ), 1, IMAGE_FORMAT_NV_DST24, false, false, true, sampleable };
-    hr = CreateFromSource( device, depth, handle );
+    hr = CreateFromSource( device, depth, handle, false, false, name );
     if ( SUCCEEDED( hr ) ) Find( handle )->identity.name = name ? name : "";
     return hr;
 }
@@ -565,7 +567,7 @@ HRESULT TextureStore::Publish( ID3D11Device *device, Entry &&entry, int &handle 
     return S_OK;
 }
 
-HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested, int &handle )
+HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested, int &handle, const char *traceName )
 {
     handle = 0;
     TextureDesc desc = requested;
@@ -612,7 +614,7 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested
     if ( levels > full || ( desc.depthStencil && levels != 1 ) )
         return E_INVALIDARG;
     entry.desc.levels = levels;
-    HRESULT hr = Allocate( device, entry.desc, entry );
+    HRESULT hr = Allocate( device, entry.desc, entry, traceName );
     if ( FAILED( hr ) ) return hr;
     if ( desc.copies > 1 )
     {
@@ -620,14 +622,14 @@ HRESULT TextureStore::Create( ID3D11Device *device, const TextureDesc &requested
         if ( !entry.spare ) return E_OUTOFMEMORY;
         for ( UINT i = 0; i < desc.copies - 1; ++i )
         {
-            hr = Allocate( device, entry.desc, entry.spare[i] );
+            hr = Allocate( device, entry.desc, entry.spare[i], traceName );
             if ( FAILED( hr ) ) return hr;
         }
     }
     return Publish( device, std::move( entry ), handle );
 }
 
-HRESULT TextureStore::Allocate( ID3D11Device *device, const TextureDesc &desc, Storage &storage )
+HRESULT TextureStore::Allocate( ID3D11Device *device, const TextureDesc &desc, Storage &storage, const char *traceName )
 {
     PerfDetail::Scope measured( PerfDetail::Texture );
     const bool volume = desc.depth > 1;
@@ -667,6 +669,15 @@ HRESULT TextureStore::Allocate( ID3D11Device *device, const TextureDesc &desc, S
         storage.texture = std::move( texture );
     }
     if ( FAILED( hr ) ) return hr;
+    if ( ResourceTrace::Enabled() )
+    {
+        uint64_t bytes = 0;
+        const auto blocks = [&]( UINT n ) { return ( n + layout.block - 1 ) / layout.block; };
+        for ( UINT mip = 0; mip < levels; ++mip )
+            bytes += uint64_t( blocks( std::max( 1u, desc.width >> mip ) ) ) *
+                     blocks( std::max( 1u, desc.height >> mip ) ) * std::max( 1u, desc.depth >> mip ) * layout.bytes;
+        ResourceTrace::Lifetime::Attach( storage.texture.Get(), desc.cube ? bytes * 6 : bytes, false, traceName );
+    }
     for ( UINT i = 0; i < 2; ++i )
     {
         const auto format = i ? layout.srgb : layout.linear;
@@ -881,6 +892,12 @@ HRESULT TextureStore::Upload( ID3D11DeviceContext *context, int handle, const Te
     entry->BeginWrite( context );
     context->UpdateSubresource( entry->texture.Get(), D3D11CalcSubresource( data.level, data.face, desc.levels ),
                                 whole ? nullptr : &box, source, pitch, slicePitch );
+    if ( ResourceTrace::Enabled() )
+    {
+        const auto bytes = uint64_t( ( data.width + block - 1 ) / block ) * rows * data.depth * format.bytes;
+        ResourceTrace::TextureUpload( bytes );
+        ResourceTrace::Lifetime::Upload( entry->texture.Get(), bytes );
+    }
     return S_OK;
 }
 
@@ -915,6 +932,7 @@ HRESULT TextureStore::Lock( ID3D11DeviceContext *context, int handle, UINT level
     ComPtr<ID3D11Texture2D> staging;
     HRESULT hr = m_device->CreateTexture2D( &stagingDesc, nullptr, &staging );
     if ( FAILED( hr ) ) return hr;
+    ResourceTrace::Lifetime::Attach( staging.Get(), uint64_t( pitch ) * height, false, "texture_lock_staging" );
     std::unique_ptr<std::byte[]> pixels( new ( std::nothrow ) std::byte[size_t( pitch ) * height] );
     if ( !pixels ) return E_OUTOFMEMORY;
     const D3D11_BOX box{ x, y, 0, x + width, y + height, 1 };
@@ -958,6 +976,12 @@ HRESULT TextureStore::Unlock( ID3D11DeviceContext *context )
     return Upload( context, rect.handle, upload );
 }
 
+uint64_t TextureStore::TraceId( int handle ) const
+{
+    const auto *entry = Find( handle );
+    return entry ? ResourceTrace::Lifetime::Number( entry->texture.Get() ) : 0;
+}
+
 HRESULT TextureStore::Bind( ID3D11DeviceContext *context, TextureStage stage, UINT slot, int handle, bool srgb )
 {
     return BindRange( context, stage, slot, { &handle, 1 }, srgb ? 1u : 0u );
@@ -981,6 +1005,7 @@ HRESULT TextureStore::BindRange( ID3D11DeviceContext *context, TextureStage stag
         if ( ( entry->desc.renderTarget || entry->desc.depthStencil ) && IsOutput( context, handle, entry->texture.Get() ) )
             return DXGI_ERROR_INVALID_CALL;
     }
+    ApiTrace::Range( stage == TextureStage::Vertex ? ApiTrace::VSrv : ApiTrace::PSrv, first, UINT( handles.size() ), views );
     if ( stage == TextureStage::Vertex )
         context->VSSetShaderResources( first, UINT( handles.size() ), views );
     else
@@ -1211,6 +1236,9 @@ HRESULT TextureStore::SetTargets( ID3D11DeviceContext *context, std::span<const 
                 info.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
                 HRESULT hr = device->CreateTexture2D( &info, nullptr, &color.texture );
                 if ( FAILED( hr ) ) return hr;
+                if ( ResourceTrace::Enabled() )
+                    ResourceTrace::Lifetime::Attach( color.texture.Get(),
+                        uint64_t( info.Width ) * info.Height * Layout( entry->desc.format ).bytes, false, "expanded" );
                 hr = device->CreateRenderTargetView( color.texture.Get(), &view, &color.view );
                 if ( FAILED( hr ) ) return hr;
             }
@@ -1361,6 +1389,7 @@ HRESULT TextureStore::ClearBuffers( ID3D11DeviceContext *context, const BufferCl
             }
             const HRESULT hr = device->CreateTexture2D( &tile, nullptr, &output.tile );
             if ( FAILED( hr ) ) return hr;
+            ResourceTrace::Surface( output.tile.Get(), tile, "output_tile" );
         }
         D3D11_RENDER_TARGET_VIEW_DESC original{};
         views[i]->GetDesc( &original );
@@ -1489,6 +1518,7 @@ HRESULT TextureStore::ReadPixels( ID3D11DeviceContext *context, const CopyRect &
     context->GetDevice( &device );
     ComPtr<ID3D11Texture2D> staging;
     HRESULT hr = device->CreateTexture2D( &desc, nullptr, &staging );
+    if ( SUCCEEDED( hr ) ) ResourceTrace::Lifetime::Attach( staging.Get(), uint64_t( width ) * height * Layout( storage ).bytes, false, "readback_staging" );
     if ( FAILED( hr ) ) return hr;
     // The same deferred blit handles resolve, crop, bilinear stretch and a
     // raw copy from a typed sRGB back buffer without changing OM state.

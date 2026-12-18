@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include "native_device.h"
 #include "native_device_base.h"
+#include "native_perf_detail.h"
 
 namespace DX11
 {
@@ -99,6 +100,11 @@ int NativeDeviceBase::OcclusionQuery_GetNumPixelsRendered( ShaderAPIOcclusionQue
     UINT64 pixels = 0;
     const HRESULT hr = Context()->GetData( it->second.query.Get(), &pixels, sizeof( pixels ),
                                             flush ? 0 : D3D11_ASYNC_GETDATA_DONOTFLUSH );
+    if ( PerfDetail::enabled.load( std::memory_order_relaxed ) )
+    {
+        PerfDetail::decisions.queryFlush += flush;
+        PerfDetail::decisions.queryPending += hr == S_FALSE;
+    }
     if ( hr == S_FALSE ) return OCCLUSION_QUERY_RESULT_PENDING;
     if ( FAILED( hr ) ) return OCCLUSION_QUERY_RESULT_ERROR;
     return pixels > INT32_MAX ? 0 : int( pixels );

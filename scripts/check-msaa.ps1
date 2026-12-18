@@ -10,7 +10,7 @@ $out=(New-Item -ItemType Directory "$root/build/test-results/$id").FullName
 Write-Host $out
 $log="$mod/console.log"
 $scriptPath="$mod/testscripts/$id.txt"
-$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w 2560 -h 1440 -novid -nojoy -nobreakpad -testscript $id.txt -condebug -dx11stats -dx11gputime -nomouse +sv_lan 1"
+$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w 2560 -h 1440 -novid -nojoy -nobreakpad -testscript $id.txt -condebug -nomouse +sv_lan 1"
 $modules='shaderapidx11.dll','materialsystem.dll','gameui.dll'
 foreach ($name in $modules) {
     if ((Get-FileHash "$stage/bin/$name").Hash -ne (Get-FileHash "$stage/../$name").Hash) { throw "Stale module $name" }
@@ -61,8 +61,6 @@ Test_Wait 3
 mat_configcurrent
 getpos
 echo AA_BEGIN_$n
-Test_Wait 6
-echo AA_END_$n
 jpeg ${id}_$n 100
 Test_WaitForCheckPoint screenshot
 Test_Wait 0.3
@@ -108,18 +106,11 @@ if (([regex]::Matches($restart,"(?m)^aasamples: $last\b")).Count -ne 2 -or
 $poses=[regex]::Matches($console,'(?m)^setpos .*;setang .*')
 if ($poses.Count -ne 1+$Modes.Count -or @($poses.Value | Sort-Object -Unique).Count -ne 1) { throw 'Camera moved' }
 $summary=foreach ($n in (@(1)+$Modes)) {
-    $section=[regex]::Match($console,"(?s)AA_BEGIN_$n\b(.*?)AA_END_$n\b").Groups[1].Value
     $before=$startup+$console.Substring(0,$console.IndexOf("AA_BEGIN_$n"))
     if ([regex]::Matches($before,'color/depth (\d+)x, flip 1x')[-1].Groups[1].Value -ne "$n" -or
         [regex]::Matches($before,'aasamples: (\d+)')[-1].Groups[1].Value -ne "$n" -or
         !(Test-Path "$out/$n.jpg")) { throw "Missing MSAA evidence $n" }
-    $stats=[regex]::Matches($section,'p50=([\d.]+) p99=([\d.]+) ms, local VRAM=(\d+)') | Select-Object -Skip 1
-    $gpu=[regex]::Matches($section,'frame_ms=([\d.]+)') | Select-Object -Skip 1
-    if (!$stats -or !$gpu) { throw "No complete measurement $n" }
-    function Get-BlockMean($rows,$index) {
-        [math]::Round((($rows | ForEach-Object { [double]$_.Groups[$index].Value }) | Measure-Object -Average).Average,3)
-    }
-    [pscustomobject]@{Samples=$n;GpuMs=Get-BlockMean $gpu 1;PresentP50Ms=Get-BlockMean $stats 1;PresentP99Ms=Get-BlockMean $stats 2;LocalMiB=Get-BlockMean $stats 3}
+    [pscustomobject]@{Samples=$n;Screenshot="$n.jpg";Camera=$poses[0].Value}
 }
 $summary | Export-Csv "$out/summary.csv"
 $summary | Format-Table

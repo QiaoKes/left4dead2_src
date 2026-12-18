@@ -10,7 +10,7 @@ import re
 def summarize(folder):
     run = json.loads((folder / 'run.json').read_text(encoding='utf-8-sig'))
     frequency = int(run['Frequency'])
-    log = (folder / 'console.log').read_text(encoding='utf8', errors='replace')
+    log = (folder / 'events.log').read_text(encoding='utf8', errors='replace')
     phases = re.findall(r'(?m)^PERF_PHASE phase=(\d+) qpc=(\d+) frame=(\d+)', log)
     if frequency <= 0 or [p[0] for p in phases] != ['1', '2', '0']:
         raise ValueError('missing or reordered bone benchmark markers')

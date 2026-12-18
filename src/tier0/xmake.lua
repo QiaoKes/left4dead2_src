@@ -12,7 +12,7 @@ target("tier0")
               "etwprof.cpp", "fasttimer.cpp", "logging.cpp", "mem.cpp",
               "mem_helpers.cpp", "memdbg.cpp", "memstd.cpp", "memvalidate.cpp",
               "miniprofiler.cpp", "pch_tier0.cpp", "platform_independent.cpp",
-              "platform.cpp", "platwindow.cpp", "progressbar.cpp", "security.cpp",
+              "platform.cpp", "perf_events.cpp", "platwindow.cpp", "progressbar.cpp", "security.cpp",
               "stacktools.cpp", "systeminformation.cpp", "thread.cpp",
               "threadtools.cpp", "tier0_strtools.cpp", "tslist.cpp", "vcrmode.cpp",
               "vprof.cpp", "win32consoleio.cpp", {cxxflags = "/EHsc"})

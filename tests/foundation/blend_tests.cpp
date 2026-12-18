@@ -3,6 +3,35 @@
 #include "mathlib/mathlib.h"
 #include "../../src/bonesetup/bone_blend.h"
 #include "../../src/bonesetup/bone_frame_decode.h"
+#include "../../src/game/client/bone_prepass.h"
+
+TEST(BonePrepass, OnlyIndependentCommonInfected)
+{
+    for (unsigned flags=0; flags<128; ++flags)
+    {
+        const BonePrepass::Candidate candidate{bool(flags&1), bool(flags&2), bool(flags&4),
+            bool(flags&8), bool(flags&16), bool(flags&32), bool(flags&64)};
+        EXPECT_EQ(candidate.Independent(), flags==1);
+    }
+}
+
+TEST(BonePrepass, BusyEntitiesRemainOnDemand)
+{
+    struct Lock {
+        bool busy = true;
+        unsigned releases = 0;
+        bool TryLock() { return !busy; }
+        void Unlock() { ++releases; }
+    } lock;
+    unsigned reads = 0;
+    EXPECT_FALSE(BonePrepass::TryInspect(lock, [&] { ++reads; return true; }));
+    EXPECT_EQ(reads, 0u);
+    EXPECT_EQ(lock.releases, 0u);
+    lock.busy = false;
+    EXPECT_FALSE(BonePrepass::TryInspect(lock, [] { return false; }));
+    EXPECT_TRUE(BonePrepass::TryInspect(lock, [] { return true; }));
+    EXPECT_EQ(lock.releases, 2u);
+}
 
 namespace
 {

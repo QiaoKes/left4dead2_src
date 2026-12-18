@@ -6,6 +6,8 @@
 
 #include "render_pch.h"
 #include "perf_detail.h"
+#include "tier0/perf_trace.h"
+#include "tier0/perf_gpu.h"
 #include "client.h"
 #include "console.h"
 #include "screen.h"
@@ -287,6 +289,7 @@ void SCR_UpdateScreen( void )
 
 	CMatRenderContextPtr pRenderContext;
 	pRenderContext.GetFrom( materials );
+	if ( PerfTrace::Enabled() ) pRenderContext->SetPIXMarker( host_framecount, PerfTrace::HostMarker );
 	if ( pRenderContext->GetCallQueue() )
 	{
         tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "QueueCall" );

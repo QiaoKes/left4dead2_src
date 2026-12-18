@@ -3,6 +3,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <utility>
+#include "native_resource_trace.h"
 
 namespace DX11
 {
@@ -41,6 +42,7 @@ struct DisplaySurface
             return E_INVALIDARG;
         next.width = desc.Width;
         next.height = desc.Height;
+        ResourceTrace::Surface( buffer, desc, "swapchain" );
         desc.SampleDesc = { samples, 0 };
         desc.MiscFlags = 0;
         if ( samples > 1 )
@@ -50,6 +52,7 @@ struct DisplaySurface
             HRESULT hr = device->CreateTexture2D( &desc, nullptr, &next.multisample );
             if ( FAILED( hr ) ) return hr;
             next.display = buffer;
+            ResourceTrace::Lifetime::Attach( next.multisample.Get(), uint64_t( desc.Width ) * desc.Height * samples * 4, false, "display_color" );
             buffer = next.multisample.Get();
         }
         D3D11_RENDER_TARGET_VIEW_DESC view{};
@@ -65,6 +68,7 @@ struct DisplaySurface
         Microsoft::WRL::ComPtr<ID3D11Texture2D> stencil;
         hr = device->CreateTexture2D( &desc, nullptr, &stencil );
         if ( FAILED( hr ) ) return hr;
+        ResourceTrace::Lifetime::Attach( stencil.Get(), uint64_t( desc.Width ) * desc.Height * samples * 4, false, "display_depth" );
         hr = device->CreateDepthStencilView( stencil.Get(), nullptr, &next.depth );
         if ( FAILED( hr ) ) return hr;
         *this = std::move( next );

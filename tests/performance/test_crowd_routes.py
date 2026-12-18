@@ -43,6 +43,32 @@ class CrowdRoutes(unittest.TestCase):
             self.assertNotIn('perf_detail_phase',replay)
             self.assertEqual(replay.count('script PerfCrowdSample()'),6)
             self.assertLess(replay.index('PERF_BEGIN'),replay.index('script PerfCrowd()'))
+            path = stage/'formal'
+            subprocess.run(['pwsh','-NoProfile','-File',str(scripts/'measure-perf.ps1'),
+                            '-Scene','horde','-Crowd','-Uncapped','-Seconds','8',
+                            '-CrowdRoute','combat','-PrepareOnly','-OutputDir',str(path),
+                            '-Stage',str(stage)], check=True,capture_output=True)
+            replay = (path/'perf.txt').read_text()
+            self.assertNotIn('perf_detail_phase', replay)
+            self.assertEqual(replay.count('script PerfCrowd()'), 1)
+            self.assertLess(replay.index('script PerfCrowd()'), replay.index('PERF_BEGIN'))
+            self.assertLess(replay.index('director_force_panic_event'), replay.index('PERF_BEGIN'))
+            lines = replay.split('PERF_BEGIN')[1].split('PERF_END')[0].splitlines()
+            self.assertEqual(lines.count('script PerfRoutePoint()'), 8)
+            self.assertEqual(lines.count('+attack'), 8)
+            for key in ('attack', 'forward', 'back', 'moveleft', 'moveright'):
+                self.assertEqual(lines.count('+'+key), lines.count('-'+key))
+            self.assertAlmostEqual(sum(float(line.split()[1]) for line in lines
+                                       if line.startswith('Test_Wait ')), 8)
+            path = stage/'training'
+            subprocess.run(['pwsh','-NoProfile','-File',str(scripts/'measure-perf.ps1'),
+                            '-Scene','horde','-Crowd','-Uncapped','-Seconds','8',
+                            '-CrowdRoute','combat','-PrepareOnly','-OutputDir',str(path),
+                            '-Stage',str(stage),'-TrainingPack',str(stage)], check=True,capture_output=True)
+            replay = (path/'perf.txt').read_text()
+            self.assertIn('map tgxl_day coop', replay)
+            self.assertIn('setpos_exact -2580 -870 1290', replay)
+            self.assertNotIn('director_stop', replay)
             for route in ('fixed', 'moving', 'combat'):
                 path = stage/route
                 subprocess.run(['pwsh', '-NoProfile', '-File', str(scripts/'measure-perf.ps1'),

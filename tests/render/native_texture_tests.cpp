@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 #include "../../src/materialsystem/shaderapidx11/native_textures.h"
+#include "../../src/materialsystem/shaderapidx11/native_resource_trace.h"
 #include "../../src/materialsystem/shaderapidx11/native_sync.h"
 #include "shaderapi/ishaderapi.h"
 #include "../../src/materialsystem/shaderapidx11/native_profile.h"
@@ -159,6 +160,89 @@ TEST_F( NativeTexture, LegacyManagedTexturesUseGpuStorageWithoutPreloadDraws )
     int outputOnly = 0;
     ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_NV_NULL, false, true }, outputOnly ) );
     EXPECT_EQ( DXGI_ERROR_UNSUPPORTED, store.Bind( context.Get(), PS, 0, outputOnly, false ) );
+}
+
+TEST_F( NativeTexture, ResourceTraceCountsPhysicalCopiesAndRetainedViews )
+{
+    namespace Trace = DX11::ResourceTrace;
+    struct DisableTrace { ~DisableTrace() { DX11::ResourceTrace::Enable( false ); } } cleanup;
+    Trace::Enable( true );
+    Trace::Drain();
+    Trace::Budget( true, 500, 800 );
+    int handles[1]{};
+    ASSERT_EQ( S_OK, store.CreateFrames( device.Get(), handles, 4, 4, 1, IMAGE_FORMAT_RGBA8888,
+                                        1, 2, TEXTURE_CREATE_MANAGED, "a b=c", nullptr ) );
+    std::array<std::byte, 64> pixels{};
+    ASSERT_EQ( S_OK, store.Upload( context.Get(), handles[0], { 0, 0, 0, 0, 4, 4, IMAGE_FORMAT_RGBA8888, pixels } ) );
+    int cube = 0, dummy = 0;
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 0, IMAGE_FORMAT_DXT1, true }, cube, "cube map" ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), { 4, 4, 1, IMAGE_FORMAT_NV_NULL, false, true }, dummy ) );
+    ASSERT_EQ( S_OK, store.Bind( context.Get(), PS, 0, cube, false ) );
+    auto held = Input( PS, 0 );
+    ASSERT_TRUE( held );
+    const auto created = Trace::Drain();
+    EXPECT_EQ( 3u, created.textures );
+    EXPECT_EQ( 3u, created.delta.created );
+    EXPECT_EQ( 1u, created.delta.uploads );
+    EXPECT_EQ( 64u, created.delta.uploadBytes );
+    EXPECT_EQ( 2 * 64 + 6 * 3 * 8, created.textureBytes );
+    EXPECT_EQ( created.textureBytes, created.delta.createdBytes );
+    EXPECT_GE( created.peak, created.textureBytes );
+    EXPECT_EQ( 144u, created.delta.largest );
+    EXPECT_STREQ( "cube_map", created.delta.name );
+    EXPECT_EQ( 500, created.usage );
+    EXPECT_EQ( 800, created.budget );
+    context->ClearState();
+    store.Reset();
+    context->Flush();
+    Trace::Budget( false, 0, 0 );
+    const auto retained = Trace::Drain();
+    EXPECT_EQ( 1u, retained.textures );
+    EXPECT_EQ( 2u, retained.delta.released );
+    EXPECT_EQ( 128u, retained.delta.releasedBytes );
+    EXPECT_EQ( 0u, retained.delta.created );
+    EXPECT_EQ( -1, retained.budget );
+    held.Reset();
+    context->Flush();
+    const auto ended = Trace::Drain();
+    EXPECT_EQ( 0u, ended.textures );
+    EXPECT_EQ( 0u, ended.textureBytes );
+    EXPECT_EQ( 144u, ended.delta.releasedBytes );
+}
+
+TEST_F( NativeTexture, ResourceTraceFollowsBufferAndHonorsOptOut )
+{
+    namespace Trace = DX11::ResourceTrace;
+    D3D11_BUFFER_DESC desc{};
+    desc.ByteWidth = 64;
+    desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    ComPtr<ID3D11Buffer> buffer;
+    ASSERT_EQ( S_OK, device->CreateBuffer( &desc, nullptr, &buffer ) );
+    Trace::Drain();
+    Trace::Enable( false );
+    Trace::Buffer( buffer.Get(), desc );
+    EXPECT_EQ( 0u, Trace::Drain().delta.created );
+    Trace::Enable( true );
+    Trace::Buffer( buffer.Get(), desc );
+    const auto id = Trace::Lifetime::Number( buffer.Get() );
+    EXPECT_NE( 0u, id );
+    Trace::Buffer( buffer.Get(), desc );
+    EXPECT_EQ( id, Trace::Lifetime::Number( buffer.Get() ) );
+    Trace::BufferUpload( buffer.Get(), 32 );
+    Trace::BufferUpload( buffer.Get(), 20 );
+    EXPECT_EQ( 52u, Trace::writes[id % 256].bytes );
+    EXPECT_EQ( 2u, Trace::writes[id % 256].count );
+    Trace::FlushUploads();
+    Trace::Enable( false );
+    auto snapshot = Trace::Drain();
+    EXPECT_EQ( 1u, snapshot.buffers );
+    EXPECT_EQ( 64u, snapshot.bufferBytes );
+    EXPECT_STREQ( "constant", snapshot.delta.name );
+    buffer.Reset();
+    context->Flush();
+    snapshot = Trace::Drain();
+    EXPECT_EQ( 0u, snapshot.buffers );
+    EXPECT_EQ( 64u, snapshot.delta.releasedBytes );
 }
 
 TEST_F( NativeTexture, FrameSyncCanDrainAndReallocateAcrossModeChanges )

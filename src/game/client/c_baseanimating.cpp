@@ -10,7 +10,8 @@
 #include <windows.h>
 #endif
 #include "cbase.h"
-#include "tier0/client_trace.h"
+#include "perf_client.h"
+#include "bone_prepass.h"
 #include "c_baseanimating.h"
 #include "c_sprite.h"
 #include "model_types.h"
@@ -1587,6 +1588,8 @@ void C_BaseAnimating::GetCachedBoneMatrix( int boneIndex, matrix3x4_t &out )
 //-----------------------------------------------------------------------------
 void C_BaseAnimating::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quaternion *q, const matrix3x4_t &cameraTransform, int boneMask, CBoneBitList &boneComputed )
 {
+	CLIENT_TRACE_ZONE( "Animation.BuildTransformations" );
+	PerfTrace::WorkScope measured( ClientWork::matrix );
 	VPROF_BUDGET( "C_BaseAnimating::BuildTransformations", ( !g_bInThreadedBoneSetup ) ? VPROF_BUDGETGROUP_CLIENT_ANIMATION : "Client_Animation_Threaded" );
 
 	if ( !hdr )
@@ -2012,6 +2015,8 @@ void C_BaseAnimating::AccumulateLayers( CStudioHdr *hdr, Vector pos[], Quaternio
 //-----------------------------------------------------------------------------
 void C_BaseAnimating::StandardBlendingRules( CStudioHdr *hdr, const matrix3x4_t &rootTransform, Vector pos[], QuaternionAligned q[], float currentTime, int boneMask )
 {
+	CLIENT_TRACE_ZONE( "Animation.StandardBlendingRules" );
+	PerfTrace::WorkScope measured( ClientWork::blend );
 	VPROF( "C_BaseAnimating::StandardBlendingRules" );
 
 	float		poseparam[MAXSTUDIOPOSEPARAM];
@@ -2737,15 +2742,9 @@ CThreadLocalInt<> *pCount;
 
 void C_BaseAnimating::SetupBonesOnBaseAnimating( C_BaseAnimating *&pBaseAnimating )
 {
-	C_BaseAnimating *pCurrent = pBaseAnimating;
-	C_BaseAnimating *pNext;
-	while ( pCurrent )
-	{
-		pNext = pCurrent->m_pNextForThreadedBoneSetup;
-		pCurrent->m_pNextForThreadedBoneSetup = NULL;
-		pCurrent->SetupBones( NULL, -1, -1, gpGlobals->curtime );
-		pCurrent = pNext;
-	}
+	// Failed precomputation leaves the normal consumer responsible for setup.
+	if ( !pBaseAnimating->SetupBones( NULL, -1, -1, gpGlobals->curtime ) )
+		pBaseAnimating = NULL;
 
 #ifdef DEBUG_BONE_SETUP_THREADING
 	( *pCount )++;
@@ -2800,18 +2799,8 @@ void C_BaseAnimating::MarkForThreadedBoneSetup()
 		// This function is protected by m_BoneSetupLock (see SetupBones)
 		if ( m_iMostRecentBoneSetupRequest != g_iPreviousBoneCounter )
 		{
+			if ( !MyInfectedPointer() ) return;
 			m_iMostRecentBoneSetupRequest = g_iPreviousBoneCounter;
-			
-			// Check for viewmodel
-			C_BaseAnimating *pCurrent = this;
-			do 
-			{
-				if ( pCurrent->IsViewModel() )
-				{
-					return;
-				}
-			} while ( pCurrent->GetMoveParent() && ( pCurrent = pCurrent->GetMoveParent()->GetBaseAnimating() ) != NULL );
-
 			LOCAL_THREAD_LOCK();
 			Assert( g_PreviousBoneSetups.Find( this ) == -1 );
 			g_PreviousBoneSetups.AddToTail( this );
@@ -2821,71 +2810,56 @@ void C_BaseAnimating::MarkForThreadedBoneSetup()
 
 void C_BaseAnimating::ThreadedBoneSetup()
 {
-	g_bDoThreadedBoneSetup = ( g_pBoneSetupThreadPool && g_pBoneSetupThreadPool->NumThreads() && cl_threaded_bone_setup.GetInt() );
-	if ( g_bDoThreadedBoneSetup )
+	// Keep prepass experiments in the isolated runner.
+	static const int overrideMode = [] {
+		const auto &cmd = *CommandLine();
+		if ( !cmd.FindParm( "-perfmonitor" ) || !cmd.FindParm( "-localbaseline" ) ||
+		     !cmd.FindParm( "-insecure" ) || !cmd.FindParm( "-testscript" ) )
+			return -1;
+		const int requested = cmd.ParmValue( "-perfpose", -1 );
+		return requested >= 0 && requested <= 2 ? requested : -1;
+	}();
+	static const bool trial = PerfTrace::Enabled() && CommandLine()->FindParm( "-perfposeab" ) && CommandLine()->FindParm( "-testscript" ) && CommandLine()->FindParm( "-localbaseline" ) && CommandLine()->FindParm( "-insecure" );
+	int mode = overrideMode >= 0 ? overrideMode : cl_threaded_bone_setup.GetInt();
+	if ( trial )
 	{
-		int nCount = g_PreviousBoneSetups.Count();
+		static const int order[] = { 0, 2, 1, 2, 0, 1 };
+		unsigned frame = unsigned( gpGlobals->framecount );
+		mode = order[( frame / 24 ) % 6];
+	}
+	const int candidates = g_PreviousBoneSetups.Count();
+	int eligible = 0, failed = 0;
+	g_bDoThreadedBoneSetup = ( g_pBoneSetupThreadPool && g_pBoneSetupThreadPool->NumThreads() && mode );
+	if ( g_bDoThreadedBoneSetup && !cl_SetupAllBones.GetInt() )
+	{
+		// Recheck on the caller after parenting and model changes. Never put
+		// an entity that can resolve another entity's pose on a worker.
+		for ( int i = 0; i < candidates; ++i )
+		{
+			C_BaseAnimating *ent = g_PreviousBoneSetups[i];
+			if ( BonePrepass::TryInspect( ent->m_BoneSetupLock, [ent] {
+				const int mask = ent->m_iPrevBoneMask | ent->m_iAccumulatedBoneMask;
+				const BonePrepass::Candidate candidate{
+					ent->MyInfectedPointer() != NULL,
+					ent->GetMoveParent() || ent->FirstMoveChild() || ent->GetAdditionalBoneSetupEnt(),
+					ent->IsEffectActive( EF_BONEMERGE ) || ( mask & ( BONE_USED_BY_ATTACHMENT | BONE_USED_BY_BONE_MERGE ) ),
+					ent->m_pIk || !( ent->m_EntClientFlags & ENTCLIENTFLAG_DONTUSEIK ),
+					!!ent->IsRagdoll(), !!ent->GetPredictable(), !!ent->IsViewModel()
+				};
+				if ( !candidate.Independent() || ent->IsToolRecording() || ent->GetSequence() < 0 || !ent->m_iPrevBoneMask )
+					return false;
+				CStudioHdr *hdr = ent->GetModelPtr();
+				return hdr && hdr->SequencesAvailable() && !hdr->GetNumIKAutoplayLocks();
+			} ) )
+				g_PreviousBoneSetups[eligible++] = ent;
+		}
+		const int nCount = eligible;
 		if ( nCount > 1 )
 		{
 			CLIENT_TRACE_ZONE( "Client.BonePrepass" );
 			VPROF_BUDGET( "C_BaseAnimating::ThreadedBoneSetup", "Client_Animation_Threaded" );
-
-#ifdef DEBUG_BONE_SETUP_THREADING
-			Msg( "{\n" );
-#endif
-			// This loop is here rather than the mark function so we don't have to worry about the list being threadsafe, or worry about entity destruction
-#ifdef _DEBUG
-			CUtlVector<C_BaseAnimating *> test;
-			test.AddVectorToTail( g_PreviousBoneSetups );
-#endif
-			for ( int i = g_PreviousBoneSetups.Count() - 1; i >= 0; i-- )
-			{
-				C_BaseAnimating *pAnimating = g_PreviousBoneSetups[i];
-				C_BaseAnimating *pParent;
-				if ( pAnimating->GetMoveParent() && ( pParent = pAnimating->GetMoveParent()->GetBaseAnimating() ) != NULL )
-				{
-					Assert( pAnimating->m_pNextForThreadedBoneSetup == NULL );
-					AssertMsgOnce( !pAnimating->GetAdditionalBoneSetupEnt(), "Entities in heirarchy trying to declare a bone setup entity - not supported." );
-					C_BaseAnimating *pNextParent;
-					while ( pParent->GetMoveParent() && ( pNextParent = pParent->GetMoveParent()->GetBaseAnimating() ) != NULL )
-					{
-						pParent = pNextParent;
-					}
-
-					pAnimating->m_pNextForThreadedBoneSetup = pParent->m_pNextForThreadedBoneSetup;
-					pParent->m_pNextForThreadedBoneSetup = pAnimating;
-					g_PreviousBoneSetups.FastRemove( i );
-					if ( pParent->m_iMostRecentBoneSetupRequest != g_iPreviousBoneCounter )
-					{
-						Assert( g_PreviousBoneSetups.Find( pParent ) == -1 );
-						pParent->m_iMostRecentBoneSetupRequest = g_iPreviousBoneCounter;
-						g_PreviousBoneSetups.AddToTail( pParent );
-					}
-				}
-				else if ( pAnimating->GetAdditionalBoneSetupEnt() && ( pParent = pAnimating->GetAdditionalBoneSetupEnt() ) != NULL )
-				{
-					C_BaseAnimating *pNextChild = pAnimating;
-					while ( pNextChild->m_pNextForThreadedBoneSetup )
-					{
-						pNextChild = pNextChild->m_pNextForThreadedBoneSetup;
-					}
-
-					pNextChild->m_pNextForThreadedBoneSetup = pParent->m_pNextForThreadedBoneSetup;
-					pParent->m_pNextForThreadedBoneSetup = pAnimating;
-
-					g_PreviousBoneSetups.FastRemove( i );
-					if ( pParent->m_iMostRecentBoneSetupRequest != g_iPreviousBoneCounter )
-					{
-						Assert( g_PreviousBoneSetups.Find( pParent ) == -1 );
-						pParent->m_iMostRecentBoneSetupRequest = g_iPreviousBoneCounter;
-						g_PreviousBoneSetups.AddToTail( pParent );
-					}
-				}
-			}
-			nCount = g_PreviousBoneSetups.Count();
-
 			g_bInThreadedBoneSetup = true;
-			if ( cl_threaded_bone_setup.GetInt() == 1 )
+			if ( mode == 1 )
 			{
 				CParallelProcessor<C_BaseAnimating *, CFuncJobItemProcessor<C_BaseAnimating *>, 2 > processor( "C_BaseAnimating" );
 				processor.m_ItemProcessor.Init( &SetupBonesOnBaseAnimating, &PreThreadedBoneSetup, &PostThreadedBoneSetup );
@@ -2899,19 +2873,15 @@ void C_BaseAnimating::ThreadedBoneSetup()
 				}
 			}
 			g_bInThreadedBoneSetup = false;
-
-#ifdef _DEBUG
-			for ( int i = test.Count() - 1; i > 0; i-- )
-			{
-				Assert( test[i]->m_pNextForThreadedBoneSetup == NULL );
-			}
-#endif
-
-#ifdef DEBUG_BONE_SETUP_THREADING
-			Msg( "} \n" );
-#endif
+			if ( trial || ( overrideMode >= 0 && PerfTrace::Enabled() ) )
+				for ( int i = 0; i < nCount; ++i )
+					if ( !g_PreviousBoneSetups[i] ) ++failed;
 		}
 	}
+	if ( trial || ( overrideMode >= 0 && PerfTrace::Enabled() ) )
+		PerfTrace::Emit( "PERF_POSE_AB frame=%u mode=%d candidates=%d workers=%d eligible=%d failed=%d",
+			unsigned( gpGlobals->framecount ), mode, candidates, g_pBoneSetupThreadPool ? g_pBoneSetupThreadPool->NumThreads() : 0,
+			eligible, failed );
 	g_iPreviousBoneCounter++;
 	g_PreviousBoneSetups.RemoveAll();
 }
@@ -2923,6 +2893,8 @@ bool C_BaseAnimating::InThreadedBoneSetup()
 
 bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
 {
+	CLIENT_TRACE_ZONE( "Animation.SetupBones" );
+	PerfTrace::WorkScope measured( ClientWork::bones );
 	VPROF_BUDGET( "C_BaseAnimating::SetupBones", ( !g_bInThreadedBoneSetup ) ? VPROF_BUDGETGROUP_CLIENT_ANIMATION : "Client_Animation_Threaded" );
 
 	if ( !IsBoneAccessAllowed() )

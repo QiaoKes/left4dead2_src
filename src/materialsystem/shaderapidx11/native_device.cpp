@@ -2,6 +2,10 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "native_perf_detail.h"
+#include "native_api_trace.h"
+#include "native_fault_trace.h"
+#include "tier0/perf_trace.h"
+#include "native_resource_trace.h"
 #include "mod_memory_budget.h"
 #include "tier0/client_trace.h"
 #include "tier0/replay_trace.h"
@@ -390,6 +394,7 @@ static bool ConfigureDisplay( const ShaderDeviceInfo_t &mode )
 
 static void DeviceLost()
 {
+    if ( ResourceTrace::Enabled() && Device() ) FaultTrace::Dump( Device()->GetDeviceRemovedReason() );
     deviceFailed = true;
     Backend().PublishFailure();
     RestoreGamma();
@@ -426,7 +431,8 @@ bool ForceHardwareSync( NativeDeviceBase &api )
     const bool texture = syncTexture.GetBool();
     if ( texture && syncObjects.HasTexture() ) api.SetDefaultState();
     if ( !texture ) VCRSetEnabled( false );
-    const HRESULT hr = syncObjects.Advance( texture );
+    const HRESULT hr = PerfDetail::Measure<PerfDetail::Sync>( [&] { return syncObjects.Advance( texture ); } );
+    if ( hr == S_FALSE && PerfDetail::enabled.load( std::memory_order_relaxed ) ) ++PerfDetail::decisions.timeouts;
     if ( !texture ) VCRSetEnabled( true );
     if ( hr == S_FALSE ) Warning( "DX11: frame sync exceeded 200 ms per query.\n" );
     if ( SUCCEEDED( hr ) ) return true;
@@ -494,29 +500,25 @@ struct Block
     double interval = 0;
     unsigned samples = 0;
 };
-static Block total;
 static unsigned frame;
 static long long previous;
 static double scale;
 
 static void Begin()
 {
-    auto *cmd = CommandLine();
-    if ( !cmd->FindParm( "-perfdetail" ) || !cmd->FindParm( "-perfmonitor" ) ||
-         !cmd->FindParm( "-localbaseline" ) || !cmd->FindParm( "-insecure" ) || !cmd->FindParm( "-testscript" ) ) return;
+    if ( !PerfTrace::Enabled() ) return;
     LARGE_INTEGER frequency;
     QueryPerformanceFrequency( &frequency );
     scale = 1000.0 / frequency.QuadPart;
-    total = {};
+    decisions = {};
     previous = 0;
-    frame = 0;
     for ( auto &v : pending ) v.store( 0, std::memory_order_relaxed );
     enabled.store( true, std::memory_order_relaxed );
 }
 
 static void Log( const Block &b, bool slow )
 {
-    Msg( "PERF_DX11_DETAIL frame=%u qpc=%lld interval_ms=%.4f samples=%u slow=%d "
+    PerfTrace::Emit( "PERF_DX11_DETAIL frame=%u qpc=%lld interval_ms=%.4f samples=%u slow=%d "
          "tex_ms=%.4f tex_n=%u "
          "upload_ms=%.4f upload_n=%u "
          "cache_ms=%.4f cache_n=%u "
@@ -555,25 +557,19 @@ static void EndFrame()
         one.ms[i] = (value & TickMask) * scale;
         one.calls[i] = unsigned( value >> TickBits );
     }
-    if ( !previous ) { previous = now; return; }
+    const auto counts = decisions;
+    decisions = {};
+    if ( !previous ) one.interval = 0;
     previous = now;
-#ifdef L4D2_CLIENT_TRACE
-    Msg( "PERF_DRAW qpc=%lld batch_ms=%.4f prepare_ms=%.4f bind_ms=%.4f submit_ms=%.4f batches=%u passes=%u\n",
-         now, one.ms[Batch], one.ms[Prepare], one.ms[Bind], one.ms[Submit], one.calls[Batch], one.calls[Prepare] );
-#endif
-    for ( int i = 0; i < Count; ++i )
-    {
-        total.ms[i] += one.ms[i];
-        total.calls[i] += one.calls[i];
-    }
-    total.interval += one.interval;
-    if ( one.interval >= 8.0 ) Log( one, true );
-    if ( ++total.samples == 120 )
-    {
-        // Block totals include slow frames. Divide by samples for a frame mean.
-        Log( total, false );
-        total = {};
-    }
+    Log( one, one.interval >= 1000.0 / 120 );
+    PerfTrace::Emit( "PERF_DRAW qpc=%lld frame=%u host_frame=%d batch_ms=%.4f prepare_ms=%.4f bind_ms=%.4f submit_ms=%.4f batches=%u passes=%u "
+         "program_n=%u fixed_n=%u sampler_n=%u view_n=%u constant_upload_n=%u constant_reuse_n=%u constant_bytes=%llu "
+         "sync_ms=%.4f sync_n=%u timeout_n=%u flush_n=%u flush_ms=%.4f query_flush_n=%u query_pending_n=%u\n",
+         now, frame, counts.hostFrame, one.ms[Batch], one.ms[Prepare], one.ms[Bind], one.ms[Submit], one.calls[Batch], counts.passes,
+         counts.programs, counts.fixed, counts.samplers, counts.views, counts.uploads, counts.reused, counts.bytes,
+         one.ms[Sync], one.calls[Sync], counts.timeouts, one.calls[Flush], one.ms[Flush], counts.queryFlush, counts.queryPending );
+    ResourceTrace::Report( frame, now );
+    ApiTrace::Report( frame, now );
 }
 }
 
@@ -593,6 +589,8 @@ void Shutdown()
     LeaveFullscreen();
     renderer.chain.Reset();
     if ( Context() ) Context()->Flush();
+    ResourceTrace::FlushUploads();
+    ResourceTrace::Enable( false );
     renderer = {};
     deviceFailed = false;
     Backend().ClearDevice();
@@ -650,6 +648,7 @@ bool Init( void *hwnd, int adapter, const ShaderDeviceInfo_t &mode )
          unsigned( info.driverVersion >> 16 ) & 65535, unsigned( info.driverVersion ) & 65535 );
 
     if ( !OpenDevice( selected, renderer.device ) ) return false;
+    ResourceTrace::Enable( PerfTrace::Enabled() );
     renderer.device->GetImmediateContext( &renderer.context );
     const D3D_FEATURE_LEVEL featureLevel = renderer.device->GetFeatureLevel();
     HRESULT hr = textures.InitializeFormats( Device() );
@@ -742,7 +741,9 @@ static void CheckLocalBudget()
     if ( !renderer.statsAdapter || now < renderer.nextBudgetCheck ) return;
     renderer.nextBudgetCheck = now + 1000;
     DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-    if ( FAILED( renderer.statsAdapter->QueryVideoMemoryInfo( 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info ) ) ||
+    const bool valid = SUCCEEDED( renderer.statsAdapter->QueryVideoMemoryInfo( 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info ) );
+    ResourceTrace::Budget( valid, info.CurrentUsage, info.Budget );
+    if ( !valid ||
          !renderer.pressure.Enter( info.CurrentUsage, info.Budget ) ) return;
     Textures().TrimIdleSurfaces();
     ComPtr<IDXGIDevice3> dxgi;
@@ -758,8 +759,9 @@ bool Present()
 {
     if ( !Ready() ) return Failure( "Present without valid views", E_UNEXPECTED );
     const auto targets = textures.CurrentTargets( Context() );
+    GpuStage( Stage::Resolve );
     renderer.surface.Resolve( Context() );
-    EndGpuTiming();
+    EndGpuTiming( PerfDetail::frame + 1 );
     const UINT flags = !renderer.output && !renderer.vsync && ( renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
     const HRESULT hr = PerfDetail::Measure<PerfDetail::Flip>( [&] {
         REPLAY_SCOPE( Present );

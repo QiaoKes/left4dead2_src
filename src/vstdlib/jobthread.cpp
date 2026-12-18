@@ -9,6 +9,7 @@
 #include <windows.h>
 #endif
 #include "tier0/dbg.h"
+#include "tier0/perf_events.h"
 #include "tier0/tslist.h"
 #include "tier0/icommandline.h"
 #include "vstdlib/jobthread.h"
@@ -30,6 +31,31 @@ class CJobThread;
 
 //-----------------------------------------------------------------------------
 
+namespace
+{
+thread_local unsigned long long executingTask;
+volatile LONG64 nextTask;
+
+void ExecuteTraced( CJob *job, int worker )
+{
+	if ( !PerfTrace::Active() )
+	{
+		job->Execute();
+		return;
+	}
+
+	const auto parent = executingTask;
+	executingTask = InterlockedIncrement64( &nextTask );
+	LARGE_INTEGER begin, end;
+	QueryPerformanceCounter( &begin );
+	job->Execute();
+	QueryPerformanceCounter( &end );
+	PerfTrace::Emit( "PERF_TASK task=%llu parent=%llu job=%llu worker=%d begin_qpc=%lld end_qpc=%lld",
+		executingTask, parent, reinterpret_cast<uintptr_t>( job ), worker, begin.QuadPart, end.QuadPart );
+	executingTask = parent;
+}
+}
+
 inline void ServiceJobAndRelease( CJob *pJob, int iThread = -1 )
 {
 	// TryLock() would only fail if another thread has entered
@@ -38,7 +64,7 @@ inline void ServiceJobAndRelease( CJob *pJob, int iThread = -1 )
 	{
 		// ...service the request
 		pJob->SetServiceThread( iThread );
-		pJob->Execute();
+		ExecuteTraced( pJob, iThread );
 		pJob->Unlock();
 	}
 	pJob->Release();
@@ -705,7 +731,7 @@ void CThreadPool::AddJob( CJob *pJob )
 		// So only threadpool jobs are supposed to execute the jobs, but there are no threadpool threads?
 		Assert( !m_bExecOnThreadPoolThreadsOnly );
 
-		pJob->Execute();
+		ExecuteTraced( pJob, -1 );
 		return;
 	}
 
@@ -715,7 +741,7 @@ void CThreadPool::AddJob( CJob *pJob )
 	{
 		if ( !NumIdleThreads() )
 		{
-			pJob->Execute();
+			ExecuteTraced( pJob, -1 );
 			return;
 		}
 		pJob->SetPriority( JP_HIGH );
@@ -731,6 +757,9 @@ void CThreadPool::AddJob( CJob *pJob )
 
 	pJob->m_pThreadPool = this;
 	pJob->m_status = JOB_STATUS_PENDING;
+	if ( PerfTrace::Active() )
+		PerfTrace::Emit( "PERF_ENQUEUE job=%llu parent=%llu depth=%d",
+			reinterpret_cast<uintptr_t>( pJob ), executingTask, int( m_nJobs ) );
 	InsertJobInQueue( pJob );
 	++m_nJobs;
 }

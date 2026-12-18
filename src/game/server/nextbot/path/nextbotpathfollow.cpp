@@ -1,4 +1,4 @@
-#include "tier0/client_trace.h"
+#include "perf_sim.h"
 // NextBotPathFollow.cpp
 // Path following
 // Author: Michael Booth, April 2005
@@ -558,6 +558,7 @@ bool PathFollower::CheckProgress( INextBot *bot )
 void PathFollower::Update( INextBot *bot )
 {
 	CLIENT_TRACE_ZONE( "Sim.PathFollow" );
+	PerfTrace::WorkScope measured( SimTrace::path );
 	VPROF_BUDGET( "PathFollower::Update", "NextBotSpiky" );
 
 	ILocomotion *mover = bot->GetLocomotionInterface();

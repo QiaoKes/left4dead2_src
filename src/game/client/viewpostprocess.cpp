@@ -23,6 +23,7 @@
 #include "bitmap/tgawriter.h"
 #include "filesystem.h"
 #include "tier0/vprof.h"
+#include "perf_gpu_scope.h"
 
 #ifdef TERROR
 #include "clientterrorplayer.h"
@@ -1677,6 +1678,7 @@ static void DownsampleFBQuarterSize( IMatRenderContext *pRenderContext, int nSrc
 static void Generate8BitBloomTexture( IMatRenderContext *pRenderContext, 
 										int x, int y, int w, int h, bool bExtractBloomRange, bool bClearRGB = true )
 {
+	GpuScope gpuStage( GpuStage::Bloom );
     tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
 	pRenderContext->PushRenderTargetAndViewport();
@@ -2099,6 +2101,7 @@ void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 		static bool bFirstFrame = !IsX360();
 		if ( !bFirstFrame || !bPerformColCorrect )
 		{
+			GpuScope gpuStage( GpuStage::PostComposite );
             tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "ColorCorrection" );
 
 			HDRType_t hdrType = g_pMaterialSystemHardwareConfig->GetHDRType();

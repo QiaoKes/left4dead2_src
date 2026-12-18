@@ -14,6 +14,20 @@ target("tier0_tests")
     add_tests("default")
 target_end()
 
+if has_config("client_trace") then
+    target("tracy_probe")
+        set_kind("binary")
+        set_default(false)
+        add_deps("tier0", "client_tracy")
+        add_packages("gtest")
+        add_ldflags("/SUBSYSTEM:CONSOLE", {force = true})
+        add_defines("L4D2_CLIENT_TRACE", "TRACY_ENABLE", "TRACY_IMPORTS", "TRACY_ON_DEMAND",
+                    "TRACY_MANUAL_LIFETIME", "TRACY_DELAYED_INIT")
+        add_includedirs("../build/tools/tracy-0.12.2/public")
+        add_files("performance/tracy_probe.cpp")
+    target_end()
+end
+
 includes("foundation", "physics", "resources")
 if has_config("game") then
     includes("render", "runtime", "renderlab")

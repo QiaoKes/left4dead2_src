@@ -41,11 +41,9 @@ def stages(row, frequency):
 
 
 def aggregate_dx(dx, start, stop, freq):
-    # Slow entries are also part of their 120-Present block. Never add
-    # those two series together or include partial blocks at a transition.
-    blocks = [v for v in dx if not v['slow'] and
+    blocks = [v for v in dx if v['interval_ms'] > 0 and
               start <= v['qpc'] - v['interval_ms']*freq/1000 < v['qpc'] < stop]
-    count = sum(v['samples'] for v in blocks)
+    count = len(blocks)
     if not count:
         raise ValueError('no complete DX11 interval')
     keys = [k for k in blocks[0] if k.endswith(('_ms', '_n'))]
@@ -53,14 +51,10 @@ def aggregate_dx(dx, start, stop, freq):
 
 
 def aggregate_queue(queue, start, stop):
-    # The previous complete block ends immediately before this block starts.
-    # One-off slow records overlap these blocks and have no independent weight.
-    ends = [r for r in queue if not r['slow'] and r['samples'] == 120]
-    blocks = [b for a, b in zip(ends, ends[1:])
-              if start <= a['qpc'] < b['qpc'] < stop]
+    blocks = [v for v in queue if start <= v['start_qpc'] <= v['qpc'] < stop]
     if not blocks:
         return None
-    n = len(blocks)*120
+    n = len(blocks)
     return dict(samples=n, **{k: sum(r[k] for r in blocks)/n
                               for k in ('waits', 'acquires', 'wait_ms', 'handoff_ms')})
 
@@ -151,7 +145,7 @@ def analyze(folder, baseline=None):
     if not run.get('ClientProbe') or run.get('Failure') or run['GameExit'] or run['LostEvents']:
         raise ValueError('incomplete client probe')
     freq = run['Frequency']
-    text = (folder/'console.log').read_text(encoding='utf-8', errors='replace')
+    text = (folder/'events.log').read_text(encoding='utf-8', errors='replace')
     phases = records(text, 'PERF_PHASE')
     if [r['phase'] for r in phases] != [1, 2, 0]:
         raise ValueError('missing or reordered phase markers')
@@ -203,7 +197,6 @@ def analyze(folder, baseline=None):
         block['first4s'] = rate(frames, start, min(stop, start + 4*freq))
         block['crowdFront'] = summary.get('CrowdFront') if i else None
         block['motion'] = motion if i else None
-        # The sampled main-view count is printed one frame later.
         counts = [r['opaque_unique'] for r in infected
                   if phases[i]['frame'] <= r['frame'] < phases[i+1]['frame']]
         block['infected'] = dict(samples=len(counts), opaqueUnique=counts,

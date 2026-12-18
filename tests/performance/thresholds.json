@@ -1,4 +1,4 @@
 {
   "limits": {"frame": 5.0, "gpu": 8.0, "cpu": 5.0},
-  "notes": "Percent limits compare candidate p95 milliseconds with the same scene and machine baseline."
+  "notes": "Percent degradation for matched samples. Foreground frame gate checks average FPS, 1% low FPS, P95 and P99 ms. Diagnostic comparisons use P95 ms."
 }

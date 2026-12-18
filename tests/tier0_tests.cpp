@@ -3,10 +3,23 @@
 #include "tier0/basetypes.h"
 #include "tier0/memalloc.h"
 #include "tier0/threadtools.h"
+#include "tier0/perf_trace.h"
 #include "mathlib/mathlib.h"
 
 static_assert(sizeof(void*) == 8);
 static_assert(_MSVC_LANG >= 202302L);
+
+TEST(Tier0, DetailedTraceRequiresIsolatedLaunch)
+{
+    struct Options
+    {
+        const char *missing;
+        int FindParm(const char *name) const { return strcmp(name, missing) != 0; }
+    };
+    EXPECT_TRUE(PerfTrace::Requested(Options{""}));
+    for (const char *flag : {"-perftrace", "-perfmonitor", "-localbaseline", "-insecure", "-testscript"})
+        EXPECT_FALSE(PerfTrace::Requested(Options{flag})) << flag;
+}
 
 TEST(Tier0, Amd64ReportsRequiredSimdFeatures)
 {
@@ -77,6 +90,9 @@ TEST(Tier0, MathHelpersPreserveX86Rounding)
 }
 
 #include <thread>
+#include <fstream>
+#include <process.h>
+#include "tier0/perf_events.h"
 #include "tier0/logging.h"
 
 TEST(Tier0, ThreadLocalLoggingRestoresNestedAndGlobalListeners)
@@ -115,4 +131,55 @@ TEST(Tier0, ThreadLocalLoggingRestoresNestedAndGlobalListeners)
     EXPECT_EQ(outer.calls, 2);
     EXPECT_EQ(nested.calls, 1);
     EXPECT_EQ(other.calls, 100);
+}
+
+TEST(Tier0, SharedEventStreamDrainsCompleteRecords)
+{
+    const auto path = "perf_events_" + std::to_string(_getpid()) + ".log";
+    ASSERT_FALSE(PerfTrace::Active());
+    ASSERT_TRUE(PerfTrace::Start());
+    EXPECT_FALSE(PerfTrace::Start());
+    std::thread writers[4];
+    for (int n = 0; n < 4; ++n)
+        writers[n] = std::thread([n] {
+            for (int i = 0; i < 300; ++i)
+                PerfTrace::Emit("PERF_TEST source=%d index=%d\n", n, i);
+        });
+    for (auto &writer : writers) writer.join();
+    PerfTrace::Emit("PERF_BOUNDARY text=one\r\ntwo\n");
+    PerfTrace::Emit("PERF_OVERFLOW %s", std::string(4096, 'x').c_str());
+    PerfTrace::Stop();
+    PerfTrace::Stop();
+    PerfTrace::Emit("PERF_AFTER_STOP");
+    EXPECT_FALSE(PerfTrace::Active());
+    std::ifstream input(path);
+    std::string line;
+    std::getline(input, line);
+    EXPECT_TRUE(line.starts_with("PERF_SESSION pid="));
+    int next[4]{};
+    bool end = false, singleLine = false;
+    while (std::getline(input, line))
+    {
+        EXPECT_FALSE(end);
+        if (line.starts_with("PERF_END_SESSION"))
+        {
+            EXPECT_EQ(line, "PERF_END_SESSION written=1201 dropped=1");
+            end = true;
+            continue;
+        }
+        EXPECT_NE(line.find(" tid="), std::string::npos);
+        EXPECT_NE(line.find(" event_qpc="), std::string::npos);
+        if (line.starts_with("PERF_BOUNDARY text=one__two "))
+        {
+            singleLine = true;
+            continue;
+        }
+        int source = -1, index = -1;
+        EXPECT_EQ(sscanf_s(line.c_str(), "PERF_TEST source=%d index=%d", &source, &index), 2);
+        if (source >= 0 && source < 4) EXPECT_EQ(next[source]++, index);
+    }
+    EXPECT_TRUE(end && singleLine);
+    for (auto count : next) EXPECT_EQ(count, 300);
+    input.close();
+    EXPECT_EQ(std::remove(path.c_str()), 0);
 }

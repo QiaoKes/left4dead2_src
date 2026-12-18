@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <gtest/gtest.h>
+#include "../../src/materialsystem/shaderapidx11/native_perf_detail.h"
 #include <d3dcompiler.h>
 #include "../../src/studiorender/triangle_batches.h"
 #include "../../src/materialsystem/shaderapidx11/native_mesh.h"
@@ -635,4 +636,27 @@ TEST( NativeMesh, AllowsInitializedRangesAbovePreviewLimit )
     upload.vertices = upload.vertices.first( 32768 * 12 );
     EXPECT_EQ( DynamicMeshBuffers::Validate( draw, upload ), E_INVALIDARG );
 }
+}
+
+TEST( RenderTrace, DecisionsAndConstantBytes )
+{
+    using namespace DX11::PerfDetail;
+    Decisions local;
+    local.Pass( true, true, true, true );
+    local.Pass( false, false, true, false );
+    EXPECT_EQ( local.passes, 2u );
+    EXPECT_EQ( local.views, 1u );
+    EXPECT_EQ( local.samplers, 2u );
+    const auto saved = decisions;
+    decisions = {};
+    const bool wasEnabled = enabled.exchange( true );
+    Constant( 256 );
+    Constant( 0 );
+    enabled.store( false );
+    Constant( 64 );
+    EXPECT_EQ( decisions.bytes, 256u );
+    EXPECT_EQ( decisions.uploads, 1u );
+    EXPECT_EQ( decisions.reused, 1u );
+    decisions = saved;
+    enabled.store( wasEnabled );
 }

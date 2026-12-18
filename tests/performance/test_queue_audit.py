@@ -84,7 +84,7 @@ class QueueAuditTests(unittest.TestCase):
                                                            LostEvents=0, Frequency=1000)))
             (folder/'summary.json').write_text(json.dumps(dict(LostFocusPolls=0, EngineFocusLosses=0,
                                                                CameraAligned=True)))
-            (folder/'console.log').write_text('PERF_PHASE phase=1 qpc=100\n' + line(100) + line(1990)
+            (folder/'events.log').write_text('PERF_PHASE phase=1 qpc=100\n' + line(100) + line(1990)
                                               + 'PERF_PHASE phase=2 qpc=2000\n' + line(3000) + line(7000)
                                               + 'PERF_DRAW qpc=3010 batch_ms=5.0 passes=21\n'
                                               + 'PERF_DRAW qpc=7010 batch_ms=1.0 passes=5\n'

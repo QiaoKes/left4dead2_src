@@ -103,6 +103,8 @@ def attach_exclusive(jobs, text):
         if not line.startswith('PERF_REPLAY '):
             continue
         data = {k: int(v) for k, v in re.findall(r'(\w+)=(\d+)', line)}
+        data.pop('tid', None)
+        data.pop('event_qpc', None)
         key = data.pop('dispatch_qpc')
         if key in records or set(data) != set(keys + ['commands']):
             raise ValueError('duplicate or incomplete PERF_REPLAY')
@@ -188,7 +190,7 @@ def analyze(folder):
             or freq <= 0 or summary['LostFocusPolls'] or summary['EngineFocusLosses']
             or not summary['CameraAligned']):
         raise ValueError('incomplete or unfocused client probe')
-    text = (folder/'console.log').read_text(encoding='utf-8', errors='replace')
+    text = (folder/'events.log').read_text(encoding='utf-8', errors='replace')
     jobs = parse_jobs(text)
     attach_exclusive(jobs, text)
     marks = re.findall(r'^PERF_PHASE phase=(\d+) qpc=(\d+)', text, re.M)

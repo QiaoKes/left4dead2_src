@@ -1,4 +1,4 @@
-#include "tier0/client_trace.h"
+#include "perf_sim.h"
 //===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: encapsulates and implements all the accessing of the game dll from external
@@ -1431,18 +1431,22 @@ void CServerGameDLL::GameFrame( bool simulating )
 
 	{
 		CLIENT_TRACE_ZONE( "Sim.Nav" );
+		PerfTrace::WorkScope measured( SimTrace::nav );
 		VProfCode( TheNavMesh->Update() );
 	}
 
 	gamestatsuploader->UpdateConnection();
 	
 	// TERROR
+	const int tempoBefore = PerfTrace::Enabled() ? int( TheDirector->GetTempoState() ) : 0;
 	{
 		CLIENT_TRACE_ZONE( "Sim.Director" );
+		PerfTrace::WorkScope measured( SimTrace::director );
 		VProfCode( TheDirector->Update() );
 	}
 	{
 		CLIENT_TRACE_ZONE( "Sim.Bots" );
+		PerfTrace::WorkScope measured( SimTrace::manager );
 		VProfCode( TheNextBots().Update() );
 	}
 
@@ -1454,6 +1458,7 @@ void CServerGameDLL::GameFrame( bool simulating )
 
 	{
 		CLIENT_TRACE_ZONE( "Sim.EntityThink" );
+		PerfTrace::WorkScope measured( SimTrace::think );
 		VProfCode( Physics_RunThinkFunctions( simulating ) );
 	}
 	
@@ -1472,6 +1477,7 @@ void CServerGameDLL::GameFrame( bool simulating )
 	// FIXME:  Should this only occur on the final tick?
 	{
 		CLIENT_TRACE_ZONE( "Sim.ClientData" );
+		PerfTrace::WorkScope measured( SimTrace::net );
 		VProfCode( UpdateAllClientData() );
 	}
 
@@ -1500,6 +1506,8 @@ void CServerGameDLL::GameFrame( bool simulating )
 
 	// Any entities that detect network state changes on a timer do it here.
 	g_NetworkPropertyEventMgr.FireEvents();
+	if ( PerfTrace::Enabled() )
+		SimTrace::Report( gpGlobals->framecount, gpGlobals->tickcount, simulating, tempoBefore, int( TheDirector->GetTempoState() ) );
 
 	gpGlobals->frametime = oldframetime;
 }

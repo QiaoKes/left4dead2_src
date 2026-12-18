@@ -280,7 +280,8 @@ void CEngine::Frame( void )
 	static const bool monitor = CommandLine()->FindParm( "-perfmonitor" ) != 0;
 	// Local benchmark sessions only. fps_max is not archived.
 	static const bool uncapped = monitor && CommandLine()->FindParm( "-perfuncapped" )
-		&& CommandLine()->FindParm( "-localbaseline" ) && CommandLine()->FindParm( "-insecure" )
+		&& ( CommandLine()->FindParm( "-localbaseline" ) || CommandLine()->FindParm( "-readonlyaddons" ) )
+		&& CommandLine()->FindParm( "-insecure" )
 		&& CommandLine()->FindParm( "-testscript" );
 	if ( uncapped && fps_max.GetFloat() != 0.0f ) fps_max.SetValue( 0.0f );
 	static const bool background =

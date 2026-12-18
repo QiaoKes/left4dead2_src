@@ -5,7 +5,7 @@
 // $NoKeywords: $
 //===========================================================================//
 #include "cbase.h"
-#include "tier0/client_trace.h"
+#include "perf_client.h"
 #include <crtmemdebug.h>
 #include "vgui_int.h"
 #include "clientmode.h"
@@ -3029,6 +3029,16 @@ void OnRenderEnd()
 
 void CHLClient::FrameStageNotify( ClientFrameStage_t curStage )
 {
+	static std::chrono::steady_clock::time_point netStart;
+	if ( PerfTrace::Enabled() )
+	{
+		if ( curStage == FRAME_NET_UPDATE_START ) netStart = std::chrono::steady_clock::now();
+		if ( curStage == FRAME_NET_UPDATE_END && netStart != std::chrono::steady_clock::time_point{} )
+		{
+			ClientWork::net.Add( std::chrono::duration_cast<std::chrono::nanoseconds>( std::chrono::steady_clock::now() - netStart ).count() );
+			netStart = {};
+		}
+	}
 	g_CurFrameStage = curStage;
 	g_bEngineIsHLTV = engine->IsHLTV();
 
@@ -3054,6 +3064,7 @@ void CHLClient::FrameStageNotify( ClientFrameStage_t curStage )
 		{
 			VPROF( "CHLClient::FrameStageNotify FRAME_RENDER_END" );
 			OnRenderEnd();
+			ClientWork::Report( gpGlobals->framecount, gpGlobals->tickcount );
 
 			engine->SetLocalPlayerIsResolvable( __FILE__, __LINE__, false );
 

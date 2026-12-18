@@ -13,7 +13,7 @@ class BoneProbe(unittest.TestCase):
         self.addCleanup(t.cleanup)
         self.folder = Path(t.name)
         (self.folder/'run.json').write_text('{"Frequency":1000}', encoding='utf8')
-        (self.folder/'console.log').write_text(
+        (self.folder/'events.log').write_text(
             'PERF_PHASE phase=1 qpc=10 frame=5\nPERF_PHASE phase=2 qpc=100 frame=15\n'
             'PERF_PHASE phase=0 qpc=200 frame=25\n', encoding='utf8')
         self.data = (

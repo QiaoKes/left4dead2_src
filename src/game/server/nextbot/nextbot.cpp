@@ -4,7 +4,7 @@
 // Copyright (c) 2005 Turtle Rock Studios, Inc. - All Rights Reserved
 
 #include "cbase.h"
-#include "tier0/client_trace.h"
+#include "perf_sim.h"
 
 #include "team.h"
 #include "cragdollmagnet.h"
@@ -334,6 +334,8 @@ void NextBotCombatCharacter::DoThink( void )
 		// update bot components
 		if ( !NextBotStop.GetBool() && (GetFlags() & FL_FROZEN) == 0 )
 		{
+			CLIENT_TRACE_ZONE( "Sim.BotUpdate" );
+			PerfTrace::WorkScope measured( SimTrace::bot );
 			Update();
 		}
 
@@ -355,6 +357,7 @@ void NextBotCombatCharacter::Touch( CBaseEntity *other )
 		if ( result.DidHit() || other->MyCombatCharacterPointer() != NULL )
 		{
 			CLIENT_TRACE_ZONE( "Sim.ContactDispatch" );
+			SimTrace::Count( SimTrace::contacts );
 			OnContact( other, &result );
 		}
 	}

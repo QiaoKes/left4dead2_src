@@ -2,6 +2,7 @@
 // Keep all file IO and model-name formatting outside the capture window.
 #pragma once
 #include "bone_probe_source.h"
+#include "tier0/perf_trace.h"
 
 namespace BoneProbe
 {
@@ -110,10 +111,8 @@ static void Flush()
 
 CON_COMMAND_F( perf_bones_phase, "Isolated bone benchmark", FCVAR_RELEASE | FCVAR_DONTRECORD )
 {
-    auto *cmd = CommandLine();
-    if ( !cmd->FindParm( "-perfbones" ) || !cmd->FindParm( "-localbaseline" ) ||
-         !cmd->FindParm( "-perfdetail" ) || !cmd->FindParm( "-insecure" ) ||
-         !cmd->FindParm( "-testscript" ) || !ThreadInMainThread() || args.ArgC() != 2 ) return;
+    if ( !PerfTrace::Enabled() || !CommandLine()->FindParm( "-perfbones" ) ||
+         !ThreadInMainThread() || args.ArgC() != 2 ) return;
     if ( !V_strcmp( args[1], "0" ) ) BoneProbe::Flush();
     if ( !V_strcmp( args[1], "1" ) && !BoneProbe::enabled.load() )
     {

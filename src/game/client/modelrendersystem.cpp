@@ -11,7 +11,7 @@
 
 #include "cbase.h"
 #include "bone_probe_source.h"
-#include "tier0/client_trace.h"
+#include "perf_client.h"
 #include "vstdlib/jobthread.h"
 #include "modelrendersystem.h"
 #include "model_types.h"
@@ -1334,6 +1334,7 @@ ConVar cl_colorfastpath( "cl_colorfastpath", "0" );
 void CModelRenderSystem::RenderModels( StudioModelArrayInfo2_t *pInfo, int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, ModelRenderMode_t renderMode )
 {
 	CLIENT_TRACE_ZONE( "Client.SubmitModels" );
+	PerfTrace::WorkScope measured( ClientWork::models );
 	if ( renderMode == MODEL_RENDER_MODE_NORMAL )
 	{
         tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "NORMAL %d", nModelTypeCount );

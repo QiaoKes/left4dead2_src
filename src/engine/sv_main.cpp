@@ -1,4 +1,5 @@
 #include "tier0/client_trace.h"
+#include "tier0/perf_events.h"
 //===== Copyright 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose:
@@ -2647,6 +2648,15 @@ bool CGameServer::SpawnServer( char *mapname, char *startspot )
 
 	ReloadWhitelist( mapname );
 
+	if ( PerfTrace::Active() )
+	{
+		static unsigned generation;
+		char name[MAX_PATH];
+		V_strncpy( name, mapname, sizeof name );
+		for ( char *c = name; *c; ++c )
+			if ( static_cast<unsigned char>( *c ) <= 32 ) *c = '_';
+		PerfTrace::Emit( "PERF_MAP generation=%u name=%s", ++generation, name );
+	}
 	COM_TimestampedLog( "SV_SpawnServer(%s)", mapname );
 #ifndef DEDICATED
 	EngineVGui()->UpdateProgressBar(PROGRESS_SPAWNSERVER);

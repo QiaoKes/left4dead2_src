@@ -4,7 +4,10 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include "native_device_base.h"
+#include "native_resource_trace.h"
+#include "native_api_trace.h"
 #include "native_device.h"
+#include "native_perf_detail.h"
 #include "../shaderapidx9/hardwareconfig.h"
 #include "materialsystem/imesh.h"
 #include "materialsystem/materialsystem_config.h"
@@ -33,9 +36,13 @@ struct StageBuffer
             D3D11_SUBRESOURCE_DATA initial{ &data };
             const HRESULT hr = Device()->CreateBuffer( &desc, &initial, &gpu );
             if ( FAILED( hr ) ) return hr;
+            ResourceTrace::Buffer( gpu.Get(), desc );
         }
         else if ( std::memcmp( &cached, &data, sizeof data ) )
             Context()->UpdateSubresource( gpu.Get(), 0, nullptr, &data, 0, 0 );
+        else { PerfDetail::Constant( 0 ); return S_OK; }
+        ResourceTrace::BufferUpload( gpu.Get(), sizeof data );
+        PerfDetail::Constant( sizeof data );
         cached = data;
         return S_OK;
     }
@@ -67,7 +74,9 @@ bool NativeDeviceBase::BindExtraConstants()
         Warning( "DX11: cannot create integer/boolean constant buffer (0x%08lX).\n", hr );
         return false;
     }
+    ApiTrace::Bind( ApiTrace::VCb, vs.gpu.Get(), 1 );
     Context()->VSSetConstantBuffers( 1, 1, vs.gpu.GetAddressOf() );
+    ApiTrace::Bind( ApiTrace::PCb, ps.gpu.Get(), 1 );
     Context()->PSSetConstantBuffers( 1, 1, ps.gpu.GetAddressOf() );
     return true;
 }

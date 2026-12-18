@@ -10,7 +10,7 @@ namespace DX11::PerfDetail
 // interval in which it returns, even if it began before the last Present.
 // Pack count and elapsed ticks so the Present thread drains them together.
 enum Kind { Texture, Upload, Cache, Buffer, VertexMap, IndexMap, ConstantMap, VS, PS, Layout, Flip,
-            Batch, Prepare, Bind, Submit, Count };
+            Batch, Prepare, Bind, Submit, Sync, Flush, Count };
 inline std::atomic<bool> enabled{false};
 inline std::atomic<uint64_t> pending[Count]{};
 constexpr unsigned TickBits = 40;
@@ -20,6 +20,29 @@ inline long long Now()
     LARGE_INTEGER qpc;
     QueryPerformanceCounter( &qpc );
     return qpc.QuadPart;
+}
+// Render-thread only, reset after Present. Count decisions, not driver calls.
+struct Decisions
+{
+    int hostFrame = -1;
+    unsigned passes{}, programs{}, fixed{}, samplers{}, views{};
+    unsigned uploads{}, reused{}, queryFlush{}, queryPending{}, timeouts{};
+    uint64_t bytes{};
+    void Pass( bool program, bool pipeline, bool sampler, bool view )
+    {
+        ++passes;
+        programs += program;
+        fixed += pipeline;
+        samplers += sampler;
+        views += view;
+    }
+};
+inline Decisions decisions;
+inline void Constant( size_t bytes )
+{
+    if ( !enabled.load( std::memory_order_relaxed ) ) return;
+    if ( bytes ) { ++decisions.uploads; decisions.bytes += bytes; }
+    else ++decisions.reused;
 }
 struct Scope
 {

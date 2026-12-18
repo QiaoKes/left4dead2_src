@@ -92,8 +92,10 @@ inline bool IsTableOrInstance( HSCRIPT hScope )
 // 
 //-----------------------------------------------------------------------------
 
+#include "tier0/perf_work.h"
 class CSquirrelVM : public IScriptVM
 {
+	PerfTrace::Work m_scriptCalls;
 public:
 	CSquirrelVM( HSQUIRRELVM hVM = NULL );
 

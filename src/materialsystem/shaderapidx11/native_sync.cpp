@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "native_sync.h"
+#include "native_resource_trace.h"
 #include "tier0/threadtools.h"
 #include "tier0/dbg.h"
 
@@ -36,6 +37,8 @@ HRESULT FrameSync::Allocate( ID3D11DeviceContext *context )
         destination.Reset();
         Warning( "DX11: optional frame sync texture unavailable (0x%08lX).\n", static_cast<unsigned long>( hr ) );
     }
+    ResourceTrace::Lifetime::Attach( staging.Get(), 4, false, "sync_staging" );
+    ResourceTrace::Lifetime::Attach( destination.Get(), 4, false, "sync" );
     m_context = context;
     m_destination.Swap( destination );
     m_staging.Swap( staging );

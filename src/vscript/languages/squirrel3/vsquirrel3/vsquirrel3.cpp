@@ -539,6 +539,12 @@ bool CSquirrelVM::Init()
 
 bool CSquirrelVM::Frame( float simTime )
 {
+	if ( PerfTrace::Enabled() )
+	{
+		const auto work = m_scriptCalls.Drain();
+		PerfTrace::Emit( "PERF_VM vm=%llu script_n=%u script_ms=%.4f simtime=%.4f",
+			static_cast<unsigned long long>( reinterpret_cast<uintptr_t>( this ) ), work.calls, work.ms, simTime );
+	}
 
 	if ( m_hDbg )
 	{
@@ -821,6 +827,8 @@ void CSquirrelVM::ReleaseFunction( HSCRIPT hScript )
 
 ScriptStatus_t CSquirrelVM::ExecuteFunction( HSCRIPT hFunction, ScriptVariant_t *pArgs, int nArgs, ScriptVariant_t *pReturn, HSCRIPT hScope /*= NULL*/, bool bWait /*= true */ )
 {
+	CLIENT_TRACE_ZONE( "Sim.VScript" );
+	PerfTrace::WorkScope measured( m_scriptCalls );
 	if ( hScope == INVALID_HSCRIPT )
 	{
 		DevWarning( "Invalid scope handed to script VM\n" );

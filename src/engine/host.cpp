@@ -151,6 +151,8 @@ extern IXboxSystem *g_pXboxSystem;
 extern ConVar cl_cloud_settings;
 
 #include "tier0/client_trace.h"
+#include "tier0/perf_trace.h"
+#include "tier0/perf_events.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -2402,53 +2404,9 @@ void CFrameTimer::MarkFrame()
 	float fs_exec = (deltas[FRAME_SEGMENT_CMD_EXECUTE])*1000.0;
 
 #if defined( _WIN32 ) && !defined( _X360 ) && !defined( DEDICATED )
-	if ( PerfDetail::phase )
-	{
-		auto &row = PerfDetail::current;
-		QueryPerformanceCounter( &row.qpc );
-		row.phase = PerfDetail::phase;
-		row.frame = host_framecount;
-		row.tick = host_tickcount;
-		row.client = fs_client;
-		row.server = fs_server;
-		row.render = fs_render;
-		row.join = deltas[FRAME_SEGMENT_SERVER_JOIN] * 1000;
-		row.input = fs_input;
-		row.cldll = fs_cldll;
-		row.sound = fs_sound;
-		if ( PerfDetail::rows.Count() < 32768 ) PerfDetail::rows.AddToTail( row );
-		row = {};
-	}
-	// Reuse Source's existing segment timers. Server work can overlap rendering.
-	static const bool reportCpu = CommandLine()->FindParm( "-perfcpu" ) != 0;
-	if ( reportCpu && !sv.IsDedicated() )
-	{
-		static double total[NUM_FRAME_SEGMENTS]{};
-		static int frames = 0;
-		for ( int i = 0; i < NUM_FRAME_SEGMENTS; ++i ) total[i] += deltas[i];
-		++frames;
-		const bool slow = frametime >= 0.008;
-		if ( slow || frames == 120 )
-		{
-			LARGE_INTEGER qpc;
-			QueryPerformanceCounter( &qpc );
-			if ( slow )
-				Msg( "PERF_CPU_SLOW frame=%d tick=%d qpc=%lld interval_ms=%.4f client_ms=%.4f server_ms=%.4f render_ms=%.4f join_ms=%.4f cldll_ms=%.4f sound_ms=%.4f input_ms=%.4f\n",
-					host_framecount, host_tickcount, qpc.QuadPart, frametime * 1000, fs_client, fs_server,
-					fs_render, deltas[FRAME_SEGMENT_SERVER_JOIN] * 1000, fs_cldll, fs_sound, fs_input );
-			if ( frames == 120 )
-			{
-				const double scale = 1000.0 / frames;
-				Msg( "PERF_CPU frame=%d tick=%d qpc=%lld samples=%d client_ms=%.4f server_ms=%.4f render_ms=%.4f join_ms=%.4f cldll_ms=%.4f sound_ms=%.4f input_ms=%.4f\n",
-					host_framecount, host_tickcount, qpc.QuadPart, frames, total[FRAME_SEGMENT_CLIENT] * scale,
-					total[FRAME_SEGMENT_SERVER] * scale, total[FRAME_SEGMENT_RENDER] * scale,
-					total[FRAME_SEGMENT_SERVER_JOIN] * scale, total[FRAME_SEGMENT_CLDLL] * scale,
-					total[FRAME_SEGMENT_SOUND] * scale, total[FRAME_SEGMENT_INPUT] * scale );
-				for ( double &value : total ) value = 0;
-				frames = 0;
-			}
-		}
-	}
+	if ( PerfTrace::Enabled() && !sv.IsDedicated() )
+		PerfDetail::RecordFrame( fs_client, fs_server, fs_render,
+			deltas[FRAME_SEGMENT_SERVER_JOIN] * 1000, fs_input, fs_cldll, fs_sound, fs_exec );
 #endif
 	m_flLastServerTime = fs_server;
 
@@ -2793,6 +2751,7 @@ void _Host_RunFirstFrame()
 
 void _Host_RunFrame_Input( float accumulated_extra_samples, bool bFinalTick )
 {
+	CLIENT_TRACE_ZONE( "Host.Input" );
 	VPROF_BUDGET( "_Host_RunFrame_Input", _T("Input") );
 
 	g_HostTimes.StartFrameSegment( FRAME_SEGMENT_INPUT );
@@ -2828,7 +2787,20 @@ void _Host_RunFrame_Server( bool finaltick )
 	// Run the Server frame ( read, run physics, respond )
 	g_HostTimes.StartFrameSegment( FRAME_SEGMENT_SERVER );
 
+	#if defined(_WIN32) && !defined(_X360) && !defined(DEDICATED)
+	LARGE_INTEGER workBegin{};
+	if ( PerfTrace::Enabled() ) QueryPerformanceCounter( &workBegin );
+	#endif
 	SV_Frame ( finaltick );
+	#if defined(_WIN32) && !defined(_X360) && !defined(DEDICATED)
+	if ( workBegin.QuadPart )
+	{
+		LARGE_INTEGER workEnd;
+		QueryPerformanceCounter( &workEnd );
+		PerfTrace::Emit( "PERF_HOST_SIM frame=%u begin_qpc=%lld end_qpc=%lld threaded=%d",
+			unsigned( host_framecount ), workBegin.QuadPart, workEnd.QuadPart, int( IsEngineThreaded() ) );
+	}
+	#endif
 
 	g_HostTimes.EndFrameSegment( FRAME_SEGMENT_SERVER );
 
@@ -2888,6 +2860,7 @@ void Host_FinishAsyncServer()
 {
 	if ( g_pAsyncServerJob )
 	{
+		CLIENT_TRACE_ZONE( "Host.ServerJoin" );
 		VPROF_BUDGET( "WaitForAsyncServer", "AsyncServer" );
 		g_HostTimes.StartFrameSegment( FRAME_SEGMENT_SERVER_JOIN );
 		if ( Host_IsSinglePlayerGame() )
@@ -3155,6 +3128,7 @@ bool g_bAllowThreadedSound;
 
 void _Host_RunFrame_Sound()
 {
+	CLIENT_TRACE_ZONE( "Host.Sound" );
 #ifndef DEDICATED
 
 	if ( g_pSoundJob )
@@ -3764,7 +3738,20 @@ void _Host_RunFrame (float time)
 			//-------------------
 			// rendering
 			//-------------------
+			#if defined(_WIN32) && !defined(_X360) && !defined(DEDICATED)
+			LARGE_INTEGER workBegin{};
+			if ( PerfTrace::Enabled() ) QueryPerformanceCounter( &workBegin );
+			#endif
 			_Host_RunFrame_Render();
+			#if defined(_WIN32) && !defined(_X360) && !defined(DEDICATED)
+			if ( workBegin.QuadPart )
+			{
+				LARGE_INTEGER workEnd;
+				QueryPerformanceCounter( &workEnd );
+				PerfTrace::Emit( "PERF_HOST_RENDER frame=%u begin_qpc=%lld end_qpc=%lld threaded=%d",
+					unsigned( host_framecount ), workBegin.QuadPart, workEnd.QuadPart, int( IsEngineThreaded() ) );
+			}
+			#endif
 
 			//-------------------
 			// sound
@@ -3784,6 +3771,7 @@ void _Host_RunFrame (float time)
 #ifndef DEDICATED
 		if ( !sv.IsDedicated() )
 		{
+			CLIENT_TRACE_ZONE( "Host.ClientDLL" );
 			VPROF( "_Host_RunFrame - ClientDLL_Update" );
 			tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "_Host_RunFrame - ClientDLL_Update" );
 
@@ -3850,6 +3838,9 @@ Host_Frame
 */
 void Host_RunFrame( float time )
 {
+#if defined( _WIN32 ) && !defined( _X360 ) && !defined( DEDICATED )
+	if ( PerfTrace::Enabled() && !sv.IsDedicated() ) PerfDetail::BeginFrame();
+#endif
 	CLIENT_TRACE_FRAME();
 	CLIENT_TRACE_ZONE( "Host.Frame" );
 	static  double	timetotal = 0;

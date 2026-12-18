@@ -1,5 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "native_resource_trace.h"
+#include "native_api_trace.h"
 #include "native_perf_detail.h"
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -57,13 +59,19 @@ public:
     template<class Create>
     Object *Resolve( const Desc &desc, Create create )
     {
-        if ( recent && !std::memcmp( &recent->first, &desc, sizeof desc ) ) return recent->second.Get();
+        if ( recent && !std::memcmp( &recent->first, &desc, sizeof desc ) )
+        {
+            if ( ApiTrace::Enabled() ) ++ApiTrace::current.pipelineHits;
+            return recent->second.Get();
+        }
         auto it = entries.find( desc );
         if ( it != entries.end() )
         {
+            if ( ApiTrace::Enabled() ) ++ApiTrace::current.pipelineHits;
             recent = &*it;
             return it->second.Get();
         }
+        if ( ApiTrace::Enabled() ) ++ApiTrace::current.pipelineMisses;
         ComPtr<Object> object;
         HRESULT hr = ( Device()->*create )( &desc, &object );
         if ( FAILED( hr ) )
@@ -141,6 +149,7 @@ bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &st
         const UINT packed = UINT( vertex.staticIndex ) + UINT( std::max( state.VertexIndex(), 0 ) );
         if ( !UpdateState( resources.vertexCombo, resources.vertexComboValue, { packed, 0u, 0u, 0u } ) )
             return false;
+        ApiTrace::Bind( ApiTrace::VCb, resources.vertexCombo.Get(), 6 );
         Context()->VSSetConstantBuffers( 6, 1, resources.vertexCombo.GetAddressOf() );
     }
     ID3D11PixelShader *psObject = nullptr;
@@ -167,11 +176,15 @@ bool BindPrograms( const SourceSnapshot &snapshot, const SourceRenderContext &st
             const UINT packed = UINT( pixel.staticIndex ) + UINT( state.PixelIndex() );
             if ( !UpdateState( resources.combo, resources.comboValue, { packed, 0u, 0u, 0u } ) )
                 return false;
+            ApiTrace::Bind( ApiTrace::PCb, resources.combo.Get(), 6 );
             Context()->PSSetConstantBuffers( 6, 1, resources.combo.GetAddressOf() );
         }
         psObject = ps.shader.Get();
     }
     auto *ctx = Context();
+    ApiTrace::Bind( ApiTrace::Layout, it->second.Get() );
+    ApiTrace::Bind( ApiTrace::VS, vs.shader.Get() );
+    ApiTrace::Bind( ApiTrace::PS, psObject );
     ctx->IASetInputLayout( it->second.Get() );
     ctx->VSSetShader( vs.shader.Get(), nullptr, 0 );
     ctx->GSSetShader( nullptr, nullptr, 0 );
@@ -216,6 +229,9 @@ bool BindFixedState( const SourceSnapshot &snapshot, const SourceRenderContext &
     auto *rs = resources.raster.Resolve( raster, &ID3D11Device::CreateRasterizerState );
     if ( !rs || !ds || !bs ) return false;
     auto *ctx = Context();
+    ApiTrace::Bind( ApiTrace::Blend, bs );
+    ApiTrace::Bind( ApiTrace::Depth, ds, UINT( stencil.m_nReferenceValue ) );
+    ApiTrace::Bind( ApiTrace::Raster, rs );
     ctx->OMSetBlendState( bs, nullptr, 0xffffffffu );
     ctx->OMSetDepthStencilState( ds, UINT( stencil.m_nReferenceValue ) );
     ctx->RSSetState( rs );
@@ -256,6 +272,8 @@ bool BindSamplers( const SourceSnapshot &snapshot, const SourceRenderContext &st
         vs[i] = Sampler( pipeline.Sampler( handle ), pipeline.anisotropy, false, false );
         if ( !vs[i] ) return false;
     }
+    ApiTrace::Range( ApiTrace::PSampler, 0, ARRAYSIZE( ps ), ps );
+    ApiTrace::Range( ApiTrace::VSampler, 0, ARRAYSIZE( vs ), vs );
     Context()->PSSetSamplers( 0, ARRAYSIZE( ps ), ps );
     Context()->VSSetSamplers( 0, ARRAYSIZE( vs ), vs );
     return true;
@@ -264,7 +282,7 @@ bool BindSamplers( const SourceSnapshot &snapshot, const SourceRenderContext &st
 template<class T>
 bool UpdateState( ComPtr<ID3D11Buffer> &buffer, std::array<T, 4> &last, const std::array<T, 4> &state )
 {
-    if ( buffer && !std::memcmp( last.data(), state.data(), sizeof( state ) ) ) return true;
+    if ( buffer && !std::memcmp( last.data(), state.data(), sizeof( state ) ) ) { PerfDetail::Constant( 0 ); return true; }
     last = state;
     if ( !buffer )
     {
@@ -272,8 +290,14 @@ bool UpdateState( ComPtr<ID3D11Buffer> &buffer, std::array<T, 4> &last, const st
         desc.ByteWidth = sizeof( state );
         desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         D3D11_SUBRESOURCE_DATA data{ state.data() };
-        return SUCCEEDED( Device()->CreateBuffer( &desc, &data, &buffer ) );
+        if ( FAILED( Device()->CreateBuffer( &desc, &data, &buffer ) ) ) return false;
+        ResourceTrace::Buffer( buffer.Get(), desc );
+        ResourceTrace::BufferUpload( buffer.Get(), sizeof state );
+        PerfDetail::Constant( sizeof state );
+        return true;
     }
+    PerfDetail::Constant( sizeof state );
+    ResourceTrace::BufferUpload( buffer.Get(), sizeof state );
     Context()->UpdateSubresource( buffer.Get(), 0, nullptr, state.data(), 0, 0 );
     return true;
 }
@@ -292,8 +316,11 @@ bool BindStateConstants( const SourceSnapshot &snapshot, const SourceRenderConte
         return false;
     auto *ctx = Context();
     ctx->RSSetViewports( 1, &viewport );
+    ApiTrace::Bind( ApiTrace::VCb, resources.viewport.Get(), 2 );
     ctx->VSSetConstantBuffers( 2, 1, resources.viewport.GetAddressOf() );
+    ApiTrace::Bind( ApiTrace::PCb, resources.alpha.Get(), 2 );
     ctx->PSSetConstantBuffers( 2, 1, resources.alpha.GetAddressOf() );
+    ApiTrace::Bind( ApiTrace::PCb, resources.viewport.Get(), 4 );
     ctx->PSSetConstantBuffers( 4, 1, resources.viewport.GetAddressOf() );
     return true;
 }

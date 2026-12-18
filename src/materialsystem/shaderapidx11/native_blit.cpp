@@ -1,6 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "native_blit.h"
+#include "native_resource_trace.h"
+#include "native_api_trace.h"
 #include "native_blit_vs.h"
 #include "native_blit_ps.h"
 
@@ -32,7 +34,9 @@ HRESULT Temporary( ID3D11Device *device, UINT width, UINT height, DXGI_FORMAT fo
     desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
     desc.Format = format;
     desc.BindFlags = bind;
-    return device->CreateTexture2D( &desc, nullptr, texture );
+    const HRESULT result = device->CreateTexture2D( &desc, nullptr, texture );
+    if ( SUCCEEDED( result ) ) ResourceTrace::Surface( *texture, desc, "blit" );
+    return result;
 }
 }
 
@@ -164,6 +168,8 @@ HRESULT TextureBlitter::Copy( ID3D11DeviceContext *context, ID3D11Texture2D *sou
         const D3D11_SUBRESOURCE_DATA data{ constants, 0, 0 };
         hr = device->CreateBuffer( &cb, &data, &region );
         if ( FAILED( hr ) ) return hr;
+        ResourceTrace::Buffer( region.Get(), cb );
+        ResourceTrace::BufferUpload( region.Get(), cb.ByteWidth );
     }
 
     // Allocate and validate before recording anything. The deferred context starts
@@ -184,9 +190,11 @@ HRESULT TextureBlitter::Copy( ID3D11DeviceContext *context, ID3D11Texture2D *sou
         cmd->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
         cmd->VSSetShader( m_vs.Get(), nullptr, 0 );
         cmd->PSSetShader( m_ps.Get(), nullptr, 0 );
+        ApiTrace::Bind( ApiTrace::PCb, region.Get(), 0 );
         cmd->PSSetConstantBuffers( 0, 1, region.GetAddressOf() );
         cmd->PSSetSamplers( 0, 1, m_sampler.GetAddressOf() );
         cmd->PSSetShaderResources( 0, 1, input.GetAddressOf() );
+        if ( ApiTrace::Enabled() ) ApiTrace::current.Draw( 1 );
         cmd->Draw( 3, 0 );
         if ( intermediate )
         {
@@ -255,6 +263,7 @@ HRESULT TextureBlitter::ClearDepthStencil( ID3D11DeviceContext *context, ID3D11D
     m_commands->OMSetDepthStencilState( state.Get(), stencil );
     m_commands->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
     m_commands->VSSetShader( m_vs.Get(), nullptr, 0 );
+    if ( ApiTrace::Enabled() ) ApiTrace::current.Draw( 1 );
     m_commands->Draw( 3, 0 );
     return Execute( context, device.Get() );
 }
