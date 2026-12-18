@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// L4D2 Reborn contributors. GPLv3 section 7(b) applies only to authorized
+// Reborn contributions. See README.md#attribution-under-gplv3-section-7b.
+// Navigation credits: RagDoll (L4N_Minimap 0.1.19) and the Skeeto contributors.
 // Skeeto d1be9474, adapted from RagDoll's L4N_Minimap 0.1.19.
 // 2026-12-18: CRT allocation and dependencies supplied by the x64 minimap wrapper.
 #pragma once
