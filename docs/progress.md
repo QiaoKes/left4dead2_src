@@ -2,6 +2,16 @@
 
 ## 当前状态
 
+- 已冻结 v0.4.0 开发里程碑，覆盖 x64 联机兼容和重 Mod 加载提速。冻结前复跑 79 项测试全部通过。真实跨图、长稳和共存 ZIP 仍待验收。
+
+- 重 Mod 加载已消除同一次相对路径查找中的重复 VPK 扫描和路径拆分。隔离 c14m1_junkyard 首次进图 31.04 → 14.91 秒，重进 27.12 → 13.81 秒。各一轮顺序样本，未清系统缓存。按用户要求后续仅优化耗时，暂停窗口无响应专项。
+
+- 补齐用户消息 64 `SavedConvar` 后，两次真实进服成功，但本轮商场地图没有收到该消息。隔离回环重放街道日志的 25 条消息全部登记，后续文本正常，断开时恢复 25 项。真实跨图仍待复验。
+
+- 网络类表已对齐本机官方 2.2.4.3。两端离线复算的 SendTable CRC 均为 `0x7FEFF16D`。隔离版两次回环进入 c14m1_junkyard，另按用户本次授权加入公开非 VAC 服的 c14m2_lighthouse，随后换到四人合作服 c1m2_streets。加载仍出现可自行恢复的无响应，与此前 XInput 1.3 枚举等待分开追踪。
+
+- 训练图金属墙蓝棕分界与地图内两张 HDR 环境贴图的切换吻合。两端保存的画质档不同，尚未验证同档表现。
+
 - 第一阶段改动以 `8c50f3d6` 为对照。Win64 队尾竞争和任务计数已修，短时压力及街道审计通过。动画库共用通道映射和四路 Quaternion48 解码，客户端与服务器均受影响。
 - PC 默认并行预处理独立普通感染者的渲染骨骼，可[手动回退](performance.md#日常快速验证)。导航高度差缓存和搜索提前结束限隔离验证，已删除索引堆原型，保留原开放表顺序测试。
 - 移除异步服务器试验入口与输入 Tick 修改，恢复原有碰撞、导航、空间查询、动画混合、模型 LOD 和 DX11 提交行为。历史实验成绩不代表冻结版本。正式性能基线未更新。
@@ -15,6 +25,12 @@
 
 ### 后续专项复验
 
+- 在能发送 `SavedConvar` 的指定自建非 VAC 服打开 `-trace_savedconvar`，核对分发、后续消息与跨图恢复。验证同步变量回到默认值、本地设置不变。
+
+- 仅在指定自建非 VAC 服复验跨端连续加入、换图、武器切换和实体同步，确认无类表拒绝或解码错误。加载速度复测保持相同挂载顺序，交错运行优化前后构建，记录首次与重进耗时及资源归属。
+
+- 对齐两端画质和视角后，核对训练图墙面实际绑定的环境贴图、HDR 与反射开关。若同档差异仍在，再检查法线 Alpha 遮罩。
+
 - HK416 固定光照与反射后区分法线路径与代理缺失。复验重复换图、重 Mod 资源归属和显存压力。
 
 - 追踪仍有的 `running out of space: block size 16`，复测时保留相同挂载顺序和清场计数。gpu_level 与 mat_specular 的实际读回留到原版兼容专项。
@@ -22,12 +38,76 @@
 - 对照剩余 Infected 高位的材质选择、采样器和灯光行为，排查 SpriteCard 的 TEXCOORD5 冲突并补充粒子像素对照。以原生 HLSL、原版编号及离屏画面对照通过为准。
 - 继续验证单批顶点自然超限、连续模型贴花跨 LOD 回收、显存预算触发和重复解码次数。眼球及曲面细分专用路径仍单独验收。
 - 在隔离目录重跑相同菜单和旅馆场景，核对双端物理打开差异和实际显示。正式分发前核实 FFmpeg 对应源码及依赖提供方式。
-- 后续隔离联机测试仍显式指定 `-insecure`，仅连接指定自建非 VAC 服，核对直启时有无超时。
+- 后续隔离联机测试保留认证与安全检查，不添加 `-insecure`，仅连接指定自建非 VAC 服，核对直启时有无超时。
 - 核对 Windows 构建及下载包，再比较同一镜像上首次构建和后续缓存命中耗时。下次正式打标签时比对 Release 附件和构建产物摘要。
 - 确认重复进图的资源增长及实际游玩影响。特感阵列和团灭探针保留失败证据，复现时记录实际角色状态。无可见退化证据时暂停逐像素追踪，保留[动态对照](render-lab.md#动态对照)工具。
 - 共存版需补测 Steam 启动与双端切换，确认共享按键和 Mod 状态。冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
 
 ## 开发记录
+
+### 2026-12-18 冻结 v0.4.0 开发里程碑
+
+- 保留 XInput、2.2.4.3 网络类表、用户消息和 VPK 查询改动。冻结前在 `build/windows/x64/release` 直接运行 `runtime_tests.exe`、`resource_tests.exe`、`inputsystem_tests.exe`，分别通过 60、15、4 项。资源测试设置 `L4D2_CONTENT` 指向只读内容目录，日志位于 `build/loading-check/freeze-*.log`。
+- 后续按上方专项复验条件推进。真实进服与隔离消息回放分别计入验证记录，尚未完成正式分发验收。
+
+### 2026-12-18 重 Mod 相对路径查找提速
+
+- 同一次相对路径打开、存在性或大小查询只在原顺序中的首个适用位置查全局 VPK 列表，跨包复用拆分及转小写结果。不跨请求缓存结果。新增挂载、卸载、松散文件回退、大小写及绝对路径回归。
+- build/loading-check 下合成 74 包和 8 个空目录，3000 次未命中 VMT 查询三轮中位耗时 687 → 313 ms。实际隔离版用只读挂载、2560×1440、`-testscript load_vpk_verify.txt -condebug -perfbackground +sv_lan 1`，同一组模块仅替换 filesystem_stdio.dll。按脚本 map 前标记至 FinishedMapLoad 后标记计时，日志采样间隔约 150 ms。original-run.txt 首次 31.04 秒、重进 27.12 秒，optimized-run.txt 首次 14.91 秒、重进 13.81 秒。两组进图均有活动玩家，正常退出。先旧后新，不作为正式性能基线。
+- 另试仅处理重绘消息，仍有短暂无响应，已撤回该试验。按用户要求结束窗口响应排查。最终 `xmake build -j 6 runtime_tests` 重新装配，直接运行 release 下 runtime_tests.exe 60/60、resource_tests.exe 15/15、inputsystem_tests.exe 4/4，`git diff --check` 通过。最终重新链接后未另行联机。
+
+### 2026-12-18 用户消息真实进服与隔离回放
+
+- 用户本次另行授权复验之前的公开四人合作服。每次连接前通过 A2S_INFO 确认 2.2.4.3、VAC 0、3/4 人，隔离客户端使用 `-trace_savedconvar -condebug +connect 1.14.144.77:27015`，未添加不安全参数。两次 c1m3_mall 的 status 均显示 4 人、active、insecure，无类表拒绝或分发失败。第一轮未记录到有效载荷，第二轮新增分发入口日志，未见 64 号消息。首次断开后 z_exploding_speed、z_charge_duration、z_charge_interval 仍为 200、5、10。证据在 build/netcheck/verif64.log 和 verif64b.log。
+- 从旧 coopjoin.log 按位提取 25 个连续的 64 号消息名称。隔离测试用临时 server.dll 在本地玩家激活时依次发出这些消息和 TextMsg，客户端使用第二轮构建，`-testscript verify64.txt -trace_savedconvar +sv_lan 1`。replay64.log 记录 25 次分发及登记、REPLAY_AFTER_64、断开后 restored=25，第二次清理为 0，退出码 0。已还原正常服务端并核对 SHA-256。回环不替代真实跨图验收。
+
+### 2026-12-18 补齐 SavedConvar 与用户消息全表回归
+
+- 按 SVC_UserMessage 的单字节编号，用 build/netcheck 下的 x86、x64 临时 all.exe 分别查询 0–255，逐项调用 GetUserMessageInfo，不遇空提前停止。官方 2.2.4.3 仅注册 0–64，增强版此前缺 64。旧日志中报错消息的载荷为以零结尾的 z_exploding_speed。
+- 共享注册表追加可变长 SavedConvar。客户端只记录已注册且带 FCVAR_REPLICATED 的规范变量名，去重，关卡关闭时再查标志并恢复默认值。消息不指定变量值，不执行命令，未放宽未知编号检查。
+- `xmake build -j 6 game_runtime`、`xmake build -j 6 runtime_tests` 成功。`build/windows/x64/release/runtime_tests.exe` 60/60 通过，含官方用户消息表快照对照、重复和未知变量处理及恢复前重新检查。装配后重新导出 65 条有效项，编号、名称和长度与原版一致。未重新联机。
+
+### 2026-12-18 离线核对用户消息 64
+
+- 在 build/netcheck/x86 与 x64 分别运行临时 `messages.exe`，通过 ServerGameDLL005 的 GetUserMessageInfo 枚举消息，执行 `git diff --no-index x64/messages.txt x86/messages.txt`。双方 0 至 63 的名称和长度相同，仅官方 2.2.4.3 多出 64 SavedConvar -1。增强版 DispatchUserMessage 遇到越界编号返回 false，与 coopjoin.log 一致。没有启动游戏或重新联机。
+
+### 2026-12-18 切换到四人合作服
+
+- 用户要求排除 RPG 服。通过 Steam 服务器列表选取标明纯净的四人合作服，A2S_INFO 确认 2.2.4.3、VAC 0、3/4 人。隔离版同一进程使用启动器 `-hijack +connect 1.14.144.77:27015`，本轮 build/netcheck/coopjoin.log 记录 c1m2_streets、4/4 人、Game_connected 和服务器状态更新，窗口恢复响应。未验证全程插件行为或同服换图。后续专项仍限指定自建非 VAC 服。
+
+### 2026-12-18 网络类表修复后首次真实联机
+
+- 用户仅本次授权选择一台公开非 VAC 服并保留游戏运行。用 `python build/netcheck/info.py 124.222.49.178:27015` 两次查询 A2S_INFO，均为 AppID 550、2.2.4.3、VAC 0、9/12 人。隔离客户端保留认证和安全检查，沿用只读挂载，使用 `+connect 124.222.49.178:27015`。
+- 本轮日志 build/netcheck/join.log 记录 Connected、c14m2_lighthouse、Game_connected 和服内 HUD 消息，窗口恢复响应，未见此前类表拒绝。仅覆盖一次真实加入，未验证连续重连、换图或长稳。后续联机仍按自建服规则执行。
+
+### 2026-12-18 对齐官方 2.2.4.3 网络类表
+
+- 通过隔离副本的 ServerGameDLL005 接口导出注册表。补齐 CScriptBaseButton，模型索引改为 12 位，库存数组对齐 56 项，m_hLastWeapon 移至 DT_BasePlayer。补武器出生点辉光范围、水中减速字段，附件索引按有符号 5 位传输。未修改校验代码。新增字段仅对齐传输，未扩展脚本按钮逻辑、辉光或移动规则。
+- `xmake build -j 8 server`、`client`、`engine` 和 `xmake build -j 6 runtime_tests` 成功。最初测试按大小写严格匹配，CEnvWeaponfire 与 CEnvWeaponFire 不同；按引擎 LinkClasses 的规则修正测试后，`build/windows/x64/release/runtime_tests.exe` 58/58 通过。
+- 在 build/netcheck 的 x86 和 x64 隔离目录运行临时 dump.exe 和 crc.exe。278 个类、407 张表、5426 个属性的有序导出一致，按当前引擎初始化和 CRC 规则离线复算均为 0x7FEFF16D。未读取远端校验值。
+- 隔离版直启 `-testscript netcheck2243.txt -condebug -perfbackground +sv_lan 1`，沿用只读挂载，未添加不安全启动参数。两次 status 均有活动回环玩家，断开后到达 NETCHECK_DONE，退出码 0，见 build/netcheck/smoke.log。加载期间仍短暂无响应，退出有临时 HTML 和混音器警告。未验证真实联机、旧存档或设备热插拔。
+
+### 2026-12-18 更换 XInput 后用户再次报告无响应
+
+- 用 `Get-Process -Id 10356`、MiniDumpWriteDump 和 StackWalk64 核对。20:16:37 主线程 2264 正在为模型加载材质并查找 VMT，20:16:44 已回到 SleepUntilInput，窗口恢复响应。单次采样不能证明某个文件或 Mod 导致长停顿。
+- `rg -n -C 8 "different class tables" build/windows/x64/release/game/left4dead2/console.log` 显示断开原因。对照 src/engine/client.cpp 和 sv_client.cpp，客户端上报 SendTable CRC，服务器校验不同且不下发全表时会断开。未取得对端类表，未定位具体差异，未改协议或另行联机。
+
+### 2026-12-18 调整 Windows XInput 加载顺序
+
+- 仅从系统目录加载 1.4，缺失或三个必要导出不全时释放并尝试 9.1.0。两者均不可用时沿用原有普通摇杆初始化。未改变认证、联网和模拟。
+- `xmake build -j 6 inputsystem`、`xmake build -j 6 inputsystem_tests`、`xmake run inputsystem_tests` 通过。运行 `build/windows/x64/release/inputsystem_tests.exe --gtest_repeat=100`，四项共 400 次通过，覆盖真实读状态、缺库、缺导出和全部不可用。
+- 单独替换隔离 game/bin/inputsystem.dll 并同步 runtime-layout.json，旧件保留在 release/before-joy-27580。直启隔离版，`(Get-Process -Id 10356).Modules` 确认系统 XInput1_4.dll。启动加载期间短暂无响应后恢复。尚未验证重复加入或设备热插拔。
+
+### 2026-12-18 连续尝试加入服务器后窗口无响应
+
+- 用 `Get-Process -Id 27580` 和 `Get-Content build/windows/x64/release/game/left4dead2/console.log -Tail 35` 核对现场。20:06:36 和 20:07:59 用 MiniDumpWriteDump 留样，以 StackWalk64 结合现场进程展开主线程 27844。两次均从 PollXDevices 经 Steam 覆盖层、XInputGetState 进入 DevObjEnumDeviceInfo 等待。截图中的安全服拒绝提示不能解释该等待。
+- 用户没有实体手柄。`Get-PnpDevice -PresentOnly` 显示 Xbox 360 兼容接口，独立进程调用 XInput 1.3 和 1.4 均报告槽 0 在线，查询四个槽均在 2 ms 内返回。接口来源未确定。
+- 用 `python build/joyrefs.py` 只读核对本机官方 bin/inputsystem.dll 的加载分支，优先 XInput1_4.dll，失败再试 XInput9_1_0.dll。增强版只加载 XInput1_3.dll。尚未证实版本差异导致卡死，未改游戏代码，未另行联机。
+
+### 2026-12-18 · 训练图金属墙
+
+- 用 Python struct 和 zipfile 只读解析 3780462090.vpk 的 maps/tgxl_day.bsp。墙面 X=-3904，面 7896、7897 与 7898、8129、8133 在 Y=-992 切换环境贴图。共用 gasworks_metalwall01a，底色、法线和细节贴图均存在。
+- 地图内 c-4397_131_1352 的 HDR 贴图偏蓝，c-4016_-2060_1355 偏暖，两张 LDR 贴图像素全黑。Steam 和隔离版 video.txt 的 gpu_level 分别为 0 和 3。当前客户端控制台无法直接读回 mat_specular 或 gpu_level，尚无同设置逐帧绑定对照。
 
 ### 2026-12-18 · 默认开启普通感染者骨骼并行
 

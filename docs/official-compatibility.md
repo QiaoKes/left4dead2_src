@@ -27,5 +27,6 @@ Copy-Item tests/runtime/compatibility.nut "$mod/scripts/vscripts/"
 
 - 本地挂载只读源包，按有效顺序验证同名覆盖、禁用恢复、脚本与存档。网络同步沿用 Steamworks，保留认证与安全检查。
 - 离线样例、真实订阅、真实联机分别存证。订阅需测更新、退订、断网、中断恢复、旧包可用性及菜单响应。
-- 联机仅连接指定自建非 VAC 服，隔离客户端显式 `-insecure`。核对握手、地图、脚本、玩家输入与换图，记录超时和控制台。不得向公共服试验。
+- 联机仅连接指定自建非 VAC 服，隔离客户端不添加 `-insecure`，保留认证和安全检查。核对握手、地图、脚本、玩家输入与换图，记录超时和控制台。不得向公共服试验。
+- 网络类表变动先跑 `Runtime.RetailNetworkClassesAndFields`。对照相同补丁原版，用 `ServerGameDLL005::GetAllServerClasses` 返回顺序核对类名、表名和属性，再检查嵌套表、排除项、数组长度、位数、范围及标志。比较 CRC 时先处理向量元素和数组元素标志。校验值由引擎从实际表生成，离线对照和本机回环不能替代跨版本联机。
 - 菜单差异用 `audit-gameui.cjs` 和 `compare-resource-opens.cjs` 核对真实来源；资源打开一致仍需实看 UI、视频、字幕与声音。
