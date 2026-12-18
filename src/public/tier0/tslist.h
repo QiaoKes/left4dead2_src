@@ -609,6 +609,35 @@ public:
 		return bResult;
 	}
 
+#ifdef _WIN64
+	// A pointer alone fills value64 on x64. Comparing that word cannot
+	// distinguish a recycled node from a stale snapshot. Keep the entire
+	// link operation under one lock, including reads of the dummy node.
+	Node_t *Push( Node_t *pNode )
+	{
+		pNode->pNext = End();
+		AUTO_LOCK( m_ExchangeMutex );
+		Node_t *previous = m_Tail.value.pNode;
+		previous->pNext = pNode;
+		m_Tail.value.pNode = pNode;
+		++m_Count;
+		return previous;
+	}
+
+	Node_t *Pop()
+	{
+		AUTO_LOCK( m_ExchangeMutex );
+		Node_t *head = m_Head.value.pNode;
+		Node_t *next = head->pNext;
+		if ( next == End() )
+			return NULL;
+
+		head->elem = next->elem;
+		m_Head.value.pNode = next;
+		--m_Count;
+		return head;
+	}
+#else
 	void FinishPush( Node_t *pNode, const NodeLink_t &oldTail )
 	{
 		NodeLink_t newTail;
@@ -725,6 +754,8 @@ public:
 		return head.value.pNode;
 	}
 
+#endif
+
 	void FreeNode( Node_t *pNode )
 	{
 		m_FreeNodes.Push( (TSLNodeBase_t *)pNode );
@@ -774,26 +805,6 @@ private:
 	}
 
 #else
-	Node_t *InterlockedCompareExchangeNode( Node_t * volatile *ppNode, Node_t *value, Node_t *comperand )
-	{
-		AUTO_LOCK( m_ExchangeMutex );
-		Node_t *retVal = *ppNode;
-		if ( *ppNode == comperand )
-			*ppNode = value;
-		return retVal;
-	}
-
-	bool InterlockedCompareExchangeNodeLink( NodeLink_t volatile *pLink, const NodeLink_t &value, const NodeLink_t &comperand )
-	{
-		AUTO_LOCK( m_ExchangeMutex );
-		if ( pLink->value64 == comperand.value64 )
-		{
-			pLink->value64  = value.value64;
-			return true;
-		}
-		return false;
-	}
-
 	CThreadFastMutex m_ExchangeMutex;
 #endif
 

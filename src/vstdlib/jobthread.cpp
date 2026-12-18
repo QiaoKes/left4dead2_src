@@ -78,14 +78,8 @@ class ALIGN16 CJobQueue
 {
 public:
 	CJobQueue() :
-		m_nItems( 0 ),
-		m_nMaxItems( INT_MAX )
+		m_nItems( 0 )
 	{
-	}
-
-	int Count()
-	{
-		return m_nItems;
 	}
 
 	int Count( JobPriority_t priority )
@@ -93,42 +87,16 @@ public:
 		return m_queues[priority].Count();
 	}
 
-
-	CJob *PrePush()
-	{
-		if ( m_nItems >= m_nMaxItems )
-		{
-			CJob *pOverflowJob;
-			if ( Pop( &pOverflowJob ) )
-			{
-				return pOverflowJob;
-			}
-		}
-		return NULL;
-	}
-
-	int Push( CJob *pJob, int iThread = -1 )
+	void Push( CJob *pJob )
 	{
 		pJob->AddRef();
-
-		CJob *pOverflowJob;
-		int nOverflow = 0;
-		while ( ( pOverflowJob = PrePush() ) != NULL )
-		{
-			ServiceJobAndRelease( pJob );
-			nOverflow++;
-		}
-
-		m_queues[pJob->GetPriority()].PushItem( pJob );
-
 		m_mutex.Lock();
+		m_queues[pJob->GetPriority()].PushItem( pJob );
 		if ( ++m_nItems == 1 )
 		{
 			m_JobAvailableEvent.Set();
 		}
 		m_mutex.Unlock();
-
-		return nOverflow;
 	}
 
 	bool Pop( CJob **ppJob )
@@ -186,7 +154,6 @@ public:
 private:
 	CTSQueue<CJob *>	m_queues[JP_HIGH + 1];
 	int					m_nItems;
-	int					m_nMaxItems;
 	CThreadMutex		m_mutex;
 	CThreadManualEvent	m_JobAvailableEvent;
 
@@ -760,8 +727,9 @@ void CThreadPool::AddJob( CJob *pJob )
 	if ( PerfTrace::Active() )
 		PerfTrace::Emit( "PERF_ENQUEUE job=%llu parent=%llu depth=%d",
 			reinterpret_cast<uintptr_t>( pJob ), executingTask, int( m_nJobs ) );
-	InsertJobInQueue( pJob );
+	// A worker can finish as soon as the queue publishes the job.
 	++m_nJobs;
+	InsertJobInQueue( pJob );
 }
 
 //---------------------------------------------------------
@@ -789,7 +757,7 @@ void CThreadPool::InsertJobInQueue( CJob *pJob )
 		pQueue = &(m_Threads[0]->AccessDirectQueue());
 	}
 
-	m_nJobs -= pQueue->Push( pJob );
+	pQueue->Push( pJob );
 }
 
 //---------------------------------------------------------
@@ -825,6 +793,8 @@ void CThreadPool::ChangePriority( CJob *pJob, JobPriority_t priority )
 	if ( pJob->GetPriority() < priority )
 	{
 		pJob->SetPriority( priority );
+		// Both the old and the promoted queue entry will be retired.
+		++m_nJobs;
 		m_SharedQueue.Push( pJob );
 	}
 	else

@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 #include <array>
+#include <atomic>
+#include <thread>
+#include <vector>
 #include <cmath>
 #include <cstring>
 #include "tier0/platform.h"
@@ -16,6 +19,7 @@
 #include "tier2/riff.h"
 #include "vstdlib/coroutine.h"
 #include "vstdlib/jobthread.h"
+#include "tier0/tslist.h"
 
 namespace {
 
@@ -206,6 +210,101 @@ TEST(Vstdlib, NestedFibersReturnToTheirCaller)
     EXPECT_FALSE(Coroutine_Continue(outer));
     EXPECT_EQ(stage, 3);
     Coroutine_ReleaseThreadMemory();
+}
+
+TEST(Vstdlib, QueueReusesDummyAcrossEmptyTransitions)
+{
+    CTSQueue<int> queue;
+    int value = 0;
+    for (int pass = 0; pass < 1024; ++pass) {
+        for (int i = 0; i < 8; ++i) queue.PushItem(i);
+        for (int i = 0; i < 8; ++i) {
+            ASSERT_TRUE(queue.PopItem(&value));
+            ASSERT_EQ(value, i);
+        }
+        ASSERT_FALSE(queue.PopItem(&value));
+        ASSERT_TRUE(queue.Validate());
+    }
+}
+
+TEST(Vstdlib, ConcurrentQueueRecyclesEveryPointerExactlyOnce)
+{
+    constexpr int producers = 4, count = 8192;
+    CTSQueue<std::atomic<int>*> queue;
+    std::vector<std::atomic<int>> visits(producers * count);
+    std::atomic<int> pending{producers};
+    std::atomic<bool> start{false};
+    std::vector<std::thread> workers;
+    for (int p = 0; p < producers; ++p) {
+        workers.emplace_back([&, p] {
+            while (!start.load()) std::this_thread::yield();
+            for (int i = 0; i < count; ++i) queue.PushItem(&visits[p * count + i]);
+            --pending;
+        });
+        workers.emplace_back([&] {
+            while (!start.load()) std::this_thread::yield();
+            for (;;) {
+                const bool done = pending.load() == 0;
+                std::atomic<int>* item = nullptr;
+                if (queue.PopItem(&item)) ++*item;
+                else if (done) break;
+                else std::this_thread::yield();
+            }
+        });
+    }
+    start = true;
+    for (auto& thread : workers) thread.join();
+    ASSERT_EQ(queue.Count(), 0);
+    ASSERT_TRUE(queue.Validate());
+    for (auto& n : visits) ASSERT_EQ(n.load(), 1);
+}
+
+TEST(Vstdlib, ConcurrentQueueCallWakesWorkersAfterEachDrain)
+{
+    constexpr int producers = 4, perProducer = 64, rounds = 8;
+    constexpr int batch = producers * perProducer;
+    std::array<std::atomic<int>, batch * rounds> visits{};
+    auto* pool = CreateThreadPool();
+    ASSERT_NE(pool, nullptr);
+    ThreadPoolStartParams_t params(false, 3, nullptr, TRS_FALSE);
+    params.bExecOnThreadPoolThreadsOnly = true;
+    if (!pool->Start(params)) {
+        DestroyThreadPool(pool);
+        FAIL() << "Unable to start the worker pool";
+    }
+
+    for (int round = 0; round < rounds; ++round) {
+        std::array<CJob*, batch> jobs{};
+        std::atomic<bool> start{false};
+        std::vector<std::thread> submitters;
+        for (int p = 0; p < producers; ++p) {
+            submitters.emplace_back([&, p] {
+                while (!start.load()) std::this_thread::yield();
+                for (int j = p; j < batch; j += producers) {
+                    jobs[j] = pool->QueueCall(+[](std::atomic<int>* slot) { ++*slot; },
+                                              &visits[round * batch + j]);
+                }
+            });
+        }
+        start = true;
+        for (auto& submitter : submitters) submitter.join();
+
+        // Wait on the real job events. YieldWait can service work on the caller
+        // and currently ignores its timeout, masking a lost worker wakeup.
+        bool drained = true;
+        for (auto* job : jobs) {
+            if (drained)
+                drained = job && job->AccessEvent()->Wait(5000) &&
+                          job->Executed() && job->GetServiceThread() >= 0;
+            if (job) job->Release();
+        }
+        EXPECT_TRUE(drained) << "round " << round;
+        if (!drained) break;
+    }
+    EXPECT_TRUE(pool->Stop());
+    DestroyThreadPool(pool);
+    for (const auto& count : visits)
+        ASSERT_EQ(count.load(), 1);
 }
 
 TEST(Vstdlib, ParallelJobsVisitEachItemOnce)
