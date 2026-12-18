@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   package:
@@ -36,20 +37,56 @@ jobs:
           $libs = git rev-parse HEAD:src/lib
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "tools=win64-release-xmake3.1.3-$env:ImageVersion" >> $env:GITHUB_OUTPUT
-          "libs=$libs" >> $env:GITHUB_OUTPUT
+
+          "CACHE_NAME=win64-cache-v1-$env:ImageVersion-xmake3.1.3" >> $env:GITHUB_ENV
+          "DEPS_KEY=deps-v1-win64-release-xmake3.1.3-$env:ImageVersion-$libs-${{ hashFiles('xmake.lua', 'src/ivp/prepare-physics.ps1', 'scripts/prepare-video.ps1') }}" >> $env:GITHUB_ENV
+          "SM5_KEY=sm5-v1-win64-release-xmake3.1.3-$env:ImageVersion-${{ hashFiles('src/materialsystem/shaderapidx11/native_sm5*.lua', 'src/materialsystem/shaderapidx11/sm5/**', 'src/materialsystem/stdshaders/fxctmp9/*.inc', 'src/materialsystem/stdshaders/tree_sway.h', 'scripts/shader_pack.py') }}" >> $env:GITHUB_ENV
+
+      - name: Find the latest successful package with a compatible cache
+        id: previous
+        shell: pwsh
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $runs = gh api 'repos/{owner}/{repo}/actions/workflows/windows-release.yml/runs?event=push&status=success&per_page=20' --jq '.workflow_runs[].id'
+          $available = gh api "repos/{owner}/{repo}/actions/artifacts?name=$env:CACHE_NAME&per_page=100" --jq '.artifacts[] | select(.expired == false) | .workflow_run.id'
+          foreach ($id in $runs) {
+            if ($available -contains $id) {
+              "run=$id" >> $env:GITHUB_OUTPUT
+              break
+            }
+          }
+
+      - name: Download previous build cache
+        if: steps.previous.outputs.run
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          run-id: ${{ steps.previous.outputs.run }}
+          github-token: ${{ github.token }}
+          name: ${{ env.CACHE_NAME }}
+          path: ${{ runner.temp }}/previous-cache
+
+      - name: Restore matching archives
+        id: restore
+        shell: pwsh
+        run: ./scripts/package-cache.ps1 restore
 
       - name: Cache Xmake packages, SDK and physics sources
-        uses: actions/cache@v4
+        if: steps.restore.outputs.deps != 'true'
+        uses: actions/cache/restore@v4
         with:
           path: |
             build/ci-packages
             build/ci-downloads
             src/lib/win64
             src/ivp/vendor
-          key: deps-v1-${{ steps.keys.outputs.tools }}-${{ steps.keys.outputs.libs }}-${{ hashFiles('xmake.lua', 'src/ivp/prepare-physics.ps1', 'scripts/prepare-video.ps1') }}
+          key: ${{ env.DEPS_KEY }}
 
       - name: Cache MSVC compilation results
-        uses: actions/cache@v4
+        if: steps.restore.outputs.cpp != 'true'
+        uses: actions/cache/restore@v4
         with:
           path: build/.build_cache
           key: cpp-v1-${{ steps.keys.outputs.tools }}-${{ github.sha }}
@@ -58,10 +95,11 @@ jobs:
 
       - name: Cache compiled DX11 shader archive
         id: shaders
-        uses: actions/cache@v4
+        if: steps.restore.outputs.sm5 != 'true'
+        uses: actions/cache/restore@v4
         with:
           path: build/windows/x64/release/shaders/dx11_sm5.bin
-          key: sm5-v1-${{ steps.keys.outputs.tools }}-${{ hashFiles('src/materialsystem/shaderapidx11/native_sm5*.lua', 'src/materialsystem/shaderapidx11/sm5/**', 'src/materialsystem/stdshaders/fxctmp9/*.inc', 'src/materialsystem/stdshaders/tree_sway.h', 'scripts/shader_pack.py') }}
+          key: ${{ env.SM5_KEY }}
 
       - name: Check installation layout
         shell: pwsh
@@ -72,7 +110,7 @@ jobs:
       - name: Compile Windows x64 client and launcher
         shell: pwsh
         env:
-          L4D2_CI_SM5_HIT: ${{ steps.shaders.outputs.cache-hit }}
+          L4D2_CI_SM5_HIT: ${{ steps.restore.outputs.sm5 == 'true' || steps.shaders.outputs.cache-hit == 'true' }}
         run: |
           ./scripts/build-win64.ps1 -Mode release -Jobs ([Environment]::ProcessorCount)
           xmake build launcher_install
@@ -93,6 +131,21 @@ jobs:
           name: left4dead2-x64
           path: dist/
           if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+      - name: Prepare cache for future tags
+        id: save
+        shell: pwsh
+        continue-on-error: true
+        run: ./scripts/package-cache.ps1 save
+
+      - uses: actions/upload-artifact@v4
+        if: steps.save.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: ${{ env.CACHE_NAME }}
+          path: ${{ runner.temp }}/next-cache/
           compression-level: 0
           overwrite: true
 
