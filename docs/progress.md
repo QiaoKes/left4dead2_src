@@ -2,7 +2,8 @@
 
 ## 当前状态
 
-- 性能开发冻结。保留统一事件、Tracy、DX11 分阶段计时、资源与故障记录、离线回归测试及历史基线。常规启动使用按需骨骼和原版模拟路径。仅保留[隔离骨骼对照](performance.md#日常快速验证)。
+- 第一阶段改动以 `8c50f3d6` 为对照。Win64 队尾竞争和任务计数已修，短时压力及街道审计通过。动画库共用通道映射和四路 Quaternion48 解码，客户端与服务器均受影响。
+- PC 默认并行预处理独立普通感染者的渲染骨骼，可[手动回退](performance.md#日常快速验证)。导航高度差缓存和搜索提前结束限隔离验证，已删除索引堆原型，保留原开放表顺序测试。
 - 移除异步服务器试验入口与输入 Tick 修改，恢复原有碰撞、导航、空间查询、动画混合、模型 LOD 和 DX11 提交行为。历史实验成绩不代表冻结版本。正式性能基线未更新。
 - [重 Mod](mod-stability.md) 和 [共存安装](runtime-paths.md) 已做局部隔离验证。长稳、完整兼容和交付仍待验收。原版 73 包进图退出码 100 原因未明。
 - HK416 在两端均缺少两个代理类型，另有法线路径多一层目录。枪身色差尚未归因。
@@ -10,7 +11,7 @@
 
 ## 下一步
 
-优先处理 DX11 原版材质与画面兼容性。骨骼并行在完成姿态、附件、IK 与像素对照前不进入日常启动。暂停低收益性能实验。
+优先对照骨骼开关下动态姿态、附件和 LOD 切换，覆盖换图与重 Mod，观察队列长稳。发现姿态或稳定性回退时以 `cl_threaded_bone_setup 0` 对照。寻路暂停扩展，跨图路径和随机调用顺序未验证前保持隔离。正式基线需恢复显示事件采集后再更新。
 
 ### 后续专项复验
 
@@ -27,6 +28,55 @@
 - 共存版需补测 Steam 启动与双端切换，确认共享按键和 Mod 状态。冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
 
 ## 开发记录
+
+### 2026-12-18 · 默认开启普通感染者骨骼并行
+
+- `xmake build -j 12 client` 后同步隔离目录，运行 `./scripts/measure-perf.ps1 -Scene horde -Crowd -CrowdRoute combat -Warmup 8 -Seconds 8 -Uncapped -PresentOnly -Trace -OutputDir build/perf/phase16/enabled`。无强制模式参数，1502 帧均为模式 1，215718 次候选中 194762 次符合条件，报告失败 0，游戏正常退出。
+- 开详细追踪、平均存活 162 的本局提交间隔折算 187.18 FPS、1% Low 41.01，无法与下方无追踪局直接比较。下方历史记录的默认值为 0。重 Mod、长期换图和远端联机仍待验证。
+
+### 2026-12-18 · 第一阶段候选复验
+
+- 骨骼预处理移到实体模拟后，使用真实消费者的请求历史，排除有依赖的模型。寻路复核出口索引与 ID、父链和成本。线程池先计数再发布任务，队列写入与唤醒同步。
+- `xmake build -j 12 vstdlib server client foundation_tests` 通过。设置 `L4D2_POSE_CASES` 指向本地 `build/perf/phase16/actors.pose` 后，foundation_tests 40/40 通过，覆盖 197 个原版模型。追加 `--gtest_filter=Vstdlib.*Queue*:Vstdlib.ParallelJobsVisitEachItemOnce --gtest_repeat=40`，每轮 4 项通过。
+- `./scripts/measure-perf.ps1 -Scene horde -Crowd -CrowdRoute combat -Warmup 8 -Seconds 8 -Uncapped -PresentOnly -OutputDir build/perf/phase16/final -Trace -ExtraArgs '-perfpose 1 -perfnavgeometry -perfchasecheck'`。1751 帧中 246404 次候选、213732 次符合条件、0 次报告失败。96 次提前结束候选与完整搜索路径一致，游戏退出码 0。此局不用于计算提速。
+
+- 同一命令去掉 `-Trace` 与额外参数，输出到 default。pose 只加 `-ExtraArgs '-perfpose 1'`。三局 hashes.csv 的 SHA256 均为 `CAF85DE729B4C232F045CD7C9A03ACD2580AE9752B82366F17779CF67E1C8BD3`。i5-12400、RX 9070 GRE、1440p、8× MSAA，默认与单开骨骼分别为 193.14 / 232.92 FPS，1% Low 51.46 / 61.61，P99 16.05 / 12.43 ms。两局平均存活 150.5、各开火 8 次，移动 546 / 780 单位。各一次，仅记录提交间隔，不能推断固定收益。
+
+- `./scripts/check-analysis.ps1 -RenderLab` 通过，含上述 foundation 在内共 237 项 GoogleTest、47 项 Python、62 项 Node 和 Render Lab WARP。
+
+### 2026-12-18 · 修复队列后的开关对照
+
+- `./scripts/measure-perf.ps1 -Scene horde -Crowd -CrowdRoute combat -Warmup 8 -Seconds 12 -Uncapped -PresentOnly -OutputDir build/perf/compare15/default`。bones 追加 `-ExtraArgs '-perfpose 1'`，all 追加 `-ExtraArgs '-perfpose 1 -perfnavgeometry -perfchasecut'`。三份模块哈希一致，未开详细追踪。
+- 默认、仅骨骼、三项合开分别为平均 180.59 / 236.31 / 240.45 FPS，1% Low 40.71 / 64.92 / 84.30。平均存活 151 / 151 / 144，移动 644 / 520 / 757 单位。每项仅一局，提交间隔不代表显示结果。优先验证骨骼并行的姿态和兼容性，不据此改变默认值或正式基线。
+
+### 2026-12-18 · Win64 任务队列崩溃
+
+- 两份转储 114814、183634 都在 vstdlib.dll+0xa1a2 读取空队尾。链接映射指向 CTSQueue<CJob*>::Push。旧 Win64 用 64 位比较指针时漏掉序号，且读链与写链分开加锁。改用已有队列锁覆盖完整入队和出队，不改 x86。
+- `xmake build -j 12 tier0 vstdlib engine materialsystem server client shaderapidx11 foundation_tests` 通过。基础测试 36 通过，模型样本缺失 1 项跳过。`foundation_tests.exe --gtest_filter=Vstdlib.*Queue*:Vstdlib.ParallelJobsVisitEachItemOnce --gtest_repeat=40` 通过。
+- `./scripts/measure-perf.ps1 -Scene horde -Crowd -CrowdRoute combat -Warmup 8 -Seconds 12 -Uncapped -Trace -PresentOnly -ExtraArgs '-perfnavgeometry -perfchasecheck' -OutputDir build/perf/crash14/verify` 正常退出，799 次路径差分一致。未验证长期稳定性或锁竞争对帧率的影响。
+
+### 2026-12-18 · 普通感染者重复追击搜索
+
+- 预测点可能在导航区外，部分路径终点随目标而变。只复用上次耗尽搜索的区域集合，重新检查出口、跳跃高度、梯子、电梯、候选终点和开放表成本。不能证明结果不变时继续搜索。
+- `xmake build -j 12 server` 和 `xmake build -j 10 foundation_tests` 通过，基础测试 34 通过、1 缺样本跳过，`python -m unittest discover -s tests/performance` 47 通过。
+- `./scripts/measure-perf.ps1 -Scene horde -Crowd -CrowdRoute combat -Warmup 8 -Seconds 8 -Uncapped -Trace -PresentOnly -ExtraArgs '-perfnavgeometry' -OutputDir build/perf/nav13/base`。在 ExtraArgs 中追加 `-perfchasecheck` 时继续跑完整 A*，checked 目录下 137 次路径节点、连接类型、成本匹配。改用 `-perfchasecut` 时 cut 目录记录 69 次提前结束。关闭与开启平均 177.07 / 176.58 FPS、1% Low 36.43 / 63.17，移动距离 829 / 462，A* 次数差异大，不作性能结论。一次较早的差分验证中途崩溃，转储 left4dead2_crash_20261218183634_1.mdmp 与 114814 转储同一异常偏移，原因未确认，不能据此排除候选风险。
+
+### 2026-12-18 · 街道导航搜索范围
+
+- `./scripts/measure-perf.ps1 -Scene horde -Crowd -CrowdRoute combat -Warmup 8 -Seconds 12 -Uncapped -Trace -PresentOnly -ExtraArgs '-perfnavgeometry' -OutputDir build/perf/nav12/queue`。临时在清理开放表时汇总入队次数，708053 次中仅 3847 次入队后长度至少 64。第二次输出到 search，138 次入队至少 5000 的搜索都以 221965 起步，清理时队列为空。记录覆盖共享开放表，未区分调用者和返回值，不能推断目标相同或缓存失败结果。
+- 两次提交间隔诊断均完整，分别为 189.07 / 59.07 和 186.20 / 57.82 FPS（平均 / 1% Low），没有版本对照。已撤掉临时采样并重新构建、同步和核对隔离 DLL。`xmake build -j 10 server client foundation_tests`、`xmake build -j 10 server` 通过，基础测试 34 通过、1 缺样本跳过，`python -m unittest discover -s tests/performance` 46 通过。
+
+### 2026-12-18 · 开放列表与四路旋转解码
+
+- A* 降价时一次重连节点，保留同价次序，修正原队尾前移后的尾指针。普通感染者非流向查询直接读取实时阻挡位。四路解码覆盖单帧和常量旋转。上述代码进入候选默认路径，几何预计算仍限隔离开关。
+- `xmake build -j 12 server client`、`xmake build -j 8 foundation_tests` 通过，`build/windows/x64/release/foundation_tests.exe` 通过 34 项，提取模型样本缺失跳过 1 项。
+- 沿用下节候选命令，输出至 `build/perf/nav11/candidate`。临时加上 PresentMon 的 `--no_track_gpu --no_track_input` 仍无 CSV。引擎平均 185.21 FPS，1% Low 56.38，较上一候选分别 +1.38% 和 -3.82%。动画混合每次 8.98→8.67 微秒。感染者最慢 10 个 Tick 平均每 Tick 搜索 9.0→11.2 次，搜索总耗时 8.97→9.79 ms。负载不同，仍无慢帧改善结论，不更新正式基线。
+
+### 2026-12-18 · 寻路与动画候选
+
+- `path_ms` 保留路径跟随口径，`repath_ms` 包含追击重算检查，`astar_ms` 统计 NextBot 两种 Path::Compute 内的搜索。计时有嵌套，不能相加。街道预计算 23088 条有向边的高度差。索引堆仅在 256 张合成图比较节点、成本位、同价顺序和模拟随机调用，未改运行时开放表。
+- `xmake build -j 10 client server foundation_tests` 通过，`build/windows/x64/release/foundation_tests.exe` 通过 32 项，ModPose.ExtractedModels 缺样本跳过。`python -m unittest discover -s tests/performance` 通过 45 项。
+- 隔离目录运行 `./scripts/measure-perf.ps1 -Scene horde -Crowd -CrowdRoute combat -Warmup 8 -Seconds 12 -Uncapped -Trace -OutputDir build/perf/nav10/control`。候选改用 candidate 目录并追加 `-ExtraArgs '-perfnavgeometry'`。两次 PresentMon 都没有输出 CSV，正式验收失败。仅以 cpu.csv 相邻 qpc 间隔计算主机平均与最慢 1% 平均耗时的倒数，控制组 170.26 / 52.86，候选 182.69 / 58.62。仅一对，存活数和命中数有差异，未分离单项收益，未验证联机。候选感染者耗时最高的 10 个 Tick 平均 10.95 ms，其中 A* 8.97 ms。
 
 ### 性能冻结与实验清理
 

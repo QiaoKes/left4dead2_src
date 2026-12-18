@@ -2,6 +2,8 @@
 
 ## 参考机与目标
 
+PresentMon 无法输出显示事件时，可给 `measure-perf.ps1` 的采集或 CSV 汇总命令加 `-PresentOnly`，仅诊断 DXGI 提交间隔。显示模式与丢帧数未知，这类结果不进入正式回归。
+
 参考机 i5-12400、RX 9070 GRE、32 GB，2560×1440、原版最高画质、8× MSAA。[性能验收](roadmap.md#性能验收)只计有效的持续移动和战斗段。
 
 ## 原版与项目三组对照
@@ -11,6 +13,10 @@
 `measure-perf.ps1` 需要隔离 game、前台焦点及 PresentMon（默认 `build/tools/PresentMon.exe`）。默认 `fps_max 300`，只有隔离基准允许 `-Uncapped`。`-Scene room` 为街道定点，`roof` 为旅馆屋顶，`horde -Crowd` 为固定尸潮。`-PrepareOnly` 只生成测试脚本。`-Baseline $A -Candidate $B` 比较两份有效常规运行。移动射击的 `-ClientProbe` 带诊断开销，不能据此判定达标。
 
 ## 日常快速验证
+
+PC 默认开启并行预处理（`cl_threaded_bone_setup 1`）。控制台输入 `cl_threaded_bone_setup 0` 可回退到按需计算。复现旧基线须显式选择 0。实体模拟结束后，只对上一帧有纯顶点请求且缓存匹配的独立普通感染者预处理。涉及父子依赖、附件请求、IK、布娃娃或程序骨等情况沿用按需路径。筛选通过数和任务失败数不能证明最终姿态、附件和像素一致。
+
+寻路审计在隔离场景追加 `-Trace -ExtraArgs '-perfnavgeometry -perfchasecheck'`，对每个可提前结束的位置继续完整搜索。核对 PERF_CUT 与 PERF_CUT_CHECK 数量相等且全部 equal=1。此项只比较同一搜索的候选路径和最终路径，不能独立验证高度差缓存或后续随机序列。
 
 通过受影响的单测和渲染对照后，每批改动先跑一次相关实机场景。发生回退时先检查原始帧段、负载和输入。里程碑验收再跑下列完整基准。
 
