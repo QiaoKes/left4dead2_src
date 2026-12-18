@@ -263,6 +263,41 @@ TEST_F(GameFiles, VpkPrioritySeekAndUnmount)
     EXPECT_FALSE(system->FileExists("scripts/override.txt", "GAME"));
 }
 
+TEST_F(GameFiles, RelativeVpkLookupFallsThroughAndTracksMountChanges)
+{
+    const auto first = (temporary / "empty").string();
+    const auto last = (temporary / "loose").string();
+    fs::create_directory(first);
+    fs::create_directories(fs::path(last) / "scripts");
+    std::ofstream(fs::path(last) / "scripts/override.txt") << "loose";
+    system->AddSearchPath(first.c_str(), "GAME");
+    system->AddSearchPath(last.c_str(), "GAME");
+    ASSERT_NO_FATAL_FAILURE(MakePack("base", "unrelated", "scripts/other.txt"));
+    ASSERT_NO_FATAL_FAILURE(MakePack("addon", "packed"));
+    Mount(temporary / "base");
+    const auto check = [&](const char* expected) {
+        constexpr auto name = "SCRIPTS\\Override.TxT";
+        EXPECT_TRUE(system->FileExists(name, "GAME"));
+        EXPECT_EQ(system->Size(name, "GAME"), std::strlen(expected));
+        EXPECT_EQ(Read(name, 64), expected);
+        EXPECT_FALSE(system->FileExists("scripts/missing.txt", "GAME"));
+        EXPECT_TRUE(Read("scripts/missing.txt", 64).empty());
+    };
+    check("loose");
+    Mount(temporary / "addon");
+    check("packed");
+    EXPECT_EQ(Read((fs::path(last) / "scripts/override.txt").string().c_str(), 64), "loose");
+    system->RemoveVPKFile(mounts.back().c_str());
+    mounts.pop_back();
+    check("loose");
+    system->RemoveSearchPath(first.c_str(), "GAME");
+    system->RemoveSearchPath(last.c_str(), "GAME");
+    fs::remove(fs::path(last) / "scripts/override.txt");
+    fs::remove(fs::path(last) / "scripts");
+    fs::remove(last);
+    fs::remove(first);
+}
+
 TEST_F(GameFiles, MapSpawnAddonsReadEachMountedCopyInOrder)
 {
     constexpr auto script = "scripts/vscripts/mapspawn_addon.nut";

@@ -110,7 +110,17 @@ class CPackedStore
 public:
 	CPackedStore( char const *pFileBasename, IFileSystem *pFS, bool bOpenForWrite = false );
 
+	// A relative path has the same lookup components in every mounted VPK.
+	class FileKey
+	{
+		friend class CPackedStore;
+		char directory[MAX_PATH], base[MAX_PATH], extension[MAX_PATH];
+	public:
+		explicit FileKey( const char *name );
+	};
+
 	CPackedStoreFileHandle OpenFile( char const *pFile );
+	CPackedStoreFileHandle OpenFile( const FileKey &key );
 
 	ePackedStoreAddResultCode AddFile( char const *pFile, int nNumDataParts, uint16 nMetaDataSize, void *pFileData, uint32 nFullFileSize, bool bMultiChunk, uint32 const *pCrcToUse = NULL );
 

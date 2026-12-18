@@ -3584,7 +3584,7 @@ FileHandle_t CBaseFileSystem::FindFile(
 	const char *pOptions, 
 	unsigned flags, 
 	char **ppszResolvedFilename, 
-	bool bTrackCRCs )
+	bool bTrackCRCs, bool bCheckVPKs )
 {
 	VPROF( "CBaseFileSystem::FindFile" );
 	
@@ -3617,38 +3617,42 @@ FileHandle_t CBaseFileSystem::FindFile(
 	else
 	{
 #if defined( SUPPORT_PACKED_STORE )
-		// check vpk file
-		for( int i = 0 ; i < m_VPKFiles.Count(); i++ )
+		// The mounted VPK list is global, independent of the current search path.
+		if ( bCheckVPKs && m_VPKFiles.Count() )
 		{
-			CPackedStoreFileHandle fHandle = m_VPKFiles[i]->OpenFile( pFileName );
-			if ( fHandle )
+			const CPackedStore::FileKey key( pFileName );
+			for( int i = 0 ; i < m_VPKFiles.Count(); i++ )
 			{
-				openInfo.m_pFileHandle = new CFileHandle(this);
-				openInfo.m_pFileHandle->m_VPKHandle = fHandle;
-				openInfo.m_pFileHandle->m_type = FT_NORMAL;
-				openInfo.m_pFileHandle->m_nLength = fHandle.m_nFileSize;
-				// A relative VPK lookup has no loose-file absolute path. Report
-				// the store that actually won, without a second search by filename.
-				if ( ppszResolvedFilename )
+				CPackedStoreFileHandle fHandle = m_VPKFiles[i]->OpenFile( key );
+				if ( fHandle )
 				{
-					char resolved[MAX_PATH * 2 + 2];
-					V_snprintf( resolved, sizeof( resolved ), "%s/%s", m_VPKFiles[i]->FullPathName(), pFileName );
-					openInfo.SetResolvedFilename( resolved );
-				}
-				static const char *trace = CommandLine()->ParmValue( "-tracevpk", "" );
-				if ( *trace && !V_stricmp( trace, pFileName ) )
-				{
-					Msg( "VPK_SOURCE file=%s winner=\"%s\"\n", pFileName, m_VPKFiles[i]->FullPathName() );
-					for ( int j = i + 1; j < m_VPKFiles.Count(); ++j )
-						if ( m_VPKFiles[j]->OpenFile( pFileName ) )
-							Msg( "VPK_SOURCE file=%s shadowed=\"%s\"\n", pFileName, m_VPKFiles[j]->FullPathName() );
-				}
+					openInfo.m_pFileHandle = new CFileHandle(this);
+					openInfo.m_pFileHandle->m_VPKHandle = fHandle;
+					openInfo.m_pFileHandle->m_type = FT_NORMAL;
+					openInfo.m_pFileHandle->m_nLength = fHandle.m_nFileSize;
+					// A relative VPK lookup has no loose-file absolute path. Report
+					// the store that actually won, without a second search by filename.
+					if ( ppszResolvedFilename )
+					{
+						char resolved[MAX_PATH * 2 + 2];
+						V_snprintf( resolved, sizeof( resolved ), "%s/%s", m_VPKFiles[i]->FullPathName(), pFileName );
+						openInfo.SetResolvedFilename( resolved );
+					}
+					static const char *trace = CommandLine()->ParmValue( "-tracevpk", "" );
+					if ( *trace && !V_stricmp( trace, pFileName ) )
+					{
+						Msg( "VPK_SOURCE file=%s winner=\"%s\"\n", pFileName, m_VPKFiles[i]->FullPathName() );
+						for ( int j = i + 1; j < m_VPKFiles.Count(); ++j )
+							if ( m_VPKFiles[j]->OpenFile( key ) )
+								Msg( "VPK_SOURCE file=%s shadowed=\"%s\"\n", pFileName, m_VPKFiles[j]->FullPathName() );
+					}
 
-				// Remember what was returned by the Steam filesystem and track the CRC.
-				openInfo.m_bLoadedFromSteamCache = false;
-				openInfo.m_bSteamCacheOnly = false;
-				// ?openInfo.HandleFileCRCTracking( openInfo.m_pFileName );
-				return ( FileHandle_t ) openInfo.m_pFileHandle;
+					// Remember what was returned by the Steam filesystem and track the CRC.
+					openInfo.m_bLoadedFromSteamCache = false;
+					openInfo.m_bSteamCacheOnly = false;
+					// ?openInfo.HandleFileCRCTracking( openInfo.m_pFileName );
+					return ( FileHandle_t ) openInfo.m_pFileHandle;
+				}
 			}
 		}
 #endif
@@ -3700,9 +3704,11 @@ FileHandle_t CBaseFileSystem::FindFileInSearchPaths(
 	}
 
 	CSearchPathsIterator iter( this, &pFileName, pathID, pathFilter );
+	bool bCheckVPKs = true;
 	for ( CSearchPath *pSearchPath = iter.GetFirst(); pSearchPath != NULL; pSearchPath = iter.GetNext() )
 	{
-		FileHandle_t filehandle = FindFile( pSearchPath, pFileName, pOptions, flags, ppszResolvedFilename, bTrackCRCs );
+		FileHandle_t filehandle = FindFile( pSearchPath, pFileName, pOptions, flags, ppszResolvedFilename, bTrackCRCs, bCheckVPKs );
+		bCheckVPKs = false;
 		if ( filehandle )
 			return filehandle;
 	}
@@ -3995,10 +4001,11 @@ unsigned int CBaseFileSystem::Size( const char* pFileName, const char *pPathID )
 	// Ok, fall through to the fast path.
 	int iSize = 0;
 
+	bool bCheckVPKs = true;
 	CSearchPathsIterator iter( this, &pFileName, pPathID );
 	for ( CSearchPath *pSearchPath = iter.GetFirst(); pSearchPath != NULL; pSearchPath = iter.GetNext() )
 	{
-		iSize = FastFindFile( pSearchPath, pFileName );
+		iSize = FastFindFile( pSearchPath, pFileName, bCheckVPKs );
 		if ( iSize >= 0 )
 		{
 			break;
@@ -4076,7 +4083,7 @@ long CBaseFileSystem::FastFileTime( const CSearchPath *path, const char *pFileNa
 }
 
 
-int CBaseFileSystem::FastFindFile( const CSearchPath *path, const char *pFileName )
+int CBaseFileSystem::FastFindFile( const CSearchPath *path, const char *pFileName, bool &bCheckVPKs )
 {
 	struct	_stat buf;
 
@@ -4108,19 +4115,15 @@ int CBaseFileSystem::FastFindFile( const CSearchPath *path, const char *pFileNam
 		Warning( FILESYSTEM_WARNING, "***VPK: FastFindFile Attempting to use full path with VPK file!\n\tFile: %s\n", pFileName );
 	}
 */
-	if ( bRelativePath )
+	// Preserve ZIP precedence: only the first eligible non-pack path probes VPKs.
+	if ( bRelativePath && bCheckVPKs )
 	{
+		bCheckVPKs = false;
 		Q_strncpy( tempFileName, pFileName, sizeof( tempFileName ) );
 		Q_FixSlashes( tempFileName );
-		// check vpk file
-		for( int i = 0 ; i < m_VPKFiles.Count(); i++ )
-		{
-			CPackedStoreFileHandle fHandle = m_VPKFiles[i]->OpenFile( tempFileName );
-			if ( fHandle )
-			{
-				return fHandle.m_nFileSize;
-			}
-		}
+		const CPackedStoreFileHandle handle = FindFileInVPKs( tempFileName );
+		if ( handle )
+			return handle.m_nFileSize;
 	}
 #endif
 
@@ -4969,10 +4972,11 @@ bool CBaseFileSystem::FileExists( const char *pFileName, const char *pPathID )
 
 	CHECK_DOUBLE_SLASHES( pFileName );
 
+	bool bCheckVPKs = true;
 	CSearchPathsIterator iter( this, &pFileName, pPathID );
 	for ( CSearchPath *pSearchPath = iter.GetFirst(); pSearchPath != NULL; pSearchPath = iter.GetNext() )
 	{
-		int size = FastFindFile( pSearchPath, pFileName );
+		int size = FastFindFile( pSearchPath, pFileName, bCheckVPKs );
 		if ( size >= 0 )
 		{
 			return true;
@@ -5680,10 +5684,14 @@ CPackedStoreFileHandle CBaseFileSystem::FindFileInVPKs( const char *pFileName )
 {
 	CPackedStoreFileHandle retVal;
 
+	if ( !m_VPKFiles.Count() )
+		return retVal;
+
+	const CPackedStore::FileKey key( pFileName );
 	// Try to find the path in the mounted VPK files
 	for( int i = 0 ; i < m_VPKFiles.Count(); i++ )
 	{
-		retVal = m_VPKFiles[i]->OpenFile( pFileName );
+		retVal = m_VPKFiles[i]->OpenFile( key );
 		if ( retVal )
 		{
 			break;

@@ -446,16 +446,21 @@ void SplitFileComponents( char const *pFileName, char *pDirOut, char *pBaseOut, 
 	V_strlower( pExtOut );
 }
 
+CPackedStore::FileKey::FileKey( const char *name )
+{
+	SplitFileComponents( name, directory, base, extension );
+}
+
 CPackedStoreFileHandle CPackedStore::OpenFile( char const *pFileName )
 {
-	char dirName[MAX_PATH];
-	char baseName[MAX_PATH];
-	char extName[MAX_PATH];
-	SplitFileComponents( pFileName, dirName, baseName, extName );
+	return OpenFile( FileKey( pFileName ) );
+}
 
+CPackedStoreFileHandle CPackedStore::OpenFile( const FileKey &key )
+{
 	CPackedStoreFileHandle ret;
 
-	CFileHeaderFixedData *pHeader = FindFileEntry( dirName, baseName, extName, NULL, &( ret.m_pDirFileNamePtr ) );
+	CFileHeaderFixedData *pHeader = FindFileEntry( key.directory, key.base, key.extension, NULL, &( ret.m_pDirFileNamePtr ) );
 	
 	if ( pHeader )
 	{
