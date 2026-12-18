@@ -5,6 +5,7 @@
 //=====================================================================================//
 
 #include "vflyoutmenu.h"
+#include "flyout_layout.h"
 #include "vgenericpanellist.h"
 #include "vfooterpanel.h"
 #include "vhybridbutton.h"
@@ -107,14 +108,12 @@ void FlyoutMenu::PaintBackground()
 	surface()->DrawFilledRectFade( 0, 0, wide, 2, 255, 0, true );
 	surface()->DrawFilledRectFade( 0, tall-2, wide, tall, 255, 0, true );
 
-	if ( m_bExpandUp )
-	{
-		surface()->DrawFilledRect( 0, 0, 2, tall-m_FromOriginalTall+2 );
-	}
-	else
-	{
-		surface()->DrawFilledRect( 0, m_FromOriginalTall-2, 2, tall );
-	}
+	// Keep the gap in the left border beside the invoking button.
+	const int anchorY = ( m_bExpandUp ? tall - m_FromOriginalTall : 0 ) + m_AnchorOffsetY;
+	if ( anchorY > 0 )
+		surface()->DrawFilledRect( 0, 0, 2, anchorY + 2 );
+	if ( anchorY + m_FromOriginalTall < tall )
+		surface()->DrawFilledRect( 0, anchorY + m_FromOriginalTall - 2, 2, tall );
 }
 
 void FlyoutMenu::SetInitialSelection( const char *szInitialSelection )
@@ -156,6 +155,7 @@ void FlyoutMenu::OpenMenu( vgui::Panel * flyFrom, vgui::Panel* initialSelection,
 	}
 
 	m_navFrom = flyFrom;
+	m_AnchorOffsetY = 0;
 	if ( !pPositionAnchor )
 		pPositionAnchor = flyFrom;
 	if ( pPositionAnchor )
@@ -198,6 +198,12 @@ void FlyoutMenu::OpenMenu( vgui::Panel * flyFrom, vgui::Panel* initialSelection,
 			m_FromOriginalTall = button->GetOriginalTall();
 		}
 
+		// Hidden flyouts can still have their placeholder size on first open.
+		// Apply the pending scheme (including PnlBackground) before either
+		// upward expansion or clipping uses the menu height.
+		if ( button && button->GetStyle() == L4D360HybridButton::BUTTON_DROPDOWN )
+			MakeReadyForUse();
+
 		if ( m_bExpandUp )
 		{
 			y -= ( GetTall() - m_FromOriginalTall );
@@ -206,6 +212,16 @@ void FlyoutMenu::OpenMenu( vgui::Panel * flyFrom, vgui::Panel* initialSelection,
 		x += wide + m_offsetX;
 		y += m_offsetY + yButtonCompensate;
 
+		if ( button && button->GetStyle() == L4D360HybridButton::BUTTON_DROPDOWN && GetParent() )
+		{
+			int left, top, right, bottom;
+			GetParent()->GetClipRect( left, top, right, bottom );
+			GetParent()->ScreenToLocal( left, top );
+			GetParent()->ScreenToLocal( right, bottom );
+			const int fittedY = FitFlyoutY( y, GetTall(), top, bottom );
+			m_AnchorOffsetY = y - fittedY;
+			y = fittedY;
+		}
 		SetPos( x, y );
 	}	
 	else

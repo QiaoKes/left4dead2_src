@@ -80,6 +80,7 @@ protected:
 	char m_resFile[ DEFAULT_STR_LEN ];
 	char m_szInitialSelection[ MAX_PATH ];
 	int m_FromOriginalTall;
+	int m_AnchorOffsetY = 0;
 
 	bool m_bOnlyActiveUser;
 	bool m_bExpandUp;

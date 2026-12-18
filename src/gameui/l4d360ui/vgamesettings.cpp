@@ -6,6 +6,7 @@
 
 #include "vgamesettings.h"
 #include "settings_lifetime.h"
+#include "tier0/icommandline.h"
 #include "keyvalues.h"
 
 #include <ctype.h>
@@ -38,6 +39,39 @@ ConVar ui_game_allow_create_random( "ui_game_allow_create_random", "1", FCVAR_DE
 
 namespace L4D360UI
 {
+	CON_COMMAND( Test_CampaignFlyout, "Exercise the offline campaign dropdown from a local UI test." )
+	{
+		if ( !CommandLine()->FindParm( "-localbaseline" ) || !CommandLine()->FindParm( "-testscript" ) || args.ArgC() != 2 )
+			return;
+		auto &base = CL4DBasePanel::GetSingleton();
+		if ( !V_stricmp( args[1], "solo" ) )
+		{
+			if ( vgui::Panel *menu = base.GetWindow( WT_MAINMENU ) )
+				menu->OnCommand( "SoloPlay_coop" );
+			return;
+		}
+
+		auto *page = base.GetWindow( WT_GAMESETTINGS );
+		auto *row = page ? dynamic_cast< DropDownMenu * >( page->FindChildByName( "DrpMission" ) ) : nullptr;
+		if ( !row || !row->IsVisible() )
+		{
+			Warning( "CampaignFlyout: missing mission row\n" );
+			return;
+		}
+		if ( !V_stricmp( args[1], "toggle" ) )
+		{
+			row->OnCommand( "FlmMission" );
+		}
+		else if ( !V_stricmp( args[1], "bounds" ) )
+		{
+			auto *flyout = row->GetCurrentFlyout();
+			if ( !flyout || !flyout->IsVisible() ) return;
+			int x = 0, y = 0;
+			flyout->LocalToScreen( x, y );
+			Msg( "CampaignFlyout: y=%d height=%d bottom=%d\n", y, flyout->GetTall(), y + flyout->GetTall() );
+		}
+	}
+
 
 	FlyoutMenu * UpdateChapterFlyout( KeyValues *pSettings, FlyoutMenuListener *pListener, DropDownMenu *pChapterDropDown )
 	{

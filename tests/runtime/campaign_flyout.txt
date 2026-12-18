@@ -1,0 +1,18 @@
+Test_Wait 7
+Test_SendKey \r
+Test_Wait 2
+Test_CampaignFlyout solo
+Test_Wait 2
+Test_CampaignFlyout toggle
+Test_Wait 1
+Test_CampaignFlyout bounds
+jpeg campaign_first 95
+Test_Wait 1
+Test_CampaignFlyout toggle
+Test_Wait 1
+Test_CampaignFlyout toggle
+Test_Wait 1
+Test_CampaignFlyout bounds
+jpeg campaign_second 95
+Test_Wait 1
+quit
