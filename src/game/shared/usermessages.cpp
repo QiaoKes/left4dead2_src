@@ -6,6 +6,7 @@
 
 #include "cbase.h"
 #include "usermessages.h"
+#include "tier0/icommandline.h"
 #include <bitbuf.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -172,6 +173,9 @@ bool CUserMessages::DispatchUserMessage( int msg_type, bf_read &msg_data )
 	}
 
 	int nSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
+	static const bool trace = CommandLine()->FindParm( "-trace_savedconvar" ) != 0;
+	if ( trace && !Q_strcmp( entry->name, "SavedConvar" ) )
+		Msg( "SavedConvar dispatch bits=%d hooks=%d slot=%d\n", msg_data.GetNumBitsLeft(), entry->clienthooks[nSlot].Count(), nSlot );
 
 	if ( entry->clienthooks[nSlot].Count() == 0 )
 	{

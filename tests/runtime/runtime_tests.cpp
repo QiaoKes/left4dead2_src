@@ -15,6 +15,7 @@
 #include "server_class.h"
 #include "client_class.h"
 #include "qlimits.h"
+#include "../../src/game/client/terror/saved_replicated_convars.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -153,6 +154,134 @@ TEST_F(Runtime, RetailNetworkClassesAndFields)
             EXPECT_EQ(rp->GetDataTable()->GetNumProps(), 56);
         }
     }
+}
+
+// Independent snapshot from Windows 2.2.4.3 GetUserMessageInfo. IDs are wire bytes.
+TEST_F(Runtime, RetailUserMessageRegistry)
+{
+    auto server = Open("server.dll");
+    ASSERT_TRUE(server);
+    auto factory = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(server.get(), CREATEINTERFACE_PROCNAME));
+    ASSERT_NE(factory, nullptr);
+    auto game = static_cast<IServerGameDLL*>(factory(INTERFACEVERSION_SERVERGAMEDLL, nullptr));
+    ASSERT_NE(game, nullptr);
+    struct Message { const char* name; int bytes; };
+    constexpr Message expected[] = {
+        {"Geiger", 1}, // 0
+        {"Train", 1}, // 1
+        {"HudText", -1}, // 2
+        {"SayText", -1}, // 3
+        {"SayText2", -1}, // 4
+        {"TextMsg", -1}, // 5
+        {"HudMsg", -1}, // 6
+        {"ResetHUD", 1}, // 7
+        {"GameTitle", 0}, // 8
+        {"ItemPickup", -1}, // 9
+        {"ShowMenu", -1}, // 10
+        {"Shake", 13}, // 11
+        {"Fade", 10}, // 12
+        {"VGUIMenu", -1}, // 13
+        {"Rumble", 3}, // 14
+        {"CloseCaption", -1}, // 15
+        {"CloseCaptionDirect", -1}, // 16
+        {"SendAudio", -1}, // 17
+        {"RawAudio", -1}, // 18
+        {"VoiceMask", 9}, // 19
+        {"RequestState", 0}, // 20
+        {"BarTime", -1}, // 21
+        {"Damage", -1}, // 22
+        {"RadioText", -1}, // 23
+        {"HintText", -1}, // 24
+        {"KeyHintText", -1}, // 25
+        {"ReloadEffect", 4}, // 26
+        {"PlayerAnimEvent", -1}, // 27
+        {"AmmoDenied", 2}, // 28
+        {"UpdateRadar", -1}, // 29
+        {"KillCam", -1}, // 30
+        {"MarkAchievement", -1}, // 31
+        {"Splatter", 1}, // 32
+        {"MeleeSlashSplatter", 1}, // 33
+        {"MeleeClubSplatter", 1}, // 34
+        {"MudSplatter", 1}, // 35
+        {"SplatterClear", 0}, // 36
+        {"MessageText", -1}, // 37
+        {"TransitionRestore", 0}, // 38
+        {"Spawn", 1}, // 39
+        {"CreditsLine", -1}, // 40
+        {"CreditsMsg", 0}, // 41
+        {"JoinLateMsg", 0}, // 42
+        {"StatsCrawlMsg", 0}, // 43
+        {"StatsSkipState", 2}, // 44
+        {"ShowStats", -1}, // 45
+        {"BlurFade", 0}, // 46
+        {"MusicCmd", -1}, // 47
+        {"WitchBloodSplatter", -1}, // 48
+        {"AchievementEvent", -1}, // 49
+        {"PZDmgMsg", -1}, // 50
+        {"AllPlayersConnectedGameStarting", 0}, // 51
+        {"VoteRegistered", 1}, // 52
+        {"DisconnectToLobby", 0}, // 53
+        {"CallVoteFailed", 1}, // 54
+        {"SteamWeaponStatData", -1}, // 55
+        {"CurrentTimescale", 4}, // 56
+        {"DesiredTimescale", 16}, // 57
+        {"PZEndGamePanelMsg", 1}, // 58
+        {"PZEndGamePanelVoteRegisteredMsg", 1}, // 59
+        {"PZEndGameVoteStatsMsg", 8}, // 60
+        {"VoteStart", -1}, // 61
+        {"VotePass", -1}, // 62
+        {"VoteFail", 1}, // 63
+        {"SavedConvar", -1}, // 64
+    };
+    for (int id = 0; id <= 255; ++id) {
+        SCOPED_TRACE(id);
+        char name[256]{};
+        int bytes = 0;
+        const bool found = game->GetUserMessageInfo(id, name, sizeof(name), bytes);
+        EXPECT_EQ(found, id < std::size(expected));
+        if (found && id < std::size(expected)) {
+            EXPECT_STREQ(name, expected[id].name);
+            EXPECT_EQ(bytes, expected[id].bytes);
+        }
+    }
+}
+
+TEST(SavedConvar, RestoresOnlyKnownReplicatedNamesOncePerLevel)
+{
+    struct Variable {
+        const char* name;
+        int flags;
+        int restores = 0;
+        const char* GetName() const { return name; }
+        bool IsFlagSet(int mask) const { return (flags & mask) != 0; }
+        void Revert() { ++restores; }
+    };
+    struct Registry {
+        Variable vars[3] = {
+            {"z_exploding_speed", FCVAR_REPLICATED | FCVAR_CHEAT},
+            {"z_charge_interval", FCVAR_REPLICATED},
+            {"local_setting", FCVAR_ARCHIVE}
+        };
+        Variable* FindVar(const char* name) {
+            for (auto& var : vars)
+                if (!_stricmp(name, var.name)) return &var;
+            return nullptr;
+        }
+    } registry;
+    SavedReplicatedConVars saved;
+    EXPECT_TRUE(saved.Remember("z_exploding_speed", registry));
+    EXPECT_FALSE(saved.Remember("Z_EXPLODING_SPEED", registry));
+    EXPECT_TRUE(saved.Remember("z_charge_interval", registry));
+    EXPECT_FALSE(saved.Remember("unknown", registry));
+    EXPECT_FALSE(saved.Remember("local_setting", registry));
+    EXPECT_EQ(registry.vars[0].restores, 0);
+    registry.vars[1].flags = 0;
+    registry.vars[2].flags = FCVAR_REPLICATED;
+    EXPECT_EQ(saved.Restore(registry), 1);
+    EXPECT_EQ(saved.Restore(registry), 0);
+    EXPECT_EQ(registry.vars[0].restores, 1);
+    EXPECT_EQ(registry.vars[1].restores, 0);
+    EXPECT_EQ(registry.vars[2].restores, 0);
 }
 
 TEST_F(Runtime, LauncherImportsComeFromTheStagedEngineDirectory)

@@ -3,6 +3,8 @@
 
 #include "cbase.h"
 #include "terrorclientmode.h"
+#include "saved_replicated_convars.h"
+#include "tier0/icommandline.h"
 
 #include "hud.h"
 #include "cdll_client_int.h"
@@ -500,6 +502,28 @@ static void __MsgFunc_AllPlayersConnectedGameStarting( bf_read &msg )
 
 
 //-----------------------------------------------------------------------------
+static SavedReplicatedConVars s_SavedConVars;
+static bool TraceSavedConVars()
+{
+	static const bool enabled = CommandLine()->FindParm( "-trace_savedconvar" ) != 0;
+	return enabled;
+}
+
+static void __MsgFunc_SavedConvar( bf_read &msg )
+{
+	char name[MAX_USER_MSG_DATA + 1];
+	if ( msg.ReadString( name, sizeof( name ) ) && name[0] && msg.GetNumBitsLeft() == 0 )
+	{
+		const bool added = s_SavedConVars.Remember( name, *cvar );
+		if ( TraceSavedConVars() )
+			Msg( "SavedConvar received bytes=%d added=%d\n", int( Q_strlen( name ) + 1 ), int( added ) );
+	}
+	else if ( TraceSavedConVars() )
+	{
+		Msg( "SavedConvar rejected remaining=%d overflow=%d\n", msg.GetNumBitsLeft(), int( msg.IsOverflowed() ) );
+	}
+}
+
 void __MsgFunc_DisconnectToLobby( bf_read &msg )
 {
 	if ( IsPressDemoMode() )
@@ -553,6 +577,7 @@ void TerrorClientMode::Init( void )
 	HOOK_MESSAGE( WitchBloodSplatter );
 	HOOK_MESSAGE( AllPlayersConnectedGameStarting );
 	HOOK_MESSAGE( DisconnectToLobby );
+	HOOK_MESSAGE( SavedConvar );
 
 	void MusicInit( void );
 	MusicInit();
@@ -645,6 +670,9 @@ void TerrorClientMode::LevelInit( const char *newmap )
 void TerrorClientMode::LevelShutdown( void )
 {
 	BaseClass::LevelShutdown();
+	const int restored = s_SavedConVars.Restore( *cvar );
+	if ( TraceSavedConVars() )
+		Msg( "SavedConvar level shutdown restored=%d\n", restored );
 	g_pColorCorrectionMgr->RemoveColorCorrection( m_infectedColorCorrectionHandle );
 	g_pColorCorrectionMgr->RemoveColorCorrection( m_thirdstrikeColorCorrectionHandle );
 	g_pColorCorrectionMgr->RemoveColorCorrection( m_ghostColorCorrectionHandle );
