@@ -12,6 +12,7 @@ param(
     [Parameter(ParameterSetName='Capture')][switch]$VProf,
     [Parameter(ParameterSetName='Capture')][switch]$ClientProbe,
     [Parameter(ParameterSetName='Capture')][switch]$Trace,
+    [switch]$PresentOnly,
     [ValidateRange(0.01,60000)][double]$SlowMs=(1000.0/120),
     [Parameter(ParameterSetName='Capture')][switch]$Crowd,
     [Parameter(ParameterSetName='Capture')][string]$TrainingPack,
@@ -27,6 +28,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot
+if ($PresentOnly -and $PSCmdlet.ParameterSetName -eq 'Compare') { throw 'Present-only data cannot be compared as a baseline.' }
 if ($LocalSpecials -and (!$Crowd -or !$ClientProbe -or $CrowdRoute -ne 'combat')) {
     throw 'LocalSpecials requires -Crowd -ClientProbe -CrowdRoute combat'
 }
@@ -130,6 +132,7 @@ function Get-PerfSummary($Path, [int]$Target, [long]$Start, [long]$End, $Directo
     $rows = @(Import-Csv -LiteralPath $Path)
     if (!$rows.Count) { throw 'Empty PresentMon CSV' }
     foreach ($name in 'ProcessID','SwapChainAddress','msBetweenPresents','QPCTime','PresentMode','SyncInterval','Dropped') {
+        if ($PresentOnly -and $name -in 'Dropped','PresentMode') { continue }
         if ($name -notin $rows[0].PSObject.Properties.Name) { throw "Missing PresentMon v1 column $name" }
     }
     $chains = @($rows | Where-Object { [int]$_.ProcessID -eq $Target -and [long]$_.QPCTime -ge $Start -and [long]$_.QPCTime -lt $End } |
@@ -146,12 +149,13 @@ function Get-PerfSummary($Path, [int]$Target, [long]$Start, [long]$End, $Directo
         if (![double]::IsFinite($ms) -or $ms -le 0 -or [long]$r.QPCTime -le [long]$main[$i-1].QPCTime) { throw "Invalid frame at main-chain row $i" }
         if ($ms -gt 16.67) { ++$over16; $slow.Add($r) }
         if ($ms -gt 33.33) { ++$over33 }
-        if ([int]$r.Dropped) { ++$dropped }
+        if (!$PresentOnly -and [int]$r.Dropped) { ++$dropped }
         if (!$maxRow -or $ms -gt [double]$maxRow.msBetweenPresents) { $maxRow = $r }
         $times.Add($ms); $sum += $ms
     }
     $n = $times.Count
     if (!$n) { throw 'No complete intervals on the main swap chain' }
+    if ($PresentOnly) { $dropped = $null }
     $times.Sort()
     $low1 = [int][math]::Ceiling($n / 100.0); $low01 = [int][math]::Ceiling($n / 1000.0)
     function Get-LowFps([int]$Count) {
@@ -166,7 +170,8 @@ function Get-PerfSummary($Path, [int]$Target, [long]$Start, [long]$End, $Directo
     }
     [ordered]@{
         ProcessId=$Target; Chain=$chains[0].Name; Chains=@($chains | Select-Object Name,Count)
-        Modes=@($main | Group-Object PresentMode,SyncInterval | Select-Object Name,Count)
+        Modes=@(if (!$PresentOnly) { $main | Group-Object PresentMode,SyncInterval | Select-Object Name,Count })
+        PresentOnly=[bool]$PresentOnly
         SyncIntervals=@($main | Select-Object -ExpandProperty SyncInterval -Unique)
         Samples=$n; Dropped=$dropped; DurationSeconds=$sum/1000.0; FirstQpc=[long]$main[0].QPCTime; LastQpc=[long]$main[-1].QPCTime
         AverageFps=[math]::Round(1000.0*$n/$sum,3); Low1Fps=Get-LowFps $low1; Low01Fps=Get-LowFps $low01
@@ -447,6 +452,8 @@ try {
     # The CLI cannot always receive process-exit events without elevation.
     # Start two seconds before the sample, then allow the trace to drain.
     $pmArgs = "--process_id $($game.Id) --session_name $session --qpc_time --v1_metrics --no_console_stats --timed $($Seconds+5) --terminate_after_timed --output_file `"$out/frames.csv`""
+    if ($PresentOnly) { $pmArgs += " --no_track_display --no_track_gpu" }
+    $meta.PresentOnly = [bool]$PresentOnly
     $meta.PresentMonArgs = $pmArgs
     $deadline = [datetime]::UtcNow.AddSeconds($Warmup+$Seconds+150)
     while (!$game.WaitForExit(35)) {
@@ -637,7 +644,7 @@ try {
         $result.HordeAlive = $loads | Measure-Object Alive -Minimum -Maximum -Average | Select-Object Minimum,Maximum,Average
     }
     $focused = $observations.Count -gt 0 -and !$result.LostFocusPolls -and !$result.EngineFocusLosses
-    $meta.Valid = $result.Valid = $focused -and !$Trace -and !$AllowBackgroundDiagnostic -and !$VProf -and
+    $meta.Valid = $result.Valid = $focused -and !$PresentOnly -and !$Trace -and !$AllowBackgroundDiagnostic -and !$VProf -and
         $ExtraArgs -notmatch '(?:^|\s)-perfstacks(?:\s|$)' -and !$meta.Diagnostics.Contains('GpuFailure')
     if ($Crowd -and !$ClientProbe) {
         $meta.Valid = $result.Valid = $result.Valid -and $result.HundredAlive

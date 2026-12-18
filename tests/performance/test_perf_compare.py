@@ -55,6 +55,20 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(proc.returncode, code, proc.stderr + proc.stdout)
         return proc.stderr
 
+    def test_present_only_requires_explicit_opt_in_and_omits_display_results(self):
+        csv = self.base / 'present.csv'
+        csv.write_text('ProcessID,SwapChainAddress,msBetweenPresents,QPCTime,SyncInterval\n'
+                       '1,0x1,10,1,0\n1,0x1,10,100001,0\n')
+        cmd = ['pwsh', '-NoProfile', '-File', SCRIPT, '-Summarize', csv,
+               '-ProcessId', '1', '-OutputDir', self.output]
+        self.assertNotEqual(subprocess.run(cmd, capture_output=True, timeout=15).returncode, 0)
+        subprocess.run(cmd + ['-PresentOnly'], capture_output=True, timeout=15, check=True)
+        result = json.loads((self.output / 'summary.json').read_text(encoding='utf-8-sig'))
+        self.assertTrue(result['PresentOnly'])
+        self.assertIsNone(result['Dropped'])
+        self.assertEqual(result['Modes'], [])
+        self.assertEqual(result['AverageFps'], 100)
+
     def test_limit_and_failure_reports(self):
         for ms, code, status in [(10.5, 0, 'pass'), (11, 2, 'fail')]:
             with self.subTest(ms=ms):

@@ -15,6 +15,10 @@ def load(path):
 
 def check(run, summary, report):
     problems = []
+    if '-perfchasecheck' in run['Command'].lower().split():
+        counts = report['Events']
+        if not counts.get('CUT') or counts.get('CUT') != counts.get('CUT_CHECK') or counts.get('CUT_MISMATCH'):
+            problems.append('missing or divergent chase paths')
     if (not run.get('Trace') or run.get('Failure') or run['GameExit'] or run['LostEvents']
             or summary['LostFocusPolls'] or summary['EngineFocusLosses'] or not summary['CameraAligned']):
         problems.append('invalid session or camera')
