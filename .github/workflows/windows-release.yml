@@ -2,16 +2,14 @@ name: Windows x64 package
 
 on:
   push:
-    branches: [main]
     tags: ['**']
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   package:
-    if: github.event_name != 'push' || !github.event.deleted
+    if: github.event.created
     runs-on: windows-2025
     timeout-minutes: 120
     env:
