@@ -122,11 +122,7 @@ InitReturnVal_t CInputSystem::Init()
 	if ( IsPC() )
 	{
 #if !defined( POSIX )
-		m_pXInputDLL = Sys_LoadModule( "XInput1_3.dll" );
-		if ( m_pXInputDLL )
-		{
-			InitializeXDevices();
-		}
+		InitializeXDevices();
 #endif
 		if ( !m_nJoystickCount )
 		{

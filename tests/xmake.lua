@@ -56,3 +56,11 @@ if has_config("sdk_checks") then
         end)
         add_tests("default")
 end
+
+target("inputsystem_tests")
+    set_kind("binary")
+    add_packages("gtest")
+    add_ldflags("/SUBSYSTEM:CONSOLE", {force = true})
+    add_files("inputsystem_tests.cpp")
+    add_tests("default")
+target_end()

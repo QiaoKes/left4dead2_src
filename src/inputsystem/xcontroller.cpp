@@ -5,6 +5,9 @@
 //===========================================================================//
 
 #include "inputsystem.h"
+#if !defined( _X360 )
+#include "xinput_loader.h"
+#endif
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
@@ -58,32 +61,11 @@ xInputToXKey_t g_digitalXKeyTable[] =
 };
 
 #if !defined( _X360 )
-	typedef DWORD (WINAPI *XInputGetState_t)
-		(
-		DWORD         dwUserIndex,  // [in] Index of the gamer associated with the device
-		XINPUT_STATE* pState        // [out] Receives the current state
-		);
+	static inputsystem::XInputApi s_XInput;
 
-	typedef DWORD (WINAPI *XInputSetState_t)
-		(
-		DWORD             dwUserIndex,  // [in] Index of the gamer associated with the device
-		XINPUT_VIBRATION* pVibration    // [in, out] The vibration information to send to the controller
-		);
-
-	typedef DWORD (WINAPI *XInputGetCapabilities_t)
-		(
-		DWORD                dwUserIndex,   // [in] Index of the gamer associated with the device
-		DWORD                dwFlags,       // [in] Input flags that identify the device type
-		XINPUT_CAPABILITIES* pCapabilities  // [out] Receives the capabilities
-		);
-
-	XInputGetState_t PC_XInputGetState;
-	XInputSetState_t PC_XInputSetState;
-	XInputGetCapabilities_t PC_XInputGetCapabilities;
-
-	#define XINPUTGETSTATE			PC_XInputGetState
-	#define XINPUTSETSTATE			PC_XInputSetState
-	#define XINPUTGETCAPABILITIES	PC_XInputGetCapabilities
+	#define XINPUTGETSTATE          s_XInput.getState
+	#define XINPUTSETSTATE          s_XInput.setState
+	#define XINPUTGETCAPABILITIES   s_XInput.getCapabilities
 #else
 	#define XINPUTGETSTATE			XInputGetState
 	#define XINPUTSETSTATE			XInputSetState
@@ -102,11 +84,13 @@ void CInputSystem::InitializeXDevices( void )
 	m_nJoystickCount = 0; 
 
 #if !defined( _X360 )
-	PC_XInputGetState = (XInputGetState_t)GetProcAddress( (HMODULE)m_pXInputDLL, "XInputGetState" );
-	PC_XInputSetState = (XInputSetState_t)GetProcAddress( (HMODULE)m_pXInputDLL, "XInputSetState" );
-	PC_XInputGetCapabilities = (XInputGetCapabilities_t)GetProcAddress( (HMODULE)m_pXInputDLL, "XInputGetCapabilities" );
-	if ( !PC_XInputGetState || !PC_XInputSetState || !PC_XInputGetCapabilities )
-		return;
+	if ( !m_pXInputDLL )
+	{
+		s_XInput = inputsystem::LoadXInput( LoadLibraryExW, GetProcAddress, FreeLibrary );
+		if ( !s_XInput.module )
+			return;
+		m_pXInputDLL = reinterpret_cast<CSysModule *>( s_XInput.module );
+	}
 #endif
 
 	// query gamepads
