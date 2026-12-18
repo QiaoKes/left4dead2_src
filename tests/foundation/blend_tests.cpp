@@ -33,6 +33,33 @@ TEST(BonePrepass, BusyEntitiesRemainOnDemand)
     EXPECT_EQ(lock.releases, 2u);
 }
 
+TEST(BonePrepass, OnlyRenderLodsCanWarmTheCache)
+{
+    constexpr int lods = 0x3fc00;
+    EXPECT_TRUE(BonePrepass::RenderRequest(0x400, 0, lods));
+    EXPECT_TRUE(BonePrepass::RenderRequest(lods, 0x800, lods));
+    EXPECT_FALSE(BonePrepass::RenderRequest(0, lods, lods));
+    for (int bits : {0x100, 0x200, 0x40000, -1})
+    {
+        EXPECT_FALSE(BonePrepass::RenderRequest(bits | 0x400, 0, lods));
+        EXPECT_FALSE(BonePrepass::RenderRequest(0x400, bits, lods));
+    }
+}
+
+TEST(BonePrepass, InvalidAndProceduralModelsRemainOnDemand)
+{
+    int reads = 0;
+    auto read = [&](int i) { ++reads; return i == 2 ? 4 : 0; };
+    for (int bones : {-1, 0, 3, 5})
+        EXPECT_FALSE(BonePrepass::SafeModel(bones, 4, 4, 0, 1, 4, read));
+    for (int seq : {-1, 1})
+        EXPECT_FALSE(BonePrepass::SafeModel(4, 4, 4, seq, 1, 4, read));
+    EXPECT_EQ(reads, 0);
+    EXPECT_FALSE(BonePrepass::SafeModel(4, 4, 4, 0, 1, 4, read));
+    EXPECT_TRUE(BonePrepass::SafeModel(2, 4, 2, 0, 1, 4, read));
+    EXPECT_EQ(reads, 5);
+}
+
 namespace
 {
 TEST(BoneBlend, MatchesMathlibIncludingInPlaceAndHemisphereBoundaries)

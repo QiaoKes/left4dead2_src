@@ -2951,13 +2951,14 @@ void OnRenderStart()
 	// FIXME: The place where IGameSystem::Update is called should be in here
 	// so we don't have to explicitly call ResetColorCorrectionWeights + SimulateEntities, etc.
 
-	C_BaseAnimating::ThreadedBoneSetup();
-
 	// Service queued work (usually queued during networking, e.g. tempents)
 	g_ClientSimulationQueue.CallQueued();
 
 	// Simulate all the entities.
 	SimulateEntities();
+
+	// Use final simulation poses. Entities already serviced this frame stay on demand.
+	C_BaseAnimating::ThreadedBoneSetup();
 
 	{
 		VPROF_("Client TempEnts", 0, VPROF_BUDGETGROUP_CLIENT_SIM, false, BUDGETFLAG_CLIENT);

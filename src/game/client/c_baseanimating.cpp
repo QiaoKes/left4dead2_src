@@ -928,6 +928,7 @@ C_BaseAnimating::C_BaseAnimating() :
 
 	m_iMostRecentModelBoneCounter = 0xFFFFFFFF;
 	m_iMostRecentBoneSetupRequest = g_iPreviousBoneCounter - 1;
+	m_iAccumulatedBoneMask = m_iPrevBoneMask = 0;
 	m_flLastBoneSetupTime = -FLT_MAX;
 	m_pNextForThreadedBoneSetup = NULL;
 
@@ -1187,6 +1188,8 @@ void C_BaseAnimating::UnlockStudioHdr()
 CStudioHdr *C_BaseAnimating::OnNewModel()
 {
 	BaseClass::OnNewModel();
+	// Never apply the render history of the old skeleton to its replacement.
+	m_iAccumulatedBoneMask = m_iPrevBoneMask = 0;
 	m_bCanUseFastPath = false;
 
 	if ( m_pStudioHdr )
@@ -2730,7 +2733,7 @@ CMouthInfo *C_BaseAnimating::GetMouth( void )
 #ifdef DEBUG_BONE_SETUP_THREADING
 ConVar cl_warn_thread_contested_bone_setup( "cl_warn_thread_contested_bone_setup", "0" );
 #endif
-ConVar cl_threaded_bone_setup( "cl_threaded_bone_setup", ( IsX360() ) ? "1" : "0", 0, "Enable parallel processing of C_BaseAnimating::SetupBones()" );
+ConVar cl_threaded_bone_setup( "cl_threaded_bone_setup", "1", 0, "Common infected render bones: 0 on demand, 1 parallel, 2 serial prepass" );
 
 //-----------------------------------------------------------------------------
 // Purpose: Do the default sequence blending rules as done in HL1
@@ -2742,8 +2745,23 @@ CThreadLocalInt<> *pCount;
 
 void C_BaseAnimating::SetupBonesOnBaseAnimating( C_BaseAnimating *&pBaseAnimating )
 {
-	// Failed precomputation leaves the normal consumer responsible for setup.
-	if ( !pBaseAnimating->SetupBones( NULL, -1, -1, gpGlobals->curtime ) )
+	// SetupBones reads the sequence and previous mask before taking its own
+	// recursive lock. Protect those reads too, without waiting on another job.
+	if ( !BonePrepass::TryInspect( pBaseAnimating->m_BoneSetupLock, [pBaseAnimating] {
+		C_BaseAnimating *ent = pBaseAnimating;
+		// The last consumer's request lives in the accumulated mask until
+		// SetupBones rolls the cache into the new frame. The previous mask
+		// can still describe an older LOD.
+		const int request = ent->m_iAccumulatedBoneMask;
+		if ( !BonePrepass::RenderRequest( request, ent->m_BoneAccessor.GetReadableBones(), BONE_USED_BY_VERTEX_MASK ) ||
+		     ent->m_iMostRecentModelBoneCounter == g_iModelBoneCounter ||
+		     ent->m_pIk || !(ent->m_EntClientFlags & ENTCLIENTFLAG_DONTUSEIK) ||
+		     ent->m_pBoneMergeCache || ent->m_pRagdoll || ent->m_pJiggleBones ||
+		     ent->IsEffectActive( EF_BONEMERGE ) || ent->GetMoveParent() || ent->FirstMoveChild() ||
+		     ent->IsToolRecording() || !ent->m_pStudioHdr || !ent->m_pStudioHdr->IsValid() )
+			return false;
+		return ent->SetupBones( NULL, -1, request, gpGlobals->curtime );
+	} ) )
 		pBaseAnimating = NULL;
 
 #ifdef DEBUG_BONE_SETUP_THREADING
@@ -2830,7 +2848,8 @@ void C_BaseAnimating::ThreadedBoneSetup()
 	const int candidates = g_PreviousBoneSetups.Count();
 	int eligible = 0, failed = 0;
 	g_bDoThreadedBoneSetup = ( g_pBoneSetupThreadPool && g_pBoneSetupThreadPool->NumThreads() && mode );
-	if ( g_bDoThreadedBoneSetup && !cl_SetupAllBones.GetInt() )
+	if ( g_bDoThreadedBoneSetup && !cl_SetupAllBones.GetInt() &&
+	     !enable_skeleton_draw.GetBool() && !r_sequence_debug.GetInt() )
 	{
 		// Recheck on the caller after parenting and model changes. Never put
 		// an entity that can resolve another entity's pose on a worker.
@@ -2838,18 +2857,24 @@ void C_BaseAnimating::ThreadedBoneSetup()
 		{
 			C_BaseAnimating *ent = g_PreviousBoneSetups[i];
 			if ( BonePrepass::TryInspect( ent->m_BoneSetupLock, [ent] {
-				const int mask = ent->m_iPrevBoneMask | ent->m_iAccumulatedBoneMask;
+				if ( !BonePrepass::RenderRequest( ent->m_iAccumulatedBoneMask, ent->m_BoneAccessor.GetReadableBones(), BONE_USED_BY_VERTEX_MASK ) ||
+				     ent->m_iMostRecentModelBoneCounter == g_iModelBoneCounter ||
+				     ent->m_pJiggleBones || ent->MouthInfo().NeedsEnvelope() )
+					return false;
 				const BonePrepass::Candidate candidate{
 					ent->MyInfectedPointer() != NULL,
 					ent->GetMoveParent() || ent->FirstMoveChild() || ent->GetAdditionalBoneSetupEnt(),
-					ent->IsEffectActive( EF_BONEMERGE ) || ( mask & ( BONE_USED_BY_ATTACHMENT | BONE_USED_BY_BONE_MERGE ) ),
+					ent->IsEffectActive( EF_BONEMERGE ) || ent->m_pBoneMergeCache,
 					ent->m_pIk || !( ent->m_EntClientFlags & ENTCLIENTFLAG_DONTUSEIK ),
-					!!ent->IsRagdoll(), !!ent->GetPredictable(), !!ent->IsViewModel()
+					ent->m_pRagdoll || ent->IsRagdoll(), !!ent->GetPredictable(), !!ent->IsViewModel()
 				};
-				if ( !candidate.Independent() || ent->IsToolRecording() || ent->GetSequence() < 0 || !ent->m_iPrevBoneMask )
+				if ( !candidate.Independent() || ent->IsToolRecording() )
 					return false;
 				CStudioHdr *hdr = ent->GetModelPtr();
-				return hdr && hdr->SequencesAvailable() && !hdr->GetNumIKAutoplayLocks();
+				return hdr && hdr->SequencesAvailable() && !hdr->GetNumIKAutoplayLocks() &&
+				       BonePrepass::SafeModel( hdr->numbones(), MAXSTUDIOBONES, ent->m_CachedBoneData.Count(),
+				                               ent->GetSequence(), hdr->GetNumSeq(), BONE_ALWAYS_PROCEDURAL,
+				                               [hdr]( int i ) { return hdr->boneFlags( i ); } );
 			} ) )
 				g_PreviousBoneSetups[eligible++] = ent;
 		}
@@ -2873,12 +2898,12 @@ void C_BaseAnimating::ThreadedBoneSetup()
 				}
 			}
 			g_bInThreadedBoneSetup = false;
-			if ( trial || ( overrideMode >= 0 && PerfTrace::Enabled() ) )
+			if ( PerfTrace::Enabled() )
 				for ( int i = 0; i < nCount; ++i )
 					if ( !g_PreviousBoneSetups[i] ) ++failed;
 		}
 	}
-	if ( trial || ( overrideMode >= 0 && PerfTrace::Enabled() ) )
+	if ( PerfTrace::Enabled() )
 		PerfTrace::Emit( "PERF_POSE_AB frame=%u mode=%d candidates=%d workers=%d eligible=%d failed=%d",
 			unsigned( gpGlobals->framecount ), mode, candidates, g_pBoneSetupThreadPool ? g_pBoneSetupThreadPool->NumThreads() : 0,
 			eligible, failed );
@@ -3024,9 +3049,9 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 
 	MarkForThreadedBoneSetup();
 
-	// Keep track of everthing asked for over the entire frame
-	// But not those things asked for during bone setup
-//	if ( !g_bInThreadedBoneSetup )
+	// Only real consumers determine next frame's LOD. A speculative
+	// setup must not keep its own mask alive after a change of LOD.
+	if ( !g_bInThreadedBoneSetup )
 	{
 		m_iAccumulatedBoneMask |= boneMask;
 	}
