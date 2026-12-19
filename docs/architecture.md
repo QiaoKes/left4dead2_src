@@ -58,7 +58,7 @@ Windows x64、MSVC、C++23 和 Xmake。游戏逻辑、AI Director、VPhysics / I
 
 ## 战斗反馈与第一人称武器
 
-选项首行统一为“增强设置”。主菜单和暂停菜单共用[同级标签](../src/gameui/l4d360ui/enhancement_tabs.h)，切换时沿用最初的调用窗口。关闭页面同步释放 Esc 的控制权，隐藏 GameUI 时回收增强页。准星与击杀面板共用[绘图代码](../src/public/combat_hud_surface.h)，按各视口高度缩放。击杀分级与连杀仅消费原版客户端事件，声音随运行清单独立装配。默认原版准星，击杀反馈默认关闭。详见[菜单参数](combat-presentation.md#已实现的菜单)。本机逐击通过[进程内接口](../src/public/combat_damage.h)读取服务端整数扣血，远端不传输。底部统计读取原生战役与章节数组。机瞄和检视仍待开发。
+选项首行统一为“增强设置”。主菜单和暂停菜单共用[同级标签](../src/gameui/l4d360ui/enhancement_tabs.h)，切换时沿用最初的调用窗口。关闭页面同步释放 Esc 的控制权，隐藏 GameUI 时回收增强页。准星与击杀面板共用[绘图代码](../src/public/combat_hud_surface.h)，按各视口高度缩放。击杀分级与连杀仅消费原版客户端事件，默认音效随运行清单装配，扩展音效在[标签打包](build.md#版本化音效包)时按固定摘要合入。默认原版准星，击杀反馈默认关闭。详见[菜单参数](combat-presentation.md#已实现的菜单)。本机逐击通过[进程内接口](../src/public/combat_damage.h)读取服务端整数扣血，远端不传输。底部统计读取原生战役与章节数组。机瞄和检视仍待开发。
 
 ## 统一字体
 

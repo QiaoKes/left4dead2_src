@@ -53,6 +53,8 @@ Left 4 Dead 2/
 
 ### 自定义击杀音效
 
+游戏发布包内含默认 GVHBOX 和 [18 套扩展音效](https://github.com/QiaoKes/L4D2-Reborn/releases/tag/assets-v1)。在「选项 → 增强设置 → 音效与统计」中切换即可。升级时会覆盖随包文件，个人修改请另建目录。
+
 在 `left4dead2/sound/reborn/loud/` 下为每套音效新建一个文件夹，例如 `MyPack/`。重启游戏后会自动识别。游戏按文件夹名保存选择，菜单优先显示 `name.txt` 中的名称，省略时显示文件夹名。内置的 `gvhbox/` 可作为[样例](src/game/client/terror/hud/feedback/gvhbox)，升级时会随客户端更新。
 
 | 文件 | 用途 |
@@ -90,3 +92,4 @@ cd L4D2-Reborn
 - **RagDoll** — L4N_Minimap 0.1.19
 - **[Skeeto 贡献者](https://github.com/regoists/Skeeto/tree/d1be947468bc16166e99fe81ebc54a982bd868c3/src/skeeto/core/navigation)** — 增量 NAV 解析与寻路
 - **GVHBOX** — 命中音效与骷髅图标设计来自 [L4D2-Damage-Kill-HUD-Hitmarkers](https://github.com/GVHBOX/L4D2-Damage-Kill-HUD-Hitmarkers)，遵循 [MIT 许可](src/game/client/terror/hud/feedback/gvhbox/GVHBOX-MIT.txt)
+- **[Hit_Kill_Sounds](https://github.com/m4a1deathDawn/Hit_Kill_Sounds/tree/v1.6.3)** — 18 套扩展预设的音效来源，音频权利归各自权利人所有。

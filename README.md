@@ -55,6 +55,8 @@ Place `.ttf` or `.otf` files directly in `left4dead2/fonts/`. Open **Options →
 
 ### Custom hit and kill sounds
 
+The packaged game includes GVHBOX by default and [18 extra sound packs](https://github.com/QiaoKes/L4D2-Reborn/releases/tag/assets-v1). Select one in **Options → Enhancements → Sound & stats**. Keep personal edits in a separate folder because updates replace the bundled packs.
+
 Create one folder per pack directly under `left4dead2/sound/reborn/loud/`, for example `MyPack/`. Restart the game to discover new packs. The folder name identifies your selection and doubles as the menu label unless you supply `name.txt`. The bundled [GVHBOX sample](src/game/client/terror/hud/feedback/gvhbox) lives in `gvhbox/` and gets updated with the client.
 
 | File | Purpose |
@@ -94,3 +96,4 @@ See [NOTICE](NOTICE) for attribution requirements and third-party terms.
 - **RagDoll** — L4N_Minimap 0.1.19
 - **[Skeeto contributors](https://github.com/regoists/Skeeto/tree/d1be947468bc16166e99fe81ebc54a982bd868c3/src/skeeto/core/navigation)** — incremental NAV parsing and pathfinding
 - **GVHBOX** — hit marker sound effects and skull icon design adapted from [L4D2-Damage-Kill-HUD-Hitmarkers](https://github.com/GVHBOX/L4D2-Damage-Kill-HUD-Hitmarkers) under the [MIT License](src/game/client/terror/hud/feedback/gvhbox/GVHBOX-MIT.txt)
+- **[Hit_Kill_Sounds](https://github.com/m4a1deathDawn/Hit_Kill_Sounds/tree/v1.6.3)** — source collection for the 18 additional presets. Audio rights remain with the respective owners.

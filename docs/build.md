@@ -45,6 +45,18 @@
 
 本机和 [标签工作流](../.github/workflows/windows-release.yml) 共用 `./build.ps1 release -Package`。仅此组合生成发布 ZIP。入口构建安装启动器及完整运行时，执行布局测试和诊断模块拦截，逐项检查 ZIP 内容与 SHA-256。`dist/left4dead2-x64.zip` 和 `.zip.sha256` 用于发布，`dist/left4dead2-x64.build.json` 记录提交、工作区状态、配置、归档哈希和包内模块清单。开发目录旁的 `build-info.json` 记录开发入口对应的清单。按[共存安装](runtime-paths.md)复验安装升级。不同工具链和时间戳可能造成二进制差异。
 
+### 版本化音效包
+
+[音效清单](../.github/soundpacks.json)固定资源标签、ZIP 文件名、SHA-256 和数量。游戏标签工作流优先读取按摘要区分的 Actions 缓存，跨标签还会查找上次成功打包的缓存附件。都未命中才使用只读 GITHUB_TOKEN 和 gh release download，最多尝试三次。校验失败停止发布。资源标签 assets-* 不触发游戏编译。
+
+本地默认打包只包含 GVHBOX。要复现带 18 套扩展音效的发布包，从 [assets-v1](https://github.com/QiaoKes/L4D2-Reborn/releases/tag/assets-v1) 下载 soundpacks-v1.zip，然后执行以下命令。
+
+```powershell
+./build.ps1 release -Package -SoundPacks ./soundpacks-v1.zip
+```
+
+更新时新建 assets-v2 等预发布，不覆盖旧包。ZIP 内按 left4dead2/sound/reborn/loud/HKS_名称/文件 排列，目录后缀使用 ASCII 字母、数字或下划线，每包至少有 name.txt 与 hit1.wav。只放[规范音效](combat-presentation.md#自定义音效)，不含显式目录项。上传同版本 ZIP 和 .sha256 后，将清单改为新标签、文件名、摘要与数量，再创建游戏标签。预发布不设为 Latest。
+
 ## 回归选择
 
 以下底层命令需要在相应测试配置内执行。单独复验时，先完成 `./build.ps1 tests`，在专用 PowerShell 中设置 `$env:XMAKE_CONFIGDIR = "$PWD/build/profiles/tests"` 并确保 Xmake 和 Python 可用。

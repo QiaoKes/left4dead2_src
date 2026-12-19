@@ -33,3 +33,10 @@ Sound effects and skull icon design from GVHBOX (MIT, copyright 2026).
 See src/game/client/terror/hud/feedback/gvhbox/GVHBOX-MIT.txt for the full license.
 https://github.com/GVHBOX/L4D2-Damage-Kill-HUD-Hitmarkers
 https://steamcommunity.com/sharedfiles/filedetails/?id=3849650006
+
+Additional sound packs (assets-v1)
+
+The 18 HKS_ presets in the release ZIP use audio from Hit_Kill_Sounds v1.6.3.
+https://github.com/m4a1deathDawn/Hit_Kill_Sounds/tree/v1.6.3
+Rights to the recordings remain with their respective owners. The source
+code license does not grant rights to redistribute these recordings.

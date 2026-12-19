@@ -11,7 +11,7 @@
 | 用户文件 | 其他 cfg、EMS、存档、addonlist 和插件选择沿用原路径。安装升级保留已有文件 |
 | 内容 | 复用原版地图、VPK、DLC 和 Workshop。只读挂载，不写入源包，不自动生成增强资源 |
 
-击杀反馈的GVHBOX 原声共 10 条，按事件命名为 12 个 WAV，随 name.txt 和 GVHBOX-MIT.txt 装入 left4dead2/sound/reborn/loud/gvhbox/。装配白名单不含个人音效。隔离副本不从其他配置硬链接此目录。详见[自定义音效](combat-presentation.md#自定义音效)。
+击杀反馈的GVHBOX 原声共 10 条，按事件命名为 12 个 WAV，随 name.txt 和 GVHBOX-MIT.txt 装入 left4dead2/sound/reborn/loud/gvhbox/。游戏标签构建通过[固定版本的资源包](build.md#版本化音效包)直接向 ZIP 写入 HKS_ 扩展目录，逐项核对文件名、大小和摘要，不扫描本机音效。隔离副本不从其他配置硬链接此目录。详见[自定义音效](combat-presentation.md#自定义音效)。
 
 ## ZIP 装配与验收
 
