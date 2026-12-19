@@ -1359,6 +1359,36 @@ TEST_F( NativeTexture, ReusesDetachedSharedDepthSurfaceAfterFullSizePass )
     EXPECT_NE( first.Get(), afterTrim.Get() );
 }
 
+TEST_F( NativeTexture, SrgbWriteRechecksLiveTargetsOnlyOnTransition )
+{
+    int first = 0, second = 0;
+    const TextureDesc desc{ 4, 4, 1, IMAGE_FORMAT_RGBA8888, false, true };
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, first ) );
+    ASSERT_EQ( S_OK, store.Create( device.Get(), desc, second ) );
+    const ColorTarget colors[]{ { first, true }, { second, false } };
+    ASSERT_EQ( S_OK, store.SetTargets( context.Get(), colors, NoTarget ) );
+    auto apply = [&]( bool enabled ) {
+        return store.ApplySrgbWrite( context.Get(), enabled, nullptr, nullptr, nullptr );
+    };
+    ASSERT_EQ( S_OK, apply( true ) );
+    EXPECT_TRUE( store.CurrentTargets( context.Get() ).colors[1].srgb );
+    EXPECT_EQ( S_FALSE, apply( true ) );
+
+    // An external OM change must not bring the detached second slot back.
+    ComPtr<ID3D11RenderTargetView> view;
+    context->OMGetRenderTargets( 1, &view, nullptr );
+    context->OMSetRenderTargets( 1, view.GetAddressOf(), nullptr );
+    ASSERT_EQ( S_OK, apply( false ) );
+    const auto live = store.CurrentTargets( context.Get() );
+    EXPECT_EQ( first, live.colors[0].handle );
+    EXPECT_FALSE( live.colors[0].srgb );
+    EXPECT_EQ( NoTarget, live.colors[1].handle );
+    context->ClearState();
+    EXPECT_EQ( S_FALSE, apply( false ) );
+    EXPECT_EQ( S_FALSE, apply( true ) );
+    EXPECT_EQ( NoTarget, store.CurrentTargets( context.Get() ).colors[0].handle );
+}
+
 TEST_F( NativeTexture, ExpandedMrtPreservesOtherSlotOnDestroyAndWritesBackAfterClearState )
 {
     int first = 0, second = 0, depth = 0;

@@ -1062,6 +1062,30 @@ TargetBindings TextureStore::CurrentTargets( ID3D11DeviceContext *context ) cons
     return current;
 }
 
+HRESULT TextureStore::ApplySrgbWrite( ID3D11DeviceContext *context, bool enabled,
+                                      ID3D11RenderTargetView *linear, ID3D11RenderTargetView *srgb,
+                                      ID3D11DepthStencilView *defaultDepth )
+{
+    // CurrentTargets only removes stale bindings. If even the full set
+    // matches, no live subset can need a change. Avoid querying the OM and
+    // taking COM references for every draw in that common case.
+    for ( const auto &bound : m_bound.colors )
+    {
+        if ( bound.handle == -2 || bound.srgb == enabled ) continue;
+        auto targets = CurrentTargets( context );
+        bool changed = false;
+        for ( auto &color : targets.colors )
+        {
+            if ( color.handle == -2 || color.srgb == enabled ) continue;
+            color.srgb = enabled;
+            changed = true;
+        }
+        if ( changed ) return CommitTargets( context, targets, linear, srgb, defaultDepth );
+        break;
+    }
+    return S_FALSE;
+}
+
 HRESULT TextureStore::UnbindTargets( ID3D11DeviceContext *context )
 {
     if ( !Owns( context ) ) return E_INVALIDARG;

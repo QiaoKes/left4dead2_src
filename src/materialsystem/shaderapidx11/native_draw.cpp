@@ -112,19 +112,9 @@ namespace
 HRESULT BindViews( const SourceRenderContext &state, const SourceSnapshot &snapshot )
 {
     auto *context = Context();
-    auto targets = Textures().CurrentTargets( context );
-    bool changed = false;
-    for ( auto &color : targets.colors )
-    {
-        if ( color.handle == SHADER_RENDERTARGET_NONE || color.srgb == ( snapshot.srgbWrite && !state.Pipeline().linear ) ) continue;
-        color.srgb = snapshot.srgbWrite && !state.Pipeline().linear;
-        changed = true;
-    }
-    if ( changed )
-    {
-        const HRESULT hr = Textures().CommitTargets( context, targets, BackBuffer(), BackBuffer( true ), DepthBuffer() );
-        if ( FAILED( hr ) ) return hr;
-    }
+    const HRESULT output = Textures().ApplySrgbWrite( context, snapshot.srgbWrite && !state.Pipeline().linear,
+                                                       BackBuffer(), BackBuffer( true ), DepthBuffer() );
+    if ( FAILED( output ) ) return output;
 
     // The snapshot can keep slots enabled across permutations. For instance,
     // infected DEPTHONLY skips binding the gradient, leaving an unrelated

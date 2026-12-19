@@ -140,6 +140,9 @@ public:
                        ID3D11RenderTargetView *linear, ID3D11RenderTargetView *srgb,
                        ID3D11DepthStencilView *defaultDepth );
     TargetBindings CurrentTargets( ID3D11DeviceContext *context ) const;
+    HRESULT ApplySrgbWrite( ID3D11DeviceContext *context, bool enabled,
+                            ID3D11RenderTargetView *linear, ID3D11RenderTargetView *srgb,
+                            ID3D11DepthStencilView *defaultDepth );
     HRESULT CommitTargets( ID3D11DeviceContext *context, const TargetBindings &requested,
                            ID3D11RenderTargetView *linear, ID3D11RenderTargetView *srgb,
                            ID3D11DepthStencilView *defaultDepth );
