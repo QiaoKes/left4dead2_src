@@ -162,7 +162,9 @@ TEST(Minimap, GradientAndContoursFollowFloorUnion){
     EXPECT_GT(at(0),at(125));
     EXPECT_EQ(at(185),at(-200));
     ASSERT_TRUE(tile.Update(mesh,{},128,true));
-    EXPECT_GT(at(185),at(-200));
+    // NAV layers now carry their own alpha. Compare the visible RGB value
+    // instead of the packed RGBA integer when checking floor contrast.
+    EXPECT_GT(at(185)&0x00ffffffu,at(-200)&0x00ffffffu);
     EXPECT_GT(at(125),at(185));
     EXPECT_FALSE(tile.Update(mesh,{},128,true));
     auto original=tile.pixels;

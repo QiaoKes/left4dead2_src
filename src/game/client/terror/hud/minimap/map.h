@@ -70,11 +70,22 @@ struct Tile {
         for(int y=0;y<side;++y){
             auto row=pixels.data()+y*side;
             const auto* mask=layers.data()+y*side;
-            // RGBA8888, least significant byte first. Cool slate backgrounds,
-            // darker lower-priority floors and a desaturated blue walking surface.
-            uint32_t light=((side-1-y)*12/side)*0x010101u;
-            uint32_t colors[]={0xff17100bu+light,0xff392d24u+light,
-                               0xff554637u+light,0xff897967u+light};
+            // RGBA8888, least significant byte first. The background is a
+            // quiet blue-black, while NAV is the readable subject of the map.
+            // Lower floors stay muted and the current floor gets the strongest
+            // contrast. This describes walkable space consistently even when a
+            // third-party map has no overview texture or reliable wall data.
+            uint32_t light=((side-1-y)*12/side);
+            // Keep the background opaque. NAV layers use their own alpha so
+            // the map remains readable without turning every walkable block
+            // into a solid slab over the game view.
+            auto rgba=[](unsigned r,unsigned g,unsigned b,unsigned a){
+                return r|(g<<8)|(b<<16)|(a<<24);
+            };
+            uint32_t colors[]={rgba(15+light,22+light,31+light,255),
+                               rgba(43+light,59+light,76+light,112),
+                               rgba(65+light,84+light,104+light,144),
+                               rgba(112+light,139+light,164+light,176)};
             std::fill_n(row,side,colors[0]);
             for(int x=left[y];x<right[y];++x){
                 int layer=mask[x];
@@ -88,10 +99,10 @@ struct Tile {
                 const auto* p=mask+x;
                 const int exposed=(p[-1]!=3)+(p[1]!=3)+(p[-side]!=3)+(p[side]!=3);
                 if(exposed)
-                    row[x]=exposed==1?0xffdcd3bfu:0xffbdb09au;
+                    row[x]=exposed==1?rgba(205,228,245,255):rgba(170,205,228,255);
                 else if(p[-2]!=3 || p[2]!=3 || p[-2*side]!=3 || p[2*side]!=3 ||
                         p[-side-1]!=3 || p[-side+1]!=3 || p[side-1]!=3 || p[side+1]!=3)
-                    row[x]=0xffa99882u+light;
+                    row[x]=rgba(132+light,164+light,190+light,255);
                 else row[x]=colors[3];
             }
         }

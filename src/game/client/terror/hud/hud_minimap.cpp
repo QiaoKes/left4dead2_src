@@ -170,9 +170,13 @@ void CHudMinimap::Paint(){
     }
     int w=GetWide(),h=GetTall();
     int size=MIN(mm_size.GetInt(),MIN(w,h));
+    int mapAlpha=mm_opacity.GetInt()*255/100;
     if(expanded){
         size=minimap::OverviewSide(w,h);
-        s->DrawSetColor(5,9,12,184);
+        // Keep the full-map backdrop at the same user-controlled opacity as
+        // the NAV texture. A fixed backdrop made the map look opaque even
+        // when cl_minimap_opacity was lowered.
+        s->DrawSetColor(5,9,12,mapAlpha*184/255);
         s->DrawFilledRect(0,0,w,h);
     }
     if(size<32) return;
@@ -201,7 +205,9 @@ void CHudMinimap::Paint(){
         polygon[i].Init(center+Vector2D(x*r,y*r),Vector2D(
             tile.U(focus.x)+(sn*x-cs*y)*scale,tile.V(focus.y)+(cs*x+sn*y)*scale));
     }
-    s->DrawSetColor(255,255,255,expanded?255:mm_opacity.GetInt()*255/100);
+    // The full map and the HUD minimap share one opacity setting. The full
+    // map's separate backdrop remains an independent readability overlay.
+    s->DrawSetColor(255,255,255,mapAlpha);
     s->DrawSetTexture(texture);
     s->DrawTexturedPolygon(n,polygon);
     s->DrawSetTexture(-1);
