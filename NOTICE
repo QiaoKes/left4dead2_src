@@ -26,3 +26,10 @@ appropriate legal notices of the work containing it.
 The second credit applies only to the navigation adaptations identified
 in src/game/client/terror/hud/minimap/CREDITS.txt.
 No title screen, menu credit or endorsement is required.
+
+Kill feedback
+
+Sound effects and skull icon design from GVHBOX (MIT, copyright 2026).
+See src/game/client/terror/hud/feedback/gvhbox/GVHBOX-MIT.txt for the full license.
+https://github.com/GVHBOX/L4D2-Damage-Kill-HUD-Hitmarkers
+https://steamcommunity.com/sharedfiles/filedetails/?id=3849650006

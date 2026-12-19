@@ -46,6 +46,7 @@ foreach ($name in 'bin/launcher.dll','bin/engine.dll','left4dead2/bin/client.dll
 $client = 'left4dead2/bin64/client.dll'
 $engine = 'bin64/engine.dll'
 foreach ($file in $files) {
+    if ($file.path -cnotmatch '[.](exe|dll|bin)$') { continue }
     if ($file.path -ne $client -and $file.path -ne $engine) { Copy-EntryFixture $file.path }
 }
 Copy-EntryFixture $client

@@ -39,6 +39,9 @@ function populate(src, dest, seed=false) {
     assert.equal(fs.realpathSync(dest),dest);
     for (const item of fs.readdirSync(src,{withFileTypes:true})) {
         const from = path.join(src,item.name), to = path.join(dest,item.name);
+        // Leave the enhancement audio to the manifest. Never hard-link it
+        // into a different profile or a fixture that unpacks over the files.
+        if (item.name.toLowerCase()==='reborn' && path.basename(src).toLowerCase()==='sound') continue;
         if (/^(bin(?:64)?|addons|screenshots|save|downloads|testscripts|reslists|ems|logs)$/i.test(item.name)) continue;
         if (item.isSymbolicLink()) throw Error('Linked stage directory: '+from);
         if (seed && /^(config\.cfg|autoexec.*|video(defaults)?(_x64)?\.txt|addonlist\.txt|.*\.(bat|ps1|cmd|lnk))$/i.test(item.name)) continue;

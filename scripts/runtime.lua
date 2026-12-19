@@ -121,6 +121,14 @@ target("game_runtime")
         end
         local notice = path.join(os.projectdir(), "src/lib/win64/licenses/FFmpeg-LGPL.txt")
         deploy(notice, runtime_dirs.EngineBin)
+        local cues = path.join(os.projectdir(), "src/game/client/terror/hud/feedback/gvhbox")
+        local audio = runtime_dirs.Game .. "/sound/reborn/loud/gvhbox"
+        os.mkdir(path.join(game, audio))
+        deploy(path.join(cues, "GVHBOX-MIT.txt"), audio)
+        for i = 1, 8 do deploy(path.join(cues, "hit" .. i .. ".wav"), audio) end
+        for _, file in ipairs({"name.txt", "headhit.wav", "headkill.wav", "special.wav", "specialhead.wav"}) do
+            deploy(path.join(cues, file), audio)
+        end
         table.sort(files, function (a, b) return a.path < b.path end)
         local output = path.join(launcher:targetdir(), "runtime-layout.json")
         import("core.project.config")

@@ -35,7 +35,7 @@ try {
     $xm = Resolve-BuildTools $Xmake
     $env:L4D2_BUILD_PYTHON=(Get-Command python.exe -CommandType Application | Select-Object -First 1).Source
     Assert-StageIdle $game $Run
-    foreach ($leaf in 'bin/shaders','left4dead2/bin','left4dead2/cfg') {
+    foreach ($leaf in 'bin/shaders','left4dead2/bin','left4dead2/cfg','left4dead2/sound/reborn') {
         for ($dir=[IO.Path]::GetFullPath("$game/$leaf"); $dir -and $dir -ne $PSScriptRoot; $dir=[IO.Path]::GetDirectoryName($dir)) {
             if ((Test-Path -LiteralPath $dir) -and ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint)) {
                 throw "Refusing linked output: $dir"

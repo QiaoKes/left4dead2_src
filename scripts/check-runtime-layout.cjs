@@ -35,6 +35,8 @@ function checkLayout(manifest, read) {
     const video = ['avformat-62.dll', 'avcodec-62.dll', 'avutil-60.dll', 'swscale-9.dll', 'swresample-6.dll'];
     const required = new Set([...video, 'valve_avi.dll', 'ffmpeg-lgpl.txt', 'left4dead2.exe', 'launcher.dll', 'engine.dll', 'tier0.dll',
         'vstdlib.dll', 'steam_api64.dll', 'filesystem_stdio.dll', 'shaderapidx11.dll', 'dx11_sm5.bin', ...gameModules]);
+    const feedback = new Set(['headhit.wav','headkill.wav','special.wav','specialhead.wav','name.txt','GVHBOX-MIT.txt',
+        ...Array.from({length:8}, (_,i) => 'hit' + (i+1) + '.wav')]);
     const seen = new Set();
     let bytes = 0;
     for (const row of files) {
@@ -44,21 +46,33 @@ function checkLayout(manifest, read) {
         const entry = row.path === 'left4dead2.exe';
         const pack = row.path === 'bin64/shaders/dx11_sm5.bin';
         const notice = row.path === 'bin64/FFmpeg-LGPL.txt';
+        const cue = row.path === 'left4dead2/sound/reborn/loud/gvhbox/' + name && feedback.has(name);
         const dll = video.includes(name) || /^[a-z0-9_]+\.dll$/i.test(name);
-        if (!pack && !entry && !notice && (!dll || row.path !== directories[role] + '/' + name))
+        if (!cue && !pack && !entry && !notice && (!dll || row.path !== directories[role] + '/' + name))
             throw Error('Unexpected runtime destination: ' + row.path);
         if (seen.has(key)) throw Error('Duplicate runtime module: ' + name);
         seen.add(key);
         required.delete(key);
-        const data = read(pack ? 'bin/shaders/dx11_sm5.bin' : entry ? name : staging[role] + '/' + name);
+        const data = read(cue ? row.path : pack ? 'bin/shaders/dx11_sm5.bin' : entry ? name : staging[role] + '/' + name);
         if (data.length !== row.bytes || createHash('sha256').update(data).digest('hex') !== row.sha256)
             throw Error('Staged bytes differ: ' + row.path);
-        if (pack) checkShaderPack(data);
+        if (cue) {
+            if (name.endsWith('.wav')) {
+                if (data.toString('ascii',0,4)!=='RIFF' || data.toString('ascii',8,12)!=='WAVE')
+                    throw Error('Invalid feedback audio: ' + name);
+            } else if (name==='name.txt') {
+                if (data.toString().trim()!=='GVHBOX') throw Error('Invalid feedback pack name');
+            } else if (!data.includes('Copyright (c) 2026 GVHBOX') || !data.includes('MIT License')) {
+                throw Error('Missing feedback license');
+            }
+        } else if (pack) checkShaderPack(data);
         else if (notice) {
             if (!data.includes('GNU LESSER GENERAL PUBLIC LICENSE')) throw Error('Missing LGPL text');
         } else checkPE(data, key);
         bytes += data.length;
     }
+    const included = [...feedback].filter(name => seen.has(name.toLowerCase())).length;
+    if (included && included!==feedback.size) throw Error('Incomplete feedback audio or license');
     if (required.size) throw Error('Missing runtime modules: ' + [...required].join(', '));
     return {files: seen.size, bytes};
 }

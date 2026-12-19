@@ -23,6 +23,12 @@
 #include "cl_steamauth.h"
 #endif
 
+#include <algorithm>
+#include <atomic>
+#include <map>
+#include <string>
+#include <vector>
+#include "combat_sounds.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -2442,6 +2448,8 @@ void CAudioSourceCachedInfo::Rebuild( char const *filename )
 }
 
 #define AUDIOSOURCE_CACHE_VERSION	 3
+#include "feedback_packs.h"
+
 class CAudioSourceCache : public IAudioSourceCache
 {
 public:
@@ -2517,6 +2525,8 @@ private:
 
 	// All sounds (no startup data) referenced anywhere in game
 	CUtlVector< CacheType_t * > m_soundCacheVec;
+	CThreadFastMutex m_feedbackMutex;
+	std::map<int, CAudioSourceCachedInfo> m_feedback;
 	CacheType_t				*m_pBuildingCache;
 
 	int						m_nServerCount;
@@ -2653,6 +2663,7 @@ void CAudioSourceCachedInfoHandle_t::InvalidateCache()
 void CAudioSourceCache::ShutdownSoundCaches()
 {
 	CAudioSourceCachedInfoHandle_t::InvalidateCache();
+	for ( auto &cue : m_feedback ) cue.second.Clear();
 	FOR_EACH_VEC( m_soundCacheVec, i )
 	{
 		m_soundCacheVec[i]->Shutdown();
@@ -2987,7 +2998,24 @@ CAudioSourceCachedInfo *CAudioSourceCache::GetInfo( int audiosourcetype, bool so
 	CAudioSourceCachedInfo *info = NULL;
 	CacheType_t *pCache = LookUpCacheEntry( fn, audiosourcetype, soundisprecached, sfx );
 	if ( !pCache )
-		return NULL;
+	{
+		// The shipped sound.cache predates these loose WAVs. Preserve normal
+		// cache precedence and derive only their headers, in memory, on demand.
+		if ( audiosourcetype != CAudioSource::AUDIO_SOURCE_WAV ) return NULL;
+		V_FixSlashes( fn, '/' );
+		const int key = combat_hud::catalog.CacheKey( fn );
+		if ( key < 0 ) return NULL;
+		AUTO_LOCK( m_feedbackMutex );
+		auto &cue = m_feedback[key];
+		if ( !cue.Format() )
+		{
+			CAudioSourceMemWave wave( sfx );
+			wave.SetRebuildingCache();
+			cue.SetType( CAudioSource::AUDIO_SOURCE_WAV );
+			wave.GetCacheData( &cue );
+		}
+		return cue.Format() ? &cue : NULL;
+	}
 
 	info = pCache->Get( fn );
 

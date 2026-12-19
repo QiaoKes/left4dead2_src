@@ -14,6 +14,7 @@ function Get-RuntimeFixtureRoot([string]$OutputDirectory) {
 }
 
 function Assert-RuntimeDestination([string]$Relative) {
+    if ($Relative -cmatch '\Aleft4dead2/sound/reborn/loud/gvhbox/(name[.]txt|GVHBOX-MIT[.]txt|(hit[1-8]|headhit|headkill|special|specialhead)[.]wav)\z') { return }
     if ($Relative -ceq 'bin64/shaders/dx11_sm5.bin') { return }
     if ($Relative -ceq 'bin64/FFmpeg-LGPL.txt') { return }
     if ($Relative -cmatch '\Abin64/(avformat-62|avcodec-62|avutil-60|swscale-9|swresample-6)[.]dll\z') { return }
