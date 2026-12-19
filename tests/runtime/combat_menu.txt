@@ -1,0 +1,56 @@
+Test_Wait 7
+Test_SendKey \r
+Test_Wait 2
+Test_MinimapMenu open
+Test_Wait 1
+jpeg combat_options 95
+Test_Wait 0.5
+Test_MinimapMenu BtnEnhancements
+Test_Wait 1
+Test_MinimapMenu tabstate
+Test_MinimapMenu sample
+Test_Wait 1
+jpeg combat_cross 95
+Test_Wait 0.5
+cl_crosshair_shape
+cl_crosshair_gap
+Test_MinimapMenu BtnKillMarker
+Test_Wait 1
+Test_MinimapMenu sample
+Test_Wait 1
+jpeg combat_kills 95
+Test_Wait 0.5
+cl_killmarker_enable
+cl_killmarker_duration
+Test_MinimapMenu BtnDefaults
+Test_Wait 0.5
+cl_killmarker_enable
+cl_killmarker_duration
+Test_MinimapMenu BtnDetails
+Test_Wait 0.6
+Test_MinimapMenu tabstate
+jpeg combat_audio 95
+Test_Wait 0.4
+Test_MinimapMenu BtnMinimap
+Test_Wait 1
+jpeg combat_map 95
+Test_Wait 0.5
+Test_MinimapMenu BtnFonts
+Test_Wait 1
+jpeg combat_fonts 95
+Test_Wait 0.5
+Test_MinimapMenu BtnCancel
+Test_Wait 1
+Test_MinimapMenu tabstate
+Test_MinimapMenu open
+Test_Wait 0.5
+Test_MinimapMenu BtnEnhancements
+Test_Wait 0.6
+Test_MinimapMenu BtnDetails
+Test_Wait 0.6
+Test_MinimapMenu tabstate
+Test_MinimapMenu escape
+Test_Wait 0.6
+Test_MinimapMenu tabstate
+echo COMBAT_MENU_END
+quit

@@ -5,6 +5,8 @@ Test_MinimapMenu open
 Test_Wait 2
 jpeg minimap_options 95
 Test_Wait 1
+Test_MinimapMenu BtnEnhancements
+Test_Wait 1
 Test_MinimapMenu BtnMinimap
 Test_Wait 1
 Test_MinimapMenu enable
@@ -27,6 +29,7 @@ cl_minimap_range
 cl_minimap_opacity
 Test_MinimapMenu BtnCancel
 Test_Wait 1
+Test_MinimapMenu tabstate
 cl_minimap_size
 cl_minimap_enable
 cl_minimap_x

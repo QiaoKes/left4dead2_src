@@ -1,0 +1,84 @@
+Test_Wait 7
+Test_SendKey \r
+Test_Wait 2
+cl_combat_debug 1
+Test_MinimapMenu open
+Test_Wait 0.6
+Test_MinimapMenu BtnEnhancements
+Test_Wait 0.6
+Test_MinimapMenu BtnKillMarker
+Test_Wait 0.6
+Test_MinimapMenu sample
+Test_Wait 0.3
+Test_MinimapMenu full
+Test_Wait 0.4
+cl_killmarker_counter
+cl_killmarker_damage
+cl_killmarker_sound
+jpeg combat_full 96
+Test_Wait 0.25
+Test_MinimapMenu BtnDetails
+Test_Wait 0.6
+Test_MinimapMenu BtnListen
+jpeg combat_details 96
+Test_Wait 0.4
+Test_MinimapMenu BtnCancel
+Test_Wait 0.4
+Test_MinimapMenu tabstate
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 2
+director_stop
+sb_stop 1
+sb_dont_shoot 1
+ent_remove_all infected
+god 1
+noclip
+setpos_exact 2270.051514 5111.726562 448.03125
+setang_exact 9 0 0
+cl_crosshair_shape 4
+cl_crosshair_gap 14
+cl_crosshair_dynamic 0
+cl_crosshair_red 0
+cl_crosshair_green 255
+cl_crosshair_blue 100
+cl_killmarker_enable 1
+cl_killmarker_duration 600
+cl_killmarker_size 22
+cl_killmarker_sound 1
+cl_killmarker_counter 1
+cl_killmarker_hit 1
+cl_killmarker_hitsound 1
+cl_killmarker_damage 2
+cl_killmarker_health 1
+Test_Wait 1
+jpeg combat_ring 100
+Test_Wait 0.4
+cl_crosshair_shape 1
+cl_crosshair_gap 4
+z_spawn_const_pos 2440 5112 452
+z_spawn common
+z_spawn_const_pos
+Test_Wait 0.2
+script printl(GetListenServerHost())
+script Entities.FindByClassnameNearest("infected",Vector(2440,5112,452),160).TakeDamage(1.0,2,GetListenServerHost())
+Test_Wait 0.065
+jpeg combat_hit 100
+Test_Wait 0.3
+script Entities.FindByClassnameNearest("infected",Vector(2440,5112,452),160).TakeDamage(9999.0,2,GetListenServerHost())
+Test_Wait 0.1
+jpeg combat_kill 100
+Test_Wait 1
+jpeg combat_after 100
+cl_crosshair_dynamic 1
++attack
+Test_Wait 0.2
+-attack
+Test_Wait 0.6
+echo COMBAT_GAME_END
+disconnect
+Test_Wait 1
+quit

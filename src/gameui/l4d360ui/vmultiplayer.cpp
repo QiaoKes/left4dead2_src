@@ -20,8 +20,10 @@
 #include "fmtstr.h"
 #include "vgui_controls/sectionedlistpanel.h"
 #include "tier0/icommandline.h"
+#include "enhancement_tabs.h"
 #include "minimap_settings.h"
 #include "font_settings.h"
+#include "enhancement_settings.h"
 
 
 #include "materialsystem/materialsystem_config.h"
@@ -246,9 +248,15 @@ CL4DFrame* L4D360UI::CreateFontSettings(vgui::Panel* parent)
 	return new font_ui::Settings(parent);
 }
 
-KeyValues *FontFlyoutLayout(const char* path,const char* id,KeyValues* loaded,const char* name)
+CL4DFrame *L4D360UI::CreateEnhancementSettings(vgui::Panel *parent, WINDOW_TYPE type)
 {
-	return font_ui::BuildFlyout(path,id,loaded,name);
+	return new enhancement_ui::Settings(parent,type);
+}
+
+KeyValues *SettingsFlyoutLayout(const char* path,const char* id,KeyValues* loaded,const char* name)
+{
+	const int choices=enhancement_ui::Choices(name);
+	return font_ui::BuildFlyout(path,id,loaded,name,choices);
 }
 
 CL4DFrame* L4D360UI::CreateMinimapSettings(vgui::Panel* parent)
@@ -256,30 +264,24 @@ CL4DFrame* L4D360UI::CreateMinimapSettings(vgui::Panel* parent)
 	return new minimap_ui::Settings(parent);
 }
 
-KeyValues *MinimapOptionsLayout(const char* path,const char* id,KeyValues* loaded)
+KeyValues *EnhancementOptionsLayout(const char* path,const char* id,KeyValues* loaded)
 {
 	auto *layout=minimap_ui::Layout(path,id,loaded);
 	auto *first=layout->FindKey("BtnVideo");
-	if(!first || layout->FindKey("BtnMinimap")) return layout;
+	if(!first || layout->FindKey("BtnEnhancements")) return layout;
 	int y=first->GetInt("ypos"),step=first->GetInt("tall",20);
-	auto *entry=minimap_ui::Clone(layout,first,"BtnMinimap");
-	minimap_ui::Caption(entry,minimap_ui::Chinese()?L"\u5c0f\u5730\u56fe":L"Minimap");
-	entry->SetString("command","MinimapSettings");
-	entry->SetString("navDown","BtnFonts");
-	auto *fonts=minimap_ui::Clone(layout,first,"BtnFonts");
-	minimap_ui::Caption(fonts,minimap_ui::Chinese()?L"\u5b57\u4f53\u8bbe\u7f6e":L"Font settings");
-	fonts->SetString("command","FontSettings");
-	fonts->SetInt("ypos",y+step);
-	fonts->SetString("navUp","BtnMinimap");
-	fonts->SetString("navDown",first->GetName());
+	auto *entry=minimap_ui::Clone(layout,first,"BtnEnhancements");
+	minimap_ui::Caption(entry,minimap_ui::Chinese()?L"\u589e\u5f3a\u8bbe\u7f6e":L"Enhancements");
+	entry->SetString("command","Enhancements");
+	entry->SetString("navDown",first->GetName());
 	if(auto *prev=layout->FindKey(first->GetString("navUp","BtnCloud")))
-		prev->SetString("navDown","BtnMinimap");
-	first->SetString("navUp","BtnFonts");
+		prev->SetString("navDown","BtnEnhancements");
+	first->SetString("navUp","BtnEnhancements");
 	for(auto *row=layout->GetFirstTrueSubKey();row;row=row->GetNextTrueSubKey())
-		if(row!=entry && row!=fonts && row->FindKey("command") && row->GetInt("ypos",-1)>=y)
-			row->SetInt("ypos",row->GetInt("ypos")+2*step);
+		if(row!=entry && row->FindKey("command") && row->GetInt("ypos",-1)>=y)
+			row->SetInt("ypos",row->GetInt("ypos")+step);
 	if(auto *bg=layout->FindKey("PnlBackground"))
-		bg->SetInt("tall",bg->GetInt("tall")+2*step);
+		bg->SetInt("tall",bg->GetInt("tall")+step);
 	return layout;
 }
 
@@ -736,13 +738,32 @@ CON_COMMAND( Test_MinimapMenu, "Exercise minimap options in a local test script.
 {
 	if ( !CommandLine()->FindParm("-localbaseline") || !CommandLine()->FindParm("-testscript") || args.ArgC()!=2 ) return;
 	auto &base = CL4DBasePanel::GetSingleton();
-	if ( !V_stricmp(args[1],"open") )
+	auto *page = base.GetWindow(WT_INGAMEMAINMENU);
+	if (!page) page=base.GetWindow(WT_MAINMENU);
+	if (!V_stricmp(args[1],"tabstate"))
 	{
-		if ( auto *menu = base.GetWindow(WT_MAINMENU) )
-			if ( auto *b=dynamic_cast<vgui::Button*>(menu->FindChildByName("BtnOptions")) ) b->DoClick();
+		int registered=0;
+		const char *active="none";
+		for(const auto &tab:enhancement_ui::tabs)
+			if(auto *frame=base.GetWindow(tab.type)){
+				++registered;
+				if(frame->IsVisible()) active=tab.button;
+			}
+		Msg("[tabs] page=%s registered=%d caller=%d\n",active,registered,int(page && page->IsVisible()));
 		return;
 	}
-	auto *page = base.GetWindow(WT_MAINMENU);
+	if (!V_stricmp(args[1],"escape"))
+	{
+		if(auto *active=base.GetWindow(base.GetActiveWindowType()))
+			if(dynamic_cast<enhancement_ui::TabFrame*>(active)) active->OnKeyCodeTyped(KEY_ESCAPE);
+		return;
+	}
+	if ( !V_stricmp(args[1],"open") )
+	{
+		if ( page )
+			if ( auto *b=dynamic_cast<vgui::Button*>(page->FindChildByName("BtnOptions")) ) b->DoClick();
+		return;
+	}
 	if ( !page ) return;
 	if ( !V_stricmp(args[1],"keys") )
 	{
@@ -770,12 +791,49 @@ CON_COMMAND( Test_MinimapMenu, "Exercise minimap options in a local test script.
 		}
 		return;
 	}
-	if ( !V_stricmp(args[1],"BtnFonts") )
+	if (!V_stricmp(args[1],"BtnEnhancements"))
 	{
-		if ( auto *fly=FlyoutMenu::GetActiveMenu() )
-			if ( auto *b=fly->FindChildButtonByCommand("FontSettings") ) b->DoClick();
+		if(auto *fly=FlyoutMenu::GetActiveMenu())
+			if(auto *b=fly->FindChildButtonByCommand("Enhancements")) b->DoClick();
 		return;
 	}
+	for(const auto &tab:enhancement_ui::tabs)
+		if(!V_stricmp(args[1],tab.button)){
+			if(auto *active=base.GetWindow(base.GetActiveWindowType()))
+				if(auto *b=dynamic_cast<enhancement_ui::TabButton*>(active->FindChildByName(tab.button))) b->DoClick();
+			return;
+		}
+	for(auto type : {WT_COMBAT_DETAILS, WT_RETICLE, WT_KILLMARKER})
+		if(auto *dialog=base.GetWindow(type); dialog && dialog->IsVisible())
+		{
+			if(type==WT_COMBAT_DETAILS && !V_strnicmp(args[1],"CombatBank_",11))
+			{
+				auto *row=dynamic_cast<DropDownMenu*>(dialog->FindChildByName("cl_killmarker_pack"));
+				if(!row || !row->GetCurrentFlyout()) return;
+				auto *fly=row->GetCurrentFlyout();
+				if(!fly->IsVisible()) row->OnCommand(nullptr);
+				if(auto *btn=fly->FindChildButtonByCommand(args[1]);btn && btn->IsEnabled() && btn->IsVisible())
+					btn->DoClick();
+			}
+			else if(type==WT_KILLMARKER && !V_stricmp(args[1],"full"))
+			{
+				auto *row=dynamic_cast<DropDownMenu*>(dialog->FindChildByName("FeedbackPreset"));
+				if(row) row->SetCurrentSelection("CombatPreset_2");
+			}
+			else if(!V_stricmp(args[1],"sample"))
+			{
+				const bool cross=type==WT_RETICLE;
+				auto *row=dynamic_cast<DropDownMenu*>(dialog->FindChildByName(cross?"cl_crosshair_shape":"cl_killmarker_enable"));
+				if(!row) return;
+				row->OnCommand(nullptr);
+				if(auto *fly=row->GetCurrentFlyout())
+					if(auto *btn=fly->FindChildButtonByCommand(cross?"CombatShape_4":"CombatEnable_1")) btn->DoClick();
+				if(auto *bar=dynamic_cast<SliderControl*>(dialog->FindChildByName(cross?"cl_crosshair_gap":"cl_killmarker_duration")))
+					bar->SetCurrentValue(cross?14:540);
+			}
+			else if(auto *b=dynamic_cast<vgui::Button*>(dialog->FindChildByName(args[1]))) b->DoClick();
+			return;
+		}
 	if ( auto *fonts=dynamic_cast<font_ui::Settings*>(base.GetWindow(WT_FONTSETTINGS)) )
 	{
 		if ( !V_stricmp(args[1],"fontlist") )
@@ -787,12 +845,6 @@ CON_COMMAND( Test_MinimapMenu, "Exercise minimap options in a local test script.
 		else if ( !V_stricmp(args[1],"fontstyle") ) fonts->TestStyle();
 		else if ( !V_stricmp(args[1],"BtnCancel") || !V_stricmp(args[1],"BtnDefaults") )
 			if(auto *b=dynamic_cast<vgui::Button*>(fonts->FindChildByName(args[1]))) b->DoClick();
-		return;
-	}
-	if ( !V_stricmp(args[1],"BtnMinimap") )
-	{
-		if ( auto *fly=FlyoutMenu::GetActiveMenu() )
-			if ( auto *b=fly->FindChildButtonByCommand("MinimapSettings") ) b->DoClick();
 		return;
 	}
 	auto *dialog = base.GetWindow(WT_MINIMAP);

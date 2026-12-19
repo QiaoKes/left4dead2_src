@@ -28,6 +28,7 @@ class DropDownMenu;
 class SliderControl;
 class L4D360HybridButton;
 
+CL4DFrame *CreateEnhancementSettings(vgui::Panel *parent, WINDOW_TYPE type);
 CL4DFrame *CreateMinimapSettings(vgui::Panel *parent);
 CL4DFrame *CreateFontSettings(vgui::Panel *parent);
 

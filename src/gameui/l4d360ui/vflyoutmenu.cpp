@@ -318,8 +318,8 @@ void FlyoutMenu::ApplySettings( KeyValues* inResourceData )
 	m_offsetY = 0;
 
 	const char* initFocus = inResourceData->GetString( "InitialFocus", NULL );
-	if ( !Q_stricmp(GetName(),"FlmOptionsFlyout") && FindChildByName("BtnMinimap") )
-		initFocus = "BtnMinimap";
+	if ( !Q_stricmp(GetName(),"FlmOptionsFlyout") && FindChildByName("BtnEnhancements") )
+		initFocus = "BtnEnhancements";
 
 	// If explicitly overriding by code, honor code request
 	if ( m_szInitialSelection[0] )
@@ -456,13 +456,13 @@ void FlyoutMenu::LoadControlSettings( const char *dialogResourceName, const char
 
 	if ( !Q_stricmp(GetName(),"FlmOptionsFlyout") )
 	{
-		extern KeyValues *MinimapOptionsLayout(const char*,const char*,KeyValues*);
-		rDat=MinimapOptionsLayout(dialogResourceName,pathID,rDat);
+		extern KeyValues *EnhancementOptionsLayout(const char*,const char*,KeyValues*);
+		rDat=EnhancementOptionsLayout(dialogResourceName,pathID,rDat);
 	}
-	else if ( !Q_strnicmp(GetName(),"FlmUserFont",11) )
+	else if ( !Q_strnicmp(GetName(),"FlmUserFont",11) || !Q_strnicmp(GetName(),"FlmCombat",9) )
 	{
-		extern KeyValues *FontFlyoutLayout(const char*,const char*,KeyValues*,const char*);
-		rDat=FontFlyoutLayout(dialogResourceName,pathID,rDat,GetName());
+		extern KeyValues *SettingsFlyoutLayout(const char*,const char*,KeyValues*,const char*);
+		rDat=SettingsFlyoutLayout(dialogResourceName,pathID,rDat,GetName());
 	}
 	BaseClass::LoadControlSettings( dialogResourceName, pathID, rDat, pConditions );
 	if ( rDat != pPreloadedKeyValues )

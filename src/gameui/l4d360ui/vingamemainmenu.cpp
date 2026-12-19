@@ -274,6 +274,11 @@ void InGameMainMenu::OnCommand( const char *command )
 		m_ActiveControl->NavigateFrom( );
 		CL4DBasePanel::GetSingleton().OpenWindow(WT_KEYBOARDMOUSE, this, true );
 	}
+	else if (!Q_strcmp(command, "Enhancements"))
+	{
+		if ( m_ActiveControl ) m_ActiveControl->NavigateFrom();
+		CL4DBasePanel::GetSingleton().OpenWindow(WT_ENHANCEMENTS,this,true);
+	}
 	else if (!Q_strcmp(command, "FontSettings"))
 	{
 		if ( m_ActiveControl ) m_ActiveControl->NavigateFrom();

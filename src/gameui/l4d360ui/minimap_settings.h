@@ -136,22 +136,16 @@ inline void Caption(KeyValues* row,const wchar_t* text){
     row->SetString("labelText",utf8);
     row->SetString("tooltiptext","");
 }
-class Settings : public CL4DFrame {
-    DECLARE_CLASS_SIMPLE(Settings,CL4DFrame);
+class Settings : public enhancement_ui::TabFrame {
+    using BaseClass=enhancement_ui::TabFrame;
     SliderControl* sliders[5]{};
     DropDownMenu* switches[5]{};
     Preview* preview=nullptr;
     int last[5]={-1,-1,-1,-1,-1};
     bool zh=Chinese();
 public:
-    Settings(Panel* parent):BaseClass(parent,"Minimap"){
-        GameUI().PreventEngineHideGameUI();
-        SetDeleteSelfOnClose(true);
-        SetProportional(true);
-        SetUpperGarnishEnabled(true);
-        SetLowerGarnishEnabled(true);
+    Settings(Panel* parent):BaseClass(parent,"Minimap",WT_MINIMAP){
     }
-    ~Settings(){GameUI().AllowEngineHideGameUI();}
     void LoadControlSettings(const char* path,const char* id,KeyValues*,KeyValues* conditions) override {
         auto* src=Layout("resource/ui/l4d360ui/multiplayer.res",id,nullptr);
         auto* frame=src->FindKey("Multiplayer");
@@ -277,18 +271,14 @@ public:
         }
         BaseClass::OnCommand(cmd);
     }
-    Panel* NavigateBack() override {
-        engine->ClientCmd_Unrestricted(VarArgs("host_writeconfig_ss %d",XBX_GetPrimaryUserId()));
-        return BaseClass::NavigateBack();
-    }
     void PaintBackground() override {
-        DrawDialogBackground(nullptr,zh?L"小地图":L"Minimap",nullptr,
+        DrawDialogBackground(nullptr,zh?L"增强设置":L"Enhancements",nullptr,
             zh?L"调整小地图的显示方式，拖动右侧预览可改变位置。":L"Drag the preview to position your minimap.",nullptr,true);
     }
     void ApplySchemeSettings(vgui::IScheme* scheme) override {
         BaseClass::ApplySchemeSettings(scheme);
         SetPaintBackgroundEnabled(true);
-        SetupAsDialogStyle();
+        SetupTabs(zh);
     }
 };
 }

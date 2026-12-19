@@ -295,8 +295,9 @@ void CL4DBasePanel::ReloadScheme()
 }
 
 //=============================================================================
-CL4DFrame* CL4DBasePanel::OpenWindow(const WINDOW_TYPE & wt, CL4DFrame * caller, bool hidePrevious, KeyValues *pParameters)
+CL4DFrame* CL4DBasePanel::OpenWindow(const WINDOW_TYPE & requested, CL4DFrame * caller, bool hidePrevious, KeyValues *pParameters)
 {
+	const WINDOW_TYPE wt = requested == WT_ENHANCEMENTS ? WT_RETICLE : requested;
 	CL4DFrame *newNav = m_Frames[ wt ].Get();
 	bool setActiveWindow = true;
 
@@ -444,6 +445,12 @@ CL4DFrame* CL4DBasePanel::OpenWindow(const WINDOW_TYPE & wt, CL4DFrame * caller,
 
 		case WT_FONTSETTINGS:
 			m_Frames[wt] = CreateFontSettings(this);
+			break;
+
+		case WT_RETICLE:
+		case WT_KILLMARKER:
+		case WT_COMBAT_DETAILS:
+			m_Frames[wt] = CreateEnhancementSettings(this,wt);
 			break;
 
 		case WT_MINIMAP:
@@ -1060,6 +1067,18 @@ void CL4DBasePanel::OnGameUIHidden()
 
 	SetVisible(false);
 	
+	// An external hide can bypass NavigateBack. Retire only our settings pages
+	// so a later pause cannot draw them behind the newly opened pause menu.
+	for ( auto type : { WT_RETICLE, WT_KILLMARKER, WT_COMBAT_DETAILS, WT_MINIMAP, WT_FONTSETTINGS } )
+	{
+		if ( auto *page = GetWindow( type ) )
+		{
+			FlyoutMenu::CloseActiveMenu();
+			page->SetNavBack( nullptr );
+			page->CloseWithoutFade();
+		}
+	}
+
 	// Notify the options dialog that game UI is closing
 	if ( m_hOptionsDialog.Get() )
 	{

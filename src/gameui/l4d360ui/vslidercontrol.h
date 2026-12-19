@@ -1,5 +1,5 @@
 #ifndef VSLIDERCONTROL_H
-#define VSLIDERCONTORL_H
+#define VSLIDERCONTROL_H
 
 #include "l4d360ui.h"
 #include "vgui/mousecode.h"

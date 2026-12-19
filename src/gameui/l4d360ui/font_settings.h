@@ -29,13 +29,13 @@ inline int PageCount(){
 
 // Clone the active skin's flyout button. The number of controls stays bounded
 // even when the player has a large collection of local fonts.
-inline KeyValues *BuildFlyout(const char *path,const char *id,KeyValues *loaded,const char *name){
+inline KeyValues *BuildFlyout(const char *path,const char *id,KeyValues *loaded,const char *name,int choiceCount=0){
     auto *src=Layout(path,id,loaded);
     auto *bg=src->FindKey("PnlBackground"), *item=src->FindKey("BtnOn");
     if(!bg || !item) return src;
     auto *menu=new KeyValues(path);
     const bool face=!Q_stricmp(name,Flyouts[0]);
-    const int count=face ? 1+MIN(PageSize,FaceCount())+int(PageCount()>1) : Choices(!Q_stricmp(name,Flyouts[1]) ? 1 : !Q_stricmp(name,Flyouts[2]) ? 2 : 3);
+    const int count=choiceCount ? choiceCount : face ? 1+MIN(PageSize,FaceCount())+int(PageCount()>1) : Choices(!Q_stricmp(name,Flyouts[1]) ? 1 : !Q_stricmp(name,Flyouts[2]) ? 2 : 3);
     const int step=item->GetInt("tall",20);
     const int width=face ? 210 : item->GetInt("wide",150);
     auto *panel=Clone(menu,bg,"PnlBackground");
@@ -56,8 +56,8 @@ inline KeyValues *BuildFlyout(const char *path,const char *id,KeyValues *loaded,
     return menu;
 }
 
-class Settings : public CL4DFrame {
-    DECLARE_CLASS_SIMPLE(Settings,CL4DFrame);
+class Settings : public enhancement_ui::TabFrame {
+    using BaseClass=enhancement_ui::TabFrame;
     DropDownMenu *menus[4]{};
     SliderControl *scale=nullptr;
     int page=0,face=-1,weight=0,outline=-1,minimum=-1;
@@ -144,15 +144,9 @@ class Settings : public CL4DFrame {
         m_ActiveControl=menus[0];
     }
 public:
-    Settings(Panel *parent):BaseClass(parent,"FontSettings"){
-        GameUI().PreventEngineHideGameUI();
-        SetDeleteSelfOnClose(true);
-        SetProportional(true);
-        SetUpperGarnishEnabled(true);
-        SetLowerGarnishEnabled(true);
+    Settings(Panel *parent):BaseClass(parent,"FontSettings",WT_FONTSETTINGS){
         if(GameFonts()) GameFonts()->Refresh();
     }
-    ~Settings(){ GameUI().AllowEngineHideGameUI(); }
     void LoadControlSettings(const char *path,const char *id,KeyValues*,KeyValues *conditions) override {
         auto *src=Layout("resource/ui/l4d360ui/multiplayer.res",id,nullptr);
         auto *frame=src->FindKey("Multiplayer"), *back=src->FindKey("BtnCancel");
@@ -268,7 +262,7 @@ public:
         }
         dirty=true;
     }
-    Panel *NavigateBack() override {
+    void SavePage() override {
         if(bound && GameFonts()){
             const int percent=Percent();
             if(GameFonts()->Apply(Id(),percent,weight,outline,minimum)){
@@ -282,10 +276,9 @@ public:
                 Warning("Fonts: could not apply selected font, previous settings retained\n");
             }
         }
-        return BaseClass::NavigateBack();
     }
     void PaintBackground() override {
-        DrawDialogBackground(nullptr,zh?L"字体设置":L"Font settings",nullptr,
+        DrawDialogBackground(nullptr,zh?L"增强设置":L"Enhancements",nullptr,
             zh?L"菜单、HUD 和聊天共用。将 TTF 或 OTF 文件放入 left4dead2/fonts，重新打开此页即可选择。"
               :L"Menus, HUD and chat share one font. Add TTF or OTF files to left4dead2/fonts and reopen this page.",nullptr,true);
         if(!bound) return;
@@ -317,7 +310,7 @@ public:
     void ApplySchemeSettings(vgui::IScheme *scheme) override {
         BaseClass::ApplySchemeSettings(scheme);
         SetPaintBackgroundEnabled(true);
-        SetupAsDialogStyle();
+        SetupTabs(zh);
     }
     void TestSelect(){
         if(!bound || !FaceCount()) return;

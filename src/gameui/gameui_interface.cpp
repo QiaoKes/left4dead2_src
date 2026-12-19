@@ -79,6 +79,7 @@
 #include "vgui/user_fonts.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "combat_sounds.h"
 #include "tier0/memdbgon.h"
 
 // Apply once after a batch of config.cfg or menu edits, outside paint.
@@ -250,6 +251,7 @@ void CGameUI::Initialize( CreateInterfaceFn factory )
 	ConVar_Register( FCVAR_CLIENTDLL );
 	ConnectTier3Libraries( &factory, 1 );
 
+	combat_hud::packs = static_cast<combat_hud::ISoundPacks *>(factory(combat_hud::CatalogVersion, NULL));
 	enginesound = (IEngineSound *)factory(IENGINESOUND_CLIENT_INTERFACE_VERSION, NULL);
 	engine = (IVEngineClient *)factory( VENGINE_CLIENT_INTERFACE_VERSION, NULL );
 	bik = (IBik*)factory( BIK_INTERFACE_VERSION, NULL );
