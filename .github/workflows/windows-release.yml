@@ -107,6 +107,14 @@ jobs:
           L4D2_CI_SM5_HIT: ${{ steps.restore.outputs.sm5 == 'true' || steps.shaders.outputs.cache-hit == 'true' }}
         run: ./build.ps1 release -Package -Jobs ([Environment]::ProcessorCount)
 
+      - name: Prepare bilingual release notes
+        shell: pwsh
+        run: |
+          $notes = Get-Content .github/release-notes.md -Raw -Encoding utf8
+          if ($notes -cnotmatch '(?s)^## 中文\r?\n.+\n## English\r?\n.+') { throw 'Expected Chinese and English release notes' }
+          $base = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/blob/$(git rev-parse HEAD)/"
+          $notes.Replace('](../README', "](${base}README") | Set-Content dist/release-notes.md -Encoding utf8NoBOM
+
       - uses: actions/upload-artifact@v4
         with:
           name: left4dead2-x64
@@ -114,6 +122,7 @@ jobs:
             dist/left4dead2-x64.zip
             dist/left4dead2-x64.zip.sha256
             dist/left4dead2-x64.build.json
+            dist/release-notes.md
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -155,6 +164,7 @@ jobs:
           printf '%s  %s\n' "$(tr -d '\r\n' < "$zip.sha256")" "$zip" | sha256sum --check -
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$zip" "$zip.sha256" --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
           else
-            gh release create "$TAG" "$zip" "$zip.sha256" --verify-tag --generate-notes
+            gh release create "$TAG" "$zip" "$zip.sha256" --verify-tag --notes-file release-notes.md
           fi
