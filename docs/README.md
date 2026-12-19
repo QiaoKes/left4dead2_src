@@ -25,6 +25,7 @@ git diff --cached --stat
 | 查画面差异 | [Render Lab](render-lab.md) | `check-renderlab.ps1`，必要时双端采集 |
 | 修复材质和 Shader | [渲染调用链与组合](dx11-shaders.md) | `shader_scan.py`、`shader_audit.py` |
 | 游戏逻辑、脚本、联机 | [原版行为对照](official-compatibility.md) | `behavior_audit.py`、双地图检查 |
+| 击杀反馈、武器检视、机瞄、准星 | [战斗表现可行性报告](combat-presentation.md) | 事件传输、模型校准、分阶段验收 |
 | 缺贴图、Mod 覆盖、容量 | [Mod 稳定性](mod-stability.md) | `inspect-vpk.cjs`、`audit-mod-materials.cjs` |
 | 路径、升级与发布 | [共存 ZIP](runtime-paths.md) | `build.ps1 release -Package`、`check-installed-runtime.ps1` |
 | 查询全部脚本 | [工具速查](tools.md) | 按目录和用途查调用条件 |

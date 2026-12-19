@@ -11,6 +11,8 @@
 | 用户文件 | 其他 cfg、EMS、存档、addonlist 和插件选择沿用原路径。安装升级保留已有文件 |
 | 内容 | 复用原版地图、VPK、DLC 和 Workshop。只读挂载，不写入源包，不自动生成增强资源 |
 
+击杀反馈的GVHBOX 原声共 10 条，按事件命名为 12 个 WAV，随 name.txt 和 GVHBOX-MIT.txt 装入 left4dead2/sound/reborn/loud/gvhbox/。装配白名单不含个人音效。隔离副本不从其他配置硬链接此目录。详见[自定义音效](combat-presentation.md#自定义音效)。
+
 ## ZIP 装配与验收
 
 本地和 CI 都用 `./build.ps1 release -Package` 生成 `dist/`。以下为额外的隔离安装验证，需先用 `-PrepareGame` 准备 Release 内容，或传 `-Install $Install` 从原版复制。`-Run` 每次换新名称，以下命令共用同一批。准备实机副本需要本地游戏数据。

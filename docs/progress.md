@@ -2,7 +2,21 @@
 
 ## 当前状态
 
-- [统一构建入口](build.md#日常增量)已验证 Dev 增量部署、启动模块检查、tests 离线回归与本地 Release 打包。各配置独立，发布包 39 项。标签 CI 和其余配置的完整构建尚未复验。
+- 增强设置改成五个同级标签，完成或 Esc 回到来源菜单。连杀提示高度开放 0–100%，不再避让统计。
+
+- 连杀提示默认位于视口高度 65%，图标和数字缩至 90%，短暂高亮后降到设置不透明度的 75%。「音效与统计」可调高度。
+
+- 「音效与统计」新增普通感染者击杀音效开关，默认开启，切换预设保留选择。Dev 本次启动关闭该项。
+
+- 战斗提示音提交已移到 FRAME_RENDER_START，移除跨批次固定冷却，密集命中保留叠音余量。已撤销低缓冲试验和菜单特殊分支，菜单与对局均恢复原生 100 毫秒默认值。带 Mod 短测见下方记录，未验收实际听感。
+
+- 仓库首页默认[英文](../README.md)，顶部可切换到[中文](../README.zh.md)。两份说明包含字体和击杀音效目录。标签工作流已接入[双语发布稿](../.github/release-notes.md)，未发布新版本。
+
+- 命中和击杀叉已改为亚像素抗锯齿，连杀和统计图标已统一抗锯齿并移除深色底板和偏移投影。默认逐击飘字、3 秒连杀。唯一内置音效 GVHBOX 已按通用音效包规范装入 gvhbox/，启动时扫描同级音效包，按目录名保存选择，支持 name.txt。[自定义音效规范](combat-presentation.md#自定义音效)包含离线转换方式。Dev 已部署，未启动游戏。
+
+- “选项 → 增强设置”已接入自定义准星、击杀预设、三色统计和“音效与统计”。击杀页恢复尺寸、持续时间、不透明度、动画、图标、连杀窗口和特感血环等可理解的 DIY 项，底层兼容参数仍由预设管理。本机支持逐击、飘字和血环，远端按原版数据降级。Dev 已部署，[实现与短测结果](combat-presentation.md#实现与短测结果)含音效缓存修复。
+
+- [统一构建入口](build.md#日常增量)已验证 Dev 增量部署、启动模块检查、tests 离线回归与本地 Release 打包。各配置独立，原发布包 39 项。增加音效后 Dev 清单为 50 项，尚未复验新 ZIP。标签 CI 和其余配置的完整构建尚未复验。
 
 - 教区第一关已完成进图后 5 分钟深度实玩，37,455 个有效 Present 间隔，平均 124.72 FPS、1% Low 51.53。持续低帧优先复查模型渲染与批次提交，单次 151 毫秒尖峰另查模拟和客户端。深度探针有额外开销。
 
@@ -16,7 +30,7 @@
 
 - 战役下拉菜单按父面板可见范围上移，保留原行距和按钮位置。定位前先应用隐藏菜单的布局。隔离版 1440p 连续两次展开均为 y=525、高 915。关闭 Mod 仍能在 c14m1_junkyard 复现普通感染者白模，尚未修改渲染。
 
-- [小地图](architecture.md#原生小地图)已改为默认开启、选项首行。底图采用分层渐变、双层轮廓和缓存门户路线，M 全图保持正交并避开血条。[统一字体](architecture.md#统一字体)支持本地 TTF 和 OTF。已按字族替换、逐字检查宽度。隔离版同时包含战役下拉修复，1440p 实机确认萝莉体在主菜单、子菜单、暂停菜单和预览中生效。[GPLv3 署名条款](../NOTICE)仅适用于明确标注且权利人授权的项目贡献。第三方材料沿用各自条款。
+- [小地图](architecture.md#原生小地图)默认开启，入口已并入增强设置。底图采用分层渐变、双层轮廓和缓存门户路线，M 全图保持正交并避开血条。[统一字体](architecture.md#统一字体)支持本地 TTF 和 OTF。已按字族替换、逐字检查宽度。隔离版同时包含战役下拉修复，1440p 实机确认萝莉体在主菜单、子菜单、暂停菜单和预览中生效。[GPLv3 署名条款](../NOTICE)仅适用于明确标注且权利人授权的项目贡献。第三方材料沿用各自条款。
 
 - Windows x64 仅在推送新标签时打包发布。V4 后的标签构建通过 Actions 独立存档复用编译缓存，主线不再重复构建。
 
@@ -39,6 +53,8 @@
 
 ## 下一步
 
+先由玩家验收带 Mod 菜单切换、Esc 退出与连杀高度自由调整，再确认关闭普通感染者击杀音后特感与首领仍有提示、恢复 100 毫秒后带 Mod 对局杂音是否消失，再核对连射听感、切图断音和帧时间，再核对音效包切换与命中和击杀去重，再核对带 Mod 战斗中 75% 反馈音量的可听性、最终峰值、连射回弹和特感红金分段叉和明暗场景里的透明底图标、短叉和爆头断口。如转向突快再现，核对焦点变化、鼠标位移和 HUD 灵敏度覆盖值。实玩另查霰弹枪扩散、特感血环、跨关统计和 Mod 布局。后续单独验收分屏、指定自建非 VAC 服降级、回本地和同负载帧时间。检视与机瞄按[方案](combat-presentation.md#排期与停止条件)安排。
+
 分别验证 Debug、性能版、深度版和 tests-debug 的独立构建。检查各自的构建清单和实测模块，切回 Dev 时复用原目录。
 
 用同视角、相似战斗负载在教区复验模型绘制批次、投射光与客户端慢帧，区分主线程工作、等待和 GPU 区间。普通版与深度版分开对照，不因单次尖峰改变导演逻辑。
@@ -47,7 +63,7 @@
 
 复验字体切换、最小字号、保存重启、恢复默认与救援和保护提示中的 Tag mig hånden，再复验 1440p 菜单首项、恢复默认与街道全图朝向，确认终点位于左上、血条无遮挡。在相同前台视角交替测小地图开关的帧时间。再查首次显示开销、跨图清理、第三方战役多层导航与合并客户端的分发权限。后续引入第三方代码时对照 [NOTICE](../NOTICE) 核对来源、许可和原署名。
 
-下次推送新标签时确认仅运行一次打包，检查缓存存档及发布页的 ZIP 和 SHA-256 校验文件。再下次同工具链发版时核对跨标签命中和编译耗时。
+下次推送新标签前同步双语发布稿，发布后核对中文在上、英文在下，两处配置链接均指向标签提交。确认仅运行一次打包，检查缓存存档及发布页的 ZIP 和 SHA-256 校验文件。再下次同工具链发版时核对跨标签命中和编译耗时。
 
 优先对照骨骼开关下动态姿态、附件和 LOD 切换，覆盖换图与重 Mod，观察队列长稳。发现姿态或稳定性回退时以 `cl_threaded_bone_setup 0` 对照。寻路暂停扩展，跨图路径和随机调用顺序未验证前保持隔离。正式基线需恢复显示事件采集后再更新。
 
@@ -72,6 +88,171 @@
 - 共存版需补测 Steam 启动与双端切换，确认共享按键和 Mod 状态。冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
 
 ## 开发记录
+
+### 2026-12-19 增强设置标签与退出清理
+
+- 共用同级标签和返回目标。关闭时同步释放 Esc 限制，隐藏 GameUI 时清理增强页面。预设保留自定义音效包与普通感染者击杀音开关。连杀高度开放 0–100%，仅防止边缘裁切。
+- ./scripts/check-renderlab.ps1 通过，tests 配置 xmake run render_tests --gtest_filter=Combat*:FlyoutLayout.* 通过 26 项。隔离副本 -localbaseline -testscript tabs.txt 验证五页、完成、Esc 及强制隐藏再打开，退出后注册页数均为零。首次测试副本残留 35 毫秒配置，后续同步至 100 毫秒并静音。./build.ps1 dev gameui 部署 53 项，tabs_final.txt 验证完整预设、100% 高度及退出。日志见 build/mix20check/game/left4dead2/console.log。未实测手柄和带 Mod 的菜单交互。
+
+
+### 2026-12-19 连杀提示下移
+
+- 新增 cl_killmarker_streak_y，范围 57–75%，默认 65%。预览和 HUD 共用高度计算与淡出。保留原准星、击杀叉、细倒计时线和底部统计，连杀提示自动避让调高的统计。
+- ./scripts/check-renderlab.ps1 通过 WARP 基础检查，tests 配置 xmake run render_tests --gtest_filter=Combat*:FlyoutLayout.* 通过 26 项，覆盖 720p、1080p、1440p、2160p 的位置、避让和亮度曲线。./build.ps1 dev client 部署 53 项，核对两份 DLL 后带 Mod 重开，保持 20HUD 和普通感染者击杀音关闭。未做多分辨率实机截图对照。
+
+### 2026-12-19 普通感染者击杀音效开关
+
+- cl_killmarker_common_sound 默认 1，仅过滤普通感染者击杀与爆头击杀提示音。独立非致死命中、特感、首领、视觉反馈和统计沿用原规则。两份 README 与战斗反馈文档已同步。
+- tests 配置 xmake run render_tests --gtest_filter=Combat*:FlyoutLayout.* 通过 24 项。./build.ps1 dev client 部署 53 项，已核对 client 和 gameui 的 DLL 哈希。Dev 使用 +cl_killmarker_common_sound 0 带 Mod 重开，保持 20HUD 关闭。菜单实际操作与尸潮听感交由玩家验证。
+
+### 2026-12-19 恢复原生混音缓冲
+
+- 玩家反馈 35 毫秒对局杂音多。撤销 snd_dma.cpp 的缓冲调整，Dev 的 cfg/config.cfg 恢复 snd_mixahead 0.1，启动不再指定缓冲。保留反馈提前提交和连续命中处理。
+- ./build.ps1 dev engine 完成 53 项部署，已核对引擎 DLL 哈希、原生混音源码和 Dev 配置。带 Mod 重开并保持 20HUD 关闭。由玩家验证听感，尚不能确定杂音是否完全由欠载造成。
+
+### 2026-12-19 菜单混音缓冲
+
+- 35 毫秒旧记录在进入地图前多次欠载。Windows 常规与额外补混改用主菜单 100 毫秒下限，对局沿用归档值。Dev 的 snd_mixahead 已设为 0.035。
+- build/mix20check/game 隔离副本使用临时探针。带 Mod 的 -testscript menu100.txt 在 5 秒菜单观察段没有欠载，首次混音有欠载记录。-localbaseline -testscript active35.txt 显示 100 → 35 → 100 毫秒，进图瞬间仍记录欠载。见该副本 left4dead2/console.log。移除探针后 ./build.ps1 dev engine 部署 53 项，git diff --check 通过。带 Mod 重开，保持 20HUD 关闭。实际听感由玩家验收，未做同负载帧时间对照。
+
+### 2026-12-19 战斗反馈提交与混音缓冲
+
+- 原 HudUpdate 在 Host 声音更新之后。改为 FRAME_RENDER_START 分屏合并确认信息，击杀优先，跨批次不再按时间丢弃。保留持续燃烧与同目标死亡去重。密集命中调整增益见[战斗反馈](combat-presentation.md)。
+- 隔离副本 build/mix20check/game 使用 -readonlyaddons 和 -testscript mix20.txt、mix35.txt，街道脚本对同一目标连续 8 次非致死伤害后击杀，另有开枪。MW3 音量 75%，两次均提交 8 次命中和 1 次击杀。战斗标记区间内，20 毫秒有一次 254 帧音频欠载、前置左右声道合计 31 个采样帧越界，35 毫秒加重叠增益调整后无欠载、29 个采样帧越界。两次加载阶段均有欠载。日志为 build/mix20check/20ms.log 与 game/left4dead2/console.log。统计的是总混音，两个变量同时改变，不能据此归因或保证无爆音。
+- 已移除临时探针。tests 配置 xmake run render_tests --gtest_filter=Combat* 通过 21 项，./build.ps1 dev client 部署 53 项。Dev 带原 Mod 清单副本关闭 20HUD，以 +snd_mixahead 0.035 重开。未测端到端声延迟、远端、分屏及同负载帧时间。
+
+### 2026-12-19 动态音效包目录
+
+- 引擎在客户端初始化时发现音效包，客户端与 GameUI 使用同一份只读列表。旧槽位迁移到文件夹名，每页 8 项，选中后按需缓存。已更新两份 README、发布稿和[规范](combat-presentation.md#自定义音效)。
+- `./build.ps1 dev client` 通过，清单 53 项。tests 配置下 `xmake run render_tests --gtest_filter=Combat*:FlyoutLayout.*` 通过 22 项。隔离副本 `-localbaseline -testscript packcheck.txt` 退出码 0，见 build/pack-smoke/game/left4dead2/console.log。内置包及十个自定义包被识别，缺少或损坏 hit1 的两个包被跳过。中文标签、旧槽位 2、无效包回退及第 2 页的 Set7 均通过控制台验证，保存配置记录 Set7。
+- 修正翻页后焦点可能落到隐藏行的问题，`./build.ps1 dev gameui` 通过。重启隔离副本后恢复 Set7，通过 Test_MinimapMenu 打开详情页并连续翻页，试听仍为 Set7，选择后变为 Test Pack，进程退出码 0。仅验证提交样本和播放 GUID，未实听或实战。
+
+### 2026-12-19 双语首页与发布说明
+
+- README.md 为英文入口，README.zh.md 为中文入口。补充安装、字体、击杀音效及菜单路径。工作流从版本库读取发布稿并随构建产物传给发布任务。
+- 本地用 actionlint、PowerShell 发布稿转换、Markdown 链接与锚点检查和 git diff --check 验证。未推送标签或更改线上 Release。
+
+### 2026-12-19 统一内置和第三方音效包
+
+- 内置 gvhbox/ 与 custom1/ 至 custom4/ 共用事件文件名、name.txt、预缓存和回退逻辑。缺少 kill.wav 时普通击杀轮换命中音。核对哈希后将旧 Dev 平铺文件移到 build/gvhbox-flat-backup，未触碰用户槽位。
+- `./build.ps1 dev client` 和 `node scripts/check-runtime-layout.cjs dev` 验证 53 项，PowerShell 目标路径检查通过。tests 配置 `xmake run render_tests --gtest_filter=Combat*:FlyoutLayout.*` 通过 20 项。Node 的 prepare-feedback、check-runtime-layout、build-profiles 通过 19 项，含内置包导入后逐文件比对。尚未实机试听和复验发行 ZIP。
+
+### 2026-12-19 恢复 GVHBOX 默认音效
+
+- 已撤下两套原创样本并移出 Dev 和源素材目录。保留自定义包编号，菜单支持读取 UTF-8 的 name.txt。更新导入工具和模板。未装配 Hit_Kill_Sounds 中的商业游戏音效。
+- `./build.ps1 dev client` 验证 50 项，`Get-FileHash` 核对 10 个原声 WAV 与 GVHBOX 仓库一致。tests 配置 `xmake run render_tests --gtest_filter=Combat*:FlyoutLayout.*` 通过 20 项，Node 的 prepare-feedback、check-runtime-layout 和 build-profiles 通过 18 项。未启动游戏，下一步检查菜单显示名、试听和持久化。
+
+### 2026-12-19 独立音效预设与个人音效包
+
+- 退出旧音效装配，保留图标许可。内置两套原创音频，四个自定义目录不参与打包。修正上一版依赖两类服务端本地 hurt 事件造成的漏读，改为客户端更新时读取本机队列，和原版死亡事件合并。
+- `./build.ps1 dev client` 部署 64 项。tests 配置下 `xmake run render_tests --gtest_filter=Combat*:FlyoutLayout.*` 通过 20 项，`./scripts/check-renderlab.ps1` 通过。Node 运行 check-runtime-layout、build-profiles 共 16 项通过。修正测试构造的立体声样本帧长后，`node --test tests/runtime/prepare-feedback.test.cjs` 两项通过。尚未实机试听、联机或复验 Release ZIP。
+
+### 2026-12-19 按 GVHBOX 做配置减法
+
+- 击杀页只保留总开关、三档预设、爆头区分、击杀音效和底部统计。命中详情只保留击中反馈、伤害数字、击中音效和音量。尺寸、透明度、动画、连杀窗口、血环和统计布局由预设管理，连杀窗口固定 3 秒。
+- 预设逻辑沿用 GVHBOX 的稳定组合，音量默认 50%。client 与 gameui 增量编译通过，./build.ps1 dev 部署完成。使用 +snd_mixahead 0.05 重开，未替用户实战测试。
+
+### 2026-12-19 恢复详细 DIY 菜单
+
+- 按用户要求恢复击杀反馈的详细配置。增加反馈大小、持续时间、不透明度、动画、击杀图标、连续击杀、连杀时间和特感血环。命中详情增加底部统计高度与大小。保留音频素材、内部兼容缩放和会破坏整体比例的底层参数由预设统一管理。
+- `./build.ps1 dev gameui` 通过，耗时 8.265 秒，部署清单 50 项。未启动游戏做界面实测，待用户短测菜单布局。
+
+### 2026-12-19 反馈事件驱动与音效分层
+
+- 参考 GVHBOX 保留普通命中 8 个变体、爆头专用音和特感击杀专用音，不增加普感额外击杀音。将本地伤害桥接从 HUD `ShouldDraw` 轮询改为监听 `infected_hurt`、`player_hurt` 和击杀事件后即时消费，跨线程数据仍由引擎桥接缓冲保护。
+- `xmake build -j 8 game_runtime` 通过，随后 `./build.ps1 dev client` 通过，清单 50 项，客户端已部署。未进行长时间实战测试，待用户短测命中时序和声音清晰度。
+
+### 2026-12-19 反馈音频时序排查
+
+- 用户反馈命中音有沉顿感。原始 WAV 起音约 2.5 ms，未发现素材前置静音。当前配置 snd_mixahead 为 0.1 秒，这是已确认的输出缓冲来源。未改配置文件，本次启动临时使用 +snd_mixahead 0.05，代码和音色保持不变，待实战比较。
+
+
+
+### 2026-12-19 恢复 GVHBOX 原始音频链路
+
+- 用户反馈声音发闷、发糊。定位为上一版离线压限和自定义双声缓冲改变了 WAV 瞬态。已撤回 src/engine/audio/private/snd_dma.cpp、snd_mix.cpp 和 snd_sfx.h 的自定义改动。
+- 音效恢复为 GVHBOX 原始 44.1 kHz WAV，路径使用 sound/reborn/loud 以匹配原版 LOUD 混音组，客户端使用单次 EmitSound，音量直接取 cl_killmarker_volume，不改音高。部署前后 hm_body_3 和 hm_head SHA-256 一致。./build.ps1 dev 通过，已带原 Mod 重开。未自行实战听音。
+
+### 2026-12-19 五档平切标记与音量保护
+
+- 菜单和 HUD 按 1440p、大小 14 的设计比例绘制，命中用细短叉，特感恢复上下金条。GVHBOX 的普通、爆头、特感音沿用原轮换，75% 和 100% 同帧播两份，按声道剩余余量只限制提示音。见[战斗反馈](combat-presentation.md#实现与短测结果)。
+- ./build.ps1 dev 通过，build/combat-five.log 记录 50 项部署。tests 配置 ./scripts/check-renderlab.ps1 通过。按斜臂投影修正旧的 1080p 长度断言后，xmake run render_tests --gtest_filter=CombatHud.* 通过 12 项，含音量档位、正负峰值与五档尺寸。按用户要求直接带原 Mod 重开，未自行实战测试。下一步核对实战中同帧双声、峰值及反馈手感。
+
+### 2026-12-19 命中节奏与 GVHBOX 音效处理
+
+- 中心标记独立于连杀条，普通、爆头、特感分开限频，高等级保护 50 毫秒。特感双叉沿用同一张抗锯齿纹理。离线处理原 WAV，运行时使用 LOUD 组，详见[专题](combat-presentation.md#实现与短测结果)。
+- tests 配置 ./scripts/check-renderlab.ps1 通过，xmake run render_tests --gtest_filter=CombatHud.* 通过 10 项。node --test tests/runtime/build-profiles.test.cjs 通过 6 项，node scripts/master-combat-sounds.cjs ../l4d2-combat-refs/L4D2-Damage-Kill-HUD-Hitmarkers/src/hitmarker/assets/sfx --check 核对 10 个样本。
+- -readonlyaddons -testscript cuecheck.txt 隔离街道短测通过，build/soundcheck_1797672459002/game/left4dead2/console.log 记录输出前信号。发现少量峰值后降低输入增益，./build.ps1 dev 编译部署。未复测最终峰值、实战听感、远端与帧时间。
+
+### 2026-12-19 恢复 GVHBOX 原声与默认值
+
+- 默认值及均衡、完整预设用逐击，极简隐藏数字。三档均为 3 秒，保留已有配置。混合飘字后续再做。
+- 隔离副本 -readonlyaddons -testscript cuecheck.txt 验证带 Mod 的命中、击杀有最终混音差值，测试使用的合成音已撤销，移除临时诊断。最终版按 GVHBOX 的 NextSoundPath 和 BuildPlayCmd 轮换并在 75% 同帧播两份，不再变调。保留原生本地音效通道与 60 毫秒合并。未实听最终版本。
+- ./build.ps1 dev 成功，build/combat-original.log 含 50 项清单。Get-FileHash 核对部署的 10 条 WAV 与参考仓库 src/hitmarker/assets/sfx 一致。带原 Mod 重启，后续核对实战可听性。
+
+### 2026-12-19 本地反馈音效与转向排查
+
+- Dev 下 xmake build -j 8 engine 和 client 通过。隔离副本用 -localbaseline -testscript cuecheck.txt 跑街道短测，临时混音探针结果见[专题](combat-presentation.md#实现与短测结果)。撤掉探针并重新链接，./build.ps1 dev gameui 完成部署。核对三份 DLL 哈希及进程模块路径，恢复原只读 Mod、2560×1440 和 fps_max 300。
+- 用户反馈转向突快。退出前保存配置为 sensitivity 3、m_yaw 和 m_pitch 均 0.022、m_customaccel 与 m_rawinput 均为 0。副本使用 -nomouse，未记录异常当时的焦点和输入，不能确定原因。未调整鼠标设置。
+
+### 2026-12-19 命中和击杀标记抗锯齿
+
+- 命中叉、击杀叉和爆头分段按像素覆盖率渲染，保持中心留空和原有颜色。四向复用一条斜臂的四个亚像素位置，动画只移动斜臂和调整透明度。
+- Dev 配置 xmake build -j 8 gameui、xmake build -j 8 client 通过。tests 配置 ./scripts/check-renderlab.ps1 和 xmake run render_tests --gtest_filter=CombatHud.* 通过 8 项。build/hit-aa/preview.png 用软件绘图接口调用实际标记代码，对照 1440p 两种背景、五种标记。沿用已安排的退出部署，未重启游戏，GPU 实机观感待验收。
+
+### 2026-12-19 连杀与统计图标抗锯齿
+
+- 统一使用透明图集，替换连杀骷髅和倍率的实色扫描线。保留倒计时细线及淡暗边，取消底板和厚投影。按尺寸缓存，图标动效不再触发缩放。
+- Dev 的 xmake build -j 8 gameui 和 xmake build -j 8 client 通过。MSVC 编译 build/hud-aa/preview.cpp，用软件绘图接口调用两组实际图标代码，检查 1440p 明暗背景下 ×4 和 85/2/0 的边缘。当前游戏未重启，实际 GPU 画面待验收。
+
+### 2026-12-19 本地逐击、三色统计和音效缓存
+
+- ./build.ps1 dev 完成隔离部署。tests 配置 ./scripts/check-renderlab.ps1 和 xmake run render_tests --gtest_filter=Combat*:FlyoutLayout.* 通过，16 项覆盖扩散、击杀、分类和布局。
+- 720p -localbaseline -testscript 使用 tests/runtime/combat_feedback.txt。首轮 build/feedback_165621 复现 WAV 缓存缺项和诊断开关被隐藏。修正后 build/feedback_170004 一次复核，试听、命中、击杀 GUID 为 13、87、93。脚本伤害 1 和 49，累计 50，计数一次。两轮正常退出，隔离 config.cfg、video.txt、videodefaults.txt 已恢复并核对哈希。
+- 未实听、未重现偶发吞弹，未跑长基准或真实联机。按用户要求暂停吞弹排查，诊断默认关闭。
+
+### 2026-12-19 战斗反馈复核
+
+- Get-Content build/feedback-deploy.log 确认预设版已部署。用 git diff 和 rg 核对客户端、武器和原生报告；Node 读取 Dev 的 modevents.res 和十个 WAV。两类受伤事件均为服务端本地事件。实际击杀静音和疑似吞弹尚无逐枪证据，未运行游戏或测试。
+- 本次只更新报告。下一步以能分别识别结算、事件、HUD 和播放环节为准，原版联机保持缺事件降级。
+
+### 2026-12-19 击杀反馈预设
+
+- 标记样式替换为三套反馈预设，统一收尖造型。总开关独立，关闭时保留静音预览。合并大小和缩放，保留旧尺寸换算，更新几何测试源码。
+- Dev 下 xmake build -j 8 gameui 和 xmake build -j 8 client 通过。已安排运行中的 Dev 退出后执行 ./build.ps1 dev gameui。按用户要求未运行测试或启动游戏，部署及菜单联动待确认。
+
+### 2026-12-19 准星预设与绘制开销
+
+- 保留原九色并补齐七个预设，菜单支持悬停预览和一键恢复原版色。非圆环准星跳过 HUD 圆环查找，矩形批次缩至每层五个。动态圆环仅在有效边带计算距离，复用纹理时按当前范围更新。
+- Dev 配置下 xmake build -j 8 gameui 和 xmake build -j 8 client 通过。沿用已安排的退出后部署。按用户要求未运行测试或启动游戏，尚无帧率对照数据。
+
+### 2026-12-19 圆环准星抗锯齿
+
+- 预览和实战共用按像素距离生成的透明遮罩。内外侧和描边共同计算覆盖率，动态半径保留到 1/16 像素，缓存归各视口和预览面板所有。
+- Dev 配置下 xmake build -j 8 gameui 和 xmake build -j 8 client 通过。沿用当前游戏退出后的统一部署任务，未启动游戏或运行测试。已同步圆环覆盖率测试源码。
+
+### 2026-12-19 准星取色盘和增强首页布局
+
+- 复用原生 HSV 转换、VGUI 渐变与鼠标捕获，新增九色预设和当前色值。首页行距改为 24 个布局单位，列宽从 360 缩至 260，完成按钮跟随列表。修正滑块头文件防重复包含宏。
+- Dev 配置下 xmake build -j 8 gameui 通过。保留用户运行中的游戏，单次等待进程 28396 退出后运行 ./build.ps1 dev gameui，不启动游戏。未做实机验收。
+
+### 2026-12-19 分级击杀反馈与视口缩放
+
+- 并行开发标记绘制、事件和菜单，整合骷髅与连杀条、原生批量绘制和准星自适应。参考 GVHBOX 的图标与音效分级，参考 Skeeto 的连杀时间窗和连续反馈。未引入外部执行模块。装配新增十条 WAV 及 MIT 许可。
+- ./build.ps1 dev 成功，清单 50 项，已部署隔离 client 和 GameUI。按用户要求未运行游戏、GoogleTest 或 Render Lab。已更新连杀和多分辨率单测源码，未验证视觉效果、音频、帧时间、安装包与联机。
+
+### 2026-12-19 统一增强设置、准星与击杀反馈
+
+- 主菜单和暂停菜单的选项只加一个入口。新增两页实时预览，复用小地图和字体原有页面。准星支持原版、十字、T 形、点和圆环。本人确认击杀按视口显示，爆头可区分，声音可关。后续将矩形按颜色批量绘制，增强首页显示当前设置摘要。
+- 已运行 ./build.ps1 dev client、./build.ps1 dev gameui 和 ./build.ps1 dev。早期版本 ./build.ps1 tests 通过 11 组 Xmake 测试、分析与 Render Lab，含 4 个 CombatHud 用例。隔离 Dev 用[菜单脚本](../tests/runtime/combat_menu.txt)和[街道脚本](../tests/runtime/combat_feedback.txt)在 720p 打开四页、调整圆环与时长、恢复击杀默认值，确认脚本归属本人的普感死亡出现短叉。保留认证，测试后恢复隔离配置。
+- 最后批量绘制与首页摘要已编译部署。1440p 自动菜单脚本进入单人游戏，未验证目标页面。用户接手实机验收。不将早期结果视为最终版全量验证。暂停菜单、重启持久化、特感与爆头音效、分屏、性能和真实联机未验收。未实现非致死命中或伤害数字。
+
+### 2026-12-19 战斗反馈与第一人称武器调研
+
+- 在仓库外用 `git clone` 获取 GVHBOX 和 Skeeto，分别核对 61d43bb 与 ff295f8。用 `Copy-Item` 和 `Get-FileHash` 留存本机工坊 3558049615，按 ZIP 只读检查 L4N 文档和模型标注。未安装或运行参考包。
+- 用 `rg` 追踪事件、准星和武器姿态，用 Node 调用 `scripts/vpk-index.cjs` 读取 Dev 的 modevents.res 和五份 MDL。确认两类 hurt 事件不走网络，infected_death 发送端未写 infected_id，五个样本未见专用检视序列或明确瞄线附件。结果、样本校验值和工期估算见[报告](combat-presentation.md)。
+- 按最新要求保留纯客户端基础功能，新增可选本地服务端只读伤害通道设计。用 `rg` 与 `Get-Content` 核对回环状态、普感与 Witch 受伤、特感伤害字段及临时生命值衰减。用 Node 读取 modevents.res 并用 `rg` 核对 player_hurt_concise、bullet_impact 与 zombie_death 的适用范围，均无法提供通用逐击确认。加入其他服务器时无需对方安装组件，另验离服后恢复本地增强。
+- 纯文档变更，检查新增链接、锚点和 `git diff --check`。未构建、启动游戏或验证实机事件、动画、性能与联机。
 
 ### 2026-12-19 统一编译、部署和发布
 
