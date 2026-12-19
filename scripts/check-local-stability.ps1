@@ -14,7 +14,7 @@ $scriptFile="$mod/scripts/vscripts/$id.nut"
 $command="-game left4dead2 -localbaseline -windowed -w 960 -h 540 -novid -nojoy -nomouse -nobreakpad -testscript $id.txt -condebug -dx11stats -perfbackground +sv_lan 1"
 $command | Set-Content "$out/args.txt"
 Get-FileHash "$stage/bin/shaderapidx11.dll","$stage/bin/engine.dll","$mod/bin/server.dll" | Export-Csv "$out/modules.csv"
-$files='console.log','cfg/video.txt','cfg/config.cfg'
+$files='console.log','cfg/video_x64.txt','cfg/config_x64.cfg'
 foreach ($f in $files) {
     if (Test-Path "$mod/$f") { Copy-Item "$mod/$f" "$out/previous-$(Split-Path $f -Leaf)" }
 }

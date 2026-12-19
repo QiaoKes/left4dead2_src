@@ -44,8 +44,8 @@ $stage="$root/build/profiles/dev/windows/x64/release/game"
 $mod="$stage/left4dead2"
 $out="$root/build/perf/campaign-visual-$Run"
 $scriptPath="$mod/testscripts/$id.txt"
-$cfg="$mod/cfg/config.cfg"
-$video="$mod/cfg/video.txt"
+$cfg="$mod/cfg/config_x64.cfg"
+$video="$mod/cfg/video_x64.txt"
 $log="$mod/console.log"
 function Assert-IsolatedPath([string]$path) {
     $current=[IO.Path]::GetFullPath($path)
@@ -95,7 +95,7 @@ foreach ($map in $Maps) {
     }
 }
 if ($High) {
-    if (!(Test-Path -LiteralPath $video -PathType Leaf)) { throw 'Missing isolated cfg/video.txt' }
+    if (!(Test-Path -LiteralPath $video -PathType Leaf)) { throw 'Missing isolated cfg/video_x64.txt' }
     $preset=& node $driver highVideo $video
     if ($LASTEXITCODE) { throw 'Invalid isolated video settings' }
 }

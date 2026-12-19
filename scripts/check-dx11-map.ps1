@@ -26,7 +26,7 @@ if ($Dx9) { $command+=' -shaderapi shaderapidx9.dll' }
 elseif ($Trace) { $command+=' -dx11tracepasses' }
 $command | Set-Content "$out/args.txt"
 Get-FileHash -LiteralPath "$stage/left4dead2.exe","$stage/bin/engine.dll","$stage/bin/$api.dll","$stage/bin/materialsystem.dll","$mod/bin/client.dll","$mod/bin/server.dll","$stage/bin/stdshader_dx9.dll" | Export-Csv "$out/hashes.csv"
-$files='cfg/config.cfg','cfg/video.txt','console.log'
+$files='cfg/config_x64.cfg','cfg/video_x64.txt','console.log'
 foreach ($file in $files) {
     if (Test-Path -LiteralPath "$mod/$file") { Copy-Item -LiteralPath "$mod/$file" -Destination "$out/before-$(Split-Path $file -Leaf)" }
 }

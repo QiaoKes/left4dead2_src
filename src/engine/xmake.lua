@@ -1,4 +1,5 @@
 target("engine")
+    add_files("config_sync.cpp")
     add_rules("client.trace")
     add_rules("perf.symbols")
     set_kind("shared")

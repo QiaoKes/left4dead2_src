@@ -1,9 +1,13 @@
 #requires -Version 7.0
-param([ValidateSet('street_lighting','installed_world','flashlight_occlusion','specials_review')][string]$Scene='street_lighting', [switch]$Dx9,
+param([ValidateSet('street_lighting','installed_world','flashlight_occlusion','specials_review','weapon_pose','weapon_menu')][string]$Scene='street_lighting', [switch]$Dx9,
+      [string]$SmgAddon, [switch]$Mp5, [string]$UziSoundAddon,
       [switch]$ConflictFixture, [switch]$PrecacheTrace, [switch]$NoSoundPrecache,
       [ValidateSet(1280,2560)][int]$Width=1280, [ValidateSet(720,1440)][int]$Height=720)
 $ErrorActionPreference='Stop'
 if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
+if ($SmgAddon -and $Scene -ne 'weapon_pose') { throw 'SmgAddon requires the weapon_pose scene.' }
+if ($Mp5 -and !$SmgAddon) { throw 'Mp5 requires an MP5 animation pack supplied via SmgAddon.' }
+if ($UziSoundAddon -and (!$SmgAddon -or $Mp5)) { throw 'UziSoundAddon requires the Uzi model pack.' }
 if ($NoSoundPrecache -and !$PrecacheTrace) { throw 'Use -PrecacheTrace with -NoSoundPrecache.' }
 if (($ConflictFixture -or $PrecacheTrace) -and $Scene -ne 'installed_world') { throw 'Use -Scene installed_world for resource diagnostics.' }
 $root=Split-Path $PSScriptRoot
@@ -13,6 +17,57 @@ $id='vis_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $out=(New-Item -ItemType Directory "$root/build/perf/$Scene-$id").FullName
 $flags=if ($Dx9) { '-shaderapi shaderapidx9.dll' } else { '-shaderapi shaderapidx11.dll' }
 $source=Get-Content -LiteralPath "$root/tests/runtime/$Scene.txt" -Raw
+if ($Mp5) {
+    $source=$source.Replace('give smg','give smg_mp5').Replace('Test_Wait 2.1','Test_Wait 0.8')
+    $source=$source.Replace('// WEAPON_POSE_RELOAD',@'
+Test_Wait 0.4
++reload
+Test_Wait 0.2
+-reload
+Test_Wait 0.45
+cl_weapon_pose_status
+jpeg pose_reload 93
+Test_Wait 3.5
+cl_weapon_pose_status
+'@)
+} elseif ($Scene -eq 'weapon_pose') {
+    $source=$source.Replace('// WEAPON_POSE_RELOAD','Test_Wait 1.0')
+    if ($SmgAddon) {
+        $source=$source.Replace('// WEAPON_POSE_UZI',@'
+Test_Wait 6.34
+cl_weapon_pose_status
+jpeg pose_t2 95
+-cl_weapon_inspect
+Test_Wait 3.9
++cl_weapon_inspect
+Test_Wait 4.09
+cl_weapon_pose_status
+jpeg pose_t1 95
+-cl_weapon_inspect
+Test_Wait 7.1
++cl_weapon_inspect
+Test_Wait 1.0
+cl_weapon_pose_status
+jpeg pose_humming 95
+Test_Wait 0.25
+-cl_weapon_inspect
++cl_weapon_ads
+Test_Wait 0.45
+cl_weapon_pose_status
+jpeg pose_from_inspect 95
+Test_Wait 0.25
+-cl_weapon_ads
+Test_Wait 1.0
+cl_righthand 0
++cl_weapon_inspect
+Test_Wait 2.8
+cl_weapon_pose_status
+jpeg pose_left 95
+Test_Wait 0.25
+cl_righthand 1
+'@)
+    }
+}
 if ($Scene -eq 'street_lighting') {
     $source=$source.Replace('director_stop',"director_stop`nmat_force_tonemap_scale 1`nmat_grain_scale_override 0")
 }
@@ -22,9 +77,20 @@ $scriptPath="$mod/testscripts/$id.txt"
 $expected=[regex]::Matches($source,'(?m)^jpeg (\w+) ')
 $end=[regex]::Match($source,'(?m)^echo (\w+_END)\s*$').Groups[1].Value
 if (!$expected.Count -or !$end) { throw 'The test needs named screenshots and an end marker.' }
-$cfg="$mod/cfg/config.cfg"
+$cfg="$mod/cfg/config_x64.cfg"
 $log="$mod/console.log"
 $command="-game left4dead2 -localbaseline -windowed -noborder -w $Width -h $Height -novid -nojoy -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats -nomouse $flags +sv_lan 1"
+if ($SmgAddon) {
+    $fixture="$out/source"
+    $null=New-Item -ItemType Directory "$fixture/addons"
+    Copy-Item -LiteralPath $SmgAddon -Destination "$fixture/addons/weapon_pose.vpk"
+    '"AddonList" { "weapon_pose.vpk" "1" }' | Set-Content "$fixture/addonlist.txt" -Encoding ascii
+    if ($UziSoundAddon) {
+        Copy-Item -LiteralPath $UziSoundAddon -Destination "$fixture/addons/uzi_sound.vpk"
+        '"AddonList" { "weapon_pose.vpk" "1" "uzi_sound.vpk" "1" }' | Set-Content "$fixture/addonlist.txt" -Encoding ascii
+    }
+    $command=$command.Replace('-localbaseline',"-readonlyaddons `"$fixture`"")
+}
 if ($ConflictFixture) {
     . "$PSScriptRoot/addon-fixtures.ps1"
     $fixture="$out/source"
@@ -51,6 +117,48 @@ try {
     if (!(Select-String -LiteralPath $log -SimpleMatch $end -Quiet)) { throw "Missing $end" }
     $backend=if ($Dx9) { 'shaderapidx9.dll' } else { 'shaderapidx11.dll' }
     if (!(Select-String -LiteralPath "$out/game.log" -SimpleMatch "ShaderAPI: connected $backend" -Quiet)) { throw 'Unexpected backend' }
+    if ($Scene -eq 'weapon_menu') {
+        $effects=@(Select-String -LiteralPath $log -Pattern '^\[preview-effect\] (\d+)' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value })
+        if (($effects -join ',') -ne '0,1,2,3,3,4,0') { throw "Unexpected preview selection: $effects" }
+        # Full preset, each independent reset, and a live streak toggle.
+        $actual=@(Select-String -LiteralPath $log -Pattern '^\[feedback-ui\]' |
+            ForEach-Object { [regex]::Matches($_.Line,'-?\d+').Value -join ' ' })
+        $expectedUi=@(
+            '250 75 3 -1 -1 -1 -1'
+            '250 66 4 -1 -1 -1 -1'
+            '340 75 4 -1 -1 -1 1'
+            '340 63 4 1 1 1 -1'
+            '340 63 4 0 0 1 -1'
+            '340 63 3 1 1 1 -1'
+        )
+        if (($actual -join ',') -ne ($expectedUi -join ',')) { throw "Unexpected feedback UI states: $actual" }
+        $cues=@(Select-String -LiteralPath $log -Pattern '^\[combat\] (hit|kill) sample=.+ volume=0\.660 voices=1 ' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value })
+        if (($cues -join ',') -ne 'hit,kill,kill,kill,kill,kill') { throw "Unexpected preview cues: $cues" }
+    }
+    if ($Scene -eq 'weapon_pose') {
+        $states=@(Select-String -LiteralPath $log -Pattern '^WeaponPose stage=(\d+)' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value })
+        $expectedStages=if ($Mp5) { '^10033067960$' } elseif ($SmgAddon) { '^10033333630670$' } else { '^100100000$' }
+        if ($SmgAddon -and !$Mp5) {
+            foreach ($clip in '20 cycle=0\.7[23]', '44 cycle=0\.3[78]', '46 cycle=0\.1[56]') {
+                if (!(Select-String -LiteralPath $log -Pattern "^WeaponPose stage=3 .* layer=$clip" -Quiet)) {
+                    throw "Missed Uzi inspection sample $clip"
+                }
+            }
+            if ($UziSoundAddon -and !(Select-String -LiteralPath $log -Pattern '^WeaponPose stage=3 .* layer=44 .* cues=3$' -Quiet)) {
+                throw 'Missing T2 or T1 mechanical sounds.'
+            }
+        }
+        if (($states -join '') -notmatch $expectedStages) { throw "Unexpected weapon pose stages: $states" }
+        if ($SmgAddon -and !(Select-String -LiteralPath $log -Pattern '^WeaponPose stage=7 .* shots=[1-9]' -Quiet)) {
+            throw 'Missing predicted shot in ADS.'
+        }
+        if ($Mp5 -and !(Select-String -LiteralPath $log -Pattern '^WeaponPose stage=3 .* cues=[1-9]' -Quiet)) {
+            throw 'Missing MP5 inspection sound cue.'
+        }
+    }
     if ($Scene -eq 'specials_review') {
         $types=Select-String -LiteralPath $log -Pattern '^SPECIAL_LIVE ([1-6])\s*$' |
             ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique

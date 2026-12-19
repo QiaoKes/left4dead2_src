@@ -24,12 +24,49 @@
 #include "input.h"
 #include "clientterrorplayer.h"
 #include "weapons/viewmodelactivities.h"
+#include "weapon_hand_rules.h"
+#ifdef TERROR
+#include "weapons/terrorgun.h"
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 #if defined(CSTRIKE_DLL) && !defined(TERROR)
 	ConVar cl_righthand( "cl_righthand", "1", FCVAR_ARCHIVE, "Use right-handed view models." );
+#elif defined( TERROR )
+static void HandChanged( IConVar *, const char *, float )
+{
+	if ( !engine || !engine->IsInGame() )
+		return;
+
+	// Do not turn a hand swap into one frame of enormous muzzle velocity.
+	FOR_EACH_VALID_SPLITSCREEN_PLAYER( slot )
+	{
+		auto *owner = C_TerrorPlayer::GetLocalTerrorPlayer( slot );
+		auto *vm = owner && !owner->IsObserver() ? owner->GetViewModel() : nullptr;
+		if ( !vm || vm->GetOwner() != owner )
+			continue;
+		vm->InvalidateBoneCache();
+		vm->InvalidateAttachments();
+		for ( auto *child = vm->FirstMoveChild(); child; child = child->NextMovePeer() )
+		{
+			if ( auto *addon = child->GetBaseAnimating() )
+			{
+				addon->InvalidateBoneCache();
+				addon->InvalidateAttachments();
+			}
+		}
+	}
+}
+
+static ConVar cl_righthand( "cl_righthand", "1", FCVAR_ARCHIVE,
+	"Hold single firearms on the right (1) or left (0).", true, 0, true, 1, HandChanged );
+
+CON_COMMAND( switchhands, "Switch the preferred first-person firearm hand." )
+{
+	cl_righthand.SetValue( cl_righthand.GetBool() ? 0 : 1 );
+}
 #endif
 ConVar vm_debug( "vm_debug", "0", FCVAR_CHEAT );
 ConVar vm_draw_always( "vm_draw_always", "0" );
@@ -100,9 +137,37 @@ void FormatViewModelAttachment( C_BasePlayer *pPlayer, Vector &vOrigin, bool bIn
 }
 
 
+static void MirrorViewModelTransform( C_BaseEntity *owner, matrix3x4_t &transform )
+{
+	ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( owner );
+	// SetupBones may run before the material system receives the view matrix.
+	const CViewSetup *setup = view->GetPlayerViewSetup();
+	matrix3x4_t viewToWorld, worldToView, local;
+	AngleMatrix( setup->angles, setup->origin, viewToWorld );
+	MatrixInvert( viewToWorld, worldToView );
+	ConcatTransforms( worldToView, transform, local );
+	weapon_hand::Reflect( local );
+	ConcatTransforms( viewToWorld, local, transform );
+}
+
 void C_BaseViewModel::FormatViewModelAttachment( int nAttachment, matrix3x4_t &attachmentToWorld )
 {
 	C_BasePlayer *pPlayer = ToBasePlayer( GetOwner() );
+#ifdef TERROR
+	// GetAttachmentLocal feeds attach_camera back to ModifyPlayerView. Undo
+	// only the user reflection, keeping the muzzle and shell on the selected side.
+	if ( nAttachment + 1 == m_iCameraAttachment && !cl_righthand.GetBool() )
+	{
+		CBaseCombatWeapon *weapon = m_hWeapon.Get();
+		if ( weapon && ShouldFlipViewModel() == weapon->GetWpnData().m_bBuiltRightHanded )
+		{
+			auto *hdr = GetModelPtr();
+			if ( hdr && nAttachment < hdr->GetNumAttachments() &&
+				!( hdr->pAttachment( nAttachment ).flags & ATTACHMENT_FLAG_WORLD_ALIGN ) )
+				MirrorViewModelTransform( pPlayer, attachmentToWorld );
+		}
+	}
+#endif
 	Vector vecOrigin;
 	MatrixPosition( attachmentToWorld, vecOrigin );
 	::FormatViewModelAttachment( pPlayer, vecOrigin, false );
@@ -384,11 +449,19 @@ inline
 #if defined( TERROR )
 
 	CBaseCombatWeapon *pWeapon = m_hWeapon.Get();
-	if ( pWeapon && !pWeapon->GetWpnData().m_bBuiltRightHanded )
-	{	
-		// flip weapons that were built left handed
-		return true;
-	}
+	if ( !pWeapon )
+		return false;
+	const auto &info = pWeapon->GetWpnData();
+	if ( cl_righthand.GetBool() || !info.m_bAllowFlipping )
+		return !info.m_bBuiltRightHanded;
+	auto *player = ToTerrorPlayer( GetOwner() );
+	auto *gun = ToTerrorGun( pWeapon );
+	const bool local = C_BasePlayer::IsLocalPlayer( player ) && player->GetTeamNumber() == TEAM_SURVIVOR &&
+		player->IsAlive() && !player->IsObserver() && !player->IsInThirdPersonView() &&
+		!player->IsUsingMountedWeapon() && !g_bEngineIsHLTV && !engine->IsPlayingDemo() &&
+		player->GetActiveWeapon() == pWeapon && player->GetViewModel() == this;
+	return weapon_hand::Flip( info.m_bBuiltRightHanded, info.m_bAllowFlipping, cl_righthand.GetBool(),
+		local, gun && !gun->IsDualWielding() );
 
 #endif // TERROR
 
@@ -400,38 +473,7 @@ inline
 void C_BaseViewModel::ApplyBoneMatrixTransform( matrix3x4_t& transform )
 {
 	if ( ShouldFlipViewModel() )
-	{
-		ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( GetOwner() );
-
-		matrix3x4_t viewMatrix, viewMatrixInverse;
-
-		// We could get MATERIAL_VIEW here, but this is called sometimes before the renderer
-		// has set that matrix. Luckily, this is called AFTER the CViewSetup has been initialized.
-		const CViewSetup *pSetup = view->GetPlayerViewSetup();
-		AngleMatrix( pSetup->angles, pSetup->origin, viewMatrixInverse );
-		MatrixInvert( viewMatrixInverse, viewMatrix );
-
-		// Transform into view space.
-		matrix3x4_t temp, temp2;
-		ConcatTransforms( viewMatrix, transform, temp );
-		
-		// Flip it along X.
-		
-		// (This is the slower way to do it, and it equates to negating the top row).
-		//matrix3x4_t mScale;
-		//SetIdentityMatrix( mScale );
-		//mScale[0][0] = 1;
-		//mScale[1][1] = -1;
-		//mScale[2][2] = 1;
-		//ConcatTransforms( mScale, temp, temp2 );
-		temp[1][0] = -temp[1][0];
-		temp[1][1] = -temp[1][1];
-		temp[1][2] = -temp[1][2];
-		temp[1][3] = -temp[1][3];
-
-		// Transform back out of view space.
-		ConcatTransforms( viewMatrixInverse, temp, transform );
-	}
+		MirrorViewModelTransform( GetOwner(), transform );
 }
 
 //-----------------------------------------------------------------------------
@@ -495,16 +537,13 @@ int C_BaseViewModel::DrawModel( int flags, const RenderableInstance_t &instance 
 		render->SetColorModulation(	color );
 	}
 
-	QAngle angCamera;
+	QAngle angCamera = vec3_angle;
 
 	if ( vm_camera.GetBool() && m_iCameraAttachment > 0 )
 	{
 		Vector vecDummy;
-		GetAttachmentLocal( m_iCameraAttachment, vecDummy, angCamera );
-	}
-	else
-	{
-		angCamera = vec3_angle;
+		if ( !GetAttachmentLocal( m_iCameraAttachment, vecDummy, angCamera ) || !angCamera.IsValid() )
+			angCamera = vec3_angle;
 	}
 
 	// Approach the desired camera angle - solves popping when we switch to a weapon that doesn't 

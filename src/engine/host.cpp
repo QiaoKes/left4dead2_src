@@ -149,7 +149,7 @@ extern IWorkshop *workshop;
 
 #include "ixboxsystem.h"
 extern IXboxSystem *g_pXboxSystem;
-extern ConVar cl_cloud_settings;
+#include "client_config.h"
 
 #include "tier0/client_trace.h"
 #include "tier0/perf_trace.h"
@@ -165,7 +165,6 @@ extern char	*CM_EntityString( void );
 bool XBX_SetProfileDefaultSettings( int iController );
 extern ConVar host_map;
 extern ConVar sv_cheats;
-extern ConVar cl_logofile;
 
 #ifdef _X360
 extern ConVar host_write_last_time;
@@ -186,7 +185,6 @@ int g_HostServerAbortCount = 0;
 int g_HostErrorCount = 0;
 int g_HostEndDemo = 0;
 
-char g_szDefaultLogoFileName[] = "materials/vgui/logos/spray.vtf";
 
 extern bool g_bRunningFromPerforce;
 
@@ -723,40 +721,6 @@ void CL_CheckToDisplayStartupMenus(); // in cl_main.cpp
 #endif
 
 
-bool GetFileFromRemoteStorage( ISteamRemoteStorage *pRemoteStorage, const char *pszRemoteFileName, const char *pszLocalFileName )
-{
-	bool bSuccess = false;
-
-	// check if file exists in Steam Cloud first
-	int32 nFileSize = pRemoteStorage->GetFileSize( pszRemoteFileName );
-
-	if ( nFileSize > 0 )
-	{
-		CUtlMemory<char> buf( 0, nFileSize );
-		if ( pRemoteStorage->FileRead( pszRemoteFileName, buf.Base(), nFileSize ) == nFileSize )
-		{
-			FileHandle_t hFile = g_pFileSystem->Open( pszLocalFileName, "wb", "MOD" );
-			if( hFile )
-			{
-				bSuccess = g_pFileSystem->Write( buf.Base(), nFileSize, hFile ) == nFileSize;
-				g_pFileSystem->Close( hFile );
-
-				if ( bSuccess )
-				{
-					DevMsg( "[Cloud]: SUCCEESS retrieved %s from remote storage into %s\n", pszRemoteFileName, pszLocalFileName );
-				}
-				else
-				{
-					DevMsg( "[Cloud]: FAILED retrieved %s from remote storage into %s\n", pszRemoteFileName, pszLocalFileName );
-				}
-			}
-		}
-	}
-
-	return bSuccess;
-}
-
-
 void CCommonHostState::SetWorldModel( model_t *pModel )
 {
 	if ( worldmodel == pModel )
@@ -1003,7 +967,7 @@ void Host_SubscribeForProfileEvents( bool bSubscribe )
 //******************************************
 // UseDefuaultBinding
 //
-// If the config.cfg file is not present, this
+// If the config_x64.cfg file is not present, this
 // function is called to set the default key
 // bindings to match those defined in kb_def.lst
 //******************************************
@@ -1232,14 +1196,13 @@ void Host_ResetConfiguration( const int iController )
 ===============
 Host_WriteConfiguration
 
-Writes key bindings and archived cvars to config.cfg
+Writes key bindings and archived cvars to config_x64.cfg
 ===============
 */
 
 void Host_WriteConfiguration( const int iController, const char *filename )
 {
-	if ( !filename )
-		filename = "config.cfg";
+	filename = filename ? ClientConfig::Resolve( filename ) : ClientConfig::File;
 
 	// Write to internal storage on the 360
 	if ( IsX360() )
@@ -1266,7 +1229,7 @@ void Host_WriteConfiguration( const int iController, const char *filename )
 	}
 
 	// dedicated servers initialize the host but don't parse and set the
-	// config.cfg cvars
+	// config_x64.cfg cvars
 	if ( !sv.IsDedicated() )
 	{
 		if ( IsPC() && Key_CountBindings() <= 1 )
@@ -1313,84 +1276,6 @@ void Host_WriteConfiguration( const int iController, const char *filename )
 			// nothing to write
 			return;
 		}
-
-#if defined(NO_STEAM)
-		AssertMsg( false, "SteamCloud not available on Xbox 360. Badger Martin to fix this." );
-#else
-		ISteamRemoteStorage *pRemoteStorage = !CommandLine()->FindParm( "-localbaseline" ) && !CommandLine()->FindParm( "-readonlyaddons" ) && !CommandLine()->FindParm( "-testworkshop" ) && SteamClient() ?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
-			SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
-
-		if ( pRemoteStorage )
-		{
-			int32 availableBytes, totalBytes = 0;
-			if ( pRemoteStorage->GetQuota( &totalBytes, &availableBytes ) )
-			{
-				if ( totalBytes > 0 )
-				{
-
-					if ( cl_cloud_settings.GetInt() != -1 && ( cl_cloud_settings.GetInt() & STEAMREMOTESTORAGE_CLOUD_CONFIG ) )
-					{
-						// TODO put MOD dir in pathname
-						if ( pRemoteStorage->FileWrite( szFileName, configBuff.Base(), configBuff.TellMaxPut() ) )
-						{
-							DevMsg( "[Cloud]: SUCCEESS saving %s in remote storage\n", szFileName );
-						}
-						else
-						{
-							// probably a quota issue. TODO what to do ?
-							DevMsg( "[Cloud]: FAILED saving %s in remote storage\n", szFileName );
-						}
-					}
-
-					if ( cl_cloud_settings.GetInt() != -1 && ( cl_cloud_settings.GetInt() & STEAMREMOTESTORAGE_CLOUD_SPRAY ) )
-					{
-						// write the current logo file
-						char szLogoFileName[MAX_PATH]; 
-						Q_strncpy( szLogoFileName, cl_logofile.GetString(), sizeof(szLogoFileName) ); // .vtf file
-
-						if ( g_pFileSystem->FileExists( szLogoFileName, "MOD" ) )
-						{
-							// store logo .VTF file
-							FileHandle_t hFile = g_pFileSystem->Open( szLogoFileName, "rb", "MOD" );
-							if ( FILESYSTEM_INVALID_HANDLE != hFile )
-							{
-								unsigned int unSize = g_pFileSystem->Size( hFile );
-
-								byte *pBuffer = (byte*) malloc( unSize );
-								if ( g_pFileSystem->Read( pBuffer, unSize, hFile ) == unSize )
-								{
-									Q_SetExtension( g_szDefaultLogoFileName, ".vtf", sizeof(g_szDefaultLogoFileName) );
-									pRemoteStorage->FileWrite( g_szDefaultLogoFileName, pBuffer, unSize );
-								}
-								free( pBuffer );
-								g_pFileSystem->Close( hFile );
-							}
-
-							// store logo .VMT file
-							Q_SetExtension( szLogoFileName, ".vmt", sizeof(szLogoFileName) );
-							hFile = g_pFileSystem->Open( szLogoFileName, "rb", "MOD" );
-							if ( FILESYSTEM_INVALID_HANDLE != hFile )
-							{
-								unsigned int unSize = g_pFileSystem->Size( hFile );
-
-								byte *pBuffer = (byte*) malloc( unSize );
-								if ( g_pFileSystem->Read( pBuffer, unSize, hFile ) == unSize )
-								{
-									Q_SetExtension( g_szDefaultLogoFileName, ".vmt", sizeof(g_szDefaultLogoFileName) );
-									pRemoteStorage->FileWrite( g_szDefaultLogoFileName, pBuffer, unSize );
-								}
-								free( pBuffer );
-								g_pFileSystem->Close( hFile );
-							}
-						}
-					}
-				}
-			}
-
-			// even if SteamCloud worked we still safe the same file locally
-		}
-#endif
-
 
 		// make a persistent copy that async will use and free
 		char *tempBlock = new char[configBuff.TellMaxPut()];
@@ -1572,30 +1457,9 @@ void Host_ReadConfiguration( const int iController, const bool readDefault )
 #else
 	bool saveconfig = false;
 
-	ISteamRemoteStorage *pRemoteStorage = !CommandLine()->FindParm( "-localbaseline" ) && !CommandLine()->FindParm( "-readonlyaddons" ) && !CommandLine()->FindParm( "-testworkshop" ) && SteamClient() ?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
-		SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
-
-	if ( pRemoteStorage )
+	if ( g_pFileSystem->FileExists( ClientConfig::Path ) )
 	{
-		// if cloud settings is default but remote storage does not exist yet, set it to sync all because this is the first
-		// computer the game is run on--default to copying everything to the cloud
-		if ( cl_cloud_settings.GetInt() == -1 && !pRemoteStorage->FileExists( "cfg/config.cfg" ) )
-		{
-			DevMsg( "[Cloud]: Default setting with remote data non-existent, sync all\n" );
-			cl_cloud_settings.SetValue( STEAMREMOTESTORAGE_CLOUD_ALL );
-		}
-
-		if ( cl_cloud_settings.GetInt() != -1 && ( cl_cloud_settings.GetInt() & STEAMREMOTESTORAGE_CLOUD_CONFIG ) )
-		{
-			// config files are run through the exec command which got pretty complicated with all the splitscreen
-			// stuff. Steam UFS doens't support split screen well (2 users ?)
-			GetFileFromRemoteStorage( pRemoteStorage, "cfg/config.cfg", "cfg/config.cfg" );
-		}
-	}
-
-	if ( g_pFileSystem->FileExists( "//mod/cfg/config.cfg" ) )
-	{
-		Cbuf_AddText( Cbuf_GetCurrentPlayer(), "exec config.cfg mod\n" );
+		Cbuf_AddText( Cbuf_GetCurrentPlayer(), va( "exec %s mod\n", ClientConfig::File ) );
 	}
 	else
 	{
@@ -1604,25 +1468,6 @@ void Host_ReadConfiguration( const int iController, const bool readDefault )
 	}
 	
 	Cbuf_Execute();
-
-	if ( pRemoteStorage )
-	{
-		if ( cl_cloud_settings.GetInt() != -1 && ( cl_cloud_settings.GetInt() & STEAMREMOTESTORAGE_CLOUD_SPRAY ) )
-		{
-			char szLogoFileName[MAX_PATH]; 
-			Q_strncpy( szLogoFileName, cl_logofile.GetString(), sizeof(szLogoFileName) );
-
-			// get logo .VTF file
-			Q_SetExtension( szLogoFileName, ".vtf", sizeof(szLogoFileName) );
-			Q_SetExtension( g_szDefaultLogoFileName, ".vtf", sizeof(g_szDefaultLogoFileName) );
-			GetFileFromRemoteStorage( pRemoteStorage, g_szDefaultLogoFileName, szLogoFileName );
-
-			// get logo .VMT file
-			Q_SetExtension( g_szDefaultLogoFileName, ".vmt", sizeof(g_szDefaultLogoFileName) );
-			Q_SetExtension( szLogoFileName, ".vmt", sizeof(szLogoFileName) );
-			GetFileFromRemoteStorage( pRemoteStorage, g_szDefaultLogoFileName, szLogoFileName );
-		}
-	}
 
 	// check to see if we actually set any keys, if not, load defaults from kb_def.lst
 	// so we at least have basics setup.
@@ -1650,13 +1495,13 @@ void Host_ReadConfiguration( const int iController, const bool readDefault )
 		// An ugly hack, but we can probably save this safely
 		bool saveinit = host_initialized;
 		host_initialized = true;
-		Host_WriteConfiguration( iController, "config.cfg" );
+		Host_WriteConfiguration( iController, ClientConfig::File );
 		host_initialized = saveinit;
 	}
 #endif
 }
 
-CON_COMMAND( host_writeconfig, "Store current settings to config.cfg (or specified .cfg file)." )
+CON_COMMAND( host_writeconfig, "Store current settings to config_x64.cfg (or specified .cfg file)." )
 {
 	if ( args.ArgC() > 2 )
 	{
@@ -1679,11 +1524,11 @@ CON_COMMAND( host_writeconfig, "Store current settings to config.cfg (or specifi
 	}
 	else
 	{
-		Host_WriteConfiguration( -1, "config.cfg" );
+		Host_WriteConfiguration( -1, ClientConfig::File );
 	}
 }
 
-CON_COMMAND( host_writeconfig_ss, "Store current settings to config.cfg (or specified .cfg file) with first param as splitscreen index." )
+CON_COMMAND( host_writeconfig_ss, "Store current settings to config_x64.cfg (or specified .cfg file) with first param as splitscreen index." )
 {
 	if ( args.ArgC() <= 1 || args.ArgC() > 3)
 	{
@@ -1710,16 +1555,16 @@ CON_COMMAND( host_writeconfig_ss, "Store current settings to config.cfg (or spec
 	else if ( args.ArgC() == 2 )
 	{
 		int controller = atoi( args[1] );
-		Host_WriteConfiguration( controller, "config.cfg" );
+		Host_WriteConfiguration( controller, ClientConfig::File );
 	}
 	else
 	{
-		Host_WriteConfiguration( -1, "config.cfg" );
+		Host_WriteConfiguration( -1, ClientConfig::File );
 	}
 }
 
 #ifdef _X360
-CON_COMMAND( host_writeconfig_video_ss, "Store current video settings to config.cfg (or specified .cfg file) with first param as controller index." )
+CON_COMMAND( host_writeconfig_video_ss, "Store current video settings to config_x64.cfg (or specified .cfg file) with first param as controller index." )
 {
 	if ( args.ArgC() != 2 )
 	{
@@ -1735,12 +1580,15 @@ CON_COMMAND( host_writeconfig_video_ss, "Store current video settings to config.
 #endif
 
 //-----------------------------------------------------------------------------
-// Purpose: Does a quick parse of the config.cfg to read cvars that
+// Purpose: Does a quick parse of the config_x64.cfg to read cvars that
 //			need to be read before any games systems are initialized
 //			assumes only cvars and filesystem are initialized
 //-----------------------------------------------------------------------------
 void Host_ReadPreStartupConfiguration()
 {
+#ifndef DEDICATED
+	ClientConfig::BeginSync();
+#endif
 	FileHandle_t f = NULL;
 	if ( IsX360() )
 	{
@@ -1749,7 +1597,7 @@ void Host_ReadPreStartupConfiguration()
 	}
 	else
 	{
-		f = g_pFileSystem->Open( "//mod/cfg/config.cfg", "rt" );
+		f = g_pFileSystem->Open( ClientConfig::Path, "rt" );
 	}
 
 	if ( !f )
@@ -5263,7 +5111,9 @@ void Host_Shutdown(void)
 
 #ifndef DEDICATED
 	// Store active configuration settings
-	Host_WriteConfiguration( -1, "config.cfg" ); 
+	Host_WriteConfiguration( -1, ClientConfig::File );
+	if ( !sv.IsDedicated() && Host_WasConfigCfgExecuted( -1 ) && !g_bInEditMode )
+		ClientConfig::FinishSync();
 #endif
 
 	// Disconnect from server

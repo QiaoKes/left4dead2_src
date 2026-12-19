@@ -17,6 +17,7 @@ An unofficial Windows x64 modernization of Left 4 Dead 2’s Source 1 engine, fo
 - Native 64-bit Windows client with DirectX 11 enabled by default
 - Faster map loading and Workshop refreshes with large mod collections
 - Built-in minimap and full-screen map with teammate markers and suggested routes
+- Press I to inspect a firearm. Bind Hold to aim in keyboard settings for supported ADS mods.
 - Live crosshair preview with shape, color and dynamic spread controls
 - Hit and kill feedback with headshot markers, streaks, kill totals and sound packs
 - Custom fonts for menus, the HUD and chat, with live previews
@@ -31,6 +32,8 @@ You need 64-bit Windows and a legitimate Steam copy of Left 4 Dead 2.
 3. Keep Steam running and launch `left4dead2_x64.exe`. The original `left4dead2.exe` remains available.
 
 ## Customization
+
+The x64 client stores settings locally in `left4dead2/cfg/config_x64.cfg` and `video_x64.txt`. Put startup commands in `autoexec_x64.cfg` in the same folder. When Steam Cloud is available, the x64 client checks `cfg/config_x64.cfg` on startup and syncs changed settings and bindings on normal exit. Video settings, startup scripts, font files and sound packs stay local. If both copies changed, sync pauses and the remote copy is saved as `cfg/config_x64.cloud.bak`.
 
 In the example below, `Left 4 Dead 2/` is the installation folder. Both fonts and sound packs go inside its **`left4dead2/` subfolder**. Create any missing folders.
 
@@ -55,7 +58,7 @@ Place `.ttf` or `.otf` files directly in `left4dead2/fonts/`. Open **Options →
 
 ### Custom hit and kill sounds
 
-The packaged game includes GVHBOX by default and [18 extra sound packs](https://github.com/QiaoKes/L4D2-Reborn/releases/tag/assets-v1). Select one in **Options → Enhancements → Sound & stats**. Keep personal edits in a separate folder because updates replace the bundled packs.
+COD MW3 is the default. If unavailable, the game uses GVHBOX. Choose and preview sounds in **Options → Enhancements → Feedback → Sound**.
 
 Create one folder per pack directly under `left4dead2/sound/reborn/loud/`, for example `MyPack/`. Restart the game to discover new packs. The folder name identifies your selection and doubles as the menu label unless you supply `name.txt`. The bundled [GVHBOX sample](src/game/client/terror/hud/feedback/gvhbox) lives in `gvhbox/` and gets updated with the client.
 
@@ -71,7 +74,7 @@ Create one folder per pack directly under `left4dead2/sound/reborn/loud/`, for e
 
 Only `hit1.wav` is required. Missing sounds fall back automatically. Use **44.1 kHz, 16-bit PCM, mono WAV** clips up to four seconds each. An [offline converter](scripts/prepare-feedback.cjs) accepts stereo and other supported sample rates.
 
-Open **Options → Enhancements → Feedback** and enable **Kill feedback**. Switch to **Sound & stats**, enable **Kill sound**, choose a pack under **Sound preset** and click **Preview next sound** to cycle through the cues. You can enable **Hit sound** separately on this page. Turn off **Common kill sound** to mute regular and headshot kills of common infected while keeping special infected and boss kill sounds.
+New profiles use the Full preset with hit and kill sounds enabled at 75% volume. Open **Options → Enhancements → Feedback → Sound**, choose a pack under **Sound preset** and click an event on the right to hear it. **Preview next sound** cycles through the cues. You can toggle **Hit sound** separately on this page. Turn off **Common kill sound** to mute regular and headshot kills of common infected while keeping special infected and boss kill sounds.
 
 ## Building from source
 
@@ -93,7 +96,8 @@ See [NOTICE](NOTICE) for attribution requirements and third-party terms.
 
 ## Acknowledgments
 
-- **RagDoll** — L4N_Minimap 0.1.19
-- **[Skeeto contributors](https://github.com/regoists/Skeeto/tree/d1be947468bc16166e99fe81ebc54a982bd868c3/src/skeeto/core/navigation)** — incremental NAV parsing and pathfinding
+- Thanks to **RagDoll** for L4N_Minimap 0.1.19.
+- Thanks to **the Skeeto contributors** for their [incremental NAV parsing and pathfinding implementation](https://github.com/regoists/Skeeto/tree/d1be947468bc16166e99fe81ebc54a982bd868c3/src/skeeto/core/navigation).
 - Thanks to **GVHBOX** for [L4D2-Damage-Kill-HUD-Hitmarkers](https://github.com/GVHBOX/L4D2-Damage-Kill-HUD-Hitmarkers).
 - Thanks to **m4a1deathDawn** for [Hit_Kill_Sounds](https://github.com/m4a1deathDawn/Hit_Kill_Sounds).
+- Thanks to **[L4N](https://steamcommunity.com/sharedfiles/filedetails/?id=3558049615)**. Weapon inspection and aim-down-sights (ADS) animations made for L4N are supported.

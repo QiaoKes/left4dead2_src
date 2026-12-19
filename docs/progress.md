@@ -2,13 +2,21 @@
 
 ## 当前状态
 
-- [assets-v1](https://github.com/QiaoKes/L4D2-Reborn/releases/tag/assets-v1) 已作为独立预发布提供 18 套扩展音效。后续游戏标签由 [CI](build.md#版本化音效包) 校验并合并资源，默认 GVHBOX。未发布新游戏版本。
+- 已记录[武器外观与资源归属](architecture.md#武器外观与资源归属)的设计边界。自定义武器只作架构预留，未实现或排期。
 
-- 增强设置改成五个同级标签，完成或 Esc 回到来源菜单。连杀提示高度开放 0–100%，不再避让统计。
+- [增强版 Steam 云配置](runtime-paths.md#增强版云配置)已启用。独立文件上传和同机空配置恢复通过。
 
-- 连杀提示默认位于视口高度 65%，图标和数字缩至 90%，短暂高亮后降到设置不透明度的 75%。「音效与统计」可调高度。
+- APEX 乌兹「探路宝宝」检视层已接入双手 IK。Dev 对照确认 T1、T2 握住弹匣，配套 L4N 音频包三条检视机械音返回音源编号，待试听。
 
-- 「音效与统计」新增普通感染者击杀音效开关，默认开启，切换预设保留选择。Dev 本次启动关闭该项。
+- [武器与视野](weapon-presentation.md)已接入 Dev 源码。增强设置把准星页改名为“武器与视野”，分为武器设置和准星设置。新增世界 FOV 60–120（默认 106）、手模 FOV 45–100（默认 51）和机瞄方式。持枪手菜单项暂时隐藏，保留已有偏好。战斗反馈分为视觉反馈、音效设置和战斗统计三页。视觉页点击切换，单项循环。22 项保留，按页重置，音效页可分事件试听，统计页静态预览位置。
+
+- 默认选择 COD MW3，缺包时使用 GVHBOX。默认准星改为蓝色倒 T 形，带中心点和描边。
+
+- 增强设置改成四个同级标签，完成或 Esc 回到来源菜单。连杀提示高度开放 0–100%，不再避让统计。
+
+- 连杀提示默认位于视口高度 65%，图标和数字缩至 90%，短暂高亮后降到设置不透明度的 75%。「战斗统计」可调高度。
+
+- [战斗反馈预设](combat-presentation.md#击杀反馈预设)默认完整，三页反馈全开。Dev 已部署并带原 Mod 启动，配置回读为完整档。
 
 - 战斗提示音提交已移到 FRAME_RENDER_START，移除跨批次固定冷却，密集命中保留叠音余量。已撤销低缓冲试验和菜单特殊分支，菜单与对局均恢复原生 100 毫秒默认值。带 Mod 短测见下方记录，未验收实际听感。
 
@@ -16,7 +24,7 @@
 
 - 命中和击杀叉已改为亚像素抗锯齿，连杀和统计图标已统一抗锯齿并移除深色底板和偏移投影。默认逐击飘字、3 秒连杀。源码内置的 GVHBOX 已按通用音效包规范装入 gvhbox/，启动时扫描同级音效包，按目录名保存选择，支持 name.txt。[自定义音效规范](combat-presentation.md#自定义音效)包含离线转换方式。Dev 已部署，未启动游戏。
 
-- “选项 → 增强设置”已接入自定义准星、击杀预设、三色统计和“音效与统计”。击杀页恢复尺寸、持续时间、不透明度、动画、图标、连杀窗口和特感血环等可理解的 DIY 项，底层兼容参数仍由预设管理。本机支持逐击、飘字和血环，远端按原版数据降级。Dev 已部署，[实现与短测结果](combat-presentation.md#实现与短测结果)含音效缓存修复。
+- “选项 → 增强设置”已接入自定义准星、击杀预设、三色统计和音效设置。击杀页恢复尺寸、持续时间、不透明度、动画、图标、连杀窗口和特感血环等可理解的 DIY 项，底层兼容参数仍由预设管理。本机支持逐击、飘字和血环，远端按原版数据降级。Dev 已部署，[实现与短测结果](combat-presentation.md#实现与短测结果)含音效缓存修复。
 
 - [统一构建入口](build.md#日常增量)已验证 Dev 增量部署、启动模块检查、tests 离线回归与本地 Release 打包。本地 Release 基础清单 53 项，合并音效后 ZIP 共 183 项。游戏标签 CI 仍待下次版本发布验证。
 
@@ -55,9 +63,15 @@
 
 ## 下一步
 
-下次发布游戏标签时核对已认证下载、跨标签缓存、构建摘要以及安装后 19 套音效的识别。
+共存验收补测第二台电脑下载、离线编辑冲突及原版云文件保持不变。
 
-先由玩家验收带 Mod 菜单切换、Esc 退出与连杀高度自由调整，再确认关闭普通感染者击杀音后特感与首领仍有提示、恢复 100 毫秒后带 Mod 对局杂音是否消失，再核对连射听感、切图断音和帧时间，再核对音效包切换与命中和击杀去重，再核对带 Mod 战斗中 75% 反馈音量的可听性、最终峰值、连射回弹和特感红金分段叉和明暗场景里的透明底图标、短叉和爆头断口。如转向突快再现，核对焦点变化、鼠标位移和 HUD 灵敏度覆盖值。实玩另查霰弹枪扩散、特感血环、跨关统计和 Mod 布局。后续单独验收分屏、指定自建非 VAC 服降级、回本地和同负载帧时间。检视与机瞄按[方案](combat-presentation.md#排期与停止条件)安排。
+自动测试暂停，等用户实玩反馈。后续核对准星与音效页恢复默认、缺少 MW3 时回退 GVHBOX。复核完整档密集命中时的音量、均衡档只播特感和首领击杀音、极简档仅显示击杀标记，以及三页独立恢复默认。重点核对乌兹抽匣、回位、检视切机瞄与三条机械音的时机和打断。后续扩展音频时先验证同名事件和同路径 WAV 的来源隔离。其他 L4N 扩展暂缓。
+
+带 Mod 在“选项 → 增强设置 → 武器与视野”检查三个武器设置的即时保存和预览，再核对键盘页只显示一个机瞄键。带 Mod 复核 MP5 检视遮屏、乌兹静止瞄点和手模 FOV 45/100 的穿模。保留原生射击、分屏与指定自建非 VAC 服分列。
+
+下次发布游戏标签时核对已认证下载、跨标签缓存、构建摘要以及安装后的音效识别。
+
+带 Mod 复核视觉页单项循环、手柄导航、六个试听按钮的听感、菜单切换、Esc 退出与连杀高度自由调整，再确认关闭普通感染者击杀音后特感与首领仍有提示、恢复 100 毫秒后带 Mod 对局杂音是否消失，再核对连射听感、切图断音和帧时间，再核对音效包切换与命中和击杀去重，再核对带 Mod 战斗中 75% 反馈音量的可听性、最终峰值、连射回弹和特感红金分段叉和明暗场景里的透明底图标、短叉和爆头断口。如转向突快再现，核对焦点变化、鼠标位移和 HUD 灵敏度覆盖值。实玩另查霰弹枪扩散、特感血环、跨关统计和 Mod 布局。后续单独验收分屏、指定自建非 VAC 服降级、回本地和同负载帧时间。
 
 分别验证 Debug、性能版、深度版和 tests-debug 的独立构建。检查各自的构建清单和实测模块，切回 Dev 时复用原目录。
 
@@ -93,10 +107,109 @@
 
 ## 开发记录
 
+### 2026-12-20 默认倒 T 准星与 COD MW3
+
+- 按 Dev 配置设置准星形状 2、中心点开启、RGB 65/186/255，保留描边、线长 8、间距 5 和粗细 2。音效目录默认 HKS_CODMW3，旧存档保留原选择。
+- tests 配置下 xmake build -j 6 engine 和 client、./build.ps1 dev engine 通过。核对 Dev 模块摘要，沿用 mods-no-20hud 和 DX11 启动。未运行自动场景。
+
+### 2026-12-20 战斗反馈默认完整
+
+- 新配置默认开启总开关，三页参数对齐完整预设。均衡保留底部统计，击杀音只播特感与首领，音量 60%。切换预设保留总开关、音效包和布局。同步 check-visual.ps1 的按页重置断言。
+- tests 配置下 xmake build -j 6 client 和 gameui、./build.ps1 dev client 通过。核对 Dev 的 left4dead2/bin/client.dll 与 bin/gameui.dll 哈希。备份 build/before-full-20261220-010936.cfg 后，以 -readonlyaddons build/mods-no-20hud 和 DX11 启动，命令行补齐本机完整档。已核对实际加载模块和 config_x64.cfg。未恢复自动场景或试听。
+
+### 2026-12-20 暂时隐藏持枪手菜单项
+
+- 仅注释 enhancement_settings.h 武器设置数组中的持枪手一行，保留控制台和存档值。AK 适配暂缓。用 rg 核对数组计数、预设与当前配置，git diff --check 通过。游戏运行中，未部署或恢复测试。后续核对机瞄方式紧随武器视野，恢复默认不重置持枪手。
+
+### 2026-12-20 武器定义与外观解耦
+
+- 在[武器外观与资源归属](architecture.md#武器外观与资源归属)补充 Mermaid 架构图，区分原生路径、同模共存和自定义武器预留入口。
+
+- 用 rg 核对武器姿态、模型、材质和声音查找入口，记录外观绑定、配套包解析、缓存失效和双实例验收条件。仅更新设计文档，未运行构建或游戏测试。下一次音频扩展用原生武器验证资源归属，无需实现自定义武器。
+
+### 2026-12-20 启用增强版云配置
+
+- 仅使用 Steam RemoteStorage 的 cfg/config_x64.cfg。早期读取前比较两端与上次同步内容，退出时等待本地写入并复核账号及云副本。冲突时保留本地并另存云副本。独立视频、启动脚本和原版云文件不参与。
+- `./build.ps1 dev engine -Jobs 10` 通过。tests 配置下 `xmake build -j 10 render_tests` 和 `xmake run render_tests --gtest_filter=ConfigSync.*` 通过 3 项，覆盖首次同步、离线更改、冲突、隐私变量过滤和文件基本检查。
+- Dev 使用 `-readonlyaddons` 只读挂载 mods-no-20hud，`+quit` 正常退出。Steam 日志 00:30:14 确认 AppID 550 上传 cfg/config_x64.cfg 成功。build/config-isolation-game 移开本地配置后使用同一引擎和挂载启动，恢复后与 Dev 同步前配置 SHA-256 完全一致，未触发重复上传。云开关读数保持 3。仅同机验证，尚未验证跨机下载、真实离线冲突和发行 ZIP。
+
+
+### 2026-12-20 隔离增强版配置与独立云文件试验
+
+- Dev 和安装版统一使用 config_x64.cfg、autoexec_x64.cfg、video_x64.txt。默认设置、早期读取、菜单和分屏写入使用同一规则。移除原版配置和喷漆的 RemoteStorage 读写、同步开关注册表回调和菜单入口。仅本机 Dev 手动复制此前恢复的个人配置，产品无迁移逻辑。
+- `./build.ps1 dev -Jobs 10` 部署通过。独立副本 `build/config-isolation-game` 两次运行 `-localbaseline -testscript isolation.txt`，原版配置和启动脚本标记未执行，原版三个文件摘要不变，命名导出正常，重启读到 137。`./scripts/check-visual.ps1 -Scene weapon_menu -Width 2560 -Height 1440` 通过，见 `build/perf/weapon_menu-vis_603941751f`。运行 `node --test tests/runtime/build-profiles.test.cjs tests/runtime/check-runtime-layout.test.cjs tests/runtime/campaign-visual.test.cjs` 通过 29 项。
+- 经授权在 AppID 550 用独立探针和随机文件名执行 write、read、delete、absent。Steam 日志显示上传和删除成功，跨进程内容一致，清理后不存在，见 `build/cloud-config-probe/verified.log`。未访问原版配置内容，未修改云开关。单机读回可能来自缓存，尚未验证跨机、离线冲突及官方客户端处理。未接入产品云同步，未复验安装 ZIP 和真实联机。
+
+
+### 2026-12-20 乌兹双手 IK 与检视机械音
+
+- 检视和机瞄使用原生 IK 上下文，混合时按前后姿态权重登记规则。相机附件读取失败时角度归零。独立音频脚本只补充本地允许的固定机械音。
+- `./scripts/check-renderlab.ps1 -WithTests` 在 IK 改动后通过，含 244 项渲染测试。`./build.ps1 dev client` 部署后，`./scripts/check-visual.ps1 -Scene weapon_pose -SmgAddon $addon -UziSoundAddon $audio` 通过（20ac0e5d15、a58db81274），后者追加检视转机瞄与左手采样。MP5 用 -Mp5 通过（da47754e73）。修前 e8b4c2e8ce 的 T2 中断，首轮修后 023ba71b17 的 T2 超出取样窗口，两轮 T1 同周期可见悬空与握持差异。未试听、未复核最后一轮截图，按用户要求暂停。
+
+### 2026-12-20 视觉反馈单项循环
+
+- 点击预览切换特效，停留时只重复所选动画。关闭区分爆头、击中反馈后跳过对应类型。修改滑块保留选择。按用户要求恢复测试前含自定义字体的 Dev 配置，另存退出时配置。
+- `./build.ps1 dev gameui -Jobs 10` 和 `./scripts/check-visual.ps1 -Scene weapon_menu -Width 2560 -Height 1440` 通过。核对 `build/perf/weapon_menu-vis_2d6b677f5e/feedback.jpg` 与日志，模拟点击序列 0、1、2、3，等待 1.18 秒仍为 3，随后点击到 4、0。测试结束配置摘要与备份一致。待带 Mod 手动检查。
+
+
+### 2026-12-19 乌兹检视与手部 IK 排查
+
+- 用 Node 调用 scripts/vpk-index.cjs 只读解析隔离 full-mods-20261219145857 中的 v_smg.mdl（CRC32 fda0036c）。三组 19/20、43/44、45/46 的主序列与层逐对比对，骨骼动画数据相同，主序列为 IK_RELEASE，层为相对 def_c_base 的双手 IK_SELF。
+- 解码压缩 IK 位置及 def_magazine 轨迹。30 fps 下 T1 层 44 第 123 帧左手目标距待机约 17.4 单位，T2 层 20 第 277 帧右手约 11.7 单位。T1 第 118、123、128、133 帧左手目标与弹匣骨原点间距均约 4.24 单位。
+- 用 rg 核对 terrorviewmodel.cpp、c_baseanimating.cpp 和 bone_ik.cpp。原生姿态先登记 IK，额外采样向 AccumulatePose 传 nullptr，未用检视层规则替换待机约束。本次只排查，未改客户端，未构建或做游戏内对照。
+
+### 2026-12-19 战斗反馈三页与试听
+
+- 沿用 Multiplayer.res 相邻行距，视觉、音效和统计分别保留 11、5、6 项。关联控件置灰保留数值，恢复默认只改当前页。主动切换预设仍跨页。右侧按页显示特效、六种事件试听、静态图标和统计位置。
+- 运行 `./scripts/check-renderlab.ps1`、`xmake build -j 10 render_tests`、`xmake run render_tests '--gtest_filter=Combat*:FlyoutLayout.*'`，WARP 与 26 项定向测试通过。随后使用 `./build.ps1 dev client -Jobs 10` 和 `./build.ps1 dev gameui -Jobs 10` 部署试听和静态预览。
+- `./scripts/check-visual.ps1 -Scene weapon_menu -Width 2560 -Height 1440` 通过。核对 `build/perf/weapon_menu-vis_7491f3899d` 的截图、六组控件状态和六次 66% 音量播放日志。COD MW3 的特感和首领缺音沿用回退。配置文件测试前后摘要相同。后续带 Mod 检查手柄导航、独立试听和对局听感。
+
+
+### 2026-12-19 武器页行距修复
+
+- 短列表曾将首行至完成按钮等分为五段。改用当前 Multiplayer.res 的相邻下拉框行距，恢复默认与完成跟随排列。其他子页保留原行距。
+- `./build.ps1 dev gameui -Jobs 10` 已部署。`./scripts/check-visual.ps1 -Scene weapon_menu -Width 2560 -Height 1440` 通过，原版资源离线截图见 build/perf/weapon_menu-vis_d57211330c。武器页行距约 60 像素，准星与击杀页约 58 像素，音效统计页约 74 像素。四页均已查看，未复测 Mod 覆盖。
+
+### 2026-12-19 武器与视野界面第二轮排版
+
+- 子页签与内容列统一垂直节奏，恢复上一版视野预览。击杀反馈和音效统计合并为“战斗反馈”主标签下的两个子页，保留旧 `BtnDetails` 测试命令兼容。
+- `./build.ps1 dev gameui -Jobs 10` 部署成功，gameui 校验摘要为 `997bf08ae313419eca46173b66230463b42f9015f713ff1c648676d8bba3dbac`。未重新截图验收。
+
+### 2026-12-19 武器与视野设置
+
+- 并行完成世界 FOV、手模 FOV、左右手镜像和增强设置。FOV 使用 16:9 水平角度 60–120，106 映射回原生 90，未改 GetFOV、散布、灵敏度或网络字段。手模沿用原生 `cl_viewmodelfovsurvivor`，每帧读取，暂停可实时预览。
+- 左右手沿用 `BuiltRightHanded`、`AllowFlipping` 和原生附件反射，仅本地生还者单持枪启用。切换时清除手模与附加模型缓存，并补偿 `attach_camera`。机瞄保持一个键，方式设置移到武器与视野页。
+- 运行 `xmake build -j 10 client`、`xmake build -j 10 gameui` 和测试配置 `xmake build -j 10 render_tests`，`xmake run render_tests '--gtest_filter=WeaponPose*:WeaponViewFov*:WeaponHand*:Combat*:FlyoutLayout.*'` 通过 48 项。尚未部署本轮 Dev，未实测左右手 Mod。
+
+### 2026-12-19 机瞄按住与单按切换
+
+- 保留一个机瞄键，在键盘/鼠标页增加机瞄方式，默认按住。核对原版和 3752206250 的编辑按键布局。未覆盖资源文件。
+- Dev 配置分别运行 `xmake build -j 5 client` 和 `xmake build -j 5 gameui` 成功。tests 配置 `xmake build -j 10 render_tests`、`xmake run render_tests '--gtest_filter=WeaponPose*:Combat*:FlyoutLayout.*'` 通过 43 项。新增单按保持、再次退出、受阻清除、换弹取消测试。游戏运行中，未部署，菜单与按键待实测。
+
+### 2026-12-19 检视与机瞄原生衔接
+
+- 参考 ARC9 与 ARC9-COD2019 的动作组织。首次预测的实际开火和成功换弹交给画面时钟处理，修正预测时间领先导致的退瞄。加入反向过渡、连射混合、分枪型检视和机械音筛选。只改本地表现。
+- 运行 `./scripts/check-renderlab.ps1`、`xmake build -j 10 render_tests`、`xmake run render_tests '--gtest_filter=WeaponPose*:Combat*:FlyoutLayout.*'` 和 `./build.ps1 dev client -Jobs 10`。WARP 清单 20261219-221916-664，41 项通过，Dev 校验 53 个文件。[街道短测及限制](weapon-presentation.md#隔离验收记录)分模型记录。末发和空仓换弹仅有规则测试。
+
+### 2026-12-19 客户端检视与 Mod 机瞄首版
+
+- 三项并行开发后统一审查键位、动画目录与骨骼混合，接入客户端状态控制、焦点清理、准星淡出和短场景。修正长检视淡入过慢、L4N 在 extend 上标记循环区间的解析。无新增网络字段或服务端动作。
+- ./build.ps1 dev client -Jobs 10 部署并核验 53 项。在 tests 配置运行 ./scripts/check-renderlab.ps1 和 xmake build -j 10 render_tests，xmake run render_tests --gtest_filter=WeaponPose.*:Combat*:FlyoutLayout.* 通过 34 项，其中新增 8 项。
+- ./scripts/check-visual.ps1 -Scene weapon_pose -SmgAddon $addon 两次通过，最终记录 weapon_pose-vis_883b4fb205，核对 client.dll 摘要、8 个动作状态与截图。未做全部 Mod、瞄线精度和真实联机验收。
+
+### 2026-12-19 客户端检视和机瞄适配分析
+
+- 核对 optionssubkeyboard.cpp 的追加键位入口。方案改用原键位列表，检视只由独立按键（默认 I）触发，五类动作与八项行为见[检视兼容范围](weapon-presentation.md#检视兼容范围)。机瞄独立绑定，不新增武器标签。仅更新设计，未改本地绑定。
+
+- 追加读取 MDL 序列活动名，23 份中 8 份匹配四类候选 ADS 活动。更正 3716295002 的分类。复查 L4N 的 itempickup、helpinghand、fidget，取消无专用动作机瞄和校准编辑器计划。未验证动作实效。
+
+- 用 git rev-parse、rg 和 ZipFile 核对 Skeeto、GVHBOX 与 L4N。用 Node 调用 scripts/vpk-index.cjs 逐包读取隔离 addons，检查 23 份 MDL 的本地序列、事件、附件与骨骼。乌兹和 MP5 有专用动作，六份模型共用相近瞄具骨骼坐标，尚未验证游戏内瞄线。
+- 复查手模相机、投影时序、准星及击杀 HUD。纯文档变更，检查链接、锚点与 git diff --check，未构建或联机。
+
 ### 2026-12-19 独立音效资源预发布
 
-- 以实际试听目录核对 18 套扩展音效，包含 112 个 WAV 和 18 个 name.txt。上传 soundpacks-v1.zip 与 .sha256，GitHub API 回下载校验与 .github/soundpacks.json 一致。确认 assets-v1 为预发布，未触发游戏工作流，Latest 仍为 v0.5.0-minimap-fonts。
-- ./build.ps1 release -Package -SoundPacks ./build/assets-v1/soundpacks-v1.zip 通过 183 项 ZIP 回读校验，扩展条目逐文件与试听目录比对一致。node --test tests/runtime/build-profiles.test.cjs tests/runtime/check-runtime-layout.test.cjs tests/runtime/prepare-feedback.test.cjs 通过 20 项，actionlint .github/workflows/windows-release.yml 与 git diff --check 通过。未执行线上游戏发布、实际缓存复用或安装实测。
+- 已核对试听目录、回下载摘要与构建清单。资源更新未触发游戏工作流，Latest 仍为 v0.5.0-minimap-fonts。
+- ./build.ps1 release -Package -SoundPacks <本地资源包路径> 通过 183 项 ZIP 回读校验，扩展条目逐文件与试听目录比对一致。node --test tests/runtime/build-profiles.test.cjs tests/runtime/check-runtime-layout.test.cjs tests/runtime/prepare-feedback.test.cjs 通过 20 项，actionlint .github/workflows/windows-release.yml 与 git diff --check 通过。未执行线上游戏发布、实际缓存复用或安装实测。
 
 ### 2026-12-19 增强设置标签与退出清理
 

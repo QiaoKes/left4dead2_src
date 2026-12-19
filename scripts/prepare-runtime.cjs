@@ -44,7 +44,8 @@ function populate(src, dest, seed=false) {
         if (item.name.toLowerCase()==='reborn' && path.basename(src).toLowerCase()==='sound') continue;
         if (/^(bin(?:64)?|addons|screenshots|save|downloads|testscripts|reslists|ems|logs)$/i.test(item.name)) continue;
         if (item.isSymbolicLink()) throw Error('Linked stage directory: '+from);
-        if (seed && /^(config\.cfg|autoexec.*|video(defaults)?(_x64)?\.txt|addonlist\.txt|.*\.(bat|ps1|cmd|lnk))$/i.test(item.name)) continue;
+        if (/^(config(_x64)?\.cfg|autoexec.*|video(defaults)?(_x64)?\.txt)$/i.test(item.name)) continue;
+        if (seed && /^(addonlist\.txt|.*\.(bat|ps1|cmd|lnk))$/i.test(item.name)) continue;
         if (item.isDirectory()) populate(from,to,seed);
         else if (item.isFile() && !/\.(dll|exe|mdmp|log|tmp|bak|asi|pdb)$/i.test(item.name)) {
             if (seed && fs.existsSync(to)) continue;
@@ -94,11 +95,16 @@ function prepare(run, withGame, legacyRoot, chineseRoot) {
         fs.copyFileSync(path.join(game,'steam_appid.txt'),path.join(dest,'steam_appid.txt'));
         fs.mkdirSync(path.join(dest,'left4dead2/testscripts'));
         const sentinels={};
-        // Keep the original game entry and all three video files outside the ZIP.
+        // Stock files are sentinels, never part of the ZIP.
         const original = 'left4dead2.exe';
         const image = legacyRoot ? fs.readFileSync(path.join(legacyRoot,original)) : Buffer.from('Stock entry');
         fs.writeFileSync(path.join(dest,original),image,{flag:'wx'});
         sentinels[original]=sha(image);
+        for (const name of ['config.cfg','autoexec.cfg']) {
+            const rel='left4dead2/cfg/'+name, data=Buffer.from('echo X86_CONFIG_EXECUTED\n');
+            fs.writeFileSync(path.join(dest,rel),data,{flag:'wx'});
+            sentinels[rel]=sha(data);
+        }
         for (const name of ['video.txt','videodefaults.txt','video.bak']) {
             const rel='left4dead2/cfg/'+name, file=path.join(dest,rel);
             if (!fs.existsSync(file)) {

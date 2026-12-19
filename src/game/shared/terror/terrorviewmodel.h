@@ -11,6 +11,7 @@
 #include "weapons/terrorweapon.h"
 
 #if defined( CLIENT_DLL )
+#include "weapon_pose_runtime.h"
 #define CTerrorViewModel C_TerrorViewModel
 
 // High bit available for glows, to mask out glows behind viewmodels
@@ -56,6 +57,8 @@ public:
 #ifdef CLIENT_DLL
 	virtual int	DrawModel( int flags, const RenderableInstance_t &instance );
 	virtual CStudioHdr *OnNewModel( void );
+	void StandardBlendingRules( CStudioHdr *hdr, const matrix3x4_t &root, Vector pos[], QuaternionAligned q[], float time, int mask ) override;
+	void FormatViewModelAttachment( int index, matrix3x4_t &world ) override;
 	virtual bool Simulate( void );
 	virtual void OnDataChanged( DataUpdateType_t updateType );
 	virtual void OnSetDormant( bool bDormant );
@@ -81,6 +84,11 @@ private:
 	void					LookupPoseParameters( CStudioHdr *hdr );
 	void					CalcPoseParameters( C_BasePlayer *player );
 	void					UpdateFidget( C_BasePlayer *player );
+	weapon_pose::Frame		m_visualPose;
+	int						m_inspectAttachment = -1;
+	int						m_cameraAttachment = -1;
+	bool					m_keepOriginalCamera = false;
+	matrix3x4_t				m_originalCamera;
 	void					UpdateParticles( int nSlot );
 	int						m_moveXPoseParam;
 	int						m_verticalAimPoseParam;

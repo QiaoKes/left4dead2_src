@@ -5,7 +5,7 @@
 
 namespace combat_hud {
 namespace {
-ConVar counterVisible("cl_killmarker_counter","0",FCVAR_ARCHIVE,"Show campaign kill counts",true,0,true,1);
+ConVar counterVisible("cl_killmarker_counter","1",FCVAR_ARCHIVE,"Show campaign kill counts",true,0,true,1);
 ConVar counterY("cl_killmarker_counter_y","12",FCVAR_ARCHIVE,"Counter height above bottom (% of viewport)",true,5,true,40);
 ConVar counterScale("cl_killmarker_counter_scale","100",FCVAR_ARCHIVE,"Counter size (%)",true,60,true,160);
 }

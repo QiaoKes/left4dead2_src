@@ -65,7 +65,7 @@ if ($Scene -ne 'menu' -or $Shot) {
     $scenario=$scenario.Substring(0,$scenario.IndexOf($target)) + "mat_lab_capture_ready 1" + [char]10 + "Test_RunFrame" + [char]10 + $motion + $target + [char]10 +
               "Test_WaitForCheckPoint screenshot" + [char]10 + "Test_Wait 0.5" + [char]10 + "quit" + [char]10
 }
-$files='cfg/config.cfg','cfg/video.txt','console.log'
+$files='cfg/config_x64.cfg','cfg/video_x64.txt','console.log'
 foreach($f in $files) {
     if(Test-Path "$mod/$f"){
         $entry=Get-Item -LiteralPath "$mod/$f"
@@ -74,7 +74,7 @@ foreach($f in $files) {
     }
 }
 if ($High) {
-    $preset=node "$PSScriptRoot/campaign-visual.cjs" highVideo "$out/video.txt"
+    $preset=node "$PSScriptRoot/campaign-visual.cjs" highVideo "$out/video_x64.txt"
     if ($LASTEXITCODE) {throw 'Cannot prepare high preset'}
     [IO.File]::WriteAllBytes("$out/requested-video.txt",[Convert]::FromBase64String($preset))
 }
@@ -93,7 +93,7 @@ foreach($api in $apis) {
     $cmd | Set-Content "$dst/args.txt"
     $scriptPath="$mod/testscripts/$id.txt"
     try {
-        if ($High) {Copy-Item "$out/requested-video.txt" "$mod/cfg/video.txt" -Force}
+        if ($High) {Copy-Item "$out/requested-video.txt" "$mod/cfg/video_x64.txt" -Force}
         $scenario.Replace('jpeg ',"jpeg $($id)_") | Set-Content $scriptPath -Encoding ascii
         [IO.File]::WriteAllText("$mod/console.log",'')
         $p=Start-Process "$stage/left4dead2.exe" -WorkingDirectory $stage -WindowStyle Hidden -ArgumentList $cmd -PassThru -RedirectStandardOutput "$dst/game.log" -RedirectStandardError "$dst/game.err"

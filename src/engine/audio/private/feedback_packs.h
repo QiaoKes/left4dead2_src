@@ -3,7 +3,7 @@
 namespace combat_hud {
 static int selectedPack=-1;
 static void PackChanged(IConVar*,const char*,float){ selectedPack=-1; }
-static ConVar packId("cl_killmarker_pack","gvhbox",FCVAR_ARCHIVE,"Feedback sound pack folder",PackChanged);
+static ConVar packId("cl_killmarker_pack","HKS_CODMW3",FCVAR_ARCHIVE,"Feedback sound pack folder",PackChanged);
 // Old configs stored numeric slots. Save only the folder on the next config write.
 CON_COMMAND_F(cl_killmarker_bank,"Import an old feedback sound slot",FCVAR_HIDDEN){
     if(args.ArgC()==2) packId.SetValue(LegacyPack(atoi(args[1])));

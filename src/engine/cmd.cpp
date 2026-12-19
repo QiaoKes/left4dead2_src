@@ -41,6 +41,7 @@
 #include "cdll_engine_int.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "client_config.h"
 #include "tier0/memdbgon.h"
 
 
@@ -653,7 +654,7 @@ void Cmd_Exec_f( const CCommand &args )
 		return;
 	}
 
-	s = args[1];
+	s = sv.IsDedicated() ? args[1] : ClientConfig::Resolve( args[1] );
 
 	// Optional path ID. * means no path ID.
 	const char *pPathID = NULL;
@@ -750,7 +751,7 @@ void Cmd_Exec_f( const CCommand &args )
 	f = (char *)COM_LoadStackFile( fileName, buf, sizeof( buf ), len );
 	if ( !f )
 	{
-		if ( !V_stristr( s, "autoexec.cfg" ) && !V_stristr( s, "joystick.cfg" ) && !V_stristr( s, "game.cfg" ) )
+		if ( !V_stristr( s, ClientConfig::Autoexec ) && !V_stristr( s, "joystick.cfg" ) && !V_stristr( s, "game.cfg" ) )
 		{
 			Warning( "exec: couldn't exec %s\n", s );
 		}

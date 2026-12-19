@@ -37,6 +37,8 @@ function Invoke-InstalledMap([string]$Scenario, [string]$Prefix) {
             }
         }
         $p.WaitForExit()
+        if (Select-String -LiteralPath "$mod/console.log" -SimpleMatch X86_CONFIG_EXECUTED -Quiet) { throw "Loaded x86 settings" }
+        if ($Persistence -and !(Select-String -LiteralPath "$mod/console.log" -SimpleMatch X64_AUTOEXEC_PASS -Quiet)) { throw "Missing x64 autoexec" }
         if ($null -eq $p.ExitCode) { throw 'Client exit code unavailable' }
         $p.ExitCode | Set-Content "$out/${Prefix}exit.txt"
         if ($p.ExitCode -ne 0) { throw "Client exit $($p.ExitCode)" }
@@ -53,6 +55,7 @@ function Invoke-InstalledMap([string]$Scenario, [string]$Prefix) {
 
 $source = [IO.File]::ReadAllText("$PSScriptRoot/../tests/runtime/installed_world.txt")
 if ($Persistence) {
+    [IO.File]::WriteAllText("$mod/cfg/autoexec_x64.cfg", "echo X64_AUTOEXEC_PASS`n")
     $ems = "$mod/ems/MyMod/settings.txt"
     if (Test-Path -LiteralPath $ems) { throw 'Use a new installation fixture' }
     [void][IO.Directory]::CreateDirectory("$mod/scripts/vscripts")
@@ -79,7 +82,8 @@ if ($Persistence) {
     [IO.File]::Move("$mod/console.log", "$out/first-console.log")
     $preserved = @{}
     if (!(Test-Path "$mod/cfg/video_x64.txt")) { throw 'Missing isolated x64 video settings' }
-    foreach ($path in $ems,"$mod/cfg/installed_persistence.cfg","$mod/cfg/config.cfg","$mod/cfg/video_x64.txt","$mod/cfg/videodefaults_x64.txt") {
+    if (!(Test-Path "$mod/cfg/config_x64.cfg")) { throw "Missing x64 settings" }
+    foreach ($path in $ems,"$mod/cfg/installed_persistence.cfg","$mod/cfg/config_x64.cfg","$mod/cfg/autoexec_x64.cfg","$mod/cfg/video_x64.txt","$mod/cfg/videodefaults_x64.txt") {
         if (Test-Path -LiteralPath $path) { $preserved[$path] = (Get-FileHash -LiteralPath $path).Hash }
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem

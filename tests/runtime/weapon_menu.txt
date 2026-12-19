@@ -1,0 +1,69 @@
+Test_Wait 10
+Test_MinimapMenu open
+Test_Wait 1
+Test_MinimapMenu BtnEnhancements
+Test_Wait 1
+jpeg weapon 95
+Test_Wait 0.5
+Test_MinimapMenu BtnReticleSettings
+Test_Wait 1
+jpeg reticle 95
+Test_Wait 0.5
+Test_MinimapMenu BtnKillMarker
+Test_Wait 1
+Test_MinimapMenu full
+Test_Wait 0.1
+Test_MinimapMenu checkeffect
+Test_MinimapMenu nexteffect
+Test_MinimapMenu nexteffect
+Test_MinimapMenu nexteffect
+Test_Wait 1.18
+Test_MinimapMenu checkeffect
+Test_MinimapMenu checkfeedback
+jpeg feedback 95
+Test_Wait 0.5
+Test_MinimapMenu nexteffect
+Test_MinimapMenu nexteffect
+cl_killmarker_volume 66
+cl_killmarker_window 4
+Test_MinimapMenu BtnDefaults
+Test_Wait 0.4
+Test_MinimapMenu checkfeedback
+cl_killmarker_duration 340
+Test_MinimapMenu BtnCombatDetails
+Test_Wait 1
+jpeg details 95
+Test_Wait 0.5
+cl_combat_debug 1
+Test_MinimapMenu Listen_hit
+Test_Wait 0.3
+Test_MinimapMenu Listen_kill
+Test_Wait 0.3
+Test_MinimapMenu Listen_headkill
+Test_Wait 0.3
+Test_MinimapMenu Listen_special
+Test_Wait 0.3
+Test_MinimapMenu Listen_specialhead
+Test_Wait 0.3
+Test_MinimapMenu Listen_boss
+Test_Wait 0.3
+cl_combat_debug 0
+Test_MinimapMenu BtnDefaults
+Test_Wait 0.4
+Test_MinimapMenu checkfeedback
+cl_killmarker_volume 63
+Test_MinimapMenu BtnCombatStats
+Test_Wait 0.6
+Test_MinimapMenu checkfeedback
+jpeg statistics 95
+Test_Wait 0.5
+Test_MinimapMenu streakoff
+Test_Wait 0.4
+Test_MinimapMenu checkfeedback
+jpeg streak_disabled 95
+Test_Wait 0.5
+Test_MinimapMenu BtnDefaults
+Test_Wait 0.4
+Test_MinimapMenu checkfeedback
+echo WEAPON_MENU_END
+quit

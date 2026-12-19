@@ -5,6 +5,7 @@
 #include "terrorviewmodel.h"
 
 #ifdef CLIENT_DLL
+#include "bone_setup.h"
 #include "prediction.h"
 #include "hud.h"
 #include "view_shared.h"
@@ -291,6 +292,14 @@ void CTerrorViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyeP
 		ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( GetOwner() );
 		// Let the viewmodel shake at about 10% of the amplitude of the player's view
 		GetViewEffects()->ApplyShake( vmorigin, vmangles, 0.1 );	
+
+		// Publish the render snapshot once, outside prediction. Bone jobs never
+		// read the input state or advance the animation clock.
+		const auto next = weapon_pose::Update( this, owner );
+		AUTO_LOCK_FM( m_BoneSetupLock );
+		if ( next != m_visualPose )
+			InvalidateBoneCache();
+		m_visualPose = next;
 	}
 
 	SetLocalOrigin( vmorigin );
@@ -303,8 +312,15 @@ void CTerrorViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyeP
 #ifdef CLIENT_DLL
 CStudioHdr *CTerrorViewModel::OnNewModel( void )
 {
+	weapon_pose::Reset( this );
+	m_visualPose = {};
+	m_keepOriginalCamera = false;
 	CStudioHdr *hdr = BaseClass::OnNewModel();
 	LookupPoseParameters( hdr );
+	// The studio table is zero-based. Use this model even for weapons
+	// which redirect the public attachment lookup to another entity.
+	m_inspectAttachment = C_BaseAnimating::LookupAttachment( "l4n_inspect" ) - 1;
+	m_cameraAttachment = C_BaseAnimating::LookupAttachment( "attach_camera" ) - 1;
 
 	m_iMuzzleFlashAttachment = LookupAttachment( "muzzle_flash" );
 	m_iMuzzleFlashAttachment_Right = LookupAttachment( "muzzle_flash_r" );
@@ -314,6 +330,165 @@ CStudioHdr *CTerrorViewModel::OnNewModel( void )
 	m_iEjectBrassAttachment_Left = LookupAttachment( "shell_l" );
 
 	return hdr;
+}
+
+// Resolve an attachment from the native pose without calling GetAttachment
+// (which would recursively enter SetupBones). Include parent rotations.
+static bool OriginalAttachment( CStudioHdr *hdr, int index, const Vector pos[], const Quaternion q[],
+	int mask, matrix3x4_t &local )
+{
+	if ( index < 0 || index >= hdr->GetNumAttachments() )
+		return false;
+	local = hdr->pAttachment( index ).local;
+	int bone = hdr->GetAttachmentBone( index );
+	if ( bone < 0 )
+		return false;
+	while ( bone >= 0 )
+	{
+		if ( bone >= hdr->numbones() || !( hdr->boneFlags( bone ) & mask ) )
+			return false;
+		matrix3x4_t parent, result;
+		QuaternionMatrix( q[bone], pos[bone], parent );
+		ConcatTransforms( parent, local, result );
+		local = result;
+		const int next = hdr->boneParent( bone );
+		if ( next >= bone )
+			return false;
+		bone = next;
+	}
+	return true;
+}
+
+// The outer envelope raises and lowers the weapon. Between those ramps,
+// pause on the receiver, roll to see the top, then pause before returning.
+static void InspectTurn( CStudioHdr *hdr, int mask, int attachment, int type, float phase, float turn,
+	Vector pos[], Quaternion q[] )
+{
+	const bool pistol = type == WEAPONTYPE_PISTOL;
+	const bool compact = type == WEAPONTYPE_SUBMACHINEGUN;
+	const bool heavy = type == WEAPONTYPE_SHOTGUN || type == WEAPONTYPE_MACHINEGUN ||
+		type == WEAPONTYPE_SNIPER_RIFLE || type == WEAPONTYPE_GRENADE_LAUNCHER;
+	const float arc = pistol ? 1.25f : compact ? 1.1f : heavy ? .75f : 1.f;
+	Vector pivot( pistol ? 11.f : compact ? 13.f : 15.f, -4, -4 );
+	matrix3x4_t local;
+	if ( OriginalAttachment( hdr, attachment, pos, q, mask, local ) )
+	{
+		Vector candidate;
+		MatrixPosition( local, candidate );
+		if ( candidate.IsValid() && candidate.LengthSqr() < 64.f * 64.f )
+			pivot = candidate;
+	}
+
+	const float sweep = SimpleSplineRemapValClamped( phase, .34f, .66f, 0.f, 1.f );
+	const float t = clamp( turn, 0.f, 1.f );
+	const QAngle angle( -7 + 5*sweep, 24 - 12*sweep, -20 + 34*sweep );
+	Quaternion rotation;
+	AngleQuaternion( angle * (t * arc), rotation );
+	const Vector lift = Vector( pistol ? -.5f : -1.5f, 2.f - .5f*sweep, 1.5f + .5f*sweep ) * t;
+	for ( int i = 0; i < hdr->numbones(); ++i )
+	{
+		if ( hdr->boneParent( i ) >= 0 || !( hdr->boneFlags( i ) & mask ) )
+			continue;
+		Vector offset;
+		VectorRotate( pos[i] - pivot, rotation, offset );
+		pos[i] = pivot + lift + offset;
+		Quaternion original = q[i];
+		QuaternionMult( rotation, original, q[i] );
+	}
+}
+
+void CTerrorViewModel::StandardBlendingRules( CStudioHdr *hdr, const matrix3x4_t &root, Vector pos[],
+	QuaternionAligned q[], float time, int mask )
+{
+	const auto &pose = m_visualPose;
+	const bool blend = pose.transition < 1 && ( pose.previousSeq >= 0 || pose.previousTurn > 0 );
+	if ( ( pose.turn > 0 || ( blend && pose.previousTurn > 0 ) ) && m_inspectAttachment >= 0 )
+		mask |= BONE_USED_BY_ATTACHMENT;
+	BaseClass::StandardBlendingRules( hdr, root, pos, q, time, mask );
+	m_keepOriginalCamera = false;
+	if ( ( pose.weight <= 0 && pose.turn <= 0 && !blend ) || !hdr ||
+		!hdr->SequencesAvailable() || hdr->numbones() > MAXSTUDIOBONES )
+		return;
+
+	// DrawModel feeds attach_camera back into ModifyPlayerView. Preserve
+	// its native transform even while an authored clip rotates the gun.
+	matrix3x4_t local;
+	if ( ( mask & BONE_USED_BY_ATTACHMENT ) && m_cameraAttachment >= 0 &&
+		m_cameraAttachment < hdr->GetNumAttachments() &&
+		!( hdr->pAttachment( m_cameraAttachment ).flags & ATTACHMENT_FLAG_WORLD_ALIGN ) )
+	{
+		if ( !OriginalAttachment( hdr, m_cameraAttachment, pos, q, mask, local ) )
+			return;
+		ConcatTransforms( root, local, m_originalCamera );
+		ApplyBoneMatrixTransform( m_originalCamera );
+		m_keepOriginalCamera = true;
+	}
+
+	float parameters[MAXSTUDIOPOSEPARAM];
+	GetPoseParameters( hdr, parameters );
+	const float t = clamp( pose.transition, 0.f, 1.f );
+	const auto ik = weapon_pose::BlendIk( pose.previousWeight, pose.weight, t );
+	auto sample = [&]( Vector *p, Quaternion *rot, int seq, int layer, int base, float cycle,
+		float weight, float turn, float phase, float ikWeight )
+	{
+		if ( turn > 0 )
+			return InspectTurn( hdr, mask, m_inspectAttachment, pose.weaponType, phase, turn, p, rot );
+		// A paired layer replaces its source sequence. Bone sampling does
+		// not dispatch clip events or write predicted animation state.
+		if ( layer >= 0 )
+			seq = layer;
+		if ( weight <= 0 || seq < 0 || seq >= hdr->GetNumSeq() )
+			return;
+		weight = clamp( weight, 0.f, 1.f );
+		auto accumulate = [&]( int index, float phaseCycle )
+		{
+			phaseCycle = clamp( phaseCycle, 0.f, 1.f );
+			// Register hand targets before SetupBones solves the native IK
+			// context. During a crossfade the two bone samples are independent,
+			// but the IK dependencies share one ordered list.
+			AccumulatePose( hdr, blend ? nullptr : m_pIk, p, rot, index, phaseCycle, parameters, mask, weight, time );
+			if ( blend && m_pIk && ikWeight > 0 )
+				m_pIk->AddDependencies( hdr->pSeqdesc( index ), index, phaseCycle, parameters, ikWeight );
+		};
+		// Authored recoil deltas sit on the continuously running ADS idle.
+		if ( ( hdr->pSeqdesc( seq ).flags & STUDIO_DELTA ) && base >= 0 && base < hdr->GetNumSeq() )
+			accumulate( base, pose.baseCycle );
+		accumulate( seq, cycle );
+	};
+	auto current = [&] {
+		sample( pos, q, pose.seq, pose.layer, pose.base, pose.cycle, pose.weight, pose.turn, pose.inspectTime, ik.current );
+	};
+	if ( !blend )
+		return current();
+
+	// Evaluate both samples from the same native bones. Accumulating one
+	// over the other would double recoil if a burst restarts a delta clip.
+	Vector oldPos[MAXSTUDIOBONES];
+	QuaternionAligned oldQ[MAXSTUDIOBONES];
+	for ( int i = 0; i < hdr->numbones(); ++i )
+	{
+		if ( !( hdr->boneFlags( i ) & mask ) )
+			continue;
+		oldPos[i] = pos[i];
+		oldQ[i] = q[i];
+	}
+	sample( oldPos, oldQ, pose.previousSeq, pose.previousLayer, pose.previousBase,
+		pose.previousCycle, pose.previousWeight, pose.previousTurn, pose.previousInspectTime, ik.previous );
+	current();
+	for ( int i = 0; i < hdr->numbones(); ++i )
+	{
+		if ( !( hdr->boneFlags( i ) & mask ) )
+			continue;
+		pos[i] = oldPos[i] + (pos[i] - oldPos[i]) * t;
+		QuaternionBlend( oldQ[i], q[i], t, q[i] );
+	}
+}
+
+void CTerrorViewModel::FormatViewModelAttachment( int index, matrix3x4_t &world )
+{
+	if ( m_keepOriginalCamera && index == m_cameraAttachment )
+		world = m_originalCamera;
+	BaseClass::FormatViewModelAttachment( index, world );
 }
 
 //--------------------------------------------------------------------------------------------------------

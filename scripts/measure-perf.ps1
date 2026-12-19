@@ -442,7 +442,7 @@ if ($ExtraArgs -match '(?:^|\s)-perfstacks(?:$|\s)') {
     $artifacts += @("$stage/bin/studiorender.dll","$stage/bin/tier0.dll","$stage/bin/vphysics.dll","$stage/bin/stdshader_dx9.dll")
 }
 Get-FileHash -LiteralPath $artifacts | Export-Csv "$out/hashes.csv"
-$log = "$gameDir/console.log"; $cfg = "$gameDir/cfg/config.cfg"; $scriptPath = "$gameDir/testscripts/perf_$id.txt"
+$log = "$gameDir/console.log"; $cfg = "$gameDir/cfg/config_x64.cfg"; $scriptPath = "$gameDir/testscripts/perf_$id.txt"
 $nut = "$gameDir/scripts/vscripts/perf_load.nut"
 if (Test-Path -LiteralPath $cfg) { Copy-Item -LiteralPath $cfg -Destination "$out/config-before.cfg" }
 if (Test-Path -LiteralPath $nut) { Copy-Item -LiteralPath $nut -Destination "$out/previous.nut" }

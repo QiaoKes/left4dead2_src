@@ -3429,54 +3429,6 @@ void CL_InitLanguageCvar()
 #endif
 }
 
-void CL_ChangeCloudSettingsCvar( IConVar *var, const char *pOldValue, float flOldValue )
-{
-	// !! bug do i need to do something linux-wise here.
-	if ( IsPC() && Steam3Client().SteamUtils() )
-	{
-#ifdef _WIN32
-		char szRegistryKeyLocation[ 256 ];
-		Q_snprintf( szRegistryKeyLocation, sizeof( szRegistryKeyLocation ), "HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\%d\\Cloud", Steam3Client().SteamUtils()->GetAppID() );
-
-		ConVarRef ref( var->GetName() );
-		vgui::system()->SetRegistryInteger( szRegistryKeyLocation, ref.GetInt() );
-#endif
-	}
-}
-
-ConVar cl_cloud_settings( "cl_cloud_settings", "-1", FCVAR_HIDDEN, "Cloud enabled from (from HKCU\\Software\\Valve\\Steam\\Apps\\appid\\Cloud)", CL_ChangeCloudSettingsCvar );
-void CL_InitCloudSettingsCvar()
-{
-	if ( CommandLine()->FindParm( "-localbaseline" ) || CommandLine()->FindParm( "-readonlyaddons" ) )
-		return;
-	if ( IsPC()	&& Steam3Client().SteamUtils() )
-	{
-		int iCloudSettings = -1;
-#ifdef _WIN32
-		char szRegistryKeyLocation[ 256 ];
-		Q_snprintf( szRegistryKeyLocation, sizeof( szRegistryKeyLocation ), "HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\%d\\Cloud", Steam3Client().SteamUtils()->GetAppID() );
-
-		bool bFound = vgui::system()->GetRegistryInteger( szRegistryKeyLocation, iCloudSettings );
-
-		if ( !bFound )
-		{
-			// No key yet, use the uninitialized value
-			iCloudSettings = -1;
-		}
-#else
-		iCloudSettings = 1;
-#endif
-		
-		cl_cloud_settings.SetValue( iCloudSettings );
-	}
-	else
-	{
-		// If not on PC or steam not available, set to 0 to make sure no replication occurs or is attempted
-		cl_cloud_settings.SetValue( 0 );
-	}
-}
-
-
 /*
 =================
 CL_Init
@@ -3507,7 +3459,6 @@ void CL_Init( void )
 		cl_rate->SetValue( clamp( Q_atoi(szRate), MIN_RATE, MAX_RATE) );
 	}
 	
-	CL_InitCloudSettingsCvar();
 }
 
 //-----------------------------------------------------------------------------

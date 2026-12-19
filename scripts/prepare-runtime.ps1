@@ -22,7 +22,7 @@ function Copy-GameData([string]$Directory, [string[]]$Patterns, [switch]$Recursi
     # Never let robocopy update a hard-linked asset in another profile.
     $options = @('/XC','/XN','/XO','/XJ','/R:1','/W:1','/NFL','/NDL','/NJH','/NJS','/NP')
     if ($Recursive) { $options += '/S' }
-    & robocopy "$source/$Directory" "$dest/$Directory" @Patterns @options /XF *.dll *.exe *.asi *.bat *.cmd *.ps1 *.lnk *.bak autoexec* config.cfg video.txt videodefaults.txt video_x64.txt videodefaults_x64.txt
+    & robocopy "$source/$Directory" "$dest/$Directory" @Patterns @options /XF *.dll *.exe *.asi *.bat *.cmd *.ps1 *.lnk *.bak autoexec* config.cfg config_x64.cfg video.txt videodefaults.txt video_x64.txt videodefaults_x64.txt
     if ($LASTEXITCODE -ge 8) { throw "Copy failed for $Directory ($LASTEXITCODE)" }
 }
 Copy-GameData bin @('dxsupport.cfg','vidcfg.bin')

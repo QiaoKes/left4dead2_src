@@ -47,9 +47,9 @@
 
 ### 版本化音效包
 
-[音效清单](../.github/soundpacks.json)固定资源标签、ZIP 文件名、SHA-256 和数量。游戏标签工作流优先读取按摘要区分的 Actions 缓存，跨标签还会查找上次成功打包的缓存附件。都未命中才使用只读 GITHUB_TOKEN 和 gh release download，最多尝试三次。校验失败停止发布。资源标签 assets-* 不触发游戏编译。
+音效清单固定资源标签、ZIP 文件名、SHA-256 和数量。游戏标签工作流优先读取按摘要区分的 Actions 缓存，跨标签还会查找上次成功打包的缓存附件。都未命中才使用只读 GITHUB_TOKEN 和 gh release download，最多尝试三次。校验失败停止发布。资源标签 assets-* 不触发游戏编译。
 
-本地默认打包只包含 GVHBOX。要复现带 18 套扩展音效的发布包，从 [assets-v1](https://github.com/QiaoKes/L4D2-Reborn/releases/tag/assets-v1) 下载 soundpacks-v1.zip，然后执行以下命令。
+本地默认打包只包含 GVHBOX。如需使用已校验的资源文件，可通过以下命令指定。
 
 ```powershell
 ./build.ps1 release -Package -SoundPacks ./soundpacks-v1.zip

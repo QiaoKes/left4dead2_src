@@ -29,19 +29,19 @@
 
 
 ConVar cl_colorblind( "cl_colorblind", "0", FCVAR_ARCHIVE, "Set to 1 for high contrast crosshairs. Set to 2 for specific color changes intended to help common types of color blindness." );
-ConVar CrosshairRed( "cl_crosshair_red", "138", FCVAR_ARCHIVE, "Crosshair red component", true, 0, true, 255 );
-ConVar CrosshairGreen( "cl_crosshair_green", "182", FCVAR_ARCHIVE, "Crosshair green component", true, 0, true, 255 );
-ConVar CrosshairBlue( "cl_crosshair_blue", "220", FCVAR_ARCHIVE, "Crosshair blue component", true, 0, true, 255 );
+ConVar CrosshairRed( "cl_crosshair_red", "65", FCVAR_ARCHIVE, "Crosshair red component", true, 0, true, 255 );
+ConVar CrosshairGreen( "cl_crosshair_green", "186", FCVAR_ARCHIVE, "Crosshair green component", true, 0, true, 255 );
+ConVar CrosshairBlue( "cl_crosshair_blue", "255", FCVAR_ARCHIVE, "Crosshair blue component", true, 0, true, 255 );
 ConVar CrosshairAlpha( "cl_crosshair_alpha", "255", FCVAR_ARCHIVE, "Crosshair alpha", true, 0, true, 255 );
 ConVar CrosshairThickness( "cl_crosshair_thickness", "2", FCVAR_ARCHIVE, "Crosshair thickness in pixels", true, 1, true, 5 );
 ConVar CrosshairDynamic( "cl_crosshair_dynamic", "1", FCVAR_ARCHIVE, "Crosshair scales based on accuracy" );
 ConVar CrosshairCircleAlpha( "cl_crosshair_circle_alpha", "0", FCVAR_NONE, "Crosshair circle alpha" );
 ConVar CrosshairCircleMode( "cl_crosshair_circle_mode", "0", FCVAR_NONE, "Crosshair circle mode (0=actual aim error + pellet scatter, 1=green is aim error, red is pellet scatter, 2=inside of crosshair lines" );
-static ConVar shape("cl_crosshair_shape","0",FCVAR_ARCHIVE,"0 stock, 1 cross, 2 T, 3 dot, 4 ring",true,0,true,4);
+static ConVar shape("cl_crosshair_shape","2",FCVAR_ARCHIVE,"0 stock, 1 cross, 2 T, 3 dot, 4 ring",true,0,true,4);
 static ConVar armLength("cl_crosshair_length","8",FCVAR_ARCHIVE,"Arm length in pixels",true,1,true,32);
 static ConVar spreadStrength("cl_crosshair_spread_strength","100",FCVAR_ARCHIVE,"Custom dynamic spread (%)",true,0,true,150);
 static ConVar armGap("cl_crosshair_gap","5",FCVAR_ARCHIVE,"Inner gap in pixels",true,0,true,32);
-static ConVar centerDot("cl_crosshair_dot","0",FCVAR_ARCHIVE,"Center dot",true,0,true,1);
+static ConVar centerDot("cl_crosshair_dot","1",FCVAR_ARCHIVE,"Center dot",true,0,true,1);
 static ConVar outline("cl_crosshair_outline","1",FCVAR_ARCHIVE,"Outline",true,0,true,1);
 static ConVar scaleReticle("cl_crosshair_adaptive","1",FCVAR_ARCHIVE,"Scale custom shapes relative to 1080p",true,0,true,1);
 extern ConVar cl_predict;
@@ -65,6 +65,9 @@ public:
 //--------------------------------------------------------------------------------------------------------
 static void DrawCircleCrosshair( float aimError, const QAngle &scatter, float fov, bool bCenterDot, int weapon )
 {
+	const float visibility = weapon_pose::ReticleOpacity(weapon);
+	const int alpha = int(CrosshairAlpha.GetInt()*visibility);
+	const int circleAlpha = int(CrosshairCircleAlpha.GetInt()*visibility);
 	const float yaw = GetTerrorClientMode() ? GetTerrorClientMode()->GetViewYawOffset() : 0.f;
 	int centerX = combat_hud::CenterX(ScreenWidth(), yaw, fov);
 	int centerY = ScreenHeight() / 2;
@@ -78,7 +81,7 @@ static void DrawCircleCrosshair( float aimError, const QAngle &scatter, float fo
 		static combat_hud::SpreadMotion motion[MAX_SPLITSCREEN_PLAYERS];
 		const int strength=CrosshairDynamic.GetBool() && r.shape!=combat_hud::Dot ? spreadStrength.GetInt() : 0;
 		const float spread=motion[GET_ACTIVE_SPLITSCREEN_SLOT()].Update(gpGlobals->curtime,weapon,aimError,strength,height);
-		Color ink(CrosshairRed.GetInt(),CrosshairGreen.GetInt(),CrosshairBlue.GetInt(),CrosshairAlpha.GetInt());
+		Color ink(CrosshairRed.GetInt(),CrosshairGreen.GetInt(),CrosshairBlue.GetInt(),alpha);
 		if(!ink.a()) return;
 		auto *hud=r.shape==combat_hud::Ring ? GetHudCrosshair() : nullptr;
 		combat_hud::PaintReticle(vgui::surface(),r,centerX,centerY,spread,ink,hud ? &hud->ringMask : nullptr);
@@ -148,7 +151,7 @@ static void DrawCircleCrosshair( float aimError, const QAngle &scatter, float fo
 	if ( cl_colorblind.GetInt() >= 1 )
 	{
 		// Extra black drop shadow behind the crosshair for the high-contrast color blind crosshair
-		crosshairColor = Color( 0, 0, 0, CrosshairAlpha.GetInt() );
+		crosshairColor = Color( 0, 0, 0, alpha );
 
 		vgui::surface()->DrawSetAlphaMultiplier( 1.0f );
 		vgui::surface()->DrawSetColor( crosshairColor );
@@ -189,7 +192,7 @@ static void DrawCircleCrosshair( float aimError, const QAngle &scatter, float fo
 	if ( cl_colorblind.GetInt() >= 1 )
 	{
 		// Bright white crosshair for the color blind
-		crosshairColor = Color( 255, 255, 255, CrosshairAlpha.GetInt() );
+		crosshairColor = Color( 255, 255, 255, alpha );
 	}
 	else
 	{
@@ -197,7 +200,7 @@ static void DrawCircleCrosshair( float aimError, const QAngle &scatter, float fo
 		crosshairColor = Color( CrosshairRed.GetInt(),
 								CrosshairGreen.GetInt(),
 								CrosshairBlue.GetInt(),
-								CrosshairAlpha.GetInt() );
+								alpha );
 	}
 
 	vgui::surface()->DrawSetAlphaMultiplier( 1.0f );
@@ -235,9 +238,9 @@ static void DrawCircleCrosshair( float aimError, const QAngle &scatter, float fo
 	pMesh->Draw();
 
 	// show aim error
-	if (!isPoint && CrosshairCircleAlpha.GetInt() != 0 )
+	if (!isPoint && circleAlpha != 0 )
 	{
-		crosshairColor[3] = CrosshairCircleAlpha.GetInt();
+		crosshairColor[3] = circleAlpha;
 		switch ( CrosshairCircleMode.GetInt() )
 		{
 		case 0:

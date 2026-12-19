@@ -1,4 +1,4 @@
-//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright ï¿½ 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: 
 //
@@ -41,6 +41,7 @@
 
 #ifdef TERROR
 #include "weapons/terrorweapon.h"
+#include "weapon_view_fov.h"
 #endif
 
 #if defined( HL2_CLIENT_DLL ) || defined( CSTRIKE_DLL ) || defined( INFESTED_DLL )
@@ -99,6 +100,8 @@ static ConVar v_centerspeed( "v_centerspeed","500" );
 ConVar v_viewmodel_fov( "viewmodel_fov", "68", FCVAR_CHEAT );
 #elif defined( TERROR )
 ConVar v_viewmodel_fov( "viewmodel_fov", "50", FCVAR_CHEAT );
+static ConVar cl_weapon_world_fov( "cl_weapon_world_fov", "106", FCVAR_ARCHIVE,
+	"Horizontal first-person survivor FOV at 16:9 (106 keeps native FOV).", true, 60.f, true, 120.f );
 #elif defined( CSTRIKE_DLL )
 ConVar v_viewmodel_fov( "viewmodel_fov", "74", FCVAR_CHEAT );
 #else
@@ -714,7 +717,11 @@ void CViewRender::SetUpView()
 	}
 
 	// give the toolsystem a chance to override the view
+#ifdef TERROR
+	const bool toolView = ToolFramework_SetupEngineView( view.origin, view.angles, view.fov );
+#else
 	ToolFramework_SetupEngineView( view.origin, view.angles, view.fov );
+#endif
 
 	if ( engine->IsPlayingDemo() )
 	{
@@ -739,6 +746,23 @@ void CViewRender::SetUpView()
 	//Adjust the viewmodel's FOV to move with any FOV offsets on the viewer's end
 	view.fovViewmodel = GetClientMode()->GetViewModelFOV() - flFOVOffset;
 	view.fovViewmodel = MAX( view.fovViewmodel, 5.0f );
+
+#ifdef TERROR
+	// Presentation only. Read both settings every render frame (including
+	// pause), after native zoom has established the independent weapon FOV.
+	// Player FOV also drives spread and input sensitivity; never write it.
+	const int requested = cl_weapon_world_fov.GetInt();
+	if ( requested != weapon_view::DefaultWorldFov && pPlayer && !toolView && !g_bEngineIsHLTV &&
+		!g_nKillCamMode && !view.m_bOrtho && !view.m_bOffCenter && !cl_leveloverview.GetBool() && !engine->IsPlayingDemo() && !engine->IsLevelMainMenuBackground() &&
+		render->GetViewEntity() == pPlayer->entindex() && !input->CAM_IsThirdPerson() )
+	{
+		C_TerrorPlayer *survivor = ToTerrorPlayer( pPlayer );
+		if ( survivor && survivor->IsOnASurvivorTeam() && survivor->IsAlive() && !survivor->IsObserver() &&
+			!survivor->IsInThirdPersonView() && !survivor->IsIncapacitated() &&
+			!survivor->IsUsingMountedWeapon() && !survivor->GetVehicle() )
+			view.fov = weapon_view::WorldFov( view.fov, survivor->GetDefaultFOV(), requested );
+	}
+#endif
 
 	// Compute the world->main camera transform
 	ComputeCameraVariables( view.origin, view.angles, 

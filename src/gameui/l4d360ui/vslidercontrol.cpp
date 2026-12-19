@@ -97,9 +97,10 @@ void SliderControl::SetCurrentValue( float value, bool bReset )
 		m_bDirty = true;
 	}
 
-	m_curValue = fNewValue;
+	m_curValue = m_integerInput ? floorf( fNewValue + 0.5f ) : fNewValue;
 
-	UpdateProgressBar();
+	// Display a clamped thumb without overwriting a user's out-of-range FOV on open.
+	UpdateProgressBar( !m_integerInput || !bReset );
 }
 
 float SliderControl::Increment( float stepSize )
@@ -295,6 +296,7 @@ void SliderControl::ApplySettings( KeyValues* inResourceData )
 	}
 #endif //_X360
 
+	m_integerInput = inResourceData->GetBool( "integerInput", false );
 	SetStepSize( inResourceData->GetFloat( "stepSize", 1.0f ) );
 	SetMin( inResourceData->GetFloat( "minValue", 0.0f ) );
 	SetMax( inResourceData->GetFloat( "maxValue", 100.0f ) );
@@ -515,6 +517,7 @@ void SliderControl::NavigateToChild( Panel *pNavigateTo )
 
 void SliderControl::HandleMouseInput( bool bDrag )
 {
+	if ( !IsEnabled() ) return;
 	int iClickPosX;
 	int iClickPosY;
 
@@ -545,6 +548,8 @@ void SliderControl::HandleMouseInput( bool bDrag )
 			}
 
 			SetCurrentValue( fNormalizedPosition * ( fMax - fMin ) + fMin, true );
+			if ( m_integerInput )
+				UpdateConVar();
 
 			if ( bDrag )
 			{
@@ -594,7 +599,7 @@ CGameUIConVarRef* SliderControl::GetConVarRef()
 	return m_conVarRef;
 }
 
-float SliderControl::UpdateProgressBar()
+float SliderControl::UpdateProgressBar( bool writeValue )
 {
 	float percentage = ( GetCurrentValue() - GetMin() ) / ( GetMax() - GetMin() );
 	if( GetInversed() )
@@ -607,7 +612,8 @@ float SliderControl::UpdateProgressBar()
 		m_prgValue->SetProgress( percentage );
 	}
 
-	UpdateConVar();
+	if ( writeValue )
+		UpdateConVar();
 	return percentage;
 }
 

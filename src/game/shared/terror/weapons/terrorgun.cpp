@@ -21,6 +21,7 @@
 
 #ifdef CLIENT_DLL
 	#include "prediction.h"
+	#include "weapon_pose_runtime.h"
 	#include "c_rumble.h"
 #else
 	#include "te_effect_dispatch.h"
@@ -624,6 +625,10 @@ bool CTerrorGun::Reload( void )
 		}
 #endif
 
+#ifdef CLIENT_DLL
+		if ( !prediction->InPrediction() || prediction->IsFirstTimePredicted() )
+			weapon_pose::Reloading( this, m_iClip1 == 0, player->GetNextAttack() );
+#endif
 		// Move m_iClip1 into player->GetAmmoCount( m_iPrimaryAmmoType ) first,
 		// so we always have to finish a reload before firing again
 		int curCount = player->GetAmmoCount( m_iPrimaryAmmoType );
@@ -1014,6 +1019,10 @@ void CTerrorGun::FireBullet( void )
 		}
 	}
 
+#ifdef CLIENT_DLL
+	if ( iBulletsToFire > 0 && ( !prediction->InPrediction() || prediction->IsFirstTimePredicted() ) )
+		weapon_pose::Fired( this, iBulletsToFire, !bInfiniteClip && m_iClip1 == 0 );
+#endif
 #ifdef GAME_DLL
 	if ( !bInfiniteClip )
 	{

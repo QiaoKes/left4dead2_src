@@ -16,6 +16,7 @@
 
 - 原生 64 位客户端，默认使用 DirectX 11，优化地图加载和创意工坊刷新。
 - 小地图与全屏地图显示队友位置和建议路线。
+- 按 I 检视枪械，已有按键绑定优先。支持专用机瞄动作的 Mod 可在键盘设置中绑定「机瞄」。
 - 自定义准星支持样式、颜色和动态扩散，设置时可实时预览。
 - 命中与击杀反馈支持爆头标记、连杀、分类统计和音效包。
 - 菜单、HUD 和聊天共用字体设置，支持预览本地字体。
@@ -29,6 +30,8 @@
 3. 保持 Steam 运行，双击同级的 `left4dead2_x64.exe` 启动增强版。原版入口 `left4dead2.exe` 仍可使用。
 
 ## 自定义配置
+
+增强版在 `left4dead2/cfg/` 下独立保存 `config_x64.cfg` 和 `video_x64.txt`。自定义启动命令请写入 `autoexec_x64.cfg`。Steam 云可用时，启动时读取增强版云配置，正常退出时同步更改。仅同步 `cfg/config_x64.cfg` 中的游戏设置和键位，视频、启动脚本、字体和音效文件留在本机。原版配置和云开关保持不变。两端同时改动时保留本地设置，云端副本保存在 `cfg/config_x64.cloud.bak`，详见[冲突处理](docs/runtime-paths.md#增强版云配置)。
 
 下图中的 `Left 4 Dead 2/` 是游戏安装根目录。字体和音效都放在它下面的 **`left4dead2/` 子目录**。缺少的目录可以手动创建。
 
@@ -53,7 +56,7 @@ Left 4 Dead 2/
 
 ### 自定义击杀音效
 
-游戏发布包内含默认 GVHBOX 和 [18 套扩展音效](https://github.com/QiaoKes/L4D2-Reborn/releases/tag/assets-v1)。在「选项 → 增强设置 → 音效与统计」中切换即可。升级时会覆盖随包文件，个人修改请另建目录。
+音效默认使用 COD MW3，缺少该包时使用 GVHBOX。打开「选项 → 增强设置 → 战斗反馈 → 音效设置」即可切换和试听。
 
 在 `left4dead2/sound/reborn/loud/` 下为每套音效新建一个文件夹，例如 `MyPack/`。重启游戏后会自动识别。游戏按文件夹名保存选择，菜单优先显示 `name.txt` 中的名称，省略时显示文件夹名。内置的 `gvhbox/` 可作为[样例](src/game/client/terror/hud/feedback/gvhbox)，升级时会随客户端更新。
 
@@ -69,7 +72,7 @@ Left 4 Dead 2/
 
 仅需 `hit1.wav` 即可使用。其余音效缺失时自动回退。请使用 **44.1 kHz、16 位 PCM、单声道 WAV**，每段最长 4 秒。其他采样率和立体声可用[离线转换工具](docs/combat-presentation.md#自定义音效)处理。
 
-启动游戏，打开「选项 → 增强设置」，在「战斗反馈」中开启击杀反馈。切换到「音效与统计」，开启击杀音效，在「音效预设」中选择音效包，点击「试听下一种音效」依次试听。击中音效可在该页单独开启。关闭「普通感染者击杀音效」可静音小僵尸的普通击杀和爆头击杀提示，保留特感和首领的击杀提示音。
+新配置默认使用完整预设，击中和击杀音效均开启，音量为 75%。打开「战斗反馈 → 音效设置」，在「音效预设」中选择音效包，点击右侧事件单独试听，或点击「试听下一种音效」依次试听。击中音效可在该页单独开关。关闭「普通感染者击杀音效」可静音小僵尸的普通击杀和爆头击杀提示，保留特感和首领的击杀提示音。
 
 ## 从源码构建
 
@@ -89,7 +92,8 @@ cd L4D2-Reborn
 
 ## 致谢
 
-- **RagDoll** — L4N_Minimap 0.1.19
-- **[Skeeto 贡献者](https://github.com/regoists/Skeeto/tree/d1be947468bc16166e99fe81ebc54a982bd868c3/src/skeeto/core/navigation)** — 增量 NAV 解析与寻路
+- 感谢 **RagDoll** 的 L4N_Minimap 0.1.19 项目。
+- 感谢 **Skeeto 贡献者** 提供的[增量 NAV 解析与寻路实现](https://github.com/regoists/Skeeto/tree/d1be947468bc16166e99fe81ebc54a982bd868c3/src/skeeto/core/navigation)。
 - 感谢 **GVHBOX** 的 [L4D2-Damage-Kill-HUD-Hitmarkers](https://github.com/GVHBOX/L4D2-Damage-Kill-HUD-Hitmarkers) 项目。
 - 感谢 **m4a1deathDawn** 的 [Hit_Kill_Sounds](https://github.com/m4a1deathDawn/Hit_Kill_Sounds) 项目。
+- 感谢 **[L4N](https://steamcommunity.com/sharedfiles/filedetails/?id=3558049615)**。兼容按 L4N 规范制作的武器检视和机瞄（ADS）动画。

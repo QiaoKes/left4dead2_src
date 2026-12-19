@@ -144,6 +144,9 @@
 #include "iworkshop.h"
 #endif // !NO_STEAM
 
+#ifdef TERROR
+#include "terror/weapon_pose_runtime.h"
+#endif
 // memdbgon must be the last include file in a .cpp file!!!
 #include "combat_damage.h"
 #include "combat_sounds.h"
@@ -1910,6 +1913,9 @@ void CHLClient::IN_Accumulate ( void )
 //-----------------------------------------------------------------------------
 void CHLClient::IN_ClearStates ( void )
 {
+#ifdef TERROR
+	weapon_pose::ClearInput();
+#endif
 	input->ClearStates();
 }
 

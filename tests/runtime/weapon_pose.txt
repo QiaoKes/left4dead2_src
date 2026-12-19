@@ -1,0 +1,64 @@
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+bind i
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+sv_cheats 1
+unpause
+Test_Wait 2
+god 1
+sb_stop 1
+noclip
+setpos_exact 2270.051514 5111.726562 490.03125
+setang_exact 3 90 0
+Test_Wait 0.5
+give rifle
+slot1
+Test_Wait 1.7
++cl_weapon_inspect
+-cl_weapon_inspect
+Test_Wait 0.5
+cl_weapon_pose_status
+jpeg pose_turn 93
+Test_Wait 1.1
++cl_weapon_ads
+Test_Wait 0.3
+cl_weapon_pose_status
+-cl_weapon_ads
+give smg
+slot1
+Test_Wait 2
+cl_weapon_pose_status
+jpeg pose_idle 93
++cl_weapon_inspect
+Test_Wait 0.7
+cl_weapon_pose_status
+Test_Wait 2.1
+cl_weapon_pose_status
+jpeg pose_inspect 93
+// WEAPON_POSE_UZI
+-cl_weapon_inspect
++attack2
+Test_Wait 0.2
+-attack2
+cl_weapon_pose_status
+Test_Wait 1.5
++cl_weapon_ads
+Test_Wait 0.8
+cl_weapon_pose_status
+jpeg pose_ads 93
+Test_Wait 0.3
++attack
+Test_Wait 0.16
+-attack
+cl_weapon_pose_status
+// WEAPON_POSE_RELOAD
+-cl_weapon_ads
+Test_Wait 1
+cl_weapon_pose_status
+echo WEAPON_POSE_END
+disconnect
+Test_Wait 1
+quit

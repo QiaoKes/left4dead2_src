@@ -350,8 +350,8 @@ void CL4DFooterPanel::SetShowCloud( bool bShow )
 {
 	if ( IsPC() )
 	{
-		SetControlVisible( "ImageCloud", bShow );
-		SetControlVisible( "UsesCloudLabel", bShow );
+		SetControlVisible( "ImageCloud", false );
+		SetControlVisible( "UsesCloudLabel", false );
 	}
 }
 

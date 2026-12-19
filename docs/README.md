@@ -21,6 +21,7 @@ git diff --cached --stat
 |---|---|---|
 | 配环境、编译、选测试 | [构建与测试](build.md) | `build.ps1`、`check-analysis.ps1` |
 | 决定引擎重构范围 | [跨分支架构审查](engine-review.md) | 查源码证据、关键路径、工时和停止条件 |
+| 武器检视与 Mod 机瞄 ADS | [客户端武器姿态分析](weapon-presentation.md) | 键位、动画识别、样本与验收 |
 | 查卡顿、资源、故障 | [性能工具](performance.md) | [自由实玩](performance.md#自由实玩)用 `play_capture.py`，固定基准用 `measure-perf.ps1` |
 | 查画面差异 | [Render Lab](render-lab.md) | `check-renderlab.ps1`，必要时双端采集 |
 | 修复材质和 Shader | [渲染调用链与组合](dx11-shaders.md) | `shader_scan.py`、`shader_audit.py` |

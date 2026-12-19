@@ -21,21 +21,21 @@
 
 extern ConVar gameui_ingame_menu_active;
 namespace {
-ConVar enabled("cl_killmarker_enable","0",FCVAR_ARCHIVE,"Show confirmed kills",true,0,true,1);
+ConVar enabled("cl_killmarker_enable","1",FCVAR_ARCHIVE,"Show confirmed kills",true,0,true,1);
 ConVar headshots("cl_killmarker_headshot","1",FCVAR_ARCHIVE,"Distinguish headshots",true,0,true,1);
-ConVar audioCue("cl_killmarker_sound","0",FCVAR_ARCHIVE,"Play a local kill sound",true,0,true,1);
+ConVar audioCue("cl_killmarker_sound","1",FCVAR_ARCHIVE,"Play a local kill sound",true,0,true,1);
 ConVar commonKillCue("cl_killmarker_common_sound","1",FCVAR_ARCHIVE,"Play kill sounds for common infected, including headshots",true,0,true,1);
 ConVar hitMarker("cl_killmarker_hit","1",FCVAR_ARCHIVE,"Show confirmed nonlethal damage",true,0,true,1);
-ConVar hitCue("cl_killmarker_hitsound","0",FCVAR_ARCHIVE,"Play a local hit sound",true,0,true,1);
-ConVar cueVolume("cl_killmarker_volume","50",FCVAR_ARCHIVE,"Local feedback volume (%)",true,0,true,100);
+ConVar hitCue("cl_killmarker_hitsound","1",FCVAR_ARCHIVE,"Play a local hit sound",true,0,true,1);
+ConVar cueVolume("cl_killmarker_volume","75",FCVAR_ARCHIVE,"Local feedback volume (%)",true,0,true,100);
 ConVar damageMode("cl_killmarker_damage","1",FCVAR_ARCHIVE,"0 off, 1 individual, 2 cumulative",true,0,true,2);
-ConVar healthArc("cl_killmarker_health","0",FCVAR_ARCHIVE,"Show health at special infected impacts",true,0,true,1);
-ConVar markerSize("cl_killmarker_size","12",FCVAR_ARCHIVE,"Kill marker size at 1080p",true,4,true,48);
-ConVar durationMs("cl_killmarker_duration","190",FCVAR_ARCHIVE,"Kill marker duration (ms)",true,100,true,600);
-ConVar opacity("cl_killmarker_alpha","242",FCVAR_ARCHIVE,"Kill marker alpha",true,0,true,255);
+ConVar healthArc("cl_killmarker_health","1",FCVAR_ARCHIVE,"Show health at special infected impacts",true,0,true,1);
+ConVar markerSize("cl_killmarker_size","14",FCVAR_ARCHIVE,"Kill marker size at 1080p",true,4,true,48);
+ConVar durationMs("cl_killmarker_duration","250",FCVAR_ARCHIVE,"Kill marker duration (ms)",true,100,true,600);
+ConVar opacity("cl_killmarker_alpha","255",FCVAR_ARCHIVE,"Kill marker alpha",true,0,true,255);
 ConVar markerMotion("cl_killmarker_motion","1",FCVAR_ARCHIVE,"Animate kill feedback",true,0,true,1);
 ConVar markerIcons("cl_killmarker_icons","1",FCVAR_ARCHIVE,"Show kill icons",true,0,true,1);
-ConVar markerStreak("cl_killmarker_streak","0",FCVAR_ARCHIVE,"Show consecutive kills",true,0,true,1);
+ConVar markerStreak("cl_killmarker_streak","1",FCVAR_ARCHIVE,"Show consecutive kills",true,0,true,1);
 ConVar streakY("cl_killmarker_streak_y","65",FCVAR_ARCHIVE,"Streak position from top (% of viewport)",true,combat_hud::RibbonMin,true,combat_hud::RibbonMax);
 ConVar streakWindow("cl_killmarker_window","3",FCVAR_ARCHIVE,"Seconds between consecutive kills",true,1,true,5);
 ConVar markerScale("cl_killmarker_scale","100",FCVAR_ARCHIVE|FCVAR_HIDDEN,"Legacy kill marker scale (%)",true,60,true,160);
@@ -88,11 +88,22 @@ CON_COMMAND(cl_killmarker_packs,"List discovered feedback packs and the active s
     for(int i=0;i<packs->Count();++i)
         Msg("[combat] pack %c %s (%s)\n",i==packs->Selected()?'*':' ',packs->Id(i),packs->Label(i));
 }
-CON_COMMAND(cl_killmarker_preview,"Preview local kill feedback at the configured volume"){
+CON_COMMAND(cl_killmarker_preview,"Preview hit, kill, headkill, special, specialhead or boss. Omit to cycle."){
     static int previous=-1,step=0;
     bank.Load();
     if(previous!=bank.index){ previous=bank.index; step=0; }
     constexpr int order[]={combat_hud::Hit,combat_hud::Kill,combat_hud::HeadKill,combat_hud::Special,combat_hud::SpecialHead,combat_hud::Boss};
+    if(args.ArgC()>1){
+        constexpr const char *events[]={"hit","kill","headkill","special","specialhead","boss"};
+        static_assert(ARRAYSIZE(events)==ARRAYSIZE(order));
+        for(int i=0;i<ARRAYSIZE(order);++i){
+            if(!Q_stricmp(args[1],events[i])){
+                PlayCue(bank.samples[order[i]],i==0);
+                return;
+            }
+        }
+        return;
+    }
     PlayCue(bank.samples[order[step]],step==0);
     step=(step+1)%ARRAYSIZE(order);
 }

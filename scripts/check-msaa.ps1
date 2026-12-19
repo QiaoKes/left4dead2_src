@@ -46,11 +46,11 @@ function Invoke-AAClient($run,$scenario) {
     Copy-Item $scriptPath "$out/$run.txt"
     $p=Start-Process "$stage/left4dead2.exe" -WindowStyle Hidden -WorkingDirectory $stage -ArgumentList $command -PassThru -RedirectStandardOutput "$out/$run.log" -RedirectStandardError "$out/$run.err"
     if (!$p.WaitForExit(160000)) { $p.Kill(); $p.WaitForExit(); throw "Timeout $run" }
-    Copy-Item "$mod/cfg/video.txt" "$out/$run-video.txt"
+    Copy-Item "$mod/cfg/video_x64.txt" "$out/$run-video.txt"
     Move-Item $log "$out/$run-console.log"
     if ($p.ExitCode -ne 0 -or !(Select-String -LiteralPath "$out/$run-console.log" -SimpleMatch 'AA_DONE' -Quiet)) { throw "Client failed $run $($p.ExitCode)" }
 }
-foreach ($name in 'config.cfg','video.txt') { Copy-Item "$mod/cfg/$name" "$out/$name" }
+foreach ($name in 'config_x64.cfg','video_x64.txt') { Copy-Item "$mod/cfg/$name" "$out/$name" }
 if (Test-Path $log) { Move-Item $log "$out/previous.log" }
 try {
     $sequence=foreach ($n in (@(1)+$Modes)) {
@@ -86,7 +86,7 @@ Test_Wait 1
 quit
 "@
 } finally {
-    foreach ($name in 'config.cfg','video.txt') { Copy-Item "$out/$name" "$mod/cfg/$name" -Force }
+    foreach ($name in 'config_x64.cfg','video_x64.txt') { Copy-Item "$out/$name" "$mod/cfg/$name" -Force }
     if (Test-Path $scriptPath) { Remove-Item -LiteralPath $scriptPath }
     if (Test-Path $log) { Move-Item $log "$out/unfinished.log" }
     if (Test-Path "$out/previous.log") { Move-Item "$out/previous.log" $log }

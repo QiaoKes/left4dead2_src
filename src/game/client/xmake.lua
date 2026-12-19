@@ -185,7 +185,7 @@ target("client")
               "cstrike/vgui/cstriketextwindow.cpp", "c_l4d_steamstats.cpp",
               "terror/c_pointscriptusetarget.cpp", "c_team_train_watcher.cpp", "c_l4d_gamestats.cpp",
               "../shared/terror/achievements_left4dead.cpp")
-    add_files("terror/addonmodel.cpp", "terror/statcollection.cpp", "terror/terrorrendertargets.cpp",
+    add_files("terror/weapon_pose_runtime.cpp", "terror/addonmodel.cpp", "terror/statcollection.cpp", "terror/terrorrendertargets.cpp",
               "../shared/ambientlight.cpp", "../shared/terror/award.cpp", "terror/c_sound_mix_layer.cpp",
               "terror/clientitemweaponspawn.cpp", "terror/clientmenu.cpp", "terror/clientmusic.cpp",
               "terror/clientmusicmaster.cpp", "terror/clientsurvivordeathmodel.cpp",

@@ -14,7 +14,6 @@
 #include "utlbuffer.h"
 #include "mathlib/icekey.h"
 #include "tier0/icommandline.h"
-#include "runtime_host.h"
 
 // Video Config Filenames
 #ifdef POSIX
@@ -22,11 +21,9 @@
 #define VIDEOCONFIG_FILENAME			"cfg/video.txt"
 #define VIDEOCONFIG_FILENAME_BACKUP		"cfg/video.bak"
 #elif defined(_WIN64) && !defined(_X360)
-// The installed launcher exports the resolver. Keep staging and tools on
-// their existing paths, including automated DX9/DX11 comparisons.
-#define VIDEOCONFIG_DEFAULT_FILENAME (RuntimeHost::Resolver() ? "cfg\\videodefaults_x64.txt" : "cfg\\videodefaults.txt")
-#define VIDEOCONFIG_FILENAME (RuntimeHost::Resolver() ? "cfg\\video_x64.txt" : "cfg\\video.txt")
-#define VIDEOCONFIG_FILENAME_BACKUP (RuntimeHost::Resolver() ? "cfg\\video_x64.bak" : "cfg\\video.bak")
+#define VIDEOCONFIG_DEFAULT_FILENAME "cfg\\videodefaults_x64.txt"
+#define VIDEOCONFIG_FILENAME "cfg\\video_x64.txt"
+#define VIDEOCONFIG_FILENAME_BACKUP "cfg\\video_x64.bak"
 #else
 #define VIDEOCONFIG_DEFAULT_FILENAME	"cfg\\videodefaults.txt"
 #define VIDEOCONFIG_FILENAME			"cfg\\video.txt"

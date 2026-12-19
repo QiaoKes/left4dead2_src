@@ -96,6 +96,7 @@ test('seeding shares only assets and preserves local settings and binaries', () 
         }
         for (const file of ['bin/dxsupport.cfg','steam_appid.txt','left4dead2/gameinfo.txt',
             'left4dead2/pak01_dir.vpk','left4dead2/cfg/video.txt','left4dead2/cfg/config.cfg',
+            'left4dead2/cfg/config_x64.cfg','left4dead2/cfg/autoexec_x64.cfg','left4dead2/cfg/video_x64.txt',
             'left4dead2/bin/client.dll','left4dead2/addons/bad.vpk']) put(src,file,'source');
         put(dst,'bin/engine.dll','engine');
         put(dst,'left4dead2/bin/client.dll','client');
@@ -105,6 +106,8 @@ test('seeding shares only assets and preserves local settings and binaries', () 
         assert.equal(fs.readFileSync(path.join(dst,'left4dead2/bin/client.dll'),'utf8'),'client');
         assert.equal(fs.readFileSync(path.join(dst,'left4dead2/cfg/config.cfg'),'utf8'),'local');
         assert(!fs.existsSync(path.join(dst,'left4dead2/cfg/video.txt')));
+        for (const file of ['config_x64.cfg','autoexec_x64.cfg','video_x64.txt'])
+            assert(!fs.existsSync(path.join(dst,'left4dead2/cfg',file)));
         assert(!fs.existsSync(path.join(dst,'left4dead2/addons/bad.vpk')));
         assert.equal(fs.statSync(path.join(dst,'left4dead2/pak01_dir.vpk')).nlink,2);
         assert.equal(fs.statSync(path.join(dst,'left4dead2/gameinfo.txt')).nlink,1);

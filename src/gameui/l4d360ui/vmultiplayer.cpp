@@ -267,6 +267,22 @@ CL4DFrame* L4D360UI::CreateMinimapSettings(vgui::Panel* parent)
 KeyValues *EnhancementOptionsLayout(const char* path,const char* id,KeyValues* loaded)
 {
 	auto *layout=minimap_ui::Layout(path,id,loaded);
+	// The x64 client keeps settings local. Remove the stock cloud row and
+	// reconnect its neighbours before inserting the enhancements entry.
+	if(auto *cloud=layout->FindKey("BtnCloud")){
+		const int y=cloud->GetInt("ypos"),height=cloud->GetInt("tall");
+		for(auto *row=layout->GetFirstTrueSubKey();row;row=row->GetNextTrueSubKey()){
+			for(const char *dir:{"navUp","navDown"})
+				if(!Q_stricmp(row->GetString(dir),"BtnCloud"))
+					row->SetString(dir,cloud->GetString(dir));
+			if(row->FindKey("command") && row->GetInt("ypos",-1)>y)
+				row->SetInt("ypos",row->GetInt("ypos")-height);
+		}
+		if(auto *bg=layout->FindKey("PnlBackground"))
+			bg->SetInt("tall",bg->GetInt("tall")-height);
+		layout->RemoveSubKey(cloud);
+		cloud->deleteThis();
+	}
 	auto *first=layout->FindKey("BtnVideo");
 	if(!first || layout->FindKey("BtnEnhancements")) return layout;
 	int y=first->GetInt("ypos"),step=first->GetInt("tall",20);
@@ -274,7 +290,7 @@ KeyValues *EnhancementOptionsLayout(const char* path,const char* id,KeyValues* l
 	minimap_ui::Caption(entry,minimap_ui::Chinese()?L"\u589e\u5f3a\u8bbe\u7f6e":L"Enhancements");
 	entry->SetString("command","Enhancements");
 	entry->SetString("navDown",first->GetName());
-	if(auto *prev=layout->FindKey(first->GetString("navUp","BtnCloud")))
+	if(auto *prev=layout->FindKey(first->GetString("navUp","BtnVideo")))
 		prev->SetString("navDown","BtnEnhancements");
 	first->SetString("navUp","BtnEnhancements");
 	for(auto *row=layout->GetFirstTrueSubKey();row;row=row->GetNextTrueSubKey())
@@ -744,11 +760,15 @@ CON_COMMAND( Test_MinimapMenu, "Exercise minimap options in a local test script.
 	{
 		int registered=0;
 		const char *active="none";
-		for(const auto &tab:enhancement_ui::tabs)
+		auto countPage=[&](const enhancement_ui::Tab &tab){
 			if(auto *frame=base.GetWindow(tab.type)){
 				++registered;
 				if(frame->IsVisible()) active=tab.button;
 			}
+		};
+		for(const auto &tab:enhancement_ui::tabs) countPage(tab);
+		for(const auto &tab:enhancement_ui::weaponTabs) if(tab.type!=WT_WEAPON_SETTINGS) countPage(tab);
+		for(const auto &tab:enhancement_ui::combatTabs) if(tab.type!=WT_KILLMARKER) countPage(tab);
 		Msg("[tabs] page=%s registered=%d caller=%d\n",active,registered,int(page && page->IsVisible()));
 		return;
 	}
@@ -803,10 +823,34 @@ CON_COMMAND( Test_MinimapMenu, "Exercise minimap options in a local test script.
 				if(auto *b=dynamic_cast<enhancement_ui::TabButton*>(active->FindChildByName(tab.button))) b->DoClick();
 			return;
 		}
-	for(auto type : {WT_COMBAT_DETAILS, WT_RETICLE, WT_KILLMARKER})
+	for(auto type : {WT_WEAPON_SETTINGS, WT_COMBAT_DETAILS, WT_COMBAT_STATS, WT_RETICLE, WT_KILLMARKER})
 		if(auto *dialog=base.GetWindow(type); dialog && dialog->IsVisible())
 		{
-			if(type==WT_COMBAT_DETAILS && !V_strnicmp(args[1],"CombatBank_",11))
+			if(!V_stricmp(args[1],"BtnDetails")){
+				dialog->OnCommand("BtnDetails");
+			}
+			else if(type==WT_KILLMARKER && (!V_stricmp(args[1],"nexteffect") || !V_stricmp(args[1],"checkeffect"))){
+				if(auto *preview=dynamic_cast<enhancement_ui::Preview*>(dialog->FindChildByName("CombatPreview"))){
+					if(!V_stricmp(args[1],"nexteffect")) preview->OnMousePressed(MOUSE_LEFT);
+					Msg("[preview-effect] %d\n",preview->SelectedEffect());
+				}
+			}
+			else if(!V_stricmp(args[1],"checkfeedback")){
+				auto enabled=[dialog](const char *name){
+					auto *row=dialog->FindChildByName(name);
+					return row ? int(row->IsEnabled()) : -1;
+				};
+				Msg("[feedback-ui] duration=%d volume=%d window=%d streak=%d height=%d scale=%d common=%d\n",
+					enhancement_ui::Value("cl_killmarker_duration"),enhancement_ui::Value("cl_killmarker_volume"),
+					enhancement_ui::Value("cl_killmarker_window"),enabled("cl_killmarker_window"),
+					enabled("cl_killmarker_streak_y"),enabled("cl_killmarker_counter_scale"),
+					enabled("cl_killmarker_common_sound"));
+			}
+			else if(type==WT_COMBAT_STATS && !V_stricmp(args[1],"streakoff")){
+				auto *row=dynamic_cast<DropDownMenu*>(dialog->FindChildByName("cl_killmarker_streak"));
+				if(row) row->SetCurrentSelection("CombatStreak_0");
+			}
+			else if(type==WT_COMBAT_DETAILS && !V_strnicmp(args[1],"CombatBank_",11))
 			{
 				auto *row=dynamic_cast<DropDownMenu*>(dialog->FindChildByName("cl_killmarker_pack"));
 				if(!row || !row->GetCurrentFlyout()) return;
@@ -822,6 +866,11 @@ CON_COMMAND( Test_MinimapMenu, "Exercise minimap options in a local test script.
 			}
 			else if(!V_stricmp(args[1],"sample"))
 			{
+				if(type==WT_WEAPON_SETTINGS){
+					for(const auto &name : { "cl_weapon_world_fov", "cl_viewmodelfovsurvivor" })
+						if(auto *bar=dynamic_cast<SliderControl*>(dialog->FindChildByName(name))) bar->SetCurrentValue( name[10]==119 ? 113 : 67 );
+					return;
+				}
 				const bool cross=type==WT_RETICLE;
 				auto *row=dynamic_cast<DropDownMenu*>(dialog->FindChildByName(cross?"cl_crosshair_shape":"cl_killmarker_enable"));
 				if(!row) return;
@@ -834,6 +883,14 @@ CON_COMMAND( Test_MinimapMenu, "Exercise minimap options in a local test script.
 			else if(auto *b=dynamic_cast<vgui::Button*>(dialog->FindChildByName(args[1]))) b->DoClick();
 			return;
 		}
+	if(auto *weapon=base.GetWindow(WT_WEAPON_SETTINGS); weapon && weapon->IsVisible())
+		for(const auto &tab : enhancement_ui::weaponTabs)
+			if(!V_stricmp(args[1],tab.button))
+				if(auto *button=dynamic_cast<vgui::Button*>(weapon->FindChildByName(tab.button)))
+				{
+					button->DoClick();
+					return;
+				}
 	if ( auto *fonts=dynamic_cast<font_ui::Settings*>(base.GetWindow(WT_FONTSETTINGS)) )
 	{
 		if ( !V_stricmp(args[1],"fontlist") )

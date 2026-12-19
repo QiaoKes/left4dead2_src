@@ -64,12 +64,13 @@ namespace L4D360UI
 		void HandleMouseInput( bool bDrag );
 
 		CGameUIConVarRef* GetConVarRef();
-		float UpdateProgressBar();
+		float UpdateProgressBar( bool writeValue );
 		void UpdateConVar();
 
 	private:
 
 		bool	m_bDragging;
+		bool	m_integerInput = false;
 
 		L4D360HybridButton *m_button;
 		vgui::Label* m_lblSliderText;

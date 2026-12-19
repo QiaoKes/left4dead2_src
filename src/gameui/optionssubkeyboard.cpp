@@ -218,6 +218,7 @@ void COptionsSubKeyboard::ParseActionDescriptions( void )
 	const char *data = (const char*)buf.Base();
 
 	int sectionIndex = 0;
+	int weaponSection = 0;
 	char token[512];
 	while ( 1 )
 	{
@@ -256,6 +257,9 @@ void COptionsSubKeyboard::ParseActionDescriptions( void )
 			}
 			else
 			{
+				if ( !Q_stricmp( szBinding, "+reload" ) )
+					weaponSection = sectionIndex;
+
 				// Create a new: blank item
 				item = new KeyValues( "Item" );
 				
@@ -271,18 +275,28 @@ void COptionsSubKeyboard::ParseActionDescriptions( void )
 		}
 	}
 	// Extend the active kb_act.lst without replacing Workshop bindings.
-	if(sectionIndex && !GetItemForBinding("toggle_fullmap"))
+	if ( !sectionIndex )
+		return;
+
+	char lang[64] = {};
+	engine->GetUILanguage( lang, sizeof( lang ) );
+	const bool chinese = !Q_stricmp( lang, "schinese" );
+	auto addAction = [&]( int section, const char *command, const wchar_t *zh, const wchar_t *en )
 	{
-		char lang[64]={};
-		engine->GetUILanguage(lang,sizeof(lang));
-		auto *map=new KeyValues("Item");
-		map->SetWString("Action",!Q_stricmp(lang,"schinese")?
-			L"\u5c55\u5f00 / \u6536\u8d77\u5168\u5c4f\u5730\u56fe":L"Toggle full-screen map");
-		map->SetString("Binding","toggle_fullmap");
-		map->SetString("Key","");
-		m_pKeyBindList->AddItem(sectionIndex,map);
-		map->deleteThis();
-	}
+		if ( GetItemForBinding( command ) )
+			return;
+		KeyValues *action = new KeyValues( "Item" );
+		action->SetWString( "Action", chinese ? zh : en );
+		action->SetString( "Binding", command );
+		action->SetString( "Key", "" );
+		m_pKeyBindList->AddItem( section, action );
+		action->deleteThis();
+	};
+	if ( !weaponSection )
+		weaponSection = sectionIndex;
+	addAction( weaponSection, "+cl_weapon_inspect", L"\u68c0\u89c6\u6b66\u5668\uff08\u6309\u4f4f\u5faa\u73af\uff09", L"Inspect weapon (hold to loop)" );
+	addAction( weaponSection, "+cl_weapon_ads", L"\u673a\u7784", L"Aim down sights" );
+	addAction( sectionIndex, "toggle_fullmap", L"\u5c55\u5f00 / \u6536\u8d77\u5168\u5c4f\u5730\u56fe", L"Toggle full-screen map" );
 }
 
 //-----------------------------------------------------------------------------
@@ -343,7 +357,7 @@ void COptionsSubKeyboard::AddBinding( KeyValues *item, const char *keyname )
 		if (!stricmp(curbinding, binding))
 		{
 			curitem->SetString( "Key", keyname );
-			m_pKeyBindList->InvalidateItem(i);
+			m_pKeyBindList->InvalidateItem( m_pKeyBindList->GetItemIDFromRow( i ) );
 		}
 	}
 }
@@ -363,7 +377,7 @@ void COptionsSubKeyboard::ClearBindItems( void )
 		// Reset keys
 		item->SetString( "Key", "" );
 
-		m_pKeyBindList->InvalidateItem(i);
+		m_pKeyBindList->InvalidateItem( m_pKeyBindList->GetItemIDFromRow( i ) );
 	}
 
 	m_pKeyBindList->InvalidateLayout();
@@ -413,7 +427,7 @@ void COptionsSubKeyboard::RemoveKeyFromBindItems( KeyValues *org_item, const cha
 			if ( bClearEntry )
 			{
 				item->SetString( "Key", "" );
-				m_pKeyBindList->InvalidateItem(i);
+				m_pKeyBindList->InvalidateItem( m_pKeyBindList->GetItemIDFromRow( i ) );
 			}
 		}
 	}
@@ -640,6 +654,7 @@ void COptionsSubKeyboard::FillInDefaultBindings( void )
 
 	const char *data = (const char*)buf.Base();
 
+	bool hasDefaultI = false;
 	// loop through all the binding
 	while ( data != NULL )
 	{
@@ -673,6 +688,9 @@ void COptionsSubKeyboard::FillInDefaultBindings( void )
 			if ( nJoyStick != m_nSplitScreenUser )
 				continue;
 
+			if ( !Q_stricmp( szKeyName, "i" ) )
+				hasDefaultI = true;
+
 			// Find item
 			if(!Q_stricmp(szKeyName,"m") && !Q_stricmp(szBinding,"chooseteam") && CGameUIConVarRef("cl_minimap_enable").GetBool())
 				Q_strncpy(szBinding,"toggle_fullmap",sizeof(szBinding));
@@ -697,6 +715,11 @@ void COptionsSubKeyboard::FillInDefaultBindings( void )
 	}
 	
 	PostActionSignal(new KeyValues("ApplyButtonEnable"));
+
+	// Respect a mod's defaults for either the I key or the inspect command.
+	KeyValues *inspect = GetItemForBinding( "+cl_weapon_inspect" );
+	if ( !hasDefaultI && inspect && !inspect->GetString( "Key" )[0] )
+		AddBinding( inspect, g_pInputSystem->ButtonCodeToString( KEY_I ) );
 
 	// Make sure console and escape key are always valid
     KeyValues *item = GetItemForBinding( "toggleconsole" );

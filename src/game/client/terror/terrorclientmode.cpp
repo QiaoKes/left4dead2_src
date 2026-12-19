@@ -292,6 +292,33 @@ public:
 
 static CVoxManager s_VoxManager;
 
+// One-time PC binding migration. Remember conflicts and deliberate unbinds on subsequent launches.
+static ConVar cl_weapon_inspect_key_initialized( "cl_weapon_inspect_key_initialized", "0", FCVAR_ARCHIVE | FCVAR_HIDDEN );
+
+CON_COMMAND_F( cl_init_weapon_inspect_key, "", FCVAR_HIDDEN )
+{
+	if ( cl_weapon_inspect_key_initialized.GetBool() )
+		return;
+
+	cl_weapon_inspect_key_initialized.SetValue( 1 );
+	const char *binding = engine->Key_BindingForKey( KEY_I );
+	if ( ( !binding || !binding[0] ) && !engine->Key_LookupBinding( "+cl_weapon_inspect" ) )
+		engine->ClientCmd_Unrestricted( "bind i +cl_weapon_inspect\n" );
+}
+
+class CWeaponInspectBinding : public CAutoGameSystem
+{
+public:
+	CWeaponInspectBinding() : CAutoGameSystem( "WeaponInspectBinding" ) {}
+	void PostInit() override
+	{
+		// Host_PostInit runs after config.cfg but valve.rc (including autoexec) is still queued.
+		if ( IsPC() && !cl_weapon_inspect_key_initialized.GetBool() )
+			engine->ClientCmd_Unrestricted( "cl_init_weapon_inspect_key\n" );
+	}
+};
+static CWeaponInspectBinding s_WeaponInspectBinding;
+
 //Precahce the cinematic spotlight
 PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheSpotlight )
 	PRECACHE( MATERIAL, "effects/spotlight" )

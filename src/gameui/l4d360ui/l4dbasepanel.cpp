@@ -297,7 +297,7 @@ void CL4DBasePanel::ReloadScheme()
 //=============================================================================
 CL4DFrame* CL4DBasePanel::OpenWindow(const WINDOW_TYPE & requested, CL4DFrame * caller, bool hidePrevious, KeyValues *pParameters)
 {
-	const WINDOW_TYPE wt = requested == WT_ENHANCEMENTS ? WT_RETICLE : requested;
+	const WINDOW_TYPE wt = requested == WT_ENHANCEMENTS ? WT_WEAPON_SETTINGS : requested;
 	CL4DFrame *newNav = m_Frames[ wt ].Get();
 	bool setActiveWindow = true;
 
@@ -447,8 +447,10 @@ CL4DFrame* CL4DBasePanel::OpenWindow(const WINDOW_TYPE & requested, CL4DFrame * 
 			m_Frames[wt] = CreateFontSettings(this);
 			break;
 
+		case WT_WEAPON_SETTINGS:
 		case WT_RETICLE:
 		case WT_KILLMARKER:
+		case WT_COMBAT_STATS:
 		case WT_COMBAT_DETAILS:
 			m_Frames[wt] = CreateEnhancementSettings(this,wt);
 			break;
@@ -1069,7 +1071,7 @@ void CL4DBasePanel::OnGameUIHidden()
 	
 	// An external hide can bypass NavigateBack. Retire only our settings pages
 	// so a later pause cannot draw them behind the newly opened pause menu.
-	for ( auto type : { WT_RETICLE, WT_KILLMARKER, WT_COMBAT_DETAILS, WT_MINIMAP, WT_FONTSETTINGS } )
+	for ( auto type : { WT_WEAPON_SETTINGS, WT_RETICLE, WT_KILLMARKER, WT_COMBAT_DETAILS, WT_COMBAT_STATS, WT_MINIMAP, WT_FONTSETTINGS } )
 	{
 		if ( auto *page = GetWindow( type ) )
 		{
