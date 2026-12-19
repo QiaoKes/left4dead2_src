@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <atomic>
 #include <cstdio>
+#include <share.h>
 #include <cstdarg>
 #include <cstring>
 #include "tier0/perf_events.h"
@@ -26,14 +27,33 @@ std::atomic<bool> active;
 unsigned long long dropped;
 HANDLE wake, writer;
 FILE *output;
+PlayContext context;
+std::atomic<bool> detailed;
+char stopPath[MAX_PATH];
+constexpr unsigned long long maxPlayBytes = 2ull << 30;
 
 DWORD WINAPI Drain( void * )
 {
-    unsigned long long written = 0;
+    unsigned long long written = 0, bytes = 0;
+    ULONGLONG nextPoll = 0;
     for ( ;; )
     {
         WaitForSingleObject( wake, 20 );
+        // Check the flag on this thread only. Reserve space for the final
+        // bank, the stop event and the session footer before hitting the cap.
+        const char *reason = nullptr;
+        if ( stopPath[0] )
+        {
+            if ( bytes + 2 * sizeof( Bank ) >= maxPlayBytes ) reason = "limit";
+            else if ( const auto now = GetTickCount64(); now >= nextPoll )
+            {
+                nextPoll = now + 200;
+                if ( GetFileAttributesA( stopPath ) != INVALID_FILE_ATTRIBUTES ) reason = "flag";
+            }
+        }
+        if ( reason ) Emit( "PERF_PLAY_STOP reason=%s", reason );
         AcquireSRWLockExclusive( &lock );
+        if ( reason ) active.store( false, std::memory_order_release );
         const bool last = !active.load( std::memory_order_relaxed );
         Bank &batch = banks[current];
         current ^= 1;
@@ -48,11 +68,14 @@ DWORD WINAPI Drain( void * )
                 dropped += batch.records;
                 ReleaseSRWLockExclusive( &lock );
             }
+            bytes += batch.size;
             batch.size = batch.records = 0;
         }
         if ( last ) break;
     }
     fprintf( output, "PERF_END_SESSION written=%llu dropped=%llu\n", written, dropped );
+    fclose( output );
+    output = nullptr;
     return 0;
 }
 
@@ -68,12 +91,25 @@ void Close()
 }
 }
 
-bool Start()
+static bool StartWriter( bool play, bool deep )
 {
     if ( writer ) return false;
+    context = {};
+    detailed.store( deep, std::memory_order_relaxed );
+    stopPath[0] = 0;
+    if ( play )
+    {
+        char flag[96];
+        snprintf( flag, sizeof flag, "perf_stop_%lu.flag", GetCurrentProcessId() );
+        const auto len = GetFullPathNameA( flag, MAX_PATH, stopPath, nullptr );
+        if ( !len || len >= MAX_PATH ) return false;
+    }
     char path[96];
     snprintf( path, sizeof path, "perf_events_%lu.log", GetCurrentProcessId() );
-    if ( fopen_s( &output, path, "wbx" ) || !output ) return false;
+    // The companion reads completed records while the game is still writing.
+    // Keep exclusive creation for PID reuse and forbid other writers.
+    output = _fsopen( path, "wbx", _SH_DENYWR );
+    if ( !output ) return false;
     LARGE_INTEGER frequency;
     QueryPerformanceFrequency( &frequency );
     fprintf( output, "PERF_SESSION pid=%lu frequency=%lld version=1\n", GetCurrentProcessId(), frequency.QuadPart );
@@ -89,6 +125,11 @@ bool Start()
     if ( !writer ) Close();
     return writer != nullptr;
 }
+
+bool Start() { return StartWriter( false, true ); }
+bool StartPlay( bool deep ) { return StartWriter( true, deep ); }
+bool Detailed() { return Active() && detailed.load( std::memory_order_relaxed ); }
+PlayContext &Context() { return context; }
 
 void Stop()
 {

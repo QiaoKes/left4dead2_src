@@ -9,6 +9,19 @@ if os.getenv("L4D2_CI_CCACHE") == "1" then
 end
 set_runtimes(is_mode("debug") and "MDd" or "MD")
 
+option("release_ltcg")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Enable MSVC Release optimizations with /Ob3, /Gw and link-time code generation")
+option_end()
+
+if is_mode("release") and has_config("release_ltcg") then
+    add_cxflags("/Ob3", "/GL", "/Gw", "/fp:precise", {force = true})
+    add_arflags("/LTCG", {force = true})
+    add_shflags("/LTCG", "/INCREMENTAL:NO", "/OPT:REF", "/OPT:ICF", {force = true})
+    add_ldflags("/LTCG", "/INCREMENTAL:NO", "/OPT:REF", "/OPT:ICF", {force = true})
+end
+
 -- Require the final C++23 mode even when Xmake maps c++23 to a preview flag.
 add_cxxflags("/std:c++23", {force = true})
 -- Legacy Source headers depend on MSVC extensions and mutable string arguments.

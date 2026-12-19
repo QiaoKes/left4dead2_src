@@ -29,8 +29,21 @@ struct Frame
     uint64_t discardBytes{}, appendBytes{};
     Stage stage = Stage::Other;
     StageStats stages[unsigned( Stage::Count )]{};
+    // Empty projected-light passes are common for studio decals. Delay their
+    // timestamp until an actual draw and discard it on the next transition.
+    void (*firstDraw)() = nullptr;
+    void SelectStage( Stage next, void (*begin)() = nullptr )
+    {
+        stage = next;
+        firstDraw = begin;
+    }
     void Draw( unsigned triangles )
     {
+        if ( firstDraw )
+        {
+            firstDraw();
+            firstDraw = nullptr;
+        }
         auto &s = stages[unsigned( stage )];
         ++s.draws;
         s.triangles += triangles;
@@ -38,6 +51,9 @@ struct Frame
 };
 // Render submission is serialized on the immediate context.
 inline Frame current;
+// Lightweight play needs draw volume, not per-binding hashes or fault history.
+inline std::atomic<bool> workload{ false };
+inline bool CountDraws() { return workload.load( std::memory_order_relaxed ); }
 inline bool Enabled() { return PerfDetail::enabled.load( std::memory_order_relaxed ); }
 inline uintptr_t Mix( uintptr_t seed, uintptr_t word )
 {
@@ -95,7 +111,10 @@ inline void Report( unsigned frame, long long qpc )
                      f.discard, f.append, f.discardBytes, f.appendBytes,
                      f.cacheHits, f.cacheMisses, f.evicted, f.pipelineHits, f.pipelineMisses,
                      f.infected, f.survivors, f.flashlight, f.shadowModels, f.shadowWorld );
-    const auto *s = f.stages;
+}
+inline void ReportStages( unsigned frame, long long qpc )
+{
+    const auto *s = current.stages;
     PerfTrace::Emit( "PERF_STAGE frame=%u qpc=%lld"
                      " other_draws=%u other_triangles=%llu"
                      " world_draws=%u world_triangles=%llu"
@@ -113,6 +132,7 @@ inline void Report( unsigned frame, long long qpc )
                      " reflection_draws=%u reflection_triangles=%llu"
                      " bloom_draws=%u bloom_triangles=%llu"
                      " postcomposite_draws=%u postcomposite_triangles=%llu"
+                     " flashlight_draws=%u flashlight_triangles=%llu"
                      "\n", frame, qpc,
                      s[unsigned( Stage::Other )].draws, s[unsigned( Stage::Other )].triangles,
                      s[unsigned( Stage::World )].draws, s[unsigned( Stage::World )].triangles,
@@ -129,7 +149,8 @@ inline void Report( unsigned frame, long long qpc )
                      s[unsigned( Stage::StaticProps )].draws, s[unsigned( Stage::StaticProps )].triangles,
                      s[unsigned( Stage::Reflection )].draws, s[unsigned( Stage::Reflection )].triangles,
                      s[unsigned( Stage::Bloom )].draws, s[unsigned( Stage::Bloom )].triangles,
-                     s[unsigned( Stage::PostComposite )].draws, s[unsigned( Stage::PostComposite )].triangles );
+                     s[unsigned( Stage::PostComposite )].draws, s[unsigned( Stage::PostComposite )].triangles,
+                     s[unsigned( Stage::Flashlight )].draws, s[unsigned( Stage::Flashlight )].triangles );
     current = {};
 }
 }

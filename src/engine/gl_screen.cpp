@@ -289,7 +289,7 @@ void SCR_UpdateScreen( void )
 
 	CMatRenderContextPtr pRenderContext;
 	pRenderContext.GetFrom( materials );
-	if ( PerfTrace::Enabled() ) pRenderContext->SetPIXMarker( host_framecount, PerfTrace::HostMarker );
+	if ( PerfTrace::TimingEnabled() ) pRenderContext->SetPIXMarker( host_framecount, PerfTrace::HostMarker );
 	if ( pRenderContext->GetCallQueue() )
 	{
         tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "QueueCall" );

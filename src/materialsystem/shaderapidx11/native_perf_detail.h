@@ -28,6 +28,13 @@ struct Decisions
     unsigned passes{}, programs{}, fixed{}, samplers{}, views{};
     unsigned uploads{}, reused{}, queryFlush{}, queryPending{}, timeouts{};
     uint64_t bytes{};
+    // If two different producers contribute to one Present (e.g. while
+    // loading), its cost cannot safely be assigned to the last marker.
+    void HostMarker( int frame )
+    {
+        if ( hostFrame == -1 ) hostFrame = frame;
+        else if ( hostFrame != frame ) hostFrame = -2;
+    }
     void Pass( bool program, bool pipeline, bool sampler, bool view )
     {
         ++passes;

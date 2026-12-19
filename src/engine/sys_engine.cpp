@@ -281,7 +281,7 @@ void CEngine::Frame( void )
 	// Local benchmark sessions only. fps_max is not archived.
 	static const bool uncapped = monitor && CommandLine()->FindParm( "-perfuncapped" )
 		&& ( CommandLine()->FindParm( "-localbaseline" ) || CommandLine()->FindParm( "-readonlyaddons" ) )
-		&& CommandLine()->FindParm( "-insecure" )
+		&& CommandLine()->ParmValue( "+sv_lan", 0 ) == 1
 		&& CommandLine()->FindParm( "-testscript" );
 	if ( uncapped && fps_max.GetFloat() != 0.0f ) fps_max.SetValue( 0.0f );
 	static const bool background =

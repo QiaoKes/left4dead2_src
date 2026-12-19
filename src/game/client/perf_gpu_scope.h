@@ -13,11 +13,11 @@ class GpuScope
 public:
 	explicit GpuScope( GpuStage stage )
 	{
-		if ( PerfTrace::Enabled() ) Mark( stage );
+		if ( PerfTrace::TimingEnabled() ) Mark( stage );
 	}
 	~GpuScope()
 	{
-		if ( PerfTrace::Enabled() ) Mark( GpuStage::Other );
+		if ( PerfTrace::TimingEnabled() ) Mark( GpuStage::Other );
 	}
 private:
 	static void Mark( GpuStage stage )

@@ -464,7 +464,7 @@ class WaitSample
 public:
 	WaitSample( const char *what, const volatile void *which ) : kind( what ), object( which )
 	{
-		if ( PerfTrace::Active() ) QueryPerformanceCounter( &start );
+		if ( PerfTrace::Detailed() ) QueryPerformanceCounter( &start );
 	}
 	~WaitSample()
 	{

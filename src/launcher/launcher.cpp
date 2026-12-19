@@ -1410,19 +1410,30 @@ extern "C" DLL_EXPORT int LauncherMain( int argc, char **argv )
 	struct TraceSession
 	{
 		bool started = false;
+		bool detailed = false;
 		TraceSession()
 		{
-			if ( !PerfTrace::Enabled() ) return;
-			started = PerfTrace::Start();
-			if ( !started ) Warning( "Cannot start performance event writer.\n" );
+			const bool play = PerfTrace::PlayRequested( *CommandLine() );
+			detailed = PerfTrace::Requested( *CommandLine() );
+			if ( !play && !detailed ) return;
+			started = play ? PerfTrace::StartPlay( detailed ) : PerfTrace::Start();
+			if ( !started )
+			{
+				Warning( "Cannot start performance event writer.\n" );
+				return;
+			}
 #ifdef L4D2_CLIENT_TRACE
-			___tracy_startup_profiler();
+			if ( detailed ) ___tracy_startup_profiler();
+			const bool tracy = detailed;
+#else
+			const bool tracy = false;
 #endif
+			if ( play ) PerfTrace::Emit( "PERF_PLAY_MODE deep=%d tracy=%d", int( detailed ), int( tracy ) );
 		}
 		~TraceSession()
 		{
 #ifdef L4D2_CLIENT_TRACE
-			if ( PerfTrace::Enabled() ) ___tracy_shutdown_profiler();
+			if ( started && detailed ) ___tracy_shutdown_profiler();
 #endif
 			if ( started ) PerfTrace::Stop();
 		}

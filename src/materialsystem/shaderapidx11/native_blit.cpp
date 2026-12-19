@@ -194,7 +194,7 @@ HRESULT TextureBlitter::Copy( ID3D11DeviceContext *context, ID3D11Texture2D *sou
         cmd->PSSetConstantBuffers( 0, 1, region.GetAddressOf() );
         cmd->PSSetSamplers( 0, 1, m_sampler.GetAddressOf() );
         cmd->PSSetShaderResources( 0, 1, input.GetAddressOf() );
-        if ( ApiTrace::Enabled() ) ApiTrace::current.Draw( 1 );
+        if ( ApiTrace::CountDraws() ) ApiTrace::current.Draw( 1 );
         cmd->Draw( 3, 0 );
         if ( intermediate )
         {
@@ -263,7 +263,7 @@ HRESULT TextureBlitter::ClearDepthStencil( ID3D11DeviceContext *context, ID3D11D
     m_commands->OMSetDepthStencilState( state.Get(), stencil );
     m_commands->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
     m_commands->VSSetShader( m_vs.Get(), nullptr, 0 );
-    if ( ApiTrace::Enabled() ) ApiTrace::current.Draw( 1 );
+    if ( ApiTrace::CountDraws() ) ApiTrace::current.Draw( 1 );
     m_commands->Draw( 3, 0 );
     return Execute( context, device.Get() );
 }

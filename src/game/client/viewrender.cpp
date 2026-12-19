@@ -1723,6 +1723,18 @@ void CViewRender::ViewDrawScene( bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxV
 	{
 		// On the 360, we call this even when we don't have shadow depth textures enabled, so that
 		// the flashlight state gets set up properly
+		if ( PerfTrace::PlayEnabled() && GET_ACTIVE_SPLITSCREEN_SLOT() == 0 )
+		{
+			auto &sample = PerfTrace::Context();
+			auto *player = C_BasePlayer::GetLocalPlayer();
+			sample.viewFrame = gpGlobals->framecount;
+			sample.flashlight = player ? int( player->IsEffectActive( EF_DIMLIGHT ) ) : -1;
+			sample.x = view.origin.x;
+			sample.y = view.origin.y;
+			sample.z = view.origin.z;
+			sample.pitch = view.angles.x;
+			sample.yaw = view.angles.y;
+		}
 		g_pClientShadowMgr->ComputeShadowDepthTextures( view );
 	}
 

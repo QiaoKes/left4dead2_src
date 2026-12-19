@@ -1,5 +1,47 @@
 # 性能分析与回归
 
+## 实玩采集重构验收
+
+按下列条件验收。保留正常认证和安全检查，历史实验涉及关闭认证的流程停用。
+
+1. 盘点 Xmake、启动器、Tier0、Tracy、VProf、调用栈、GPU 查询、PresentMon 和专项脚本。验证替代方案后再清理重复实现，保留自动基准、历史日志回放和独立 Render Lab。
+2. 统一默认关闭、轻量实玩、深度诊断的入口。自检实际启用项与符号。隔离实玩无需测试脚本，可单独停止采集，保留 fps_max 300。解限与行为实验单独隔离，发布版排除诊断依赖。
+3. 用会话、QPC、线程、帧号、Tick 和队列标记关联渲染与 Present。记录地图、视角、焦点、菜单、加载、战斗、感染者数量、实际队列模式和手电筒状态。
+4. 复用 [Tracy](https://github.com/wolfpld/tracy) 分析模拟、AI、物理、骨骼、场景列表、材质提交和等待。深度模式验证优化版 PDB 匹配与函数源码定位，必要时用 ETW 查调度。区分自身、嵌套耗时与采样占比。
+5. 参考 [Wicked Engine](https://github.com/turanszkij/WickedEngine/blob/master/WickedEngine/wiProfiler.cpp) 和 [MiniEngine](https://github.com/microsoft/DirectX-Graphics-Samples/blob/master/MiniEngine/Core/EngineProfiling.cpp)，复用 DX11 异步查询，分开统计世界、模型、阴影、手电筒、透明与粒子、MSAA 解析、后处理和 UI，关联绘制量。
+6. 参考 [Perfetto](https://github.com/google/perfetto/blob/main/docs/concepts/buffers.md) 有界缓存。对尖峰和持续低帧保存前 5 秒、后 3 秒，合并重叠窗口，限制磁盘占用，统计丢事件与无效查询。
+7. 停止或退出后自动生成可回放报告。按负载比较慢帧与正常帧，展示时间线、FPS、1% Low、P99、热点和未解释时间。缺失证据标未知，避免把 GPU 空闲直接归因到具体 CPU 函数。
+8. 构建默认与诊断版，跑受影响 GoogleTest、Python 回放、完整性和行为回归。相同负载交替对照，轻量模式平均 FPS 损失目标 ≤2%，核对 1% Low 和慢帧。连续实玩至少 30 分钟，覆盖切图、战斗、同视角开关灯。抽查慢帧能追到阶段、线程与深度采样函数，归档报告和未通过项，更新使用文档。
+
+## 自由实玩
+
+普通启动不采集。用 [play_capture.py](../scripts/play_capture.py) 在本仓库隔离 Release 目录启动游戏，默认 2560×1440、无 Mod、保留认证和 300 FPS 上限。需要已运行的 Steam、已准备的游戏内容及 build/tools/PresentMon.exe。工具校验模块清单，默认仅监听这次启动的进程。不要重复启动。
+
+```powershell
+python -B scripts/play_capture.py --seconds 300
+# 在另一个终端传入本次打印的 Evidence 目录，可提前结束采集并保持游戏运行
+python -B scripts/play_capture.py --stop $Capture
+# 已保存的会话可以随时重新生成报告
+python -B scripts/play_review.py $Capture
+```
+
+轻量模式默认 1800 秒。实玩轻量和深度模式从首个前台游戏帧开始计时，总时长上限另加 300 秒用于选图和加载，超时后仍保留游戏。可用 `--map c1m2_streets` 直接进本地地图。仅对照帧率可用 `--mode off`，只记录 PresentMon。附加 `--verify` 运行[街道开关灯脚本](../tests/runtime/play_trace.txt)，该脚本会退出游戏。自由实玩不传这个选项。测固定场景开销用 `measure-perf.ps1 -Scene room -Uncapped` 交替加减 `-PlayOverhead`，诊断样本不进入正式基准。
+
+深度模式需要[Tracy 工具和源码](#tracy-与材质队列)，默认 60 秒，上限 300 秒。启用本机 Tracy 区间与优化构建 PDB，按 GUID 和 Age 校验符号。只覆盖已标记的函数，火焰图显示嵌套区间，并非全进程栈采样。若仍有大段无法解释的时间，再用 Windows Performance Recorder 和 WPA 采样 CPU 与调度。实玩不会挂起游戏线程采样。诊断版不能打包，切回默认配置后重建再发布。
+
+```powershell
+xmake f -y --client_trace=y --simulation_trace=y --perf_symbols=y
+xmake build -j 6 game_runtime
+python -B scripts/play_capture.py --mode deep --seconds 90
+# 游戏退出后恢复
+xmake f -y --client_trace=n --simulation_trace=n --perf_symbols=n
+xmake build -j 6 game_runtime
+```
+
+打开 review.html，先查有效实玩帧数、缺失和丢事件，再看最慢帧的线程、时间线和同负载差异。原始事件在 events.log，提交数据在 frames.csv，逐帧表为 play-frames.csv。深度会话另存 capture.tracy、markers.csv、zones.csv、symbols.csv。run.json 记录构建哈希、进程状态和窗口截断。脚本退出前等待文件归档。异常时保留证据，不能把缺项当零。
+
+采集时按主机帧工作时间触发，离线优先用匹配的 Present 间隔。单帧 ≥16.67 ms 或连续 5 帧 ≥8.33 ms 时合并前 5 秒、后 3 秒的窗口。window-*.log 是原始片段，完整日志用于回放，两种时钟的触发次数可以不同。缓冲默认 32 MiB，窗口合计 128 MiB，游戏事件日志上限 2 GiB。GPU 时间戳跨度可能包含提交间隙，不能替代 GPU Busy。投射光分段可能含其他光源，阴影深度单列。玩家开关状态以游戏事件为准，分组均值不构成因果对照。
+
 ## 参考机与目标
 
 PresentMon 无法输出显示事件时，可给 `measure-perf.ps1` 的采集或 CSV 汇总命令加 `-PresentOnly`，仅诊断 DXGI 提交间隔。显示模式与丢帧数未知，这类结果不进入正式回归。
@@ -20,7 +62,7 @@ PC 默认开启并行预处理（`cl_threaded_bone_setup 1`）。控制台输入
 
 通过受影响的单测和渲染对照后，每批改动先跑一次相关实机场景。发生回退时先检查原始帧段、负载和输入。里程碑验收再跑下列完整基准。
 
-隔离街道用 `-ExtraArgs '-perfpose 1'` 选择骨骼预处理，0 为按需，2 为串行预处理，1 为并行预处理。需要 -localbaseline、-perfmonitor、-insecure、-testscript。使用 `-ClientProbe -ExtraArgs '-perfposeab'` 时优先在一次诊断内交替三种模式，读取 events.log 的 PERF_POSE_AB，按 event_qpc 匹配 host-detail.csv，排除 frame % 24 小于 2 的过渡帧。不同启动参数的结果只做实验对照，不能绕过正式命令一致性检查。
+历史骨骼姿态实验需要旧启动条件，当前停用。实玩计时不会开启姿态、导航和模拟实验。
 
 骨骼对照仅限独立普通感染者。父子与额外依赖、骨骼合并、附件请求、IK、布娃娃和忙锁等保留按需路径。eligible 和 failed 记录筛选与执行结果。
 
@@ -36,7 +78,7 @@ PC 默认开启并行预处理（`cl_threaded_bone_setup 1`）。控制台输入
 | 训练图单包 | 178.41 | 64.90 | 9.72 | 11.81 |
 | 训练图 73 包 | 180.88 | 69.20 | 9.63 | 11.58 |
 
-只读训练图使用 -readonlyaddons 替代会跳过挂载的 -localbaseline。两种隔离模式均需 -perfmonitor、-perfuncapped、-insecure 和 -testscript 才触发基准解限。
+只读训练图使用 -readonlyaddons 替代会跳过挂载的 -localbaseline。两种隔离模式均需 -perfmonitor、-perfuncapped、+sv_lan 1 和 -testscript 才触发基准解限。
 
 在隔离目录用 PowerShell 7 运行，关闭编译、Tracy 和其他游戏。每种场景独立重复三次，保留每轮原始数据，按指标取中位数。训练图包目录包含 addonlist.txt 和 addons/，重 Mod 使用同一训练图及固定挂载清单。
 
@@ -62,7 +104,7 @@ $run = @{ Scene='horde'; Crowd=$true; CrowdRoute='combat'; Warmup=8; Seconds=8; 
 python -m unittest discover -s tests/performance
 ```
 
-`-ClientProbe` 自动启用 `-Trace` 并保留尸潮分段、屏幕阶段和行为验证。引擎的 [统一开关](../src/public/tier0/perf_trace.h) 要求 `-perftrace -perfmonitor -localbaseline -insecure -testscript`。移除旧 CPU、GPU 汇总入口和单独的绘制顺序采样。可选 [Tracy 与材质队列](#tracy-与材质队列) 使用同一开关。诊断异步写入独立事件文件，所有 Trace 运行标为 Valid=false，正式测帧关闭诊断。
+`-ClientProbe` 自动启用 `-Trace` 并保留尸潮分段、屏幕阶段和行为验证。引擎的 [统一开关](../src/public/tier0/perf_trace.h) 在脚本深度诊断中要求 `-perftrace -perfmonitor -localbaseline -testscript`。移除旧 CPU、GPU 汇总入口和单独的绘制顺序采样。可选 [Tracy 与材质队列](#tracy-与材质队列) 使用同一开关。诊断异步写入独立事件文件，所有 Trace 运行标为 Valid=false，正式测帧关闭诊断。
 
 [分析器](../scripts/perf_trace.py) 在游戏退出后读取 events.log 并按采样窗口生成文件。可用 `python scripts/perf_trace.py <日志> <输出目录> --begin <起始QPC> --end <结束QPC> --radius 5` 重放。窗口左闭右开，原始 PresentMon 的 frames.csv 单独保留。
 

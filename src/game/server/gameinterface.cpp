@@ -129,6 +129,7 @@ extern void RemoveBotControl( void );
 
 // TERROR
 #include "terror/director.h"
+#include "terror/director_tactical.h"
 #include "terror/director_session.h"
 #include "terror/playerreport.h"
 #include "terror/awardpool.h"
@@ -1506,6 +1507,20 @@ void CServerGameDLL::GameFrame( bool simulating )
 
 	// Any entities that detect network state changes on a timer do it here.
 	g_NetworkPropertyEventMgr.FireEvents();
+	if ( PerfTrace::PlayEnabled() && simulating )
+	{
+		// The tactical count walks every bot. Sample every eight simulation
+		// ticks rather than on every rendered frame. Never change AI cadence.
+		auto &sample = PerfTrace::Context();
+		if ( sample.sampleTick < 0 || gpGlobals->tickcount < sample.sampleTick ||
+			gpGlobals->tickcount - sample.sampleTick >= 8 )
+		{
+			const auto *tactical = TheDirector->GetTacticalServices();
+			sample.infected = tactical ? tactical->GetCommonInfectedCount() : -1;
+			sample.attackers = tactical ? tactical->GetCommonInfectedCount( CICT_ONLY_ATTACKERS ) : -1;
+			sample.sampleTick = gpGlobals->tickcount;
+		}
+	}
 	if ( PerfTrace::Enabled() )
 		SimTrace::Report( gpGlobals->framecount, gpGlobals->tickcount, simulating, tempoBefore, int( TheDirector->GetTempoState() ) );
 

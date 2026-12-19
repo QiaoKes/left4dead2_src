@@ -3722,7 +3722,7 @@ FileHandle_t CBaseFileSystem::FindFileInSearchPaths(
 FileHandle_t CBaseFileSystem::OpenForRead( const char *pFileName, const char *pOptions, unsigned flags, const char *pathID, char **ppszResolvedFilename )
 {
 	VPROF( "CBaseFileSystem::OpenForRead" );
-	if ( !m_pResourceTrace && !PerfTrace::Active() )
+	if ( !m_pResourceTrace && !PerfTrace::Detailed() )
 		return FindFileInSearchPaths( pFileName, pOptions, pathID, flags, ppszResolvedFilename, true );
 
 	// Ask the existing search for the winning path, without a second lookup.
@@ -3730,7 +3730,7 @@ FileHandle_t CBaseFileSystem::OpenForRead( const char *pFileName, const char *pO
 	char **out = ppszResolvedFilename ? ppszResolvedFilename : &resolved;
 	FileHandle_t handle = FindFileInSearchPaths( pFileName, pOptions, pathID, flags, out, true );
 	// Keep the original winner; never resolve again after the mount stack changes.
-	if ( handle && *out && PerfTrace::Active() )
+	if ( handle && *out && PerfTrace::Detailed() )
 	{
 		const char *ext = V_GetFileExtension( pFileName );
 		if ( ext && ( !V_stricmp( ext, "vtf" ) || !V_stricmp( ext, "vmt" ) ||

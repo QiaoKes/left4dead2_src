@@ -26,6 +26,36 @@ class CrowdRoutes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'movement'):
             probe['route_summary'](points[-2:],1,'moving')
 
+    def test_local_capture_keeps_authentication(self):
+        script = (scripts/'measure-perf.ps1').read_text(encoding='utf-8')
+        args = next(line for line in script.splitlines() if line.startswith('$gameArgs = '))
+        self.assertNotIn('-insecure', args)
+        self.assertIn('-localbaseline', args)
+        self.assertIn('+sv_lan 1', args)
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell 7 required')
+    def test_waterfront_replays_camera_and_queue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            (stage/'left4dead2/testscripts').mkdir(parents=True)
+            (stage/'bin').mkdir()
+            (stage/'left4dead2.exe').touch()
+            (stage/'bin/shaderapidx11.dll').touch()
+            for queue in (0, 2, -1):
+                out = stage/str(queue)
+                subprocess.run(['pwsh','-NoProfile','-File',str(scripts/'measure-perf.ps1'),
+                                '-Scene','waterfront','-WaterfrontQueue',str(queue),
+                                '-Warmup','8','-Seconds','20','-PrepareOnly',
+                                '-OutputDir',str(out),'-Stage',str(stage)], check=True,capture_output=True)
+                replay = (out/'perf.txt').read_text()
+                self.assertIn(f'mat_queue_mode {queue}\nmap c5m1_waterfront coop', replay)
+                self.assertIn('Test_Wait 24', replay)
+                self.assertIn('setpos_exact -512.03 352.90 -371.35', replay)
+                self.assertIn('setang_exact 4.28 -129.27 0', replay)
+                self.assertEqual(replay.count('impulse 100'), 2)
+                self.assertEqual(replay.count('script PerfLoad()'), 4)
+                self.assertNotIn('+forward', replay)
+
     @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell 7 required')
     def test_generated_route_uses_balanced_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:

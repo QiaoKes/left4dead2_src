@@ -15,7 +15,9 @@ namespace DX11
 namespace
 {
 using Query = Microsoft::WRL::ComPtr<ID3D11Query>;
-constexpr unsigned Capacity = 256;
+// Allocate lazily. Crowds may alternate between base and additive draws
+// hundreds of times; keep the number of driver queries bounded.
+constexpr unsigned Capacity = 1024;
 struct Sample
 {
     Query clock, stamp[Capacity];
@@ -59,11 +61,7 @@ void Collect( Sample &s )
     D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock{};
     HRESULT hr = Context()->GetData( s.clock.Get(), &clock, sizeof( clock ), flags );
     if ( hr == S_FALSE ) return;
-    if ( FAILED( hr ) || !clock.Frequency || s.count < 2 )
-    {
-        if ( !s.error ) s.error = "invalid";
-    }
-    if ( clock.Disjoint ) s.error = "disjoint";
+    if ( !s.error ) s.error = GpuIntervals::ClockError( hr == S_OK, clock.Disjoint != FALSE, clock.Frequency, s.count );
     UINT64 previous = 0;
     GpuIntervals intervals;
     for ( unsigned i = 0; !s.error && i < s.count; ++i )
@@ -82,24 +80,30 @@ void Collect( Sample &s )
     PerfTrace::Emit( "PERF_GPU frame=%u qpc=%lld status=ok frame_ms=%.5f intervals=%u "
          "world_ms=%.5f models_ms=%.5f decals_ms=%.5f shadow_ms=%.5f water_ms=%.5f translucent_ms=%.5f "
          "particles_ms=%.5f viewmodel_ms=%.5f post_ms=%.5f ui_ms=%.5f resolve_ms=%.5f other_ms=%.5f "
-         "staticprops_ms=%.5f reflection_ms=%.5f bloom_ms=%.5f composite_ms=%.5f\n",
+         "staticprops_ms=%.5f reflection_ms=%.5f bloom_ms=%.5f composite_ms=%.5f flashlight_ms=%.5f\n",
          s.frame, s.qpc, intervals.total * scale, s.count - 1,
          ms( Stage::World ), ms( Stage::Models ), ms( Stage::Decals ), ms( Stage::Shadow ),
          ms( Stage::Water ), ms( Stage::Translucent ), ms( Stage::Particles ), ms( Stage::Viewmodel ),
          ms( Stage::Post ), ms( Stage::UI ), ms( Stage::Resolve ), ms( Stage::Other ),
-         ms( Stage::StaticProps ), ms( Stage::Reflection ), ms( Stage::Bloom ), ms( Stage::PostComposite ) );
+         ms( Stage::StaticProps ), ms( Stage::Reflection ), ms( Stage::Bloom ), ms( Stage::PostComposite ),
+         ms( Stage::Flashlight ) );
 }
 }
 
 void StartGpuTiming()
 {
-    timer.enabled = PerfTrace::Enabled();
+    timer.enabled = PerfTrace::TimingEnabled();
     BeginGpuTiming();
 }
 
 void BeginGpuTiming()
 {
-    if ( !timer.enabled || timer.current || timer.unavailable ) return;
+    if ( !timer.enabled || timer.current ) return;
+    // Draw counts are independent of query availability. Preserve mode across
+    // Present, but start each frame with a fresh view stack.
+    timer.scopes.depth = 0;
+    ApiTrace::current.SelectStage( timer.scopes.Effective() );
+    if ( timer.unavailable ) return;
     Sample &s = timer.ring[timer.cursor++ % ARRAYSIZE( timer.ring )];
     if ( s.pending ) Collect( s );
     if ( s.pending ) return;
@@ -109,28 +113,44 @@ void BeginGpuTiming()
         timer.unavailable = true;
         return;
     }
-    timer.scopes = {};
     s.count = 0;
     s.error = nullptr;
     Context()->Begin( s.clock.Get() );
     timer.current = &s;
     Issue( s, Stage::Other );
+    GpuStage( timer.scopes.Effective() );
 }
 
 void GpuStage( Stage stage )
 {
-    if ( timer.enabled ) ApiTrace::current.stage = stage;
+    if ( !timer.enabled ) return;
+    ApiTrace::current.SelectStage( stage );
     auto *s = timer.current;
     if ( !s || s->error || s->stages[s->count-1] == stage ) return;
+    if ( stage == Stage::Flashlight )
+    {
+        ApiTrace::current.SelectStage( stage, [] { Issue( *timer.current, Stage::Flashlight ); } );
+        return;
+    }
     Issue( *s, stage );
 }
 
 void GpuMarker( unsigned stage )
 {
-    auto *s = timer.current;
-    if ( !s || s->error ) return;
-    if ( !timer.scopes.Marker( static_cast<Stage>( stage ) ) ) s->error = "scope_error";
-    else GpuStage( timer.scopes.Current() );
+    if ( !timer.enabled ) return;
+    if ( !timer.scopes.Marker( static_cast<Stage>( stage ) ) )
+    {
+        if ( auto *s = timer.current; s && !s->error ) s->error = "scope_error";
+        return;
+    }
+    GpuStage( timer.scopes.Effective() );
+}
+
+void GpuFlashlight( bool enabled )
+{
+    if ( !timer.enabled ) return;
+    timer.scopes.flashlight = enabled;
+    GpuStage( timer.scopes.Effective() );
 }
 
 void EndGpuTiming( unsigned frame )

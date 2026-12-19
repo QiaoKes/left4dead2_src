@@ -18,6 +18,8 @@
 #include "ctype.h"
 
 #include "tier1/fmtstr.h"
+#include "tier0/perf_trace.h"
+#include "tier0/perf_gpu.h"
 //#include "glmgr/glmdebug.h"
 
 // NOTE: This must be the last file included!!!
@@ -2855,6 +2857,8 @@ void CMatRenderContext::SetFlashlightMode( bool bEnable )
 	if( bEnable != m_bFlashlightEnable )
 	{
 		m_bFlashlightEnable = bEnable;
+		if ( PerfTrace::TimingEnabled() )
+			SetPIXMarker( bEnable ? 1u : 0u, PerfTrace::FlashlightMarker );
 	}
 }
 

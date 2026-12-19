@@ -11,6 +11,7 @@ struct GpuScopes
 {
     Stage stack[16]{};
     unsigned depth = 0;
+    bool flashlight = false;
 
     // An outer shadow or water pass owns all its subdraws. Every timestamp
     // interval is charged to exactly one stage.
@@ -29,12 +30,28 @@ struct GpuScopes
     }
 
     Stage Current() const { return depth ? stack[depth - 1] : Stage::Other; }
+
+    // Flashlight mode is render state, not a balanced pair of view markers.
+    // Measure additive lighting separately, never count shadow depth twice.
+    Stage Effective() const
+    {
+        const auto owner = Current();
+        if ( owner == Stage::Shadow || owner == Stage::Reflection || owner == Stage::Water ) return owner;
+        return flashlight ? Stage::Flashlight : owner;
+    }
 };
 
 struct GpuIntervals
 {
     std::uint64_t ticks[unsigned( Stage::Count )]{};
     std::uint64_t total = 0;
+
+    static const char *ClockError( bool valid, bool disjoint, std::uint64_t frequency, unsigned stamps )
+    {
+        if ( !valid ) return "invalid";
+        if ( disjoint ) return "disjoint";
+        return frequency && stamps >= 2 ? nullptr : "invalid";
+    }
 
     bool Add( Stage stage, std::uint64_t start, std::uint64_t end )
     {
@@ -49,6 +66,7 @@ void StartGpuTiming();
 void BeginGpuTiming();
 void GpuStage( Stage stage );
 void GpuMarker( unsigned stage );
+void GpuFlashlight( bool enabled );
 void EndGpuTiming( unsigned frame );
 void ReleaseGpuTiming();
 }

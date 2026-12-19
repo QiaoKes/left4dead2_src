@@ -13,12 +13,22 @@ TEST(Tier0, DetailedTraceRequiresIsolatedLaunch)
 {
     struct Options
     {
-        const char *missing;
-        int FindParm(const char *name) const { return strcmp(name, missing) != 0; }
+        bool monitor = true, local = true, play = true, deep = false, script = false;
+        int FindParm(const char *name) const {
+            if (!strcmp(name, "-perfmonitor")) return monitor;
+            if (!strcmp(name, "-localbaseline")) return local;
+            if (!strcmp(name, "-perfplay")) return play;
+            if (!strcmp(name, "-perftrace")) return deep;
+            if (!strcmp(name, "-testscript")) return script;
+            return 0;
+        }
     };
-    EXPECT_TRUE(PerfTrace::Requested(Options{""}));
-    for (const char *flag : {"-perftrace", "-perfmonitor", "-localbaseline", "-insecure", "-testscript"})
-        EXPECT_FALSE(PerfTrace::Requested(Options{flag})) << flag;
+    for (int i = 0; i < 32; ++i)
+    {
+        Options o{bool(i & 1),bool(i & 2),bool(i & 4),bool(i & 8),bool(i & 16)};
+        EXPECT_EQ(PerfTrace::PlayRequested(o), o.monitor && o.local && o.play) << i;
+        EXPECT_EQ(PerfTrace::Requested(o), o.monitor && o.local && o.deep && (o.play || o.script)) << i;
+    }
 }
 
 TEST(Tier0, Amd64ReportsRequiredSimdFeatures)
@@ -90,6 +100,7 @@ TEST(Tier0, MathHelpersPreserveX86Rounding)
 }
 
 #include <thread>
+#include <chrono>
 #include <fstream>
 #include <process.h>
 #include "tier0/perf_events.h"
@@ -131,6 +142,44 @@ TEST(Tier0, ThreadLocalLoggingRestoresNestedAndGlobalListeners)
     EXPECT_EQ(outer.calls, 2);
     EXPECT_EQ(nested.calls, 1);
     EXPECT_EQ(other.calls, 100);
+}
+
+TEST(Tier0, PlayCaptureStopsWithoutClosingGame)
+{
+    using namespace std::chrono_literals;
+    const auto pid = std::to_string(_getpid());
+    const auto flag = "perf_stop_" + pid + ".flag";
+    const auto path = "perf_events_" + pid + ".log";
+    ASSERT_FALSE(std::ifstream(flag).good());
+    for (bool deep : {false, true})
+    {
+        ASSERT_TRUE(PerfTrace::StartPlay(deep));
+        EXPECT_TRUE(PerfTrace::Active());
+        EXPECT_EQ(PerfTrace::Detailed(), deep);
+        PerfTrace::Emit("PERF_TEST before=1");
+        EXPECT_TRUE(std::ifstream(path).good()) << "The live collector needs shared read access";
+        std::ofstream(flag).close();
+        for (int n = 0; n < 300 && PerfTrace::Active(); ++n)
+            std::this_thread::sleep_for(10ms);
+        EXPECT_FALSE(PerfTrace::Active());
+        EXPECT_FALSE(PerfTrace::Detailed());
+        PerfTrace::Emit("PERF_TEST after=1");
+        PerfTrace::Stop();
+        std::ifstream input(path);
+        std::string line;
+        bool before = false, stopped = false, drained = false;
+        while (std::getline(input, line))
+        {
+            if (line.starts_with("PERF_TEST before=1")) before = true;
+            if (line.starts_with("PERF_PLAY_STOP reason=flag")) stopped = true;
+            if (line == "PERF_END_SESSION written=2 dropped=0") drained = true;
+            EXPECT_FALSE(line.starts_with("PERF_TEST after=1"));
+        }
+        EXPECT_TRUE(before && stopped && drained);
+        input.close();
+        ASSERT_EQ(std::remove(path.c_str()), 0);
+        ASSERT_EQ(std::remove(flag.c_str()), 0);
+    }
 }
 
 TEST(Tier0, SharedEventStreamDrainsCompleteRecords)

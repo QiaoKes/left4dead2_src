@@ -21,7 +21,7 @@ git diff --cached --stat
 |---|---|---|
 | 配环境、编译、选测试 | [构建与测试](build.md) | `build-win64.ps1`、`check-analysis.ps1` |
 | 决定引擎重构范围 | [跨分支架构审查](engine-review.md) | 查源码证据、关键路径、工时和停止条件 |
-| 查卡顿、资源、故障 | [性能工具](performance.md) | `measure-perf.ps1` 采集，`perf_review.py` 离线重放 |
+| 查卡顿、资源、故障 | [性能工具](performance.md) | [自由实玩](performance.md#自由实玩)用 `play_capture.py`，固定基准用 `measure-perf.ps1` |
 | 查画面差异 | [Render Lab](render-lab.md) | `check-renderlab.ps1`，必要时双端采集 |
 | 修复材质和 Shader | [渲染调用链与组合](dx11-shaders.md) | `shader_scan.py`、`shader_audit.py` |
 | 游戏逻辑、脚本、联机 | [原版行为对照](official-compatibility.md) | `behavior_audit.py`、双地图检查 |

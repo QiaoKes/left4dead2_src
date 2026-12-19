@@ -4,6 +4,8 @@
 
 ## 首次构建
 
+MSVC Release 默认在原有 `/O2` 上启用 `/Ob3 /GL /Gw /fp:precise`，链接使用 `/LTCG /INCREMENTAL:NO /OPT:REF /OPT:ICF`。在 `xmake f` 命令中加 `--release_ltcg=n` 可切回原配置，`--release_ltcg=y` 恢复优化。Debug 不受影响。
+
 ```powershell
 # 仅在本机已解压 Xmake 且 PATH 找不到它时使用
 $env:Path = "$env:LOCALAPPDATA\l4d2-build\xmake\xmake;$env:Path"

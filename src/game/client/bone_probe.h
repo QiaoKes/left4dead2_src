@@ -111,7 +111,7 @@ static void Flush()
 
 CON_COMMAND_F( perf_bones_phase, "Isolated bone benchmark", FCVAR_RELEASE | FCVAR_DONTRECORD )
 {
-    if ( !PerfTrace::Enabled() || !CommandLine()->FindParm( "-perfbones" ) ||
+    if ( PerfTrace::PlayEnabled() || !PerfTrace::Enabled() || !CommandLine()->FindParm( "-perfbones" ) ||
          !ThreadInMainThread() || args.ArgC() != 2 ) return;
     if ( !V_strcmp( args[1], "0" ) ) BoneProbe::Flush();
     if ( !V_strcmp( args[1], "1" ) && !BoneProbe::enabled.load() )

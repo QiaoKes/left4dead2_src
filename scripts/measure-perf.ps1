@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding(DefaultParameterSetName='Capture')]
 param(
-    [Parameter(ParameterSetName='Capture')][ValidateSet('roof','room','horde')][string]$Scene='roof',
+    [Parameter(ParameterSetName='Capture')][ValidateSet('roof','room','horde','waterfront')][string]$Scene='roof',
     [Parameter(ParameterSetName='Capture')][string]$Stage='build/windows/x64/release/game',
     [ValidateRange(320,16384)][int]$Width=2560, [ValidateRange(240,16384)][int]$Height=1440,
     [ValidateRange(1,600)][int]$Warmup=30, [ValidateRange(3,600)][int]$Seconds=60,
@@ -12,6 +12,8 @@ param(
     [Parameter(ParameterSetName='Capture')][switch]$VProf,
     [Parameter(ParameterSetName='Capture')][switch]$ClientProbe,
     [Parameter(ParameterSetName='Capture')][switch]$Trace,
+    [Parameter(ParameterSetName='Capture')][switch]$PlayOverhead,
+    [Parameter(ParameterSetName='Capture')][ValidateSet(-1,0,2)][int]$WaterfrontQueue=0,
     [switch]$PresentOnly,
     [ValidateRange(0.01,60000)][double]$SlowMs=(1000.0/120),
     [Parameter(ParameterSetName='Capture')][switch]$Crowd,
@@ -28,11 +30,20 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot
+if ($PSBoundParameters.ContainsKey('WaterfrontQueue') -and $Scene -ne 'waterfront') {
+    throw '-WaterfrontQueue requires -Scene waterfront'
+}
 if ($PresentOnly -and $PSCmdlet.ParameterSetName -eq 'Compare') { throw 'Present-only data cannot be compared as a baseline.' }
 if ($LocalSpecials -and (!$Crowd -or !$ClientProbe -or $CrowdRoute -ne 'combat')) {
     throw 'LocalSpecials requires -Crowd -ClientProbe -CrowdRoute combat'
 }
-if ($ExtraArgs -match '(?i)(^|\s)-(perftrace|perfdetail|perfcpu|dx11gputime)(\s|$)') { throw 'Use -Trace or -ClientProbe for detailed local timing.' }
+if ($ExtraArgs -match '(?i)(^|\s)-(perfplay|perftrace|perfdetail|perfcpu|dx11gputime)(\s|$)') { throw 'Use -PlayOverhead, -Trace or -ClientProbe for local timing.' }
+if ($PlayOverhead) {
+    if ($Trace -or $ClientProbe -or $VProf -or $TrainingPack -or $AllowBackgroundDiagnostic) {
+        throw 'Light capture overhead must be measured independently on the isolated foreground baseline.'
+    }
+    $ExtraArgs += ' -perfplay'
+}
 if ($Crowd -and ($Scene -ne 'horde' -or $Seconds -lt 8 -or $Seconds -gt 20 -or $VProf)) {
     throw 'Crowd requires horde, 8 to 20 seconds and no VProf'
 }
@@ -198,7 +209,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Compare') {
             $run.GameExit -ne 0 -or $run.PresentMonExit -ne 0 -or $run.LostEvents -ne 0 -or !$run.HasCsv -or
             !$summary.CameraAligned -or !$summary.FocusPolls -or !$summary.EngineFocusSamples -or
             $summary.LostFocusPolls -ne 0 -or $summary.EngineFocusLosses -ne 0 -or
-            $run.Command -match '(?:^|\s)-(?:perftrace|perfbackground|perfstacks|perfbones)(?:\s|$)') {
+            $run.Command -match '(?:^|\s)-(?:perfplay|perftrace|perfbackground|perfstacks|perfbones)(?:\s|$)') {
             throw "Invalid or diagnostic run: $dir"
         }
         if ($run.CrowdRoute -ne $summary.CrowdRoute -or $run.CrowdRoute -notin 'fixed','moving','combat' -or
@@ -280,6 +291,13 @@ if (!$PrepareOnly -and (Get-Process -Name left4dead2 -ErrorAction SilentlyContin
 $map = if ($Scene -eq 'room') { 'c1m2_streets' } else { 'c1m1_hotel' }
 $position = if ($Scene -eq 'room') { '2270.051514 5111.726562 448.03125' } else { '518 5632 2912' }
 $angle = if ($Scene -eq 'room') { '3 0 0' } else { '9 -25 0' }
+if ($Scene -eq 'waterfront') {
+    # Front-facing view from the C5 trace, frame 11072. Eye height is 62 units.
+    $map = 'c5m1_waterfront'
+    $position = '-512.03 352.90 -371.35'
+    $angle = '4.28 -129.27 0'
+    $Warmup = [Math]::Max($Warmup, 24)
+}
 if ($Crowd) {
     $map = 'c1m2_streets'
     $position = '3130 4225 790'
@@ -334,6 +352,9 @@ for ($i=0; $i -lt $Seconds; $i+=$step) {
             continue
         }
         $route.Add('script PerfCrowdSample()')
+    } elseif ($Scene -eq 'waterfront') {
+        if ($phase -eq 1 -or $phase -eq 3) { $route.Add('impulse 100') }
+        $route.Add('script PerfLoad()')
     } elseif ($Scene -eq 'horde') {
         if (!$i) { $route.Add('director_force_panic_event') }
         if ($i % 15 -eq 0) { $route.Add('z_spawn mob') }
@@ -354,6 +375,7 @@ for ($i=0; $i -lt $Seconds; $i+=$step) {
 $id = [guid]::NewGuid().ToString('N').Substring(0,10)
 $session = "L4D2_$id"
 $template = Get-Content -Raw -LiteralPath "$root/tests/runtime/perf_route.txt"
+if ($Scene -eq 'waterfront') { $template = $template.Replace('mat_queue_mode -1',"mat_queue_mode $WaterfrontQueue") }
 if ($TrainingPack) { $template = $template.Replace('sv_cheats 1',"Test_SendKey \r`ngameui_hide`nsv_cheats 1") }
 $vStart = if ($VProf) { "vprof_on`nTest_RunFrame`nTest_RunFrame`nvprof_reset`nTest_RunFrame`nTest_RunFrame" } else { '' }
 $vStop = if ($VProf) { "vprof_generate_report`nTest_RunFrame`nTest_RunFrame`nvprof_off`nTest_RunFrame`nTest_RunFrame" } else { '' }
@@ -399,7 +421,7 @@ public static class PerfForeground {
 '@
 }
 $background = if ($AllowBackgroundDiagnostic) { '-perfbackground' } else { '' }
-$gameArgs = "-game left4dead2 -localbaseline -insecure -windowed -noborder -w $Width -h $Height -mat_vsync 0 -novid -nojoy -nobreakpad -testscript perf_$id.txt -condebug -conclearlog -perfmonitor $background +sv_lan 1 $ExtraArgs"
+$gameArgs = "-game left4dead2 -localbaseline -windowed -noborder -w $Width -h $Height -mat_vsync 0 -novid -nojoy -nobreakpad -testscript perf_$id.txt -condebug -conclearlog -perfmonitor $background +sv_lan 1 $ExtraArgs"
 if ($TrainingPack) { $gameArgs = $gameArgs.Replace(' -localbaseline ', ' ') }
 $meta = [ordered]@{ Scene=$Scene; Map=$map; Stage=$stage; Command=$gameArgs; Warmup=$Warmup; Seconds=$Seconds; Frequency=$frequency; StartUtc=[datetime]::UtcNow; Commit=(git -C $root rev-parse HEAD); Tool=(Get-Item -LiteralPath $PresentMon).VersionInfo.FileVersion }
 if (!$meta.Tool) { $meta.Tool = [string](& $PresentMon --help 2>&1 | Select-Object -First 1) }
@@ -435,6 +457,7 @@ $meta.ContentHash = (Get-FileHash "$out/content.txt").Hash
 $meta.BackgroundDiagnostic = [bool]$AllowBackgroundDiagnostic
 $meta.VProf = [bool]$VProf
 $meta.Trace = [bool]$Trace
+$meta.PlayOverhead = [bool]$PlayOverhead
 $meta.ClientProbe = [bool]$ClientProbe
 $meta.Crowd = [bool]$Crowd
 $meta.CrowdRoute = $CrowdRoute.ToLowerInvariant()
@@ -508,8 +531,14 @@ try {
         if ($tail.Length -gt 128) { $tail = $tail.Substring($tail.Length-128) }
     }
     $meta.GameExit = $game.ExitCode
-    if ($Trace) {
+    if ($Trace -or $PlayOverhead) {
         Move-Item -LiteralPath "$stage/perf_events_$($game.Id).log" -Destination "$out/events.log"
+        if ($PlayOverhead) {
+            if (!(Select-String -LiteralPath "$out/events.log" -Pattern '^PERF_PLAY .*active=1 ' -Quiet) -or
+                (Get-Content "$out/events.log" -Tail 1) -notmatch '^PERF_END_SESSION written=\d+ dropped=0$') {
+                throw 'Missing gameplay frames or incomplete light trace'
+            }
+        }
     }
     if ($ClientProbe) {
         if ($boneProbe) {
@@ -579,8 +608,11 @@ try {
     $expected[2] += 62 # getpos returns the eye, setpos_exact takes the player origin.
     $result.CameraAligned = $poses.Count -ge 2
     if ($poses.Count) {
-        for ($j=0; $j -lt 6; ++$j) {
-            if ([math]::Abs([double]$poses[0].Groups[$j+1].Value - $expected[$j]) -gt 1) { $result.CameraAligned = $false }
+        $checkPoses = if ($Scene -eq 'waterfront') { $poses } else { $poses[0] }
+        foreach ($pose in $checkPoses) {
+            for ($j=0; $j -lt 6; ++$j) {
+                if ([math]::Abs([double]$pose.Groups[$j+1].Value - $expected[$j]) -gt 1) { $result.CameraAligned = $false }
+            }
         }
     }
     $result.SwapChain = [regex]::Match([IO.File]::ReadAllText("$out/game.log"), 'swap chain \d+x\d+, vsync \d').Value
@@ -623,8 +655,12 @@ try {
         throw 'Expected SyncInterval=0 on every main-chain Present'
     }
     if ($result.SwapChain -ne "swap chain ${Width}x${Height}, vsync 0") { throw 'Unexpected DX11 swap chain resolution or sync mode' }
-    if (!$result.CameraAligned) { throw 'Starting view differs from the reference camera. Inspect getpos and increase -Warmup.' }
-    if ($Scene -eq 'horde') {
+    if (!$result.CameraAligned) { throw 'View differs from the reference camera. Inspect getpos and increase -Warmup.' }
+    if ($Scene -eq 'waterfront' -and ($result.ThreadModes.Count -ne 1 -or
+        ($WaterfrontQueue -ne -1 -and [int]$result.ThreadModes[0] -ne $WaterfrontQueue))) {
+        throw 'Material queue mode differs from the requested mode or changed during sampling.'
+    }
+    if ($Scene -in 'horde','waterfront') {
         $loads = @([regex]::Matches($console,'PERF_LOAD frame=(\d+) playerTick=(\d+) time=([\d.]+) alive=(\d+) entities=(\d+) survivors=(\d+)') | ForEach-Object {
             [pscustomobject]@{ Frame=[int]$_.Groups[1].Value; PlayerTick=[int]$_.Groups[2].Value; ServerSeconds=[double]$_.Groups[3].Value; Alive=[int]$_.Groups[4].Value; Entities=[int]$_.Groups[5].Value; Survivors=[int]$_.Groups[6].Value }
         })
@@ -634,7 +670,8 @@ try {
             $loads = @($loads | Select-Object -Skip 2)
             $loadDuration -= 8
         }
-        if ($loads.Count -lt [math]::Ceiling($loadDuration/$step) -or ($loads | Measure-Object Alive -Maximum).Maximum -lt 10) { throw 'Missing or insufficient live horde load' }
+        if ($loads.Count -lt [math]::Ceiling($loadDuration/$step) -or
+            ($Scene -eq 'horde' -and ($loads | Measure-Object Alive -Maximum).Maximum -lt 10)) { throw 'Missing or insufficient live horde load' }
         if ($Crowd) {
             $front = @([regex]::Matches($console,'PERF_CROWD front=(\d+)') | ForEach-Object { [int]$_.Groups[1].Value })
             if ($front.Count -ne $loads.Count) { throw 'Incomplete crowd observations' }
@@ -644,7 +681,7 @@ try {
         $result.HordeAlive = $loads | Measure-Object Alive -Minimum -Maximum -Average | Select-Object Minimum,Maximum,Average
     }
     $focused = $observations.Count -gt 0 -and !$result.LostFocusPolls -and !$result.EngineFocusLosses
-    $meta.Valid = $result.Valid = $focused -and !$PresentOnly -and !$Trace -and !$AllowBackgroundDiagnostic -and !$VProf -and
+    $meta.Valid = $result.Valid = $focused -and !$PresentOnly -and !$Trace -and !$PlayOverhead -and !$AllowBackgroundDiagnostic -and !$VProf -and
         $ExtraArgs -notmatch '(?:^|\s)-perfstacks(?:\s|$)' -and !$meta.Diagnostics.Contains('GpuFailure')
     if ($Crowd -and !$ClientProbe) {
         $meta.Valid = $result.Valid = $result.Valid -and $result.HundredAlive
@@ -685,7 +722,7 @@ try {
     $focus | Export-Csv -LiteralPath "$out/focus.csv"
     $memory | Export-Csv -LiteralPath "$out/memory.csv"
     Write-JsonFile $meta "$out/run.json"
-    if ($Trace -and $game -and $game.HasExited) {
+    if (($Trace -or $PlayOverhead) -and $game -and $game.HasExited) {
         foreach ($kind in 'fault','events') {
             $source = "$stage/perf_${kind}_$($game.Id).log"
             if (Test-Path -LiteralPath $source) { Move-Item -LiteralPath $source -Destination "$out/$kind.log" }

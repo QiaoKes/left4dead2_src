@@ -105,6 +105,7 @@
 #include "hltvserver.h"
 #include "hltvtest.h"
 #include "sys_mainwind.h"
+#include "igame.h"
 #include "host_phonehome.h"
 #ifndef DEDICATED
 #include "vgui_baseui_interface.h"
@@ -2404,7 +2405,7 @@ void CFrameTimer::MarkFrame()
 	float fs_exec = (deltas[FRAME_SEGMENT_CMD_EXECUTE])*1000.0;
 
 #if defined( _WIN32 ) && !defined( _X360 ) && !defined( DEDICATED )
-	if ( PerfTrace::Enabled() && !sv.IsDedicated() )
+	if ( PerfTrace::TimingEnabled() && !sv.IsDedicated() )
 		PerfDetail::RecordFrame( fs_client, fs_server, fs_render,
 			deltas[FRAME_SEGMENT_SERVER_JOIN] * 1000, fs_input, fs_cldll, fs_sound, fs_exec );
 #endif
@@ -3839,7 +3840,7 @@ Host_Frame
 void Host_RunFrame( float time )
 {
 #if defined( _WIN32 ) && !defined( _X360 ) && !defined( DEDICATED )
-	if ( PerfTrace::Enabled() && !sv.IsDedicated() ) PerfDetail::BeginFrame();
+	if ( PerfTrace::TimingEnabled() && !sv.IsDedicated() ) PerfDetail::BeginFrame();
 #endif
 	CLIENT_TRACE_FRAME();
 	CLIENT_TRACE_ZONE( "Host.Frame" );

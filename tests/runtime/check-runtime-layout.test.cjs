@@ -37,6 +37,16 @@ function fixture() {
     return {manifest, read: p => data.get(p), digest};
 }
 
+test('rejects deep diagnostic runtimes before packaging', () => {
+    const {installManifest} = require('../../scripts/prepare-runtime.cjs');
+    const {manifest, read} = fixture();
+    manifest.files.push({path:'bin64/client_tracy.dll'});
+    assert.throws(() => installManifest(manifest, read), /Tracy diagnostic/);
+    manifest.files.pop();
+    read('bin/engine.dll').write('-perfstacks\0', 256);
+    assert.throws(() => installManifest(manifest, read), /Stack sampler/);
+});
+
 test('checks the isolated tree against the intended shipping destinations', () => {
     const {manifest, read} = fixture();
     assert.deepEqual(checkLayout(manifest, read), {files: 19, bytes: 8841});

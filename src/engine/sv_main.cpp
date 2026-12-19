@@ -2648,7 +2648,7 @@ bool CGameServer::SpawnServer( char *mapname, char *startspot )
 
 	ReloadWhitelist( mapname );
 
-	if ( PerfTrace::Active() )
+	if ( PerfTrace::Detailed() )
 	{
 		static unsigned generation;
 		char name[MAX_PATH];

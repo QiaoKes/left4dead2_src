@@ -40,6 +40,76 @@ TEST(NativeGpuTiming, MalformedOrExcessMarkersFailWithoutOverrunningTheStack)
     EXPECT_EQ( Stage::Models, scopes.Current() );
 }
 
+TEST(NativeGpuTiming, AdditiveLightingHasExclusiveDrawsAndRestoresTheCurrentView)
+{
+    GpuScopes scopes;
+    ApiTrace::Frame work;
+    auto submit = [&]( unsigned triangles ) {
+        work.stage = scopes.Effective();
+        work.Draw( triangles );
+    };
+    ASSERT_TRUE( scopes.Marker( Stage::Models ) );
+    submit( 3 );
+    scopes.flashlight = true;
+    submit( 7 );
+    for ( auto owner : { Stage::Shadow, Stage::Water, Stage::Reflection } )
+    {
+        ASSERT_TRUE( scopes.Marker( owner ) );
+        ASSERT_TRUE( scopes.Marker( Stage::World ) );
+        EXPECT_EQ( owner, scopes.Effective() );
+        submit( 11 );
+        ASSERT_TRUE( scopes.Marker( Stage::Other ) );
+        ASSERT_TRUE( scopes.Marker( Stage::Other ) );
+        EXPECT_EQ( Stage::Flashlight, scopes.Effective() );
+    }
+    scopes.flashlight = false;
+    submit( 2 );
+    EXPECT_EQ( 1u, work.stages[unsigned( Stage::Flashlight )].draws );
+    EXPECT_EQ( 7u, work.stages[unsigned( Stage::Flashlight )].triangles );
+    EXPECT_EQ( 11u, work.stages[unsigned( Stage::Shadow )].triangles );
+    EXPECT_EQ( 5u, work.stages[unsigned( Stage::Models )].triangles );
+}
+
+TEST(NativeGpuTiming, DisjointFailedAndIncompleteQueriesAreNotZeroCostFrames)
+{
+    EXPECT_STREQ( "invalid", GpuIntervals::ClockError( false, false, 1, 2 ) );
+    EXPECT_STREQ( "invalid", GpuIntervals::ClockError( true, false, 0, 2 ) );
+    EXPECT_STREQ( "invalid", GpuIntervals::ClockError( true, false, 1, 1 ) );
+    EXPECT_STREQ( "disjoint", GpuIntervals::ClockError( true, true, 1, 2 ) );
+    EXPECT_EQ( nullptr, GpuIntervals::ClockError( true, false, 1, 2 ) );
+}
+
+TEST(NativeGpuTiming, EmptyLightPassDoesNotIssueATimestampAndDrawsShareOne)
+{
+    ApiTrace::Frame work;
+    static unsigned issued;
+    issued = 0;
+    auto stamp = [] { ++issued; };
+    work.SelectStage( Stage::Flashlight, stamp );
+    work.SelectStage( Stage::Models );
+    work.Draw( 3 );
+    EXPECT_EQ( 0u, issued );
+    work.SelectStage( Stage::Flashlight, stamp );
+    work.Draw( 5 );
+    work.Draw( 7 );
+    EXPECT_EQ( 1u, issued );
+    EXPECT_EQ( 12u, work.stages[unsigned( Stage::Flashlight )].triangles );
+}
+
+TEST(NativeGpuTiming, MultipleProducersDoNotOverwriteOneAnotherAtPresent)
+{
+    PerfDetail::Decisions counts;
+    EXPECT_EQ( -1, counts.hostFrame );
+    counts.HostMarker( 21 );
+    counts.HostMarker( 21 );
+    EXPECT_EQ( 21, counts.hostFrame );
+    counts.HostMarker( 22 );
+    counts.HostMarker( 23 );
+    EXPECT_EQ( -2, counts.hostFrame );
+    counts = {};
+    EXPECT_EQ( -1, counts.hostFrame );
+}
+
 TEST(NativeGpuTiming, ExclusiveIntervalsAccumulateAcrossViewsAndRejectReversedTicks)
 {
     GpuIntervals result;

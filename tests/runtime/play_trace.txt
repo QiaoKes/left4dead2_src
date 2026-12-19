@@ -1,0 +1,19 @@
+// Isolated diagnostic fixture. Never used during free play.
+Test_Wait 6
+Test_SendKey \r
+Test_Wait 2
+map c1m2_streets coop
+Test_WaitForCheckPoint FinishedMapLoad once
+Test_Wait 4
+unpause
+Test_Wait 3
+getpos
+Test_Wait 5
+impulse 100
+Test_Wait 5
+impulse 100
+Test_Wait 5
+getpos
+disconnect
+Test_Wait 2
+quit

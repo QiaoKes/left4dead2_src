@@ -30,6 +30,48 @@ static void RecordFrame(float client, float server, float render, float join,
     }();
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
+    if ( PerfTrace::PlayEnabled() )
+    {
+        auto &local = GetBaseLocalClient();
+        const bool active = local.IsActive();
+        const auto window = static_cast<HWND>( game->GetMainWindow() );
+        const bool focus = game->IsActiveApp() && window && GetForegroundWindow() == window && !IsIconic( window );
+        auto &sample = PerfTrace::Context();
+        const bool haveView = active && sample.viewFrame == host_framecount;
+        if ( !active || !sv.IsActive() ) sample.sampleTick = sample.infected = sample.attackers = -1;
+        char level[sizeof local.m_szLevelNameShort];
+        Q_strncpy( level, local.m_szLevelNameShort[0] ? local.m_szLevelNameShort : "-", sizeof level );
+        for ( char &ch : level )
+        {
+            if ( !ch ) break;
+            if ( static_cast<unsigned char>(ch) <= ' ' || ch == '=' ) ch = '_';
+        }
+#ifdef L4D2_CLIENT_TRACE
+        static LONGLONG lastMarker = 0;
+        if ( PerfTrace::Enabled() && ( !lastMarker || now.QuadPart - lastMarker >= frequency ) )
+        {
+            char marker[48];
+            Q_snprintf( marker, sizeof marker, "Play.Frame.%u", unsigned( host_framecount ) );
+            TracyCMessage( marker, Q_strlen( marker ) );
+            lastMarker = now.QuadPart;
+        }
+#endif
+        PerfTrace::Emit( "PERF_PLAY frame=%u tick=%d begin=%lld end=%lld map=%s "
+            "active=%d menu=%d loading=%d paused=%d focus=%d flashlight=%d queue=%d "
+            "view=%d x=%.2f y=%.2f z=%.2f pitch=%.2f yaw=%.2f infected=%d infected_tick=%d "
+            "attackers=%d combat=%d threaded=%d frame_ms=%.4f sim_ms=%.4f client_ms=%.4f render_ms=%.4f wait_ms=%.4f "
+            "cldll_ms=%.4f input_ms=%.4f sound_ms=%.4f",
+            unsigned( host_framecount ), host_tickcount, beginQpc.QuadPart, now.QuadPart, level,
+            int( active ), int( EngineVGui()->IsGameUIVisible() ), int( scr_drawloading != 0 ),
+            int( local.IsPaused() ), int( focus ), haveView ? sample.flashlight : -1,
+            g_pMaterialSystem ? int( g_pMaterialSystem->GetThreadMode() ) : -1,
+            int( haveView ), haveView ? sample.x : 0, haveView ? sample.y : 0, haveView ? sample.z : 0,
+            haveView ? sample.pitch : 0, haveView ? sample.yaw : 0, sample.infected, sample.sampleTick,
+            sample.attackers, sample.attackers < 0 ? -1 : int( sample.attackers > 0 ),
+            int( IsEngineThreaded() ), 1000.0 * (now.QuadPart - beginQpc.QuadPart) / frequency,
+            server, client, render, join, cldll, input, sound );
+        if ( !PerfTrace::Enabled() ) return;
+    }
     CLIENT_TRACE_PLOT("Host.FrameID", host_framecount);
     CLIENT_TRACE_PLOT("Host.Tick", host_tickcount);
     PerfTrace::Emit("PERF_CPU frame=%u tick=%d qpc=%lld begin_qpc=%lld frequency=%lld phase=%d "
@@ -56,7 +98,7 @@ void Mark(Stage stage)
 
 CON_COMMAND_F(perf_detail_phase, "Local performance scenario phase", FCVAR_RELEASE | FCVAR_DONTRECORD)
 {
-    if (!PerfTrace::Enabled() || args.ArgC() != 2 || !ThreadInMainThread()) return;
+    if (PerfTrace::PlayEnabled() || !PerfTrace::Enabled() || args.ArgC() != 2 || !ThreadInMainThread()) return;
     using namespace PerfDetail;
     int next = atoi(args[1]);
     if (!((phase == 0 && next == 1) || (phase == 1 && next == 2) || (phase == 2 && next == 0))) return;

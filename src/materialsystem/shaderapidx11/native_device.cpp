@@ -506,14 +506,16 @@ static double scale;
 
 static void Begin()
 {
-    if ( !PerfTrace::Enabled() ) return;
+    if ( !PerfTrace::TimingEnabled() ) return;
     LARGE_INTEGER frequency;
     QueryPerformanceFrequency( &frequency );
     scale = 1000.0 / frequency.QuadPart;
     decisions = {};
     previous = 0;
     for ( auto &v : pending ) v.store( 0, std::memory_order_relaxed );
-    enabled.store( true, std::memory_order_relaxed );
+    ApiTrace::current = {};
+    ApiTrace::workload.store( true, std::memory_order_relaxed );
+    enabled.store( PerfTrace::Enabled(), std::memory_order_relaxed );
 }
 
 static void Log( const Block &b, bool slow )
@@ -543,11 +545,22 @@ static void Log( const Block &b, bool slow )
          b.ms[Flip], b.calls[Flip] );
 }
 
-static void EndFrame()
+static void EndFrame( long long beginPresent, long long endPresent )
 {
-    if ( !enabled.load( std::memory_order_relaxed ) ) return;
+    if ( !ApiTrace::CountDraws() ) return;
     ++frame;
     const long long now = Now();
+    const auto counts = decisions;
+    decisions = {};
+    if ( !enabled.load( std::memory_order_relaxed ) )
+    {
+        // Light mode deliberately skips the per-call CPU instrumentation.
+        // Don't report those unmeasured fields as zero.
+        PerfTrace::Emit( "PERF_DRAW qpc=%lld frame=%u host_frame=%d begin_qpc=%lld end_qpc=%lld\n",
+                         now, frame, counts.hostFrame, beginPresent, endPresent );
+        ApiTrace::ReportStages( frame, now );
+        return;
+    }
     Block one;
     one.samples = 1;
     one.interval = (now - previous) * scale;
@@ -557,19 +570,18 @@ static void EndFrame()
         one.ms[i] = (value & TickMask) * scale;
         one.calls[i] = unsigned( value >> TickBits );
     }
-    const auto counts = decisions;
-    decisions = {};
     if ( !previous ) one.interval = 0;
     previous = now;
     Log( one, one.interval >= 1000.0 / 120 );
-    PerfTrace::Emit( "PERF_DRAW qpc=%lld frame=%u host_frame=%d batch_ms=%.4f prepare_ms=%.4f bind_ms=%.4f submit_ms=%.4f batches=%u passes=%u "
+    PerfTrace::Emit( "PERF_DRAW qpc=%lld frame=%u host_frame=%d begin_qpc=%lld end_qpc=%lld batch_ms=%.4f prepare_ms=%.4f bind_ms=%.4f submit_ms=%.4f batches=%u passes=%u "
          "program_n=%u fixed_n=%u sampler_n=%u view_n=%u constant_upload_n=%u constant_reuse_n=%u constant_bytes=%llu "
          "sync_ms=%.4f sync_n=%u timeout_n=%u flush_n=%u flush_ms=%.4f query_flush_n=%u query_pending_n=%u\n",
-         now, frame, counts.hostFrame, one.ms[Batch], one.ms[Prepare], one.ms[Bind], one.ms[Submit], one.calls[Batch], counts.passes,
+         now, frame, counts.hostFrame, beginPresent, endPresent, one.ms[Batch], one.ms[Prepare], one.ms[Bind], one.ms[Submit], one.calls[Batch], counts.passes,
          counts.programs, counts.fixed, counts.samplers, counts.views, counts.uploads, counts.reused, counts.bytes,
          one.ms[Sync], one.calls[Sync], counts.timeouts, one.calls[Flush], one.ms[Flush], counts.queryFlush, counts.queryPending );
     ResourceTrace::Report( frame, now );
     ApiTrace::Report( frame, now );
+    ApiTrace::ReportStages( frame, now );
 }
 }
 
@@ -579,6 +591,7 @@ void Shutdown()
     {
         DrainFrameSync();
         PerfDetail::enabled.store( false, std::memory_order_relaxed );
+        ApiTrace::workload.store( false, std::memory_order_relaxed );
         ReleaseGpuTiming();
         Context()->ClearState();
     }
@@ -758,15 +771,29 @@ static void CheckLocalBudget()
 bool Present()
 {
     if ( !Ready() ) return Failure( "Present without valid views", E_UNEXPECTED );
+    // Stop on the submission thread. The writer can stop mid-frame; only
+    // this thread may close or release the outstanding immediate-context queries.
+    if ( ApiTrace::CountDraws() && !PerfTrace::TimingEnabled() )
+    {
+        PerfDetail::enabled.store( false, std::memory_order_relaxed );
+        ApiTrace::workload.store( false, std::memory_order_relaxed );
+        ResourceTrace::Enable( false );
+        ReleaseGpuTiming();
+    }
     const auto targets = textures.CurrentTargets( Context() );
     GpuStage( Stage::Resolve );
     renderer.surface.Resolve( Context() );
     EndGpuTiming( PerfDetail::frame + 1 );
     const UINT flags = !renderer.output && !renderer.vsync && ( renderer.chainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+    const bool timing = ApiTrace::CountDraws();
+    long long beginPresent = 0, endPresent = 0;
     const HRESULT hr = PerfDetail::Measure<PerfDetail::Flip>( [&] {
         REPLAY_SCOPE( Present );
         CLIENT_TRACE_ZONE( "DX11.Present" );
-        return renderer.chain->Present( renderer.vsync ? 1 : 0, flags );
+        if ( timing ) beginPresent = PerfDetail::Now();
+        const HRESULT result = renderer.chain->Present( renderer.vsync ? 1 : 0, flags );
+        if ( timing ) endPresent = PerfDetail::Now();
+        return result;
     } );
     if ( FAILED( hr ) )
     {
@@ -792,7 +819,7 @@ bool Present()
         if ( renderer.firstFrame ) Msg( "DX11: first Present succeeded (%dx%d)\n", Width(), Height() );
         renderer.firstFrame = false;
     }
-    PerfDetail::EndFrame();
+    PerfDetail::EndFrame( beginPresent, endPresent );
     BeginGpuTiming();
     return true;
 }

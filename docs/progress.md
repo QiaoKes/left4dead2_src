@@ -2,6 +2,16 @@
 
 ## 当前状态
 
+- 教区第一关已完成进图后 5 分钟深度实玩，37,455 个有效 Present 间隔，平均 124.72 FPS、1% Low 51.53。持续低帧优先复查模型渲染与批次提交，单次 151 毫秒尖峰另查模拟和客户端。深度探针有额外开销。
+
+- 已确认当前隔离副本的 `video.txt` 持久化为 `setting.mat_queue_mode 0`，这是本次低帧样本的主要可疑开关。相同 `c5m1_waterfront` 固定视角交替三轮，单线程平均 130.1～133.0 FPS、1% Low 68.6～72.6、P99 10.8～11.3 ms，队列模式平均 232.3～246.5 FPS、1% Low 123.9～134.2、P99 6.1～6.4 ms，实际线程模式稳定为 0 与 2。尸潮固定负载使用默认 `-1` 时平均 415.2 FPS、1% Low 156.8、P99 4.93 ms，存活 30～32。引擎和新建视频配置默认均为 `-1`，实玩入口不会覆盖该设置。Release staging 脚本现会把发布目录的 `video.txt` 规范为 `-1`。
+
+- [自由实玩](performance.md#自由实玩)已支持保留认证的轻量和深度采集，诊断版使用优化 Release 和匹配符号。街道开关灯短测 2,693 个前台游戏帧均关联 GPU、绘制量和 Present，8 个慢帧能查看 Tracy 嵌套区间和源码。固定房间两对短测轻量平均 FPS 低 1.38%，样本波动大。
+
+- 优化版 1440p 无 Mod 实玩前台 446 秒，平均 125.86 FPS，1% 低帧 36.20。主线程平均占用单核 93%，慢帧 GPU 忙碌时间较短，优先排查主线程。未定位具体函数或手电筒的独立影响。
+
+- MSVC Release 默认开启跨模块优化。原隔离目录已重建带 Tracy 和 PDB 的诊断版。发布前须关闭诊断选项并重建普通版。
+
 - 战役下拉菜单按父面板可见范围上移，保留原行距和按钮位置。定位前先应用隐藏菜单的布局。隔离版 1440p 连续两次展开均为 y=525、高 915。关闭 Mod 仍能在 c14m1_junkyard 复现普通感染者白模，尚未修改渲染。
 
 - [小地图](architecture.md#原生小地图)已改为默认开启、选项首行。底图采用分层渐变、双层轮廓和缓存门户路线，M 全图保持正交并避开血条。[统一字体](architecture.md#统一字体)支持本地 TTF 和 OTF。已按字族替换、逐字检查宽度。隔离版同时包含战役下拉修复，1440p 实机确认萝莉体在主菜单、子菜单、暂停菜单和预览中生效。[GPLv3 署名条款](../NOTICE)仅适用于明确标注且权利人授权的项目贡献。第三方材料沿用各自条款。
@@ -26,6 +36,8 @@
 - **暂缓** 74 项挂载的两次刷新分析。训练图首开曾测得单图 7.90 秒、只读 74 项 15.74 秒，未清系统缓存，也未实施刷新合并。
 
 ## 下一步
+
+用同视角、相似战斗负载在教区复验模型绘制批次、投射光与客户端慢帧，区分主线程工作、等待和 GPU 区间。普通版与深度版分开对照，不因单次尖峰改变导演逻辑。
 
 用 C14 农村感染者核对 $disablevariation 和直接采样分支，比较手电开关、受伤与普通二代感染者的着色。单人战役下拉已复验展开位置，末两项的鼠标命中仍待单独核对。
 
@@ -56,6 +68,45 @@
 - 共存版需补测 Steam 启动与双端切换，确认共享按键和 Mod 状态。冻结前用同一构建和着色器包验收全战役、旧 Mod 和隔离 ZIP。补测实际存档、插件选择、禁用恢复和天气变化。离线样包不覆盖 Workshop 同步或真实联机。
 
 ## 开发记录
+
+### 2026-12-19 教区五分钟深度采集
+
+- 用户指定 5 分钟。深度模式上限改为 300 秒，执行 `python -B scripts/play_capture.py --mode deep --seconds 300 --output build/perf/play-audit/five-min`。进图开始计时，游戏继续运行。修复 Windows 隐藏控制台附加问题，本次用独立辅助进程发送 Tracy 保存信号，修改后完整停机流程未另起一局复测。`python -B -m unittest discover -s tests/performance -p "test_play*.py"` 11 项通过。
+- c5m1_waterfront 前台游戏 37,482 帧，37,456 帧匹配 Present，37,475 帧有 GPU 查询，主日志 3,352,780 条无丢失。128 MiB 慢帧副本达到上限，报告使用完整 events.log。292 个间隔超过 16.67 毫秒，4 个超过 33.33 毫秒。第 11072 帧 Studio.Meshes2 区间自身累计 14.87 毫秒，第 24237 帧 Sim.Director 66.14 毫秒，第 29105 帧 Host.Client 56.45 毫秒。不同帧不相加，区间含未细分调用与等待。自由跑图开关灯时视角与敌群不同，不能推算独立成本。未做跨图或长稳验收。
+
+### 2026-12-19 材质队列模式复验
+
+- `./scripts/measure-perf.ps1 -Scene waterfront -WaterfrontQueue 0/-1 -Warmup 24 -Seconds 15 -Uncapped` 在同一固定视角交替运行三轮。单线程三次平均 130.553、133.014、130.065 FPS，队列线程三次平均 238.680、232.262、246.485 FPS。所有样本相机、画质和线程模式校验通过。
+- `./scripts/measure-perf.ps1 -Scene horde -Warmup 24 -Seconds 15 -Uncapped` 使用默认 `mat_queue_mode -1`，平均 415.188 FPS、1% Low 156.796、P99 4.9291 ms，尸潮存活 30～32，线程模式为 2。该样本用于确认真实负载路径，不能替代跨地图长稳和联机验收。
+- 核对 `CMaterialSystem`、`CreateDefaultVideoKeyValues()` 和 `play_capture.py`。源码默认与新建配置均为 `-1`，采集入口不改值。隔离副本的 `0` 来自持久化配置。新增 queue 配置回归检查，`python -m unittest tests/performance/test_play_capture.py` 通过。Release staging 脚本会保留其他视频设置并将 `setting.mat_queue_mode` 写为 `-1`，当前 Release 输出目录已同步修正。
+
+### 2026-12-19 NAV 小地图通用视觉调整
+
+- 明确小地图只依赖 NAV 时不把无 NAV 区域解释成建筑。调整 `Tile::Update()` 的通用配色，使背景保持安静的蓝黑色、上下楼层降低对比度、当前楼层使用更清晰的蓝灰色，并保留当前楼层边界高光。未引入 BSP 解析或地图专用 overview 资源，第三方地图仍只需有效 NAV。
+- 使用 `C:\Users\admin\AppData\Local\l4d2-build\xmake\xmake\xmake.exe build -j 6 render_tests` 完成重编。`build/windows/x64/release/render_tests.exe --gtest_filter='Minimap*'` 的 9 项测试全部通过。尚未实机复看不同楼层、室外大地图和无 overview 第三方地图。
+- 小地图纹理的 NAV 层改为自带低透明度，背景保持不透明，恢复冷灰蓝配色。按 M 展开时不再强制 100% 不透明度，改为与 `cl_minimap_opacity` 共用设置。对应 Minimap 9 项回归测试通过，尚未重编客户端进行实机确认。
+
+### 2026-12-19 实玩追踪重构与验证
+
+- 统一隔离脚本与实玩诊断的计时入口，保留认证。轻量采集复用 Tier0 事件、DX11 异步计时和 PresentMon，深度另加 Tracy 与符号校验。保留旧日志回放、VProf 和专项脚本，暂停线程采样不用于实玩。常规包拒绝 Tracy DLL 和带旧栈采样器的引擎。战斗标记仅按普通感染者攻击状态估算。
+- `xmake f -y -p windows -a x64 -m release -o build --game=y --tests=y --sdk_checks=y --perf_symbols=y --client_trace=y --simulation_trace=y --release_ltcg=y` 后执行 `xmake build -j 8 game_runtime`。首轮编译过程中新增导出，启动器链接失败，重编 Tier0 后成功。`./scripts/check-analysis.ps1 -RenderLab` 通过 255 项 GoogleTest、59 项 Python、63 项 Node 和 Render Lab。外部模型样本及本地宽字体测试跳过，3 项禁用。
+- 在 `build/perf/play-audit` 保存本机结果。`python -B scripts/play_capture.py --mode deep --verify --seconds 100 --output build/perf/play-audit/deep1` 街道两次切灯，事件 261,552 条无丢失。加载期有未标记提交，实玩 2,692 个连续间隔。关灯和开灯绘制次数中位数 297 和 396，CPU 渲染阶段 5.15 和 6.35 毫秒。深度采集与测试构建有重叠，不作为正式性能对照。
+- `./scripts/measure-perf.ps1 -Scene room -Warmup 8 -Seconds 12 -Uncapped` 按关闭、开启、开启、关闭顺序切换 `-PlayOverhead`，1440p 8× MSAA，平均 FPS 529.91、553.99、513.26、552.25，1% Low 235.84、251.22、230.81、236.82。四轮无失焦，轻量两轮事件无丢失。仅测引擎探针，未包含外部实时窗口处理，不能据此断言所有场景满足 2% 目标。
+
+### 2026-12-19 采集系统重构交接
+
+- 用 `git status --short --branch`、`git log -3 --oneline` 和 `rg` 核对入口、历史 Tracy 实验与当前限制。整理八项验收，检查新增链接、锚点和 `git diff --check`。仅规划，未构建或重新采集。
+
+### 2026-12-19 优化版实玩低帧诊断
+
+- D 盘独立优化版使用 `-localbaseline -windowed -noborder -w 2560 -h 1440 -novid +fps_max 300`。DX11，配置为 8× MSAA、mat_queue_mode 0。用 `build/tools/PresentMon.exe --process_id 13316 --session_name Play13316 --qpc_time --no_console_stats --terminate_on_proc_exit --timed 900 --terminate_after_timed --output_file frames.csv` 采样，第二段会话 PlayNext13316 输出 next.csv。另按约 500 毫秒间隔记录线程 CPU 时间。
+- 本地 `build/play-13316-104036` 中执行 `python summary.py`，按 QPC 去重并排除后台与焦点切换前后各 0.5 秒。56,186 帧中 99 帧超过 33.33 毫秒，这些帧 GPU 忙碌中位数 3.24 毫秒。第 85–100 秒平均 63.08 FPS，平均帧时 15.85 毫秒，GPU 忙碌 3.45 毫秒。未区分菜单、加载与战斗，未采集调用栈，未做同场景版本对照，不计入正式基准。
+
+### 2026-12-19 默认开启 Release 链接时代码生成
+
+- 用 `xmake f -y -p windows -a x64 -m release --game=y --tests=y --sdk_checks=y` 分别追加 `-o build --ccache=y --release_ltcg=n` 和 `-o D:/L4D2Reborn-opt-2f3c8110/build --ccache=n --release_ltcg=y`，均通过 `xmake build -j 6 game_runtime`。优化版 render、foundation、runtime、vphysics 合计 298 项通过，1 项跳过、3 项禁用。最后本地 build 配置切回开启。
+- 前台基准脚本移除关闭认证的参数，解限条件改查 `+sv_lan 1` 并保留本地测试脚本等限制。用 `python -m unittest discover -s tests/performance -p 'test_crowd_routes.py'` 和同目录 `test_perf_compare.py` 验证，7 项通过。后台诊断仍有旧参数要求，本次未用。
+- 关闭 Mod，DX11 1440p 8× MSAA，运行 `./scripts/measure-perf.ps1 -Stage D:/L4D2Reborn-opt-2f3c8110/game -Scene room -Seconds 15 -Uncapped`。每版两轮均值 521.10 → 533.86 FPS，1% Low 189.11 → 204.18。固定尸群各一轮 233.63 → 239.78 FPS，1% Low 71.94 → 71.39。移动战斗路程和正面敌人数不同，排除。仅短测，未验证长期稳定性。
 
 ### 2026-12-19 精简项目首页
 

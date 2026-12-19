@@ -12,8 +12,12 @@ const stage = path.join(root,'build/windows/x64/release');
 const game = path.join(stage,'game');
 
 function installManifest(manifest, read, exe) {
+    assert(!manifest.files?.some(row => /(?:^|\/)client_tracy\.dll$/i.test(row.path)),
+        'Tracy diagnostic runtime in package');
     checkLayout(manifest, file => {
         const image = read(file);
+        if (/^bin\/engine\.dll$/i.test(file))
+            assert(!image.includes(Buffer.from('-perfstacks\0')), 'Stack sampler in package');
         if (/^bin\/shaderapidx(?:9|11)\.dll$/i.test(file))
             assert(!image.includes(Buffer.from('-rendercapture\0')), 'Diagnostic ShaderAPI in package: '+file);
         return image;
@@ -85,7 +89,22 @@ function prepare(run, withGame, legacyRoot, chineseRoot) {
         sentinels[original]=sha(image);
         for (const name of ['video.txt','videodefaults.txt','video.bak']) {
             const rel='left4dead2/cfg/'+name, file=path.join(dest,rel);
-            if (!fs.existsSync(file)) fs.writeFileSync(file,'Stock video fixture',{flag:'wx'});
+            if (!fs.existsSync(file)) {
+                const fixture = name === 'video.txt'
+                    ? '"VideoConfig"\\n{\\n\\t"setting.mat_queue_mode"\\t\\t"-1"\\n}\\n'
+                    : 'Stock video fixture';
+                fs.writeFileSync(file,fixture,{flag:'wx'});
+            }
+            if (name === 'video.txt') {
+                let text = fs.readFileSync(file,'utf8');
+                if (/"setting\.mat_queue_mode"\s+"\s*-?\d+\s*"/.test(text)) {
+                    text = text.replace(/("setting\.mat_queue_mode"\s+"\s*)-?\d+(\s*")/,
+                        '$1-1$2');
+                } else {
+                    text = text.replace(/\s*}\s*$/, '\n\t"setting.mat_queue_mode"\t\t"-1"\n}\n');
+                }
+                fs.writeFileSync(file,text);
+            }
             sentinels[rel]=sha(fs.readFileSync(file));
         }
         for (const name of ['bin/launcher.dll','bin/engine.dll','left4dead2/bin/client.dll','left4dead2/bin/server.dll',

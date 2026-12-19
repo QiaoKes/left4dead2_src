@@ -268,7 +268,7 @@ HRESULT DynamicMeshBuffers::SubmitValidated( ID3D11DeviceContext *context, const
     context->IASetVertexBuffers( 0, 3, streams, strides, offsets );
     context->IASetIndexBuffer( m_indices.Get(), indices32.empty() ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT, starts[3] );
     context->IASetPrimitiveTopology( Topology( draw.primitiveType ) );
-    if ( ApiTrace::Enabled() )
+    if ( ApiTrace::CountDraws() )
         ApiTrace::current.Draw( draw.primitiveType == MATERIAL_TRIANGLES ? draw.indexCount / 3 :
             draw.primitiveType == MATERIAL_TRIANGLE_STRIP && draw.indexCount >= 3 ? draw.indexCount - 2 : 0 );
     context->DrawIndexed( draw.indexCount, draw.primitiveFirstIndex, draw.vertexBase );

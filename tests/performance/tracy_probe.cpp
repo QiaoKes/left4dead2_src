@@ -7,8 +7,9 @@
 TEST(TracyProbe, ConnectedFrameTimeline)
 {
     using namespace std::chrono_literals;
-    CommandLine()->CreateCmdLine("tracy_probe -perftrace -perfmonitor -localbaseline -insecure -testscript probe");
-    ASSERT_TRUE(PerfTrace::Enabled());
+    CommandLine()->CreateCmdLine("tracy_probe -perftrace -perfmonitor -localbaseline -testscript probe");
+    ASSERT_TRUE(PerfTrace::Start());
+    EXPECT_TRUE(PerfTrace::Enabled());
     ___tracy_startup_profiler();
     for (int i = 0; !TracyCIsConnected && i < 250; ++i)
         std::this_thread::sleep_for(20ms);
@@ -21,4 +22,5 @@ TEST(TracyProbe, ConnectedFrameTimeline)
         std::this_thread::sleep_for(10ms);
     }
     ___tracy_shutdown_profiler();
+    PerfTrace::Stop();
 }

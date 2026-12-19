@@ -478,12 +478,17 @@ void NativeDeviceBase::SetPIXMarker( uint32 color, const char *name )
 {
     if ( name && !std::strcmp( name, PerfTrace::HostMarker ) )
     {
-        PerfDetail::decisions.hostFrame = static_cast<int>( color );
+        PerfDetail::decisions.HostMarker( static_cast<int>( color ) );
         return;
     }
     if ( name && !std::strcmp( name, PerfTrace::GpuMarker ) )
     {
         GpuMarker( color );
+        return;
+    }
+    if ( name && !std::strcmp( name, PerfTrace::FlashlightMarker ) )
+    {
+        GpuFlashlight( color != 0 );
         return;
     }
     if ( auto events = Annotation() )

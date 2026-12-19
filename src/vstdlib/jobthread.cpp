@@ -38,7 +38,7 @@ volatile LONG64 nextTask;
 
 void ExecuteTraced( CJob *job, int worker )
 {
-	if ( !PerfTrace::Active() )
+	if ( !PerfTrace::Detailed() )
 	{
 		job->Execute();
 		return;
@@ -724,7 +724,7 @@ void CThreadPool::AddJob( CJob *pJob )
 
 	pJob->m_pThreadPool = this;
 	pJob->m_status = JOB_STATUS_PENDING;
-	if ( PerfTrace::Active() )
+	if ( PerfTrace::Detailed() )
 		PerfTrace::Emit( "PERF_ENQUEUE job=%llu parent=%llu depth=%d",
 			reinterpret_cast<uintptr_t>( pJob ), executingTask, int( m_nJobs ) );
 	// A worker can finish as soon as the queue publishes the job.
