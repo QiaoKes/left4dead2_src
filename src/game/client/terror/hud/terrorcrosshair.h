@@ -12,6 +12,7 @@
 #endif
 
 #include "hud_crosshair.h"
+#include "combat_hud_surface.h"
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -24,6 +25,7 @@ public:
 	virtual ~CHudTerrorCrosshair();
 
 	virtual bool	ShouldDraw( void );
+	combat_hud::RingMask ringMask;
 
 	enum CrosshairModeType
 	{

@@ -35,6 +35,7 @@ CHudTerrorCrosshair::CHudTerrorCrosshair( const char *pElementName ) : BaseClass
 //--------------------------------------------------------------------------------------------------------
 CHudTerrorCrosshair::~CHudTerrorCrosshair()
 {
+	ringMask.Release();
 }
 
 

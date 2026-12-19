@@ -145,6 +145,8 @@
 #endif // !NO_STEAM
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "combat_damage.h"
+#include "combat_sounds.h"
 #include "tier0/memdbgon.h"
 
 extern IClientMode *GetClientModeNormal();
@@ -1493,6 +1495,9 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGloba
 		return false;
 	if ( (gameuifuncs = (IGameUIFuncs * )appSystemFactory( VENGINE_GAMEUIFUNCS_VERSION, NULL )) == NULL )
 		return false;
+	combat_hud::packs = static_cast<combat_hud::ISoundPacks *>(appSystemFactory(combat_hud::CatalogVersion, NULL));
+	if ( combat_hud::packs ) combat_hud::packs->Discover();
+	combat_hud::localDamage = static_cast<combat_hud::ILocalDamage *>(appSystemFactory(combat_hud::DamageVersion, NULL));
 	if ( (gameeventmanager = (IGameEventManager2 *)appSystemFactory(INTERFACEVERSION_GAMEEVENTSMANAGER2,NULL)) == NULL )
 		return false;
 	if ( (soundemitterbase = (ISoundEmitterSystemBase *)appSystemFactory(SOUNDEMITTERSYSTEM_INTERFACE_VERSION, NULL)) == NULL )
@@ -3057,6 +3062,16 @@ void CHLClient::FrameStageNotify( ClientFrameStage_t curStage )
 			engine->SetLocalPlayerIsResolvable( __FILE__, __LINE__, false );
 
 			// Last thing before rendering, run simulation.
+#ifdef TERROR
+			// Drain confirmed damage before Host_BeginThreadedSound and the frame's mixer.
+			// HudUpdate runs after sound and would miss this mix.
+			extern void UpdateCombatFeedback(int slot);
+			FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
+			{
+				ACTIVE_SPLITSCREEN_PLAYER_GUARD( hh );
+				UpdateCombatFeedback(hh);
+			}
+#endif
 			OnRenderStart();
 		}
 		break;
