@@ -31,7 +31,32 @@ test('only the complete Release profile may package', () => {
         assert.throws(()=>shell('./build.ps1 '+mode+' -Package'), /Only release/);
     const workflow=fs.readFileSync(path.join(cwd,'.github/workflows/windows-release.yml'),'utf8');
     assert.match(workflow,/run: \.\/build.ps1 release -Package /);
+    assert.match(workflow,/tags: \['\*\*', '!assets-\*\*'\]/);
+    assert.match(workflow,/-Package -SoundPacks \$env:SOUND_ZIP/);
     assert.doesNotMatch(workflow,/xmake build |package-runtime.ps1/);
+});
+
+test('sound pack cache is pinned and cannot install code or overwrite built-in cues', () => {
+    shell(`
+        $ErrorActionPreference='Stop'
+        . ./scripts/runtime-files.ps1
+        . ./scripts/soundpacks.ps1
+        $pin=Get-SoundPackPin
+        $base='left4dead2/sound/reborn/loud/'
+        Assert-RuntimeDestination ($base+'HKS_Test/hit1.wav')
+        foreach($bad in 'HKS_Test/../hit1.wav','HKS_Test/autoexec.cfg','HKS_Test/hit9.wav',
+            'gvhbox/hit1.wav','HKS_A/name.txt:stream','HKS_A/sub/hit1.wav','HKS_A/client.dll'){
+            try { Assert-RuntimeSoundPackPath ($base+$bad); throw 'accepted unsafe path' }
+            catch { if($_.Exception.Message -notlike 'Unexpected sound pack path:*'){throw} }
+        }
+        $dir=[IO.Directory]::CreateTempSubdirectory().FullName
+        $path=Join-Path $dir $pin.file
+        try {
+            [IO.File]::WriteAllText($path,'corrupt')
+            try { Get-ReleaseSoundPacks $dir; throw 'accepted damaged cache' }
+            catch { if($_.Exception.Message -notlike 'Sound pack SHA-256 mismatch:*'){throw} }
+        } finally { [IO.File]::Delete($path); [IO.Directory]::Delete($dir) }
+    `);
 });
 
 test('native multicore defaults follow the game menu without shipping video settings', () => {

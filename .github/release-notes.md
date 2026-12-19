@@ -4,7 +4,7 @@
 
 - 在「选项 → 增强设置」集中调整准星、击杀反馈、小地图和字体。
 - 新增准星取色盘、动态扩散和实时预览。击杀反馈支持爆头标记、连杀和分类统计。
-- 默认音效包为 GVHBOX，启动时自动识别自定义音效包。击中音效和击杀音效可分别开启。
+- 默认使用 GVHBOX，另附 18 套扩展音效，在「增强设置 → 音效与统计」中切换，无需单独下载。击中音效和击杀音效可分别开启。
 
 ### 安装与配置
 
@@ -21,7 +21,7 @@
 
 - Open **Options → Enhancements** to customize the crosshair, kill feedback, minimap and fonts.
 - Adjust crosshair colors and dynamic spread with a live preview. Kill feedback includes headshot markers, streaks and kill totals by enemy type.
-- GVHBOX is the default sound pack. Custom packs are detected at startup. Toggle hit and kill sounds independently.
+- GVHBOX is the default. Choose from 18 additional presets in **Enhancements → Sound & stats**. All packs are included in the game ZIP. Toggle hit and kill sounds independently.
 
 ### Installation and customization
 

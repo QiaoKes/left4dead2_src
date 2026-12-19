@@ -2,7 +2,7 @@ name: Windows x64 package
 
 on:
   push:
-    tags: ['**']
+    tags: ['**', '!assets-**']
 
 permissions:
   contents: read
@@ -37,6 +37,10 @@ jobs:
           $libs = git rev-parse HEAD:src/lib
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "tools=win64-release-xmake3.1.3-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+          . ./scripts/soundpacks.ps1
+          $pin = Get-SoundPackPin
+          "SOUND_SHA=$($pin.sha256)" >> $env:GITHUB_ENV
+          "SOUND_ZIP=build/ci-sounds/$($pin.file)" >> $env:GITHUB_ENV
 
           "CACHE_NAME=win64-cache-v2-$env:ImageVersion-xmake3.1.3" >> $env:GITHUB_ENV
           "DEPS_KEY=deps-v1-win64-release-xmake3.1.3-$env:ImageVersion-$libs-${{ hashFiles('xmake.lua', 'src/ivp/prepare-physics.ps1', 'scripts/prepare-video.ps1') }}" >> $env:GITHUB_ENV
@@ -73,6 +77,26 @@ jobs:
         shell: pwsh
         run: ./scripts/package-cache.ps1 restore
 
+      - name: Reuse pinned sound packs
+        uses: actions/cache@v4
+        with:
+          path: build/ci-sounds
+          key: soundpacks-v1-${{ env.SOUND_SHA }}
+
+      - name: Verify or download sound packs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./scripts/soundpacks.ps1
+          # Actions caches are scoped to refs. Reuse the last tag's artifact as well.
+          $previous = "$env:RUNNER_TEMP/previous-cache/$env:SOUND_SHA.zip"
+          if (!(Test-Path $env:SOUND_ZIP) -and (Test-Path $previous)) {
+            [void][IO.Directory]::CreateDirectory("build/ci-sounds")
+            Copy-Item $previous $env:SOUND_ZIP
+          }
+          Get-ReleaseSoundPacks "$PWD/build/ci-sounds"
+
       - name: Cache Xmake packages, SDK and physics sources
         if: steps.restore.outputs.deps != 'true'
         uses: actions/cache/restore@v4
@@ -105,7 +129,7 @@ jobs:
         shell: pwsh
         env:
           L4D2_CI_SM5_HIT: ${{ steps.restore.outputs.sm5 == 'true' || steps.shaders.outputs.cache-hit == 'true' }}
-        run: ./build.ps1 release -Package -Jobs ([Environment]::ProcessorCount)
+        run: ./build.ps1 release -Package -SoundPacks $env:SOUND_ZIP -Jobs ([Environment]::ProcessorCount)
 
       - name: Prepare bilingual release notes
         shell: pwsh
@@ -131,7 +155,9 @@ jobs:
         id: save
         shell: pwsh
         continue-on-error: true
-        run: ./scripts/package-cache.ps1 save
+        run: |
+          ./scripts/package-cache.ps1 save
+          Copy-Item $env:SOUND_ZIP "$env:RUNNER_TEMP/next-cache/$env:SOUND_SHA.zip"
 
       - uses: actions/upload-artifact@v4
         if: steps.save.outcome == 'success'
