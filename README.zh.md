@@ -91,5 +91,5 @@ cd L4D2-Reborn
 
 - **RagDoll** — L4N_Minimap 0.1.19
 - **[Skeeto 贡献者](https://github.com/regoists/Skeeto/tree/d1be947468bc16166e99fe81ebc54a982bd868c3/src/skeeto/core/navigation)** — 增量 NAV 解析与寻路
-- **GVHBOX** — 命中音效与骷髅图标设计来自 [L4D2-Damage-Kill-HUD-Hitmarkers](https://github.com/GVHBOX/L4D2-Damage-Kill-HUD-Hitmarkers)，遵循 [MIT 许可](src/game/client/terror/hud/feedback/gvhbox/GVHBOX-MIT.txt)
-- **[Hit_Kill_Sounds](https://github.com/m4a1deathDawn/Hit_Kill_Sounds/tree/v1.6.3)** — 18 套扩展预设的音效来源，音频权利归各自权利人所有。
+- 感谢 **GVHBOX** 的 [L4D2-Damage-Kill-HUD-Hitmarkers](https://github.com/GVHBOX/L4D2-Damage-Kill-HUD-Hitmarkers) 项目。
+- 感谢 **m4a1deathDawn** 的 [Hit_Kill_Sounds](https://github.com/m4a1deathDawn/Hit_Kill_Sounds) 项目。

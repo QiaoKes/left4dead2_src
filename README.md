@@ -95,5 +95,5 @@ See [NOTICE](NOTICE) for attribution requirements and third-party terms.
 
 - **RagDoll** — L4N_Minimap 0.1.19
 - **[Skeeto contributors](https://github.com/regoists/Skeeto/tree/d1be947468bc16166e99fe81ebc54a982bd868c3/src/skeeto/core/navigation)** — incremental NAV parsing and pathfinding
-- **GVHBOX** — hit marker sound effects and skull icon design adapted from [L4D2-Damage-Kill-HUD-Hitmarkers](https://github.com/GVHBOX/L4D2-Damage-Kill-HUD-Hitmarkers) under the [MIT License](src/game/client/terror/hud/feedback/gvhbox/GVHBOX-MIT.txt)
-- **[Hit_Kill_Sounds](https://github.com/m4a1deathDawn/Hit_Kill_Sounds/tree/v1.6.3)** — source collection for the 18 additional presets. Audio rights remain with the respective owners.
+- Thanks to **GVHBOX** for [L4D2-Damage-Kill-HUD-Hitmarkers](https://github.com/GVHBOX/L4D2-Damage-Kill-HUD-Hitmarkers).
+- Thanks to **m4a1deathDawn** for [Hit_Kill_Sounds](https://github.com/m4a1deathDawn/Hit_Kill_Sounds).
