@@ -165,6 +165,7 @@ IUploadGameStats *gamestatsuploader = NULL;
 
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "combat_damage.h"
 #include "tier0/memdbgon.h"
 
 CTimedEventMgr g_NetworkPropertyEventMgr;
@@ -759,6 +760,7 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 		return false;
 	if ( (filesystem = (IFileSystem *)fileSystemFactory(FILESYSTEM_INTERFACE_VERSION,NULL)) == NULL )
 		return false;
+	combat_hud::localDamage = static_cast<combat_hud::ILocalDamage *>(appSystemFactory(combat_hud::DamageVersion, NULL));
 	if ( (gameeventmanager = (IGameEventManager2 *)appSystemFactory(INTERFACEVERSION_GAMEEVENTSMANAGER2,NULL)) == NULL )
 		return false;
 	if ( (datacache = (IDataCache*)appSystemFactory(DATACACHE_INTERFACE_VERSION, NULL )) == NULL )

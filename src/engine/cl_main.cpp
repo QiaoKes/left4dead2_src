@@ -73,6 +73,7 @@
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "combat_damage.h"
 #include "tier0/memdbgon.h"
 
 extern IVEngineClient *engineClient;
@@ -409,6 +410,62 @@ void CL_CheckClientState( void )
 
 	CL_SetupLocalNetworkBackDoor( useBackdoor );
 }
+
+namespace combat_hud {
+static ConVar combatDebug("cl_combat_debug", "0", FCVAR_RELEASE,
+    "Log listen-server shots, traces, health loss and local feedback");
+
+// Listen server and client may run on separate threads. Never hold the lock
+// while calling game code. Contention can discard a cue, never stall a shot.
+class CLocalDamage final : public ILocalDamage {
+    struct Channel {
+        int user=0, session=-1, count=0;
+        unsigned lastRead=0;
+        DamageSample hits[64];
+    };
+    Channel channels[MAX_SPLITSCREEN_CLIENTS]{};
+    CThreadFastMutex mutex;
+public:
+    bool Debug() const override { return combatDebug.GetBool(); }
+    bool Interested(int attacker) override {
+        if(attacker<=0 || !mutex.TryLock()) return false;
+        bool wanted=false;
+        for(const auto &c:channels) if(c.user==attacker){ wanted=true; break; }
+        mutex.Unlock();
+        return wanted;
+    }
+    void Record(const DamageSample &hit) override {
+        if(!mutex.TryLock()) return;
+        for(auto &c:channels){
+            if(c.user!=hit.attacker || c.session!=sv.GetSpawnCount()) continue;
+            if(c.count<ARRAYSIZE(c.hits)) c.hits[c.count++]=hit;
+        }
+        mutex.Unlock();
+    }
+    int Read(int slot,int user,DamageSample *out,int capacity) override {
+        if(slot<0 || slot>=MAX_SPLITSCREEN_CLIENTS) return 0;
+        const auto &cl=GetBaseLocalClient();
+        if(user<=0 || !cl.IsActive() || !cl.m_NetChannel || !cl.m_NetChannel->IsLoopback() ||
+           !sv.IsActive() || demoplayer->IsPlayingBack() || cl.m_nServerCount!=sv.GetSpawnCount())
+            user=0;
+        const unsigned now=Plat_MSTime();
+        AUTO_LOCK(mutex);
+        auto &c=channels[slot];
+        int n=0;
+        if(user>0 && user==c.user && c.session==cl.m_nServerCount && now-c.lastRead<=250 && out && capacity>0){
+            n=MIN(c.count,capacity);
+            for(int i=0;i<n;++i) out[i]=c.hits[i];
+        }
+        c.count=0;
+        c.user=user;
+        c.session=cl.m_nServerCount;
+        c.lastRead=now;
+        return n;
+    }
+};
+static CLocalDamage localDamageBridge;
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CLocalDamage,ILocalDamage,DamageVersion,localDamageBridge);
+} // namespace combat_hud
 
 
 

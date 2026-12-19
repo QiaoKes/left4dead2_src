@@ -56,6 +56,7 @@
 #include "tier0/vprof.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "combat_damage.h"
 #include "tier0/memdbgon.h"
 
 
@@ -1079,6 +1080,10 @@ static bool TraceBulletSegment( const BulletGroupTraceInfo_t &groupInfo, BulletT
 			}
 		}
 		
+		if ( combat_hud::DamageDebug() && combat_hud::localDamage->Interested( groupInfo.m_pShooter->GetUserID() ) )
+			Msg( "[combat] trace tick=%d uid=%d target=%d hitgroup=%d prefilter=%.1f\n",
+				gpGlobals->tickcount, groupInfo.m_pShooter->GetUserID(), info.m_Trace.m_pEnt->entindex(),
+				info.m_Trace.hitgroup, damageInfo.GetDamage() );
 		info.m_Trace.m_pEnt->DispatchTraceAttack( damageInfo, info.m_vecShootDirection, &info.m_Trace );
 
 		ApplyMultiDamage();
@@ -1604,6 +1609,11 @@ void CTerrorPlayer::FireBullet( const Vector origin,
 		iBullets = iTotalBullets = 1;
 	}
 
+#ifdef GAME_DLL
+	if ( combat_hud::DamageDebug() && combat_hud::localDamage->Interested( GetUserID() ) )
+		Msg( "[combat] shot tick=%d uid=%d weapon=%d pellets=%d seed=%d\n",
+			gpGlobals->tickcount, GetUserID(), (int)weaponID, iBullets, additionalSeed );
+#endif
 	info.m_bSecondaryImpacts = ( iTotalBullets == 1 );
 
 	// Calculate our pitch scale for pellet scatter

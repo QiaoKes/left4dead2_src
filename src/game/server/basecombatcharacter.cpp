@@ -57,6 +57,8 @@
 
 #ifdef TERROR
 #include "weapons/terrorweapon.h"
+#include "terror/terrorplayer.h"
+#include "combat_damage.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -2438,7 +2440,44 @@ int CBaseCombatCharacter::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 		if ( flIntegerDamage <= 0 )
 			return 0;
 
+#ifdef TERROR
+		const int healthBefore = m_iHealth;
+#endif
 		m_iHealth -= flIntegerDamage;
+#ifdef TERROR
+		// Observe only the integer health debit, after damage filters and
+		// fractional accumulation. Death/credit still comes from game events.
+		if ( combat_hud::localDamage && healthBefore > 0 && m_iHealth < healthBefore &&
+			 GetTeamNumber() == TEAM_ZOMBIE && GetClass() < NUM_ZOMBIE_CLASSES &&
+			 // A dying Tank has a separate, refilled incapacitation pool.
+			 !( IsPlayer() && ToTerrorPlayer( this )->IsIncapacitated() ) )
+		{
+			CBasePlayer *source = ToBasePlayer( info.GetAttacker() );
+			const int type = info.GetDamageType();
+			if ( source && source->GetTeamNumber() == TEAM_SURVIVOR &&
+				 ( !( type & DMG_CLUB ) || ( type & DMG_MELEE ) ) )
+			{
+				const int user = source->GetUserID();
+				if ( combat_hud::localDamage->Interested( user ) )
+				{
+					const int remaining = MAX( 0, (int)m_iHealth );
+					const ZombieClassType kind = GetClass();
+					const bool head = (type & DMG_HEADSHOT) != 0 ||
+						((type & (DMG_BULLET | DMG_BUCKSHOT)) && LastHitGroup() == HITGROUP_HEAD);
+					const Vector &pos = WorldSpaceCenter();
+					combat_hud::DamageSample hit = {
+						gpGlobals->tickcount, user, entindex(), healthBefore - remaining,
+						remaining, (int)m_iMaxHealth, type, (unsigned)GetRefEHandle().ToInt(),
+						pos.x, pos.y, pos.z, head, kind != ZOMBIE_NORMAL, kind == ZOMBIE_TANK || kind == ZOMBIE_WITCH
+					};
+					combat_hud::localDamage->Record( hit );
+					if ( combat_hud::DamageDebug() )
+						Msg( "[combat] debit tick=%d uid=%d ent=%d hp=%d->%d type=%x head=%d\n",
+							hit.tick, user, hit.victim, healthBefore, remaining, type, (int)head );
+				}
+			}
+		}
+#endif
 	}
 
 	return 1;

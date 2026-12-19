@@ -15,6 +15,7 @@
 #include "vgui/isurface.h"
 #include "vgui_controls/controls.h"
 #include "hud_crosshair.h"
+#include "hud/terrorcrosshair.h"
 #include "weapons/mountedgunclient.h"
 #include "terrorclientmode.h"
 #include "view.h"
@@ -36,6 +37,13 @@ ConVar CrosshairThickness( "cl_crosshair_thickness", "2", FCVAR_ARCHIVE, "Crossh
 ConVar CrosshairDynamic( "cl_crosshair_dynamic", "1", FCVAR_ARCHIVE, "Crosshair scales based on accuracy" );
 ConVar CrosshairCircleAlpha( "cl_crosshair_circle_alpha", "0", FCVAR_NONE, "Crosshair circle alpha" );
 ConVar CrosshairCircleMode( "cl_crosshair_circle_mode", "0", FCVAR_NONE, "Crosshair circle mode (0=actual aim error + pellet scatter, 1=green is aim error, red is pellet scatter, 2=inside of crosshair lines" );
+static ConVar shape("cl_crosshair_shape","0",FCVAR_ARCHIVE,"0 stock, 1 cross, 2 T, 3 dot, 4 ring",true,0,true,4);
+static ConVar armLength("cl_crosshair_length","8",FCVAR_ARCHIVE,"Arm length in pixels",true,1,true,32);
+static ConVar spreadStrength("cl_crosshair_spread_strength","100",FCVAR_ARCHIVE,"Custom dynamic spread (%)",true,0,true,150);
+static ConVar armGap("cl_crosshair_gap","5",FCVAR_ARCHIVE,"Inner gap in pixels",true,0,true,32);
+static ConVar centerDot("cl_crosshair_dot","0",FCVAR_ARCHIVE,"Center dot",true,0,true,1);
+static ConVar outline("cl_crosshair_outline","1",FCVAR_ARCHIVE,"Outline",true,0,true,1);
+static ConVar scaleReticle("cl_crosshair_adaptive","1",FCVAR_ARCHIVE,"Scale custom shapes relative to 1080p",true,0,true,1);
 extern ConVar cl_predict;
 extern ConVar MinigunSpread;
 extern ConVar gameui_ingame_menu_active;
@@ -55,19 +63,27 @@ public:
 };
 
 //--------------------------------------------------------------------------------------------------------
-static void DrawCircleCrosshair( float aimError, const QAngle &scatter, float fov, bool bCenterDot )
+static void DrawCircleCrosshair( float aimError, const QAngle &scatter, float fov, bool bCenterDot, int weapon )
 {
-	int centerX = ScreenWidth() / 2;
+	const float yaw = GetTerrorClientMode() ? GetTerrorClientMode()->GetViewYawOffset() : 0.f;
+	int centerX = combat_hud::CenterX(ScreenWidth(), yaw, fov);
 	int centerY = ScreenHeight() / 2;
-
-	float yawOffset = (GetTerrorClientMode()) ? GetTerrorClientMode()->GetViewYawOffset() : 0.0f;
-	if ( yawOffset )
-	{
-		float yawDeltaPercent = yawOffset*2/fov;
-		centerX = centerX * ( 1 + yawDeltaPercent );
-	}
-
 	float radius = ScreenWidth() * (aimError + scatter[YAW]) / fov;
+	if (shape.GetInt() != combat_hud::Stock)
+	{
+		combat_hud::Reticle r{shape.GetInt(),armLength.GetInt(),armGap.GetInt(),CrosshairThickness.GetInt(),
+			centerDot.GetBool(),outline.GetBool() || cl_colorblind.GetInt()>=1};
+		const int height=scaleReticle.GetBool()?ScreenHeight():1080;
+		r=combat_hud::ScaleReticle(r,height);
+		static combat_hud::SpreadMotion motion[MAX_SPLITSCREEN_PLAYERS];
+		const int strength=CrosshairDynamic.GetBool() && r.shape!=combat_hud::Dot ? spreadStrength.GetInt() : 0;
+		const float spread=motion[GET_ACTIVE_SPLITSCREEN_SLOT()].Update(gpGlobals->curtime,weapon,aimError,strength,height);
+		Color ink(CrosshairRed.GetInt(),CrosshairGreen.GetInt(),CrosshairBlue.GetInt(),CrosshairAlpha.GetInt());
+		if(!ink.a()) return;
+		auto *hud=r.shape==combat_hud::Ring ? GetHudCrosshair() : nullptr;
+		combat_hud::PaintReticle(vgui::surface(),r,centerX,centerY,spread,ink,hud ? &hud->ringMask : nullptr);
+		return;
+	}
 
 	bool isPoint = (radius < 0.5f);
 
@@ -353,7 +369,7 @@ void C_TerrorGun::DrawCrosshair( void )
 	{
 		const float aimError = MinigunSpread.GetFloat() * 0.5f;
 		const QAngle &scatter = vec3_angle;
-		DrawCircleCrosshair( aimError, scatter, player->GetFOV(), false );
+		DrawCircleCrosshair( aimError, scatter, player->GetFOV(), false, 0 );
 	}
 	else
 	{
@@ -366,7 +382,7 @@ void C_TerrorGun::DrawCrosshair( void )
 			bCenterDot = true;
 		}
 
-		DrawCircleCrosshair( aimError, scatter, player->GetFOV(), bCenterDot );
+		DrawCircleCrosshair( aimError, scatter, player->GetFOV(), bCenterDot, entindex() );
 	}
 }
 
