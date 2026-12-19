@@ -116,7 +116,7 @@ def audit(root, table, includes):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--vcs', type=Path, default=ROOT/'build/windows/x64/release/game/hl2/shaders')
+    parser.add_argument('--vcs', type=Path, default=ROOT/'build/profiles/dev/windows/x64/release/game/hl2/shaders')
     parser.add_argument('--table', type=Path, default=TABLE)
     parser.add_argument('--includes', type=Path, default=STD/'fxctmp9')
     parser.add_argument('--out', type=Path, default=ROOT/'build/official-vcs-coverage.json')

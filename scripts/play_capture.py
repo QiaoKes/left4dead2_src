@@ -19,7 +19,7 @@ TOOLS = ROOT / 'build/tools'
 PM = TOOLS / 'PresentMon.exe'
 TRACY = TOOLS / 'tracy/tracy-capture.exe'
 EXPORT = TOOLS / 'tracy/tracy-csvexport.exe'
-STAGE = ROOT / 'build/windows/x64/release/game'
+PROFILES = ROOT / 'build/profiles'
 HIDDEN = getattr(sp, 'CREATE_NO_WINDOW', 0)
 
 
@@ -111,6 +111,9 @@ def read_events(stream, state, windows, limit=8192):
 
 
 def check_stage(stage, deep, out):
+    profile = 'diagnostics' if deep else 'performance'
+    sp.run(['node', ROOT/'scripts/check-runtime-layout.cjs', profile, '--ready'],
+           check=True, creationflags=HIDDEN)
     files = json.loads((stage.parent/'runtime-layout.json').read_text())['files']
     expected = {x['path'].replace('bin64/', 'bin/'): x['sha256'] for x in files}
     for name in ('left4dead2.exe', 'bin/engine.dll', 'bin/tier0.dll', 'bin/launcher.dll',
@@ -168,7 +171,8 @@ def capture(args, out):
     ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(hz))
     state = dict(mode=args.mode, width=args.width, height=args.height, frequency=hz.value,
                  duration=args.seconds, symbols=deep, session='play_'+uuid.uuid4().hex[:12])
-    stage = STAGE.resolve()
+    profile = 'diagnostics' if deep else 'performance'
+    stage = (PROFILES/profile/'windows/x64/release/game').resolve()
     if not stage.is_relative_to(ROOT/'build'):
         raise RuntimeError('Use the isolated build directory')
     state['modules'] = check_stage(stage, deep, out)

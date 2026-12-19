@@ -7,7 +7,7 @@ if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'A game client
 if ($NoSoundPrecache -and !$PrecacheTrace) { throw 'Use -PrecacheTrace with -NoSoundPrecache.' }
 if (($ConflictFixture -or $PrecacheTrace) -and $Scene -ne 'installed_world') { throw 'Use -Scene installed_world for resource diagnostics.' }
 $root=Split-Path $PSScriptRoot
-$stage=(Resolve-Path "$root/build/windows/x64/release/game").Path
+$stage=(Resolve-Path "$root/build/profiles/dev/windows/x64/release/game").Path
 $mod="$stage/left4dead2"
 $id='vis_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $out=(New-Item -ItemType Directory "$root/build/perf/$Scene-$id").FullName
@@ -24,7 +24,7 @@ $end=[regex]::Match($source,'(?m)^echo (\w+_END)\s*$').Groups[1].Value
 if (!$expected.Count -or !$end) { throw 'The test needs named screenshots and an end marker.' }
 $cfg="$mod/cfg/config.cfg"
 $log="$mod/console.log"
-$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w $Width -h $Height -novid -nojoy -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats -nomouse $flags +sv_lan 1"
+$command="-game left4dead2 -localbaseline -windowed -noborder -w $Width -h $Height -novid -nojoy -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats -nomouse $flags +sv_lan 1"
 if ($ConflictFixture) {
     . "$PSScriptRoot/addon-fixtures.ps1"
     $fixture="$out/source"

@@ -2,7 +2,7 @@
 [CmdletBinding(DefaultParameterSetName='Capture')]
 param(
     [Parameter(ParameterSetName='Capture')][ValidateSet('roof','room','horde','waterfront')][string]$Scene='roof',
-    [Parameter(ParameterSetName='Capture')][string]$Stage='build/windows/x64/release/game',
+    [Parameter(ParameterSetName='Capture')][string]$Stage='build/profiles/performance/windows/x64/release/game',
     [ValidateRange(320,16384)][int]$Width=2560, [ValidateRange(240,16384)][int]$Height=1440,
     [ValidateRange(1,600)][int]$Warmup=30, [ValidateRange(3,600)][int]$Seconds=60,
     [string]$ExtraArgs='', [string]$PresentMon=$env:PRESENTMON_EXE,
@@ -13,7 +13,7 @@ param(
     [Parameter(ParameterSetName='Capture')][switch]$ClientProbe,
     [Parameter(ParameterSetName='Capture')][switch]$Trace,
     [Parameter(ParameterSetName='Capture')][switch]$PlayOverhead,
-    [Parameter(ParameterSetName='Capture')][ValidateSet(-1,0,2)][int]$WaterfrontQueue=0,
+    [Parameter(ParameterSetName='Capture')][ValidateSet(-1,0,2)][int]$WaterfrontQueue=-1,
     [switch]$PresentOnly,
     [ValidateRange(0.01,60000)][double]$SlowMs=(1000.0/120),
     [Parameter(ParameterSetName='Capture')][switch]$Crowd,
@@ -284,6 +284,14 @@ if ($Summarize) {
     return [pscustomobject]$result
 }
 $stage = (Resolve-Path -LiteralPath $Stage).Path
+if (!$PrepareOnly -and $stage.StartsWith("$root\build\profiles\",[StringComparison]::OrdinalIgnoreCase)) {
+    . "$PSScriptRoot/build-profiles.ps1"
+    $profileName = [IO.Path]::GetRelativePath("$root/build/profiles",$stage).Split('\')[0]
+    $profilePlan = Get-BuildProfile $profileName
+    if ($stage -ne [IO.Path]::GetFullPath("$root/$($profilePlan.Directory)/game")) { throw 'Invalid profile stage' }
+    node "$PSScriptRoot/check-runtime-layout.cjs" $profileName --ready
+    if ($LASTEXITCODE) { throw 'Unverified benchmark profile' }
+}
 $exe = (Resolve-Path -LiteralPath "$stage/left4dead2.exe").Path
 $gameDir = "$stage/left4dead2"
 if (!(Test-Path -LiteralPath "$stage/bin/shaderapidx11.dll") -or !(Test-Path -LiteralPath "$gameDir/testscripts")) { throw 'Expected isolated DX11 stage' }

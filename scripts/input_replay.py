@@ -16,7 +16,7 @@ from shader_audit import STD, dimensions
 from shader_vcs import decode_vcs
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = ROOT/'build/windows/x64/release'
+BIN = ROOT/'build/profiles/tests/windows/x64/release'
 
 
 def require(condition, reason):
@@ -255,7 +255,7 @@ def main():
     parser.add_argument('--sidecar', type=Path)
     parser.add_argument('--frame', type=int)
     parser.add_argument('--draw', type=int)
-    parser.add_argument('--vcs', type=Path, default=BIN/'game/hl2/shaders/fxc')
+    parser.add_argument('--vcs', type=Path, default=ROOT/'build/profiles/dev/windows/x64/release/game/hl2/shaders/fxc')
     parser.add_argument('--exe', type=Path, default=BIN/'render_tests.exe')
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--tolerance', type=int, default=0)

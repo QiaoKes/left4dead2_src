@@ -4,11 +4,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const {checkLayout, checkPE} = require('./check-runtime-layout.cjs');
+const {checkLayout, checkPE, profileDirectory, checkReceipt} = require('./check-runtime-layout.cjs');
 const {createHash} = require('node:crypto');
 const sha = data => createHash('sha256').update(data).digest('hex');
 const root = path.resolve(__dirname,'..');
-const stage = path.join(root,'build/windows/x64/release');
+const stage = profileDirectory('release');
 const game = path.join(stage,'game');
 
 function installManifest(manifest, read, exe) {
@@ -34,14 +34,17 @@ function installManifest(manifest, read, exe) {
     return {version:1, files};
 }
 
-function populate(src, dest) {
+function populate(src, dest, seed=false) {
     fs.mkdirSync(dest, {recursive:true});
+    assert.equal(fs.realpathSync(dest),dest);
     for (const item of fs.readdirSync(src,{withFileTypes:true})) {
         const from = path.join(src,item.name), to = path.join(dest,item.name);
         if (/^(bin(?:64)?|addons|screenshots|save|downloads|testscripts|reslists|ems|logs)$/i.test(item.name)) continue;
         if (item.isSymbolicLink()) throw Error('Linked stage directory: '+from);
-        if (item.isDirectory()) populate(from,to);
+        if (seed && /^(config\.cfg|autoexec.*|video(defaults)?(_x64)?\.txt|addonlist\.txt|.*\.(bat|ps1|cmd|lnk))$/i.test(item.name)) continue;
+        if (item.isDirectory()) populate(from,to,seed);
         else if (item.isFile() && !/\.(dll|exe|mdmp|log|tmp|bak|asi|pdb)$/i.test(item.name)) {
+            if (seed && fs.existsSync(to)) continue;
             // Only immutable game resources share storage. All mutable files
             // including settings, caches and scripts are independent copies.
             if (/\.(vpk|wav|vcd)$/i.test(item.name)) fs.linkSync(from,to);
@@ -67,6 +70,12 @@ function prepare(run, withGame, legacyRoot, chineseRoot) {
     fs.mkdirSync(path.dirname(out), {recursive:true});
     assert.equal(fs.realpathSync(path.dirname(out)), path.dirname(out));
     const manifest = JSON.parse(fs.readFileSync(path.join(stage,'runtime-layout.json')));
+    checkReceipt(manifest, JSON.parse(fs.readFileSync(path.join(stage,'build-info.json'))), 'release');
+    assert(manifest.mode === 'release' && manifest.flags?.release_ltcg === true,
+        'Build the optimized Release profile first');
+    for (const name of ['client_trace','simulation_trace','perf_background','perf_symbols',
+                        'dev_incremental','render_capture','bone_probe','tests','sdk_checks'])
+        assert.equal(manifest.flags[name],false,'Unexpected release option: '+name);
     const installed = installManifest(manifest, name => fs.readFileSync(path.join(game,name)),
         fs.readFileSync(path.join(stage,'launcher_install.exe')));
     fs.mkdirSync(out);
@@ -128,4 +137,4 @@ if (require.main === module) {
     const chineseRoot = process.argv[3] === '--game-zh';
     console.log(prepare(process.argv[2],chineseRoot || process.argv[3]==='--game',process.argv[4],chineseRoot));
 }
-module.exports={installManifest, legacyDLL};
+module.exports={installManifest, legacyDLL, populate};

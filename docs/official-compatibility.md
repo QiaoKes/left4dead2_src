@@ -13,8 +13,8 @@
 先[构建 game_runtime](build.md)。`$Install` 是含原版 EXE 的只读安装根目录。启动测试前关闭运行中的游戏，确认隔离副本没有个人配置或正在使用的测试文件。
 
 ```powershell
-./scripts/prepare-runtime.ps1 -Install $Install
-$mod = "build/windows/x64/release/game/left4dead2"
+./build.ps1 dev -Install $Install
+$mod = "build/profiles/dev/windows/x64/release/game/left4dead2"
 New-Item -ItemType Directory -Force "$mod/testscripts","$mod/scripts/vscripts" | Out-Null
 Copy-Item tests/runtime/compatibility.txt "$mod/testscripts/"
 Copy-Item tests/runtime/compatibility.nut "$mod/scripts/vscripts/"

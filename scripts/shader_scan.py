@@ -15,7 +15,7 @@ from zlib import crc32
 
 
 ROOT = Path(__file__).resolve().parents[1]
-GAME = ROOT / 'build/windows/x64/release/game'
+GAME = ROOT / 'build/profiles/dev/windows/x64/release/game'
 ORDER = ('update', 'left4dead2_dlc3', 'left4dead2_dlc2', 'left4dead2_dlc1', 'left4dead2', 'hl2')
 MAX_SIZE = 128 << 20
 

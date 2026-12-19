@@ -19,7 +19,7 @@ Xmake 构建需 PATH 上有 Python 3.10+ 和标准库 bz2。FXC 生成头和 nat
 
 ```powershell
 python -B scripts/shader_scan.py
-python -B scripts/shader_audit.py --vcs build/windows/x64/release/game/hl2/shaders/fxc --keys build/vcs-keys.json --out build/shader-audit.json
+python -B scripts/shader_audit.py --vcs build/profiles/dev/windows/x64/release/game/hl2/shaders/fxc --keys build/vcs-keys.json --out build/shader-audit.json
 python -B scripts/combo_analyzer.py --audit build/shader-audit.json
 python -B scripts/shader_migrate.py --keys build/vcs-keys.json --out build/clear-check bufferclearobeystencil_vs20:1:0
 ```

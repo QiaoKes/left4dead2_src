@@ -4,7 +4,7 @@ param([switch]$Trace, [switch]$Dx9, [ValidateRange(60,600)][int]$Timeout=180)
 
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
-$stage=(Resolve-Path "$root/build/windows/x64/release/game").Path
+$stage=(Resolve-Path "$root/build/profiles/dev/windows/x64/release/game").Path
 $mod="$stage/left4dead2"
 if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'A game client is already running.' }
 foreach ($file in 'maps/c1m1_hotel.bsp','maps/c1m2_streets.bsp','scripts/vscripts/compatibility.nut') {
@@ -21,7 +21,7 @@ $scriptPath="$mod/testscripts/$id.txt"
 $log="$mod/console.log"
 $source=Get-Content "$root/tests/runtime/dx11map.txt" -Raw
 $expected=[regex]::Matches($source,'(?m)^jpeg (\w+) ')
-$command="-game left4dead2 -localbaseline -insecure -windowed -w 960 -h 540 -novid -nojoy -nobreakpad -testscript $id.txt -condebug -conclearlog -nomouse +sv_lan 1"
+$command="-game left4dead2 -localbaseline -windowed -w 960 -h 540 -novid -nojoy -nobreakpad -testscript $id.txt -condebug -conclearlog -nomouse +sv_lan 1"
 if ($Dx9) { $command+=' -shaderapi shaderapidx9.dll' }
 elseif ($Trace) { $command+=' -dx11tracepasses' }
 $command | Set-Content "$out/args.txt"

@@ -88,40 +88,50 @@ target("game_runtime")
         local modbin = path.join(game, stage_dirs.GameBin)
         import("core.base.json")
         local files, seen = {}, {}
-        local function record(file, dir)
+        local function deploy(file, dir)
             local name = path.filename(file)
             local relative = dir and (dir .. "/" .. name) or name
             local key = relative:lower()
             if seen[key] then raise("Duplicate runtime destination " .. relative) end
             seen[key] = true
-            table.insert(files, {path = relative, bytes = os.filesize(file), sha256 = hash.sha256(file)})
+            local destination = path.join(game, (relative:gsub("bin64/", "bin/")))
+            local digest = hash.sha256(file)
+            if not os.isfile(destination) or hash.sha256(destination) ~= digest then
+                os.cp(file, destination)
+                if hash.sha256(destination) ~= digest then raise("Deployment mismatch: " .. relative) end
+                print("Updated " .. relative)
+            end
+            table.insert(files, {path = relative, bytes = os.filesize(file), sha256 = digest})
         end
         os.mkdir(bin)
         os.mkdir(modbin)
-        os.cp(launcher:targetfile(), game)
-        record(launcher:targetfile())
+        deploy(launcher:targetfile())
         local shaders = path.join(launcher:targetdir(), "shaders", "dx11_sm5.bin")
         os.mkdir(path.join(bin, "shaders"))
-        os.cp(shaders, path.join(bin, "shaders", "dx11_sm5.bin"), {copy_if_different = true})
-        record(shaders, runtime_dirs.EngineBin .. "/shaders")
+        deploy(shaders, runtime_dirs.EngineBin .. "/shaders")
         for _, dep in ipairs(target:orderdeps()) do
             if dep:kind() == "shared" then
                 local is_game = game_modules[dep:name()]
-                os.cp(dep:targetfile(), is_game and modbin or bin)
-                record(dep:targetfile(), is_game and runtime_dirs.GameBin or runtime_dirs.EngineBin)
+                deploy(dep:targetfile(), is_game and runtime_dirs.GameBin or runtime_dirs.EngineBin)
             end
         end
         for _, file in ipairs(redist_files) do
             local source = path.join(launcher:targetdir(), file)
-            os.cp(source, bin)
-            record(source, runtime_dirs.EngineBin)
+            deploy(source, runtime_dirs.EngineBin)
         end
         local notice = path.join(os.projectdir(), "src/lib/win64/licenses/FFmpeg-LGPL.txt")
-        os.cp(notice, bin)
-        record(notice, runtime_dirs.EngineBin)
+        deploy(notice, runtime_dirs.EngineBin)
         table.sort(files, function (a, b) return a.path < b.path end)
         local output = path.join(launcher:targetdir(), "runtime-layout.json")
-        io.writefile(output, json.encode({version = 1, directories = runtime_dirs,
+        import("core.project.config")
+        local flags = {}
+        for _, key in ipairs({"game", "tests", "sdk_checks", "release_ltcg", "dev_incremental",
+                              "perf_symbols", "client_trace", "simulation_trace", "render_capture",
+                              "perf_background", "bone_probe", "ccache"}) do
+            flags[key] = config.get(key) == true
+        end
+        io.writefile(output, json.encode({version = 1, invocation = os.getenv("L4D2_BUILD_ID"),
+                                        mode = config.mode(), flags = flags, directories = runtime_dirs,
                                         staging = stage_dirs, files = files}) .. "\n")
         print("Staged Windows x64 modules in " .. game)
     end)

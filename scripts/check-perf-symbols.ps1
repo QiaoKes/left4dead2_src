@@ -3,9 +3,9 @@
 .SYNOPSIS
 Checks local DLL and linker PDB identities without loading game modules or querying symbol servers.
 .EXAMPLE
-pwsh -File scripts/check-perf-symbols.ps1 -Directory build/windows/x64/debug -Modules engine,client,shaderapidx11
+pwsh -File scripts/check-perf-symbols.ps1 -Directory build/profiles/debug/windows/x64/debug -Modules engine,client,shaderapidx11
 .EXAMPLE
-./scripts/check-perf-symbols.ps1 -Directory build/windows/x64/release -Modules engine.dll,client.dll -Csv build/perf/symbols.csv
+./scripts/check-perf-symbols.ps1 -Directory build/profiles/diagnostics/windows/x64/release -Modules engine.dll,client.dll -Csv build/perf/symbols.csv
 #>
 [CmdletBinding()]
 param(

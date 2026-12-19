@@ -5,7 +5,7 @@ param([Parameter(Mandatory)][string]$MapSource)
 $ErrorActionPreference='Stop'
 $source=(Resolve-Path -LiteralPath $MapSource).ProviderPath
 $root=[IO.Path]::GetFullPath("$PSScriptRoot/..")
-$stage=[IO.Path]::GetFullPath("$root/build/windows/x64/release/game")
+$stage=[IO.Path]::GetFullPath("$root/build/profiles/dev/windows/x64/release/game")
 if (!(Test-Path -LiteralPath "$stage/left4dead2/gameinfo.txt") -or
     !(Test-Path -LiteralPath "$source/left4dead2/gameinfo.txt") -or $source -eq $stage) {
     throw 'Supply an original game directory and prepare a separate release first.'

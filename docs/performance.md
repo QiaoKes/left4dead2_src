@@ -15,9 +15,10 @@
 
 ## 自由实玩
 
-普通启动不采集。用 [play_capture.py](../scripts/play_capture.py) 在本仓库隔离 Release 目录启动游戏，默认 2560×1440、无 Mod、保留认证和 300 FPS 上限。需要已运行的 Steam、已准备的游戏内容及 build/tools/PresentMon.exe。工具校验模块清单，默认仅监听这次启动的进程。不要重复启动。
+普通启动不采集。用 [play_capture.py](../scripts/play_capture.py) 从 performance（轻量和关闭采集）或 diagnostics（深度）隔离目录启动游戏，默认 2560×1440、无 Mod、保留认证和 300 FPS 上限。需要已运行的 Steam、已准备的游戏内容及 build/tools/PresentMon.exe。工具校验模块清单，默认仅监听这次启动的进程。不要重复启动。
 
 ```powershell
+./build.ps1 performance -PrepareGame
 python -B scripts/play_capture.py --seconds 300
 # 在另一个终端传入本次打印的 Evidence 目录，可提前结束采集并保持游戏运行
 python -B scripts/play_capture.py --stop $Capture
@@ -27,15 +28,11 @@ python -B scripts/play_review.py $Capture
 
 轻量模式默认 1800 秒。实玩轻量和深度模式从首个前台游戏帧开始计时，总时长上限另加 300 秒用于选图和加载，超时后仍保留游戏。可用 `--map c1m2_streets` 直接进本地地图。仅对照帧率可用 `--mode off`，只记录 PresentMon。附加 `--verify` 运行[街道开关灯脚本](../tests/runtime/play_trace.txt)，该脚本会退出游戏。自由实玩不传这个选项。测固定场景开销用 `measure-perf.ps1 -Scene room -Uncapped` 交替加减 `-PlayOverhead`，诊断样本不进入正式基准。
 
-深度模式需要[Tracy 工具和源码](#tracy-与材质队列)，默认 60 秒，上限 300 秒。启用本机 Tracy 区间与优化构建 PDB，按 GUID 和 Age 校验符号。只覆盖已标记的函数，火焰图显示嵌套区间，并非全进程栈采样。若仍有大段无法解释的时间，再用 Windows Performance Recorder 和 WPA 采样 CPU 与调度。实玩不会挂起游戏线程采样。诊断版不能打包，切回默认配置后重建再发布。
+深度模式需要[Tracy 工具和源码](#tracy-与材质队列)，默认 60 秒，上限 300 秒。启用本机 Tracy 区间与优化构建 PDB，按 GUID 和 Age 校验符号。只覆盖已标记的函数，火焰图显示嵌套区间，并非全进程栈采样。若仍有大段无法解释的时间，再用 Windows Performance Recorder 和 WPA 采样 CPU 与调度。实玩不会挂起游戏线程采样。诊断版不能打包，发布直接运行 `./build.ps1 release -Package`，无需切回配置。
 
 ```powershell
-xmake f -y --client_trace=y --simulation_trace=y --perf_symbols=y
-xmake build -j 6 game_runtime
+./build.ps1 diagnostics -PrepareGame
 python -B scripts/play_capture.py --mode deep --seconds 90
-# 游戏退出后恢复
-xmake f -y --client_trace=n --simulation_trace=n --perf_symbols=n
-xmake build -j 6 game_runtime
 ```
 
 打开 review.html，先查有效实玩帧数、缺失和丢事件，再看最慢帧的线程、时间线和同负载差异。原始事件在 events.log，提交数据在 frames.csv，逐帧表为 play-frames.csv。深度会话另存 capture.tracy、markers.csv、zones.csv、symbols.csv。run.json 记录构建哈希、进程状态和窗口截断。脚本退出前等待文件归档。异常时保留证据，不能把缺项当零。
@@ -80,7 +77,7 @@ PC 默认开启并行预处理（`cl_threaded_bone_setup 1`）。控制台输入
 
 只读训练图使用 -readonlyaddons 替代会跳过挂载的 -localbaseline。两种隔离模式均需 -perfmonitor、-perfuncapped、+sv_lan 1 和 -testscript 才触发基准解限。
 
-在隔离目录用 PowerShell 7 运行，关闭编译、Tracy 和其他游戏。每种场景独立重复三次，保留每轮原始数据，按指标取中位数。训练图包目录包含 addonlist.txt 和 addons/，重 Mod 使用同一训练图及固定挂载清单。
+`measure-perf.ps1` 默认使用 `./build.ps1 performance -PrepareGame` 准备的目录。首次没有隔离资源时用 `-Install $Install`。在隔离目录用 PowerShell 7 运行，关闭编译、Tracy 和其他游戏。每种场景独立重复三次，保留每轮原始数据，按指标取中位数。训练图包目录包含 addonlist.txt 和 addons/，重 Mod 使用同一训练图及固定挂载清单。
 
 ```powershell
 $run = @{ Scene='horde'; Crowd=$true; CrowdRoute='combat'; Warmup=8; Seconds=8; Uncapped=$true }
@@ -141,10 +138,9 @@ python scripts/perf_review.py $Capture --replay
 在已配置内容路径的 PowerShell 7 执行。采集器应先于客户端启动，使用未占用的输出路径。
 
 ```powershell
-xmake f -y --game=y --tests=y --client_trace=y
-xmake build -j 10 launcher_install
+./build.ps1 diagnostics -PrepareGame
 $capture = Start-Process build/tools/tracy/tracy-capture.exe -WindowStyle Hidden -PassThru -ArgumentList '-a 127.0.0.1 -o build/crowd.tracy'
-./scripts/measure-perf.ps1 -Scene horde -Warmup 8 -Seconds 12 -ClientProbe -Crowd -Uncapped
+./scripts/measure-perf.ps1 -Stage build/profiles/diagnostics/windows/x64/release/game -Scene horde -Warmup 8 -Seconds 12 -ClientProbe -Crowd -Uncapped
 $capture.WaitForExit(12000)
 # $p 为上一步 Evidence 目录
 build/tools/tracy/tracy-csvexport.exe -m build/crowd.tracy > "$p/markers.csv"
@@ -152,8 +148,6 @@ build/tools/tracy/tracy-csvexport.exe -u build/crowd.tracy > "$p/zones.csv"
 python -B scripts/tracy-zones.py $p
 python -B scripts/queue-audit.py $p
 python -B scripts/client-probe.py $p
-xmake f -y --game=y --tests=y --client_trace=n --simulation_trace=n
-xmake build -j 10 launcher_install
 ```
 
 恢复后移走隔离目录中本次生成的 `client_tracy.dll`。区间按完整主机帧归一化，父子和并发区间不可相加。`PERF_REPLAY` 与 `PERF_MAT_JOB` 按 `dispatch_qpc` 对齐，独占墙钟含线程停顿和探针开销。

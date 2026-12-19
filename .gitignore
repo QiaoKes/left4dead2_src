@@ -1,3 +1,4 @@
 /.xmake/
 /build/
 __pycache__/
+/dist/

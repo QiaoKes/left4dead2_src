@@ -3,14 +3,14 @@ param([ValidateSet(2,4,8)][int[]]$Modes=@(2,4,8))
 $ErrorActionPreference='Stop'
 if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'Game already running' }
 $root=Split-Path $PSScriptRoot
-$stage=(Resolve-Path "$root/build/windows/x64/release/game").Path
+$stage=(Resolve-Path "$root/build/profiles/dev/windows/x64/release/game").Path
 $mod="$stage/left4dead2"
 $id='aa_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $out=(New-Item -ItemType Directory "$root/build/test-results/$id").FullName
 Write-Host $out
 $log="$mod/console.log"
 $scriptPath="$mod/testscripts/$id.txt"
-$command="-game left4dead2 -localbaseline -insecure -windowed -noborder -w 2560 -h 1440 -novid -nojoy -nobreakpad -testscript $id.txt -condebug -nomouse +sv_lan 1"
+$command="-game left4dead2 -localbaseline -windowed -noborder -w 2560 -h 1440 -novid -nojoy -nobreakpad -testscript $id.txt -condebug -nomouse +sv_lan 1"
 $modules='shaderapidx11.dll','materialsystem.dll','gameui.dll'
 foreach ($name in $modules) {
     if ((Get-FileHash "$stage/bin/$name").Hash -ne (Get-FileHash "$stage/../$name").Hash) { throw "Stale module $name" }

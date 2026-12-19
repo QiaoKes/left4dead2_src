@@ -1,6 +1,6 @@
 # Render Lab 基础版
 
-`./scripts/check-renderlab.ps1` 使用 WARP 离屏运行 [warp.cpp](../tests/renderlab/warp.cpp)。独立探针创建 64×64 的 `BC5_UNORM` 纹理，每个 4×4 压缩块指定两个通道的端点。[lab.hlsl](../tests/renderlab/lab.hlsl) 读取纹理，按冻结 DX9 `common_ps_fxc.h` 的 ATI2N 分支重建法线。CPU 逐像素核对通道顺序、Z 和 Alpha。仅给定单位圆内输入，圆外行为需另行对照。默认写入 `build/test-results/<Run>/frames.bin` 与 `manifest.json`，后者标明 `standalone_bc5`。
+完整离线验证运行 `./build.ps1 tests`。以下单项命令先按[回归选择](build.md#回归选择)设置测试配置。`./scripts/check-renderlab.ps1` 使用 WARP 离屏运行 [warp.cpp](../tests/renderlab/warp.cpp)。独立探针创建 64×64 的 `BC5_UNORM` 纹理，每个 4×4 压缩块指定两个通道的端点。[lab.hlsl](../tests/renderlab/lab.hlsl) 读取纹理，按冻结 DX9 `common_ps_fxc.h` 的 ATI2N 分支重建法线。CPU 逐像素核对通道顺序、Z 和 Alpha。仅给定单位圆内输入，圆外行为需另行对照。默认写入 `build/test-results/<Run>/frames.bin` 与 `manifest.json`，后者标明 `standalone_bc5`。
 
 ```powershell
 ./scripts/check-renderlab.ps1 -WithTests
@@ -19,17 +19,14 @@ python -B scripts/infected_replay.py --out build/test-results/infected-check
 
 ## 双端采集
 
-需要[隔离游戏数据](official-compatibility.md#独立目录双地图复测)。每次使用新的 Run 名。普通采集 1～8 帧，`-Inputs` 录制 DX9 输入，不能与 `-Gpu` 或 `-Dx11Only` 同用。
+旧双端采集脚本仍依赖关闭认证的启动参数，暂停运行。已有采集文件可继续离线回放，采集专用 ShaderAPI 不进入任何发布包。
 
 ```powershell
-xmake f -y --game=y --tests=y --render_capture=y
-xmake build launcher_install
-./scripts/capture-render-pair.ps1 -Run menu01 -Start 60 -Frames 2 -Gpu
 ./scripts/build-render-replay.ps1
 ./scripts/replay-render-frames.ps1 build/test-results/pair-menu01/dx11 build/menu01-replay
 ```
 
-首次缺少头文件时用 `build-render-replay.ps1 -FetchHeaders`。保留输入、日志和截图。采集结束用 `xmake f -y --render_capture=n` 并重新构建、装配。采集模块不得随包发布。
+首次缺少头文件时用 `build-render-replay.ps1 -FetchHeaders`。
 
 ## 动态对照
 

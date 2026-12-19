@@ -38,9 +38,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "tools=win64-release-xmake3.1.3-$env:ImageVersion" >> $env:GITHUB_OUTPUT
 
-          "CACHE_NAME=win64-cache-v1-$env:ImageVersion-xmake3.1.3" >> $env:GITHUB_ENV
+          "CACHE_NAME=win64-cache-v2-$env:ImageVersion-xmake3.1.3" >> $env:GITHUB_ENV
           "DEPS_KEY=deps-v1-win64-release-xmake3.1.3-$env:ImageVersion-$libs-${{ hashFiles('xmake.lua', 'src/ivp/prepare-physics.ps1', 'scripts/prepare-video.ps1') }}" >> $env:GITHUB_ENV
-          "SM5_KEY=sm5-v1-win64-release-xmake3.1.3-$env:ImageVersion-${{ hashFiles('src/materialsystem/shaderapidx11/native_sm5*.lua', 'src/materialsystem/shaderapidx11/sm5/**', 'src/materialsystem/stdshaders/fxctmp9/*.inc', 'src/materialsystem/stdshaders/tree_sway.h', 'scripts/shader_pack.py') }}" >> $env:GITHUB_ENV
+          "SM5_KEY=sm5-v2-win64-release-xmake3.1.3-$env:ImageVersion-${{ hashFiles('src/materialsystem/shaderapidx11/native_sm5*.lua', 'src/materialsystem/shaderapidx11/sm5/**', 'src/materialsystem/stdshaders/fxctmp9/*.inc', 'src/materialsystem/stdshaders/tree_sway.h', 'scripts/shader_pack.py') }}" >> $env:GITHUB_ENV
 
       - name: Find the latest successful package with a compatible cache
         id: previous
@@ -88,48 +88,32 @@ jobs:
         if: steps.restore.outputs.cpp != 'true'
         uses: actions/cache/restore@v4
         with:
-          path: build/.build_cache
-          key: cpp-v1-${{ steps.keys.outputs.tools }}-${{ github.sha }}
+          path: build/profiles/release/.build_cache
+          key: cpp-v2-${{ steps.keys.outputs.tools }}-${{ github.sha }}
           restore-keys: |
-            cpp-v1-${{ steps.keys.outputs.tools }}-
+            cpp-v2-${{ steps.keys.outputs.tools }}-
 
       - name: Cache compiled DX11 shader archive
         id: shaders
         if: steps.restore.outputs.sm5 != 'true'
         uses: actions/cache/restore@v4
         with:
-          path: build/windows/x64/release/shaders/dx11_sm5.bin
+          path: build/profiles/release/windows/x64/release/shaders/dx11_sm5.bin
           key: ${{ env.SM5_KEY }}
 
-      - name: Check installation layout
-        shell: pwsh
-        run: |
-          node --test tests/runtime/check-runtime-layout.test.cjs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      - name: Compile Windows x64 client and launcher
+      - name: Build and verify the Release ZIP
         shell: pwsh
         env:
           L4D2_CI_SM5_HIT: ${{ steps.restore.outputs.sm5 == 'true' || steps.shaders.outputs.cache-hit == 'true' }}
-        run: |
-          ./scripts/build-win64.ps1 -Mode release -Jobs ([Environment]::ProcessorCount)
-          xmake build launcher_install
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      - name: Pack and verify the side-by-side ZIP
-        shell: pwsh
-        run: |
-          ./scripts/package-runtime.ps1 -Run ci
-          $zip = 'build/perf/install-ci/runtime.zip'
-          if ((Get-FileHash $zip).Hash -ne (Get-Content "$zip.sha256")) { throw 'ZIP digest mismatch' }
-          New-Item -ItemType Directory dist | Out-Null
-          Copy-Item $zip dist/left4dead2-x64.zip
-          Copy-Item "$zip.sha256" dist/left4dead2-x64.zip.sha256
+        run: ./build.ps1 release -Package -Jobs ([Environment]::ProcessorCount)
 
       - uses: actions/upload-artifact@v4
         with:
           name: left4dead2-x64
-          path: dist/
+          path: |
+            dist/left4dead2-x64.zip
+            dist/left4dead2-x64.zip.sha256
+            dist/left4dead2-x64.build.json
           if-no-files-found: error
           compression-level: 0
           overwrite: true

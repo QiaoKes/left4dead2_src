@@ -15,7 +15,15 @@ option("release_ltcg")
     set_description("Enable MSVC Release optimizations with /Ob3, /Gw and link-time code generation")
 option_end()
 
-if is_mode("release") and has_config("release_ltcg") then
+option("dev_incremental")
+    set_default(false)
+    set_description("Use incremental MSVC linking for local gameplay iteration")
+option_end()
+
+if is_mode("release") and has_config("dev_incremental") then
+    add_shflags("/INCREMENTAL", "/OPT:NOREF", "/OPT:NOICF", {force = true})
+    add_ldflags("/INCREMENTAL", "/OPT:NOREF", "/OPT:NOICF", {force = true})
+elseif is_mode("release") and has_config("release_ltcg") then
     add_cxflags("/Ob3", "/GL", "/Gw", "/fp:precise", {force = true})
     add_arflags("/LTCG", {force = true})
     add_shflags("/LTCG", "/INCREMENTAL:NO", "/OPT:REF", "/OPT:ICF", {force = true})

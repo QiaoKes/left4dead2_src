@@ -19,14 +19,14 @@ git diff --cached --stat
 
 | 要做什么 | 先看哪里 | 常用入口 |
 |---|---|---|
-| 配环境、编译、选测试 | [构建与测试](build.md) | `build-win64.ps1`、`check-analysis.ps1` |
+| 配环境、编译、选测试 | [构建与测试](build.md) | `build.ps1`、`check-analysis.ps1` |
 | 决定引擎重构范围 | [跨分支架构审查](engine-review.md) | 查源码证据、关键路径、工时和停止条件 |
 | 查卡顿、资源、故障 | [性能工具](performance.md) | [自由实玩](performance.md#自由实玩)用 `play_capture.py`，固定基准用 `measure-perf.ps1` |
 | 查画面差异 | [Render Lab](render-lab.md) | `check-renderlab.ps1`，必要时双端采集 |
 | 修复材质和 Shader | [渲染调用链与组合](dx11-shaders.md) | `shader_scan.py`、`shader_audit.py` |
 | 游戏逻辑、脚本、联机 | [原版行为对照](official-compatibility.md) | `behavior_audit.py`、双地图检查 |
 | 缺贴图、Mod 覆盖、容量 | [Mod 稳定性](mod-stability.md) | `inspect-vpk.cjs`、`audit-mod-materials.cjs` |
-| 路径、升级与发布 | [共存 ZIP](runtime-paths.md) | `package-runtime.ps1`、`check-installed-runtime.ps1` |
+| 路径、升级与发布 | [共存 ZIP](runtime-paths.md) | `build.ps1 release -Package`、`check-installed-runtime.ps1` |
 | 查询全部脚本 | [工具速查](tools.md) | 按目录和用途查调用条件 |
 
 当前任务只维护在[进度页](progress.md#下一步)。

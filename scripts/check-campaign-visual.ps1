@@ -40,7 +40,7 @@ if ($High) {
     $batch.scenario=$batch.scenario.Replace('echo CAMPAIGN_BEGIN_', "mat_info`nmat_configcurrent`necho CAMPAIGN_BEGIN_")
 }
 $width=[int]($Height*16/9)
-$stage="$root/build/windows/x64/release/game"
+$stage="$root/build/profiles/dev/windows/x64/release/game"
 $mod="$stage/left4dead2"
 $out="$root/build/perf/campaign-visual-$Run"
 $scriptPath="$mod/testscripts/$id.txt"
@@ -130,7 +130,7 @@ function Save-FixtureState([string]$name) {
 }
 if ($Fixture) { $before=Save-FixtureState 'addons-before' }
 foreach ($map in $Maps) { [void](New-Item -ItemType Directory -Path "$out/$map") }
-$command="-game left4dead2 $source -insecure -windowed -noborder -w $width -h $Height -novid -nojoy -nomouse -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats +sv_lan 1"
+$command="-game left4dead2 $source -windowed -noborder -w $width -h $Height -novid -nojoy -nomouse -nobreakpad -testscript $id.txt -condebug -perfbackground -dx11stats +sv_lan 1"
 $command | Set-Content -LiteralPath "$out/args.txt"
 $batch.scenario | Set-Content -LiteralPath "$out/scenario.txt" -Encoding ascii
 Get-FileHash -LiteralPath $modules | Export-Csv "$out/hashes.csv"

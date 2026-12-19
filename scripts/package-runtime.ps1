@@ -7,7 +7,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/runtime-files.ps1"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$stage = Join-Path $PSScriptRoot '../build/windows/x64/release'
+. "$PSScriptRoot/build-profiles.ps1"
+$stage = Join-Path "$PSScriptRoot/.." (Get-BuildProfile release).Directory
 $options = @()
 if ($ChineseRoot -and !$PrepareGame) { throw 'Chinese root requires -PrepareGame' }
 if ($ChineseRoot) { $options += '--game-zh' }

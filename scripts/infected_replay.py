@@ -8,7 +8,7 @@ import subprocess
 
 from shader_infected import ROOT, STD, dimensions, signature, decode_vcs, MODELS
 
-BUILD = ROOT/'build/windows/x64/release'
+BUILD = ROOT/'build/profiles/tests/windows/x64/release'
 VERTICES = [(0, 0), (4, 0), (12, 0), (16, 0)]
 PIXELS = [(0, 0), (60, 0), (240, 0), (720, 0), (30, 5), (7680, 0), (15360, 0), (15600, 0), (30780, 0)]
 
@@ -33,7 +33,7 @@ def extract(vcs, out):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--out', type=Path, required=True)
-    cli.add_argument('--vcs', type=Path, default=BUILD/'game/hl2/shaders/fxc')
+    cli.add_argument('--vcs', type=Path, default=ROOT/'build/profiles/dev/windows/x64/release/game/hl2/shaders/fxc')
     cli.add_argument('--runner', type=Path, default=BUILD/'render_tests.exe')
     cli.add_argument('--extract-only', action='store_true')
     args = cli.parse_args()

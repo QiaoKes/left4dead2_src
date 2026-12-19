@@ -6,10 +6,10 @@
 
 | 目的 | 脚本 | 怎么用 |
 |---|---|---|
-| 构建与装配 | [build-win64.ps1](../scripts/build-win64.ps1) · [prepare-video.ps1](../scripts/prepare-video.ps1) · [update-clice.ps1](../scripts/update-clice.ps1) | 首次构建、视频依赖、编辑器索引，见[构建](build.md) |
+| 构建与装配 | [build.ps1](../build.ps1) · [配置](../scripts/build-profiles.ps1) · [prepare-video.ps1](../scripts/prepare-video.ps1) · [update-clice.ps1](../scripts/update-clice.ps1) | 首次构建、视频依赖、编辑器索引，见[构建](build.md) |
 | 快速回归 | [check-analysis.ps1](../scripts/check-analysis.ps1) · [check-renderlab.ps1](../scripts/check-renderlab.ps1) | 默认离线。加 -RenderLab 或 -Capture 复验已有样本 |
-| 隔离内容 | [prepare-runtime.ps1](../scripts/prepare-runtime.ps1) · [stage-campaign-maps.ps1](../scripts/stage-campaign-maps.ps1) | 开发副本用 -Install，追加官图用 -MapSource |
-| 发布 | [package-runtime.ps1](../scripts/package-runtime.ps1) · [check-runtime-layout.cjs](../scripts/check-runtime-layout.cjs) · [check-install-entry.ps1](../scripts/check-install-entry.ps1) · [check-installed-runtime.ps1](../scripts/check-installed-runtime.ps1) | 共用 -Run 名称，布局检查传 release，见[ZIP](runtime-paths.md) |
+| 隔离内容 | [prepare-runtime.ps1](../scripts/prepare-runtime.ps1) · [stage-campaign-maps.ps1](../scripts/stage-campaign-maps.ps1) | `./build.ps1 play -Install $Install`，Dev，追加官图用 -MapSource |
+| 发布 | [package-runtime.ps1](../scripts/package-runtime.ps1) · [check-runtime-layout.cjs](../scripts/check-runtime-layout.cjs) · [check-install-entry.ps1](../scripts/check-install-entry.ps1) · [check-installed-runtime.ps1](../scripts/check-installed-runtime.ps1) | `./build.ps1 release -Package` 生成发布包，安装复验共用 -Run 名称，见[ZIP](runtime-paths.md) |
 | 自由实玩 | [play_capture.py](../scripts/play_capture.py) · [play_review.py](../scripts/play_review.py) | [实玩入口](performance.md#自由实玩)支持轻量和深度模式、手动停止与离线回放 |
 | 采集与复验 | [measure-perf.ps1](../scripts/measure-perf.ps1) · [perf_review.py](../scripts/perf_review.py) · [analyze-presentmon.py](../scripts/analyze-presentmon.py) | 采集用 -Scene，重放传目录和 --replay，外部 CSV 可单独分析 |
 | 性能专项 | [client-probe.py](../scripts/client-probe.py) · [queue-audit.py](../scripts/queue-audit.py) · [bone-probe.py](../scripts/bone-probe.py) · [tracy-zones.py](../scripts/tracy-zones.py) | 传入采集目录，按需提供骨骼或 Tracy 明细 |

@@ -25,6 +25,27 @@ rule("dx11.sm5")
         local packer = path.join(os.projectdir(), "scripts", "shader_pack.py")
         local inputs = {packer, output}
         os.mkdir(outdir)
+        -- A gameplay edit should not reconstruct the entire permutation table.
+        -- Record actual transitive includes and formula inputs during generation.
+        import("core.base.json")
+        local stamp = path.join(outdir, "sm5-inputs.json")
+        local sources = {[packer] = true, [fxc.program] = true}
+        for _, file in ipairs(os.files(path.join(dir, "native_sm5*.lua"))) do
+            sources[file] = true
+        end
+        if not target:is_rebuilt() and os.isfile(stamp) and os.isfile(output) and os.isfile(archive) then
+            local saved = json.loadfile(stamp)
+            local matches = saved and saved.files and saved.archive == hash.sha256(archive)
+            if matches then
+                for file in pairs(sources) do
+                    if not saved.files[file] then matches = false break end
+                end
+                for file, digest in pairs(saved.files) do
+                    if not os.isfile(file) or hash.sha256(file) ~= digest then matches = false break end
+                end
+                if matches then return end
+            end
+        end
         local jobs, symbols = {}, {}
         local includes, rows, known, compiled, byKey = {}, {}, {}, {}, {}
 
@@ -32,6 +53,7 @@ rule("dx11.sm5")
         -- reduced permutation set. Static offsets include the dynamic stride.
         local function weights(program)
             local inc = path.join(root, "stdshaders/fxctmp9", program .. ".inc")
+            sources[inc] = true
             local text = io.readfile(inc)
             local result = {}
             for expression in text:gmatch("return%s+([^;]+);") do
@@ -54,6 +76,7 @@ rule("dx11.sm5")
             local function includeFile(file)
                 if visited[file] then return end
                 visited[file] = true
+                sources[file] = true
                 table.insert(dependencies, file)
                 for name in io.readfile(file):gmatch('#include%s+"([^"]+)"') do
                     includeFile(path.join(path.directory(file), name))
@@ -608,10 +631,13 @@ rule("dx11.sm5")
         -- The include list and table are retained as a build-only audit
         -- manifest. No generated shader appears in C++ compiler inputs.
         depend.on_changed(function ()
-            local python = find_tool("python", {norun = true})
+            local python = os.getenv("L4D2_BUILD_PYTHON") or find_tool("python", {norun = true})
             if not python then raise("SM5 packaging requires Python 3 with bz2 on PATH.") end
-            os.vrunv(python.program, {"-B", packer, output, archive})
+            os.vrunv(type(python) == "string" and python or python.program, {"-B", packer, output, archive})
         end, {files = inputs, dependfile = target:dependfile(archive),
-              changed = #jobs > 0 or not os.isfile(archive)})
+              changed = true})
+        local digests = {}
+        for file in pairs(sources) do digests[file] = hash.sha256(file) end
+        json.savefile(stamp, {files = digests, archive = hash.sha256(archive)})
     end)
 rule_end()

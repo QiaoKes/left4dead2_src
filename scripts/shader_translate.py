@@ -97,7 +97,7 @@ def compile_batch(out, result, compiler, jobs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--vcs', type=Path, default=ROOT/'build/windows/x64/release/game/hl2/shaders')
+    parser.add_argument('--vcs', type=Path, default=ROOT/'build/profiles/dev/windows/x64/release/game/hl2/shaders')
     parser.add_argument('--table', type=Path, default=TABLE)
     parser.add_argument('--out', type=Path, default=ROOT/'build/vcs-batch')
     parser.add_argument('--compiler', type=Path, help='compile candidates and fail on any skipped or failed program')

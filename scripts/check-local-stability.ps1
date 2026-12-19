@@ -4,14 +4,14 @@ param([ValidateRange(1,5)][int]$Reloads=3)
 $ErrorActionPreference='Stop'
 if (Get-Process left4dead2 -ErrorAction SilentlyContinue) { throw 'Client already running' }
 $root=Split-Path $PSScriptRoot
-$stage=(Resolve-Path "$root/build/windows/x64/release/game").Path
+$stage=(Resolve-Path "$root/build/profiles/dev/windows/x64/release/game").Path
 $mod="$stage/left4dead2"
 $id='stability_'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $out=(New-Item -ItemType Directory "$root/build/test-results/$id").FullName
 Write-Output $out
 $scenario="$mod/testscripts/$id.txt"
 $scriptFile="$mod/scripts/vscripts/$id.nut"
-$command="-game left4dead2 -localbaseline -insecure -windowed -w 960 -h 540 -novid -nojoy -nomouse -nobreakpad -testscript $id.txt -condebug -dx11stats -perfbackground +sv_lan 1"
+$command="-game left4dead2 -localbaseline -windowed -w 960 -h 540 -novid -nojoy -nomouse -nobreakpad -testscript $id.txt -condebug -dx11stats -perfbackground +sv_lan 1"
 $command | Set-Content "$out/args.txt"
 Get-FileHash "$stage/bin/shaderapidx11.dll","$stage/bin/engine.dll","$mod/bin/server.dll" | Export-Csv "$out/modules.csv"
 $files='console.log','cfg/video.txt','cfg/config.cfg'

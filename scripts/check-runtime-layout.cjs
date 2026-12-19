@@ -63,11 +63,27 @@ function checkLayout(manifest, read) {
     return {files: seen.size, bytes};
 }
 
+function profileDirectory(profile) {
+    if (!['dev','release','debug','performance','diagnostics','tests','tests-debug'].includes(profile))
+        throw Error('Unknown build profile');
+    return path.resolve(__dirname, '../build/profiles', profile, 'windows/x64',
+        profile.endsWith('debug') ? 'debug' : 'release');
+}
+
+function checkReceipt(manifest, receipt, profile) {
+    if (receipt.state !== 'verified' || receipt.profile !== profile ||
+        !manifest.invocation || receipt.invocation !== manifest.invocation)
+        throw Error('Incomplete or stale '+profile+' build. Run build.ps1 again.');
+}
+
 if (require.main === module) {
-    const mode = process.argv[2] || 'release';
-    if (!['release', 'debug'].includes(mode)) throw Error('Expected release or debug');
-    const root = path.resolve(__dirname, '../build/windows/x64', mode);
+    const profile = process.argv[2] || 'release';
+    const root = profileDirectory(profile);
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'runtime-layout.json'), 'utf8'));
+    if (process.argv[3] === '--ready')
+        checkReceipt(manifest, JSON.parse(fs.readFileSync(path.join(root,'build-info.json'))), profile);
+    if (manifest.files.some(f => f.path === 'bin64/client_tracy.dll') !== (profile === 'diagnostics'))
+        throw Error('Tracy runtime does not match profile');
     console.log(checkLayout(manifest, relative => fs.readFileSync(path.join(root, 'game', relative))));
 }
-module.exports = {checkLayout, checkPE};
+module.exports = {checkLayout, checkPE, profileDirectory, checkReceipt};

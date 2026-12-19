@@ -114,4 +114,4 @@ DX11 默认启用，失败时报告原因，禁止自动回退。仅通过 `-sha
 
 ## 目录与写入边界
 
-开发副本位于 `build/windows/x64/release/game`，使用 `bin` 与 `left4dead2/bin`。共存包新增 `left4dead2_x64.exe`，自带模块来自 `bin64` 与 `left4dead2/bin64`。安装版视频设置独立，其他用户数据复用原路径。[装配与升级](runtime-paths.md)规定可写范围和验收步骤。禁止向 Steam 安装部署开发产物。
+[构建入口](build.md)按配置隔离 Xmake 配置、中间文件和运行目录。发行包与本地 Release 使用同一入口，按实际构建标识和哈希核验装配。Dev 开发副本位于 `build/profiles/dev/windows/x64/release/game`，使用 `bin` 与 `left4dead2/bin`。共存包新增 `left4dead2_x64.exe`，自带模块来自 `bin64` 与 `left4dead2/bin64`。安装版视频设置独立，其他用户数据复用原路径。[装配与升级](runtime-paths.md)规定可写范围和验收步骤。禁止向 Steam 安装部署开发产物。

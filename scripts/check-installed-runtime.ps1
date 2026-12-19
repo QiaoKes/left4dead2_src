@@ -18,7 +18,7 @@ foreach ($file in $files) {
 foreach ($name in 'dxgi.dll','d3d11.dll') { $expected.Add($name, [IO.Path]::Combine([Environment]::SystemDirectory, $name)) }
 function Invoke-InstalledMap([string]$Scenario, [string]$Prefix) {
     $seen = @{}
-    $command = "-localbaseline -insecure -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $Scenario.txt -condebug -perfbackground -dx11stats +sv_lan 1"
+    $command = "-localbaseline -windowed -noborder -w 1280 -h 720 -novid -nojoy -nobreakpad -testscript $Scenario.txt -condebug -perfbackground -dx11stats +sv_lan 1"
     $p = Start-Process "$root/left4dead2_x64.exe" -WindowStyle Hidden -WorkingDirectory $out -ArgumentList $command -PassThru -RedirectStandardOutput "$out/${Prefix}game.log" -RedirectStandardError "$out/${Prefix}game.err"
     try {
         # Windows PowerShell 5 loses ExitCode after redirected processes exit

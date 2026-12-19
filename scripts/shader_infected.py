@@ -201,7 +201,7 @@ def compare(path, source, fxc, seen, tmp, registered, pool):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--vcs', type=Path, default=ROOT/'build/windows/x64/release/game/hl2/shaders/fxc')
+    parser.add_argument('--vcs', type=Path, default=ROOT/'build/profiles/dev/windows/x64/release/game/hl2/shaders/fxc')
     parser.add_argument('--log', type=Path, action='append', default=[])
     parser.add_argument('--table', type=Path, help='also check every infected registration in this SM5 manifest')
     parser.add_argument('--out', type=Path, default=ROOT/'build/infected-audit.json')

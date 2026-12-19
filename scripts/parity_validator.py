@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT/'scripts'
-BIN = ROOT/'build/windows/x64/release'
+BIN = ROOT/'build/profiles/tests/windows/x64/release'
 
 
 def digest(path):

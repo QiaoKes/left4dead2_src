@@ -12,7 +12,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 STD = ROOT / 'src/materialsystem/stdshaders'
-TABLE = ROOT / 'build/.gens/dx11_sm5/windows/x64/release/native_sm5_table.h'
+TABLE = ROOT / 'build/profiles/dev/.gens/dx11_sm5/windows/x64/release/native_sm5_table.h'
 
 
 def source_map():

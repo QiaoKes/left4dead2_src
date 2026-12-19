@@ -13,12 +13,11 @@
 
 ## ZIP 装配与验收
 
-仅用隔离目录和普通发布构建，关闭采集与实验开关。`-Run` 每次换新名称，以下命令共用同一批。准备实机副本需要本地游戏数据。
+本地和 CI 都用 `./build.ps1 release -Package` 生成 `dist/`。以下为额外的隔离安装验证，需先用 `-PrepareGame` 准备 Release 内容，或传 `-Install $Install` 从原版复制。`-Run` 每次换新名称，以下命令共用同一批。准备实机副本需要本地游戏数据。
 
 ```powershell
-xmake build runtime_tests
-xmake run runtime_tests
-xmake build launcher_install
+./build.ps1 tests
+./build.ps1 release -Package -PrepareGame
 node scripts/check-runtime-layout.cjs release
 ./scripts/package-runtime.ps1 -Run sample01 -PrepareGame
 ./scripts/check-install-entry.ps1 -Run sample01

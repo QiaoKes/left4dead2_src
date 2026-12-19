@@ -2,11 +2,15 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Install,
-    [ValidateSet('release','debug')][string]$Mode = 'release'
+    [ValidateSet('release','debug')][string]$Mode = 'release',
+    [ValidateSet('dev','debug','release','performance','diagnostics','tests','tests-debug')][string]$Profile='dev'
 )
 $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path -LiteralPath $Install).Path
-$dest = (Resolve-Path -LiteralPath "$PSScriptRoot/../build/windows/x64/$Mode/game").Path
+. "$PSScriptRoot/build-profiles.ps1"
+$plan = Get-BuildProfile $Profile
+if ($Mode -ne $plan.Mode) { throw "Mode must match the profile" }
+$dest = (Resolve-Path -LiteralPath "$PSScriptRoot/../$($plan.Directory)/game").Path
 foreach ($file in 'left4dead2/gameinfo.txt','left4dead2/pak01_dir.vpk','left4dead2/maps/c1m1_hotel.bsp','bin/dxsupport.cfg') {
     if (!(Test-Path -LiteralPath "$source/$file" -PathType Leaf)) { throw "Missing $source/$file" }
 }
@@ -15,9 +19,10 @@ if (!(Test-Path -LiteralPath "$dest/left4dead2/bin/client.dll") -or $dest -eq $s
 }
 function Copy-GameData([string]$Directory, [string[]]$Patterns, [switch]$Recursive) {
     if (!(Test-Path -LiteralPath "$source/$Directory")) { return }
-    $options = @('/XJ','/R:1','/W:1','/NFL','/NDL','/NJH','/NJS','/NP')
+    # Never let robocopy update a hard-linked asset in another profile.
+    $options = @('/XC','/XN','/XO','/XJ','/R:1','/W:1','/NFL','/NDL','/NJH','/NJS','/NP')
     if ($Recursive) { $options += '/S' }
-    & robocopy "$source/$Directory" "$dest/$Directory" @Patterns @options /XF *.dll *.exe *.asi *.bat *.cmd *.ps1 *.lnk *.bak autoexec* config.cfg video.txt videodefaults.txt
+    & robocopy "$source/$Directory" "$dest/$Directory" @Patterns @options /XF *.dll *.exe *.asi *.bat *.cmd *.ps1 *.lnk *.bak autoexec* config.cfg video.txt videodefaults.txt video_x64.txt videodefaults_x64.txt
     if ($LASTEXITCODE -ge 8) { throw "Copy failed for $Directory ($LASTEXITCODE)" }
 }
 Copy-GameData bin @('dxsupport.cfg','vidcfg.bin')
@@ -27,20 +32,10 @@ foreach ($folder in 'left4dead2','update','left4dead2_dlc3','left4dead2_dlc2','l
     foreach ($sub in 'cfg','scripts','resource','shaders','materials','models','sound','scenes','expressions','gfx','reslists','media','vgui','friends','servers','steam') {
         Copy-GameData "$folder/$sub" @('*') -Recursive
     }
-    Copy-GameData "$folder/maps" @('c1m1_hotel*','c1m2_streets*','c1m3_mall*','c1m4_atrium*') -Recursive
+    Copy-GameData "$folder/maps" @('c*.bsp','c*.nav','c*.lmp','c*_exclude.lst') -Recursive
 }
 Set-Content -LiteralPath "$dest/steam_appid.txt" -Value '550' -Encoding ascii
 
-# The release staging tree must start with Source's automatic material queue
-# mode.  Keep the user's other video choices, but never carry the old
-# single-threaded value from a reused staging directory into a release build.
-$video = "$dest/left4dead2/cfg/video.txt"
-if (Test-Path -LiteralPath $video -PathType Leaf) {
-    $text = [IO.File]::ReadAllText($video)
-    $text = [regex]::Replace($text, '("setting\.mat_queue_mode"\s+"\s*)-?\d+("\s*)', '$1-1$2')
-    [IO.File]::WriteAllText($video, $text, [Text.UTF8Encoding]::new($false))
-} else {
-    [IO.File]::WriteAllText($video, '"setting.mat_queue_mode" "-1"`n', [Text.UTF8Encoding]::new($false))
-}
+# Let the engine create the complete VideoConfig on first use.
+New-Item -ItemType Directory -Force "$dest/left4dead2/testscripts" | Out-Null
 Write-Host "Prepared $dest"
-exit 0
