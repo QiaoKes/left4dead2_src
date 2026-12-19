@@ -41,7 +41,7 @@
 
 ## 发布与 CI
 
-创建标签前更新[双语发布稿](../.github/release-notes.md)中的两段版本说明，中文在上，英文在下。工作流把两份 README 链接固定到标签对应的提交。新建 Release 和重跑同一标签的发布任务都会用该稿设置正文，重跑会覆盖在 GitHub 上手动编辑的正文。
+创建标签前更新[双语发布稿](../.github/release-notes.md)中的两段版本说明，英文在上，中文在下，中间用一行 `---` 分隔，不加语言标题。工作流把两份 README 链接固定到标签对应的提交。新建 Release 和重跑同一标签的发布任务都会用该稿设置正文，重跑会覆盖在 GitHub 上手动编辑的正文。
 
 本机和 [标签工作流](../.github/workflows/windows-release.yml) 共用 `./build.ps1 release -Package`。仅此组合生成发布 ZIP。入口构建安装启动器及完整运行时，执行布局测试和诊断模块拦截，逐项检查 ZIP 内容与 SHA-256。`dist/left4dead2-x64.zip` 和 `.zip.sha256` 用于发布，`dist/left4dead2-x64.build.json` 记录提交、工作区状态、配置、归档哈希和包内模块清单。开发目录旁的 `build-info.json` 记录开发入口对应的清单。按[共存安装](runtime-paths.md)复验安装升级。不同工具链和时间戳可能造成二进制差异。
 

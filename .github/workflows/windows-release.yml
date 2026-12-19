@@ -135,7 +135,10 @@ jobs:
         shell: pwsh
         run: |
           $notes = Get-Content .github/release-notes.md -Raw -Encoding utf8
-          if ($notes -cnotmatch '(?s)^## 中文\r?\n.+\n## English\r?\n.+') { throw 'Expected Chinese and English release notes' }
+          $parts = $notes -split '(?m)^---\r?$'
+          if ($parts.Count -ne 2 -or !$parts[0].Contains('](../README.md#') -or !$parts[1].Contains('](../README.zh.md#')) {
+            throw 'Expected English then Chinese release notes with one separator and both README links'
+          }
           $base = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/blob/$(git rev-parse HEAD)/"
           $notes.Replace('](../README', "](${base}README") | Set-Content dist/release-notes.md -Encoding utf8NoBOM
 
