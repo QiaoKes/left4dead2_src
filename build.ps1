@@ -6,7 +6,7 @@ param(
     [Parameter(Position=1)][ValidateSet('client','gameui','engine','server','materialsystem','shaderapidx11')]
     [string]$Module,
     [switch]$Run, [switch]$Package, [switch]$Refresh, [switch]$PrepareGame,
-    [string]$PhysicsRepository, [string]$Install, [string]$Xmake='xmake',
+    [string]$PhysicsRepository, [string]$Install, [string]$Xmake='xmake', [string]$SoundPacks,
     [ValidateRange(1,128)][int]$Jobs=8
 )
 $ErrorActionPreference='Stop'
@@ -15,6 +15,12 @@ $plan = Get-BuildProfile $Profile
 if ($Profile -eq 'play') { $Run = $true }
 if ($Package -and ($Profile -ne 'release' -or $Run -or $Module)) { throw 'Only release -Package can publish a ZIP' }
 if ($plan.Flags.tests -and ($Run -or $Module)) { throw 'Tests runs the offline suites only' }
+if ($SoundPacks) {
+    if (!$Package) { throw 'Sound packs require release -Package' }
+    . "$PSScriptRoot/scripts/soundpacks.ps1"
+    $SoundPacks = (Resolve-Path -LiteralPath $SoundPacks).ProviderPath
+    Assert-SoundPackHash $SoundPacks (Get-SoundPackPin)
+}
 function Invoke-BuildStep($Executable) {
     & $Executable @args
     if ($LASTEXITCODE) { throw "Failed ($LASTEXITCODE): $args" }
@@ -88,7 +94,8 @@ try {
     $metadata | ConvertTo-Json -Depth 6 | Set-Content "$output/build-info.json"
     if ($Package) {
         $id = "pkg-$env:L4D2_BUILD_ID"
-        & ./scripts/package-runtime.ps1 -Run $id
+        & ./scripts/package-runtime.ps1 -Run $id -SoundPacks $SoundPacks
+        if ($SoundPacks) { $metadata.soundpacks = Get-SoundPackPin }
         $folder = "build/perf/install-$id"
         $zip = "$folder/runtime.zip"
         $metadata.files = (Get-Content "$folder/install.json" -Raw | ConvertFrom-Json).files

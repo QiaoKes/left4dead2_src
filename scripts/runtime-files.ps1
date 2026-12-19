@@ -13,7 +13,14 @@ function Get-RuntimeFixtureRoot([string]$OutputDirectory) {
     return $roots[0]
 }
 
+function Assert-RuntimeSoundPackPath([string]$Relative) {
+    if ($Relative -cnotmatch '\Aleft4dead2/sound/reborn/loud/HKS_[a-zA-Z0-9_]{1,92}/(name[.]txt|(hit[1-8]|headhit|kill|headkill|special|specialhead|boss)[.]wav)\z') {
+        throw "Unexpected sound pack path: $Relative"
+    }
+}
+
 function Assert-RuntimeDestination([string]$Relative) {
+    if ($Relative -clike 'left4dead2/sound/reborn/loud/HKS_*') { Assert-RuntimeSoundPackPath $Relative; return }
     if ($Relative -cmatch '\Aleft4dead2/sound/reborn/loud/gvhbox/(name[.]txt|GVHBOX-MIT[.]txt|(hit[1-8]|headhit|headkill|special|specialhead)[.]wav)\z') { return }
     if ($Relative -ceq 'bin64/shaders/dx11_sm5.bin') { return }
     if ($Relative -ceq 'bin64/FFmpeg-LGPL.txt') { return }

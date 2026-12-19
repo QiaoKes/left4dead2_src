@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,39}$')][string]$Run,
     [switch]$PrepareGame,
     [switch]$ChineseRoot,
-    [string]$LegacyRoot
+    [string]$LegacyRoot,
+    [string]$SoundPacks
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/runtime-files.ps1"
@@ -19,7 +20,8 @@ if ($LegacyRoot) {
 }
 $out = & node "$PSScriptRoot/prepare-runtime.cjs" $Run @options
 if ($LASTEXITCODE -ne 0) { throw 'Runtime preflight failed' }
-$files = (Get-Content -Raw -LiteralPath "$out/install.json" | ConvertFrom-Json).files
+$install = Get-Content -Raw -LiteralPath "$out/install.json" | ConvertFrom-Json
+$files = $install.files
 $stageRoot = [IO.Path]::GetFullPath($stage)
 function Get-StagedSource([string]$RelativePath) {
     # The manifest is generated from the build tree, but keep the packager
@@ -42,6 +44,10 @@ try {
     foreach ($file in $files) {
         $source = Get-StagedSource $file.path
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $source, $file.path, 'Fastest')
+    }
+    if ($SoundPacks) {
+        . "$PSScriptRoot/soundpacks.ps1"
+        $files += @(Add-ReleaseSoundPacks $archive $SoundPacks)
     }
 } finally { $archive.Dispose() }
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
@@ -92,5 +98,9 @@ try {
         Write-Output 'Verified install, missing and corrupt client rejection, upgrade and preserved fixtures.'
     }
 } finally { $archive.Dispose() }
+if ($SoundPacks) {
+    $install.files = $files
+    $install | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$out/install.json" -Encoding utf8
+}
 (Get-FileHash -LiteralPath $zip).Hash | Set-Content "$zip.sha256" -Encoding ascii
 Write-Output "$zip ($($files.Count) verified entries)"
