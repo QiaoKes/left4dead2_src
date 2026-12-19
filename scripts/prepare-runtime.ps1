@@ -30,5 +30,17 @@ foreach ($folder in 'left4dead2','update','left4dead2_dlc3','left4dead2_dlc2','l
     Copy-GameData "$folder/maps" @('c1m1_hotel*','c1m2_streets*','c1m3_mall*','c1m4_atrium*') -Recursive
 }
 Set-Content -LiteralPath "$dest/steam_appid.txt" -Value '550' -Encoding ascii
+
+# The release staging tree must start with Source's automatic material queue
+# mode.  Keep the user's other video choices, but never carry the old
+# single-threaded value from a reused staging directory into a release build.
+$video = "$dest/left4dead2/cfg/video.txt"
+if (Test-Path -LiteralPath $video -PathType Leaf) {
+    $text = [IO.File]::ReadAllText($video)
+    $text = [regex]::Replace($text, '("setting\.mat_queue_mode"\s+"\s*)-?\d+("\s*)', '$1-1$2')
+    [IO.File]::WriteAllText($video, $text, [Text.UTF8Encoding]::new($false))
+} else {
+    [IO.File]::WriteAllText($video, '"setting.mat_queue_mode" "-1"`n', [Text.UTF8Encoding]::new($false))
+}
 Write-Host "Prepared $dest"
 exit 0
